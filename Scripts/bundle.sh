@@ -99,6 +99,12 @@ cp -R icons/svg "$APP/Contents/Resources/icons/"
 # The licenses of what drift is built from, which drift > Third-Party
 # Notices shows (`make notices` writes it; a test keeps it current).
 cp THIRD_PARTY_NOTICES.txt "$APP/Contents/Resources/"
+# The `drift` command (Scripts/drift), for whoever installs the app
+# without `make install`: the cask links it into Homebrew's bin
+# (Casks/drift.rb, `binary`). It finds the app it is in through that
+# link. A script, so it goes with the resources, which the app's own
+# signature seals, and not in Helpers, where code is signed on its own.
+install -m 0755 Scripts/drift "$APP/Contents/Resources/drift"
 mkdir -p "$APP/Contents/Frameworks/grammars"
 cp build/grammars/*.dylib "$APP/Contents/Frameworks/grammars/"
 

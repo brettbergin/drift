@@ -647,7 +647,41 @@ pub(crate) fn every_write(
                 continue;
             }
             let mut stack = vec![node];
-            let verdict = judge.value(node, &range, &[], &mut stack);
+            // Each thing it is handed, apart: one the mark made beside
+            // one it did not (`save(key, encrypt(row))`) is not known
+            // to be broken, for which of them the requirement is about
+            // only the sink's `argument` says.
+            // What the mark made is blank in this text: written back
+            // as something, so that it is one of the things handed.
+            let mut handed = judge.text(file)[range.clone()].as_bytes().to_vec();
+            for span in &sealed[file] {
+                let from = span.start.max(range.start);
+                let to = span.end.min(range.end);
+                for at in from..to {
+                    if handed[at - range.start].is_ascii_whitespace() {
+                        handed[at - range.start] = b'x';
+                    }
+                }
+            }
+            let (pieces, apart) = link::pieces(&String::from_utf8_lossy(&handed));
+            let verdict = if apart && pieces.len() > 1 {
+                let each: Vec<Verdict> = pieces
+                    .iter()
+                    .map(|piece| {
+                        let piece = range.start + piece.start..range.start + piece.end;
+                        judge.value(node, &piece, &[], &mut stack)
+                    })
+                    .collect();
+                let made = each.iter().any(|one| matches!(one, Verdict::Sealed));
+                let not = each.iter().any(|one| matches!(one, Verdict::Broken(_)));
+                if made && not {
+                    Verdict::Unsure
+                } else {
+                    each.into_iter().fold(Verdict::Nothing, Verdict::and)
+                }
+            } else {
+                judge.value(node, &range, &[], &mut stack)
+            };
             if judge.steps.get() > bounds.steps {
                 truncated = true;
             }

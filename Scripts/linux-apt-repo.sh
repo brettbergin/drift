@@ -41,7 +41,8 @@ archs=(amd64 arm64)
 
 shopt -s nullglob
 debs=("$files"/drift_*.deb)
-tarballs=("$files"/drift-*-linux-*.tar.gz)
+# drift's own, not the gate's alone (drift-check-*), which no feed names.
+tarballs=("$files"/drift-[0-9]*-linux-*.tar.gz)
 if [[ ${#debs[@]} == 0 ]]; then
   echo "linux-apt-repo: there are no .debs in $files" >&2
   exit 1

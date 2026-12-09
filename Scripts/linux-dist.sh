@@ -6,6 +6,13 @@
 #
 #   OUT_DIR/drift-VERSION-linux-ARCH.tar.gz   ARCH as uname -m says
 #   OUT_DIR/drift_VERSION_DEBARCH.deb         DEBARCH as dpkg says (with dpkg-deb)
+#   OUT_DIR/drift-check-VERSION-linux-ARCH.tar.gz, and its .sha256
+#
+# The last is the gate alone, for CI (docs/gate.md, In CI): one folder,
+# drift-check/, holding the program, packs/ and grammars/ beside it,
+# where it looks for them, and THIRD_PARTY_NOTICES.txt. It links no GTK.
+# The .sha256 is what `sha256sum -c` reads. DRIFT_CHECK names the built
+# drift-check, as Scripts/linux-install.sh takes it.
 #
 # The tarball holds the installed layout (Scripts/linux-install.sh) under
 # one folder, drift/, so `drift/bin/drift` runs from wherever it is
@@ -46,14 +53,28 @@ updates() { # updates SHARE KIND
   chmod 644 "$1/install.json"
 }
 
+# Empty leaves Scripts/linux-install.sh to find it.
+check=${DRIFT_CHECK:-}
+
 # The tarball.
 tree="$stage/tarball/drift"
-"$here/Scripts/linux-install.sh" "$binary" "$tree" >/dev/null
-strip "$tree/bin/drift" 2>/dev/null || true
+"$here/Scripts/linux-install.sh" "$binary" "$tree" ${check:+"$check"} >/dev/null
+strip "$tree/bin/drift" "$tree/bin/drift-check" 2>/dev/null || true
 updates "$tree/share/drift" tarball
 tarball="$out/drift-$version-linux-$arch.tar.gz"
 tar -C "$stage/tarball" --owner=0 --group=0 -czf "$tarball" drift
 echo "linux-dist: $tarball"
+
+# The gate alone, from the same layout: what CI downloads.
+alone="$stage/gate/drift-check"
+mkdir -p "$alone"
+cp "$tree/bin/drift-check" "$alone/drift-check"
+cp -R "$tree/share/drift/packs" "$tree/share/drift/grammars" "$alone/"
+cp "$tree/share/drift/THIRD_PARTY_NOTICES.txt" "$alone/"
+gate="drift-check-$version-linux-$arch.tar.gz"
+tar -C "$stage/gate" --owner=0 --group=0 -czf "$out/$gate" drift-check
+(cd "$out" && sha256sum "$gate" >"$gate.sha256")
+echo "linux-dist: $out/$gate"
 
 # The .deb, where dpkg is.
 if ! command -v dpkg-deb >/dev/null; then
@@ -61,13 +82,13 @@ if ! command -v dpkg-deb >/dev/null; then
 fi
 deb_arch=$(dpkg --print-architecture)
 root="$stage/deb"
-"$here/Scripts/linux-install.sh" "$binary" "$root/usr" >/dev/null
-strip "$root/usr/bin/drift" 2>/dev/null || true
+"$here/Scripts/linux-install.sh" "$binary" "$root/usr" ${check:+"$check"} >/dev/null
+strip "$root/usr/bin/drift" "$root/usr/bin/drift-check" 2>/dev/null || true
 updates "$root/usr/share/drift" apt
 # What the binary and the grammars link, as package names and versions.
 mkdir -p "$stage/shlibs/debian"
 printf 'Source: drift\n\nPackage: drift\nArchitecture: any\n' >"$stage/shlibs/debian/control"
-depends=$(cd "$stage/shlibs" && dpkg-shlibdeps -O -e "$root/usr/bin/drift" "$root"/usr/share/drift/grammars/*.so 2>/dev/null |
+depends=$(cd "$stage/shlibs" && dpkg-shlibdeps -O -e "$root/usr/bin/drift" -e "$root/usr/bin/drift-check" "$root"/usr/share/drift/grammars/*.so 2>/dev/null |
   sed -n 's/^shlibs:Depends=//p')
 if [[ -z $depends ]]; then
   echo "linux-dist: dpkg-shlibdeps found nothing drift links" >&2

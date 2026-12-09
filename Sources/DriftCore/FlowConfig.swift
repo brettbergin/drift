@@ -139,22 +139,74 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
     }
 
     /// What the folder requires of its paths.
+    /// A requirement of the folder's: an assertion, of any kind
+    /// (`Assertions.Kind`).
     public struct Requirement: Decodable, Equatable, Sendable {
         public var name: String
+        /// The sources its paths are from. Empty: every call of its
+        /// sinks, or it is about where calls are made.
         public var from: String
         public var to: String
         public var through: String?
         public var message: String?
+        /// How the mark is to be passed: `call` or `value`.
+        public var by: String?
+        /// The marks whose calls it is about (Only Here).
+        public var calls: String?
+        /// Where those calls may be made.
+        public var onlyIn: [String]
         /// What it names that no rule is.
         public var unknown: [String]
 
-        public init(name: String, from: String, to: String, through: String? = nil, message: String? = nil, unknown: [String] = []) {
+        public init(
+            name: String, from: String, to: String, through: String? = nil, message: String? = nil,
+            by: String? = nil, calls: String? = nil, onlyIn: [String] = [], unknown: [String] = []
+        ) {
             self.name = name
             self.from = from
             self.to = to
             self.through = through
             self.message = message
+            self.by = by
+            self.calls = calls
+            self.onlyIn = onlyIn
             self.unknown = unknown
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case name, from, to, through, message, by, calls, onlyIn, unknown
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            name = try container.decode(String.self, forKey: .name)
+            from = try container.decodeIfPresent(String.self, forKey: .from) ?? ""
+            to = try container.decodeIfPresent(String.self, forKey: .to) ?? ""
+            through = try container.decodeIfPresent(String.self, forKey: .through)
+            message = try container.decodeIfPresent(String.self, forKey: .message)
+            by = try container.decodeIfPresent(String.self, forKey: .by)
+            calls = try container.decodeIfPresent(String.self, forKey: .calls)
+            onlyIn = try container.decodeIfPresent([String].self, forKey: .onlyIn) ?? []
+            unknown = try container.decodeIfPresent([String].self, forKey: .unknown) ?? []
+        }
+
+        /// Which kind of assertion it is.
+        public var kind: Assertions.Kind {
+            Assertions.Kind.of(from: from, through: through, calls: calls)
+        }
+
+        /// Whether its mark is passed only by what it made.
+        public var byValue: Bool { by == "value" }
+
+        /// It, as a sentence: "Paths from request to sql pass auth".
+        public var sentence: String {
+            Assertions.sentence(from: from, to: to, through: through, byValue: byValue, calls: calls, onlyIn: onlyIn)
+        }
+
+        /// The edit that writes it, called `was` before if it was
+        /// another.
+        public func edit(was: String?) -> Edit {
+            .require(RequirementEntry(self), was: was == name ? nil : was)
         }
     }
 
@@ -288,26 +340,61 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
     }
 
     /// A requirement as an edit puts it.
+    /// One about where calls are made says `calls` and `only_in` alone;
+    /// one with no `from` is every call of its sinks; `by` is said only
+    /// when this says it, so that what the file has stays.
     public struct RequirementEntry: Encodable, Equatable, Sendable {
         public var name: String
         public var from: String
         public var to: String
         public var through: String?
         public var message: String?
+        public var by: String?
+        public var calls: String?
+        public var onlyIn: [String]
 
-        public init(name: String, from: String, to: String, through: String? = nil, message: String? = nil) {
+        public init(
+            name: String, from: String, to: String, through: String? = nil, message: String? = nil,
+            by: String? = nil, calls: String? = nil, onlyIn: [String] = []
+        ) {
             self.name = name
             self.from = from
             self.to = to
             self.through = through
             self.message = message
+            self.by = by
+            self.calls = calls
+            self.onlyIn = onlyIn
         }
 
         public init(_ requirement: Requirement) {
             self.init(
                 name: requirement.name, from: requirement.from, to: requirement.to,
-                through: requirement.through, message: requirement.message
+                through: requirement.through, message: requirement.message,
+                by: requirement.by, calls: requirement.calls, onlyIn: requirement.onlyIn
             )
+        }
+
+        private enum Keys: String, CodingKey {
+            case name, from, to, through, message, by, calls
+            case onlyIn = "only_in"
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: Keys.self)
+            try container.encode(name, forKey: .name)
+            if let calls {
+                try container.encode(calls, forKey: .calls)
+                try container.encode(onlyIn, forKey: .onlyIn)
+            } else {
+                if !from.trimmingCharacters(in: .whitespaces).isEmpty { try container.encode(from, forKey: .from) }
+                try container.encode(to, forKey: .to)
+                if let through, !through.isEmpty { try container.encode(through, forKey: .through) }
+                try container.encodeIfPresent(by, forKey: .by)
+            }
+            if let message = message?.trimmingCharacters(in: .whitespaces), !message.isEmpty {
+                try container.encode(message, forKey: .message)
+            }
         }
     }
 
@@ -332,12 +419,20 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
         case require(RequirementEntry, was: String? = nil)
         /// Takes a requirement out.
         case unrequire(String)
+        /// An edit as the engine wrote it (`flow.census_propose`), handed
+        /// back as it is.
+        case raw(JSONValue)
 
         private enum Keys: String, CodingKey {
             case op, name, value, bound, `as`, rule, was, requirement, on
         }
 
         public func encode(to encoder: any Encoder) throws {
+            if case let .raw(value) = self {
+                var single = encoder.singleValueContainer()
+                try single.encode(value)
+                return
+            }
             var container = encoder.container(keyedBy: Keys.self)
             switch self {
             case let .disable(name):
@@ -372,6 +467,8 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
             case let .unrequire(name):
                 try container.encode("unrequire", forKey: .op)
                 try container.encode(name, forKey: .name)
+            case .raw:
+                break
             }
         }
     }

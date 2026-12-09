@@ -43,6 +43,8 @@ the current folder is in, or the current folder.
                       the repository (or DRIFT_OWNERS)
   --packs DIR         the language packs (or DRIFT_PACKS)
   --grammars DIR      their built grammars (or DRIFT_GRAMMARS)
+  --whole             read every file, though only some changed since
+                      a base whose breaks are kept
   --verbose           say how long each part took, on standard error
   -h, --help          this
   --version           drift's version
@@ -82,6 +84,9 @@ pub struct Options {
     pub resources: Asked,
     /// `--owners`: the owners whose seal counts, pinned from outside.
     pub owners: Option<PathBuf>,
+    /// `--whole`: every file is read, though what the base broke is
+    /// kept and only some files changed.
+    pub whole: bool,
     /// `--help`.
     pub help: bool,
     /// `--version`.
@@ -119,6 +124,7 @@ impl Options {
                 "--base" => options.base = Some(value("--base")?),
                 "--commit" => options.commit = Some(value("--commit")?),
                 "--no-base" => options.no_base = true,
+                "--whole" => options.whole = true,
                 "--owners" => options.owners = Some(value("--owners")?.into()),
                 "--packs" => options.resources.packs = Some(value("--packs")?.into()),
                 "--grammars" => options.resources.grammars = Some(value("--grammars")?.into()),
@@ -285,7 +291,152 @@ fn as_base(found: &Found) -> Base {
         fingerprints: of(false),
         unsure: of(true),
         truncated: found.truncated,
+        files: Some(
+            found
+                .broken
+                .iter()
+                .filter_map(|broken| broken["file"].as_str().map(str::to_string))
+                .collect(),
+        ),
+        calls: found
+            .broken
+            .iter()
+            .filter(|broken| broken["callee"].is_string())
+            .map(|broken| {
+                (
+                    crate::breaks::fingerprint(broken),
+                    cache::moved_key(
+                        broken["requirement"].as_str().unwrap_or(""),
+                        broken["file"].as_str().unwrap_or(""),
+                        broken["callee"].as_str().unwrap_or(""),
+                    ),
+                )
+            })
+            .collect(),
     }
+}
+
+/// The most files that changed for a check to read only them.
+const MOST_NARROW: usize = 2000;
+
+/// What a check that reads only some files goes by.
+struct Narrow {
+    /// The tree checked.
+    tree: String,
+    /// Its files to read, from the top of the repository: those that
+    /// changed since the base, those that held a break there, and what
+    /// the folder says of itself.
+    paths: Vec<String>,
+    /// How many of them changed.
+    changed: usize,
+}
+
+/// Whether every requirement of `project` is about where calls are
+/// made, of marks found in a file alone: then what a file breaks is
+/// told by that file, and a file that is as it was at the base breaks
+/// what it broke there.
+fn by_file(project: &Project) -> bool {
+    let requirements = project.requirements();
+    !requirements.is_empty()
+        && requirements.iter().all(|requirement| {
+            requirement.calls.as_deref().is_some_and(|calls| {
+                // A mark tied to one definition is one only where its
+                // call is worked out to be to it: other files say.
+                !project.rules().any(|(_, _, rule)| {
+                    rule.defined.is_some() && drift_flow::names_rule(calls, &rule.name, &rule.kind)
+                })
+            })
+        })
+}
+
+/// What is staged (`commit` None), or a commit, can be checked by
+/// reading only some files when every requirement is told file by
+/// file ([`by_file`]), what the base broke by these assertions is kept
+/// with the files that broke them, and few files changed since. None
+/// otherwise, and whenever anything is not as expected: every file is
+/// then read.
+fn narrow_of(
+    repo: &Repo,
+    commit: Option<&str>,
+    options: &Options,
+    folder: &Path,
+    sub: &Path,
+) -> Option<Narrow> {
+    let sub_said = sub.to_string_lossy();
+    let under = |name: &str| {
+        if sub_said.is_empty() {
+            name.to_string()
+        } else {
+            format!("{}/{name}", sub_said.trim_matches('/'))
+        }
+    };
+    let tree = match commit {
+        Some(commit) => repo.tree_of(commit).ok()?,
+        None => repo.staged_tree(&Scratch::new().ok()?).ok()?,
+    };
+    // The assertions as the tree has them. What is on disk and not
+    // staged is held too, by reading every file.
+    let assertions = repo
+        .git_raw(&["cat-file", "-p", &format!("{tree}:{}", under(ASSERTIONS))])
+        .ok()?;
+    if commit.is_none() && on_disk_only(repo, &tree, folder, &under(ACCEPTED)) {
+        return None;
+    }
+    let project = Project::parse(&assertions).ok()?;
+    if !by_file(&project) {
+        return None;
+    }
+    let base = match (commit, &options.base) {
+        (Some(commit), None) => repo.first_parent(commit)?,
+        (Some(commit), Some(rev)) => repo.merge_base(&repo.commit_of(rev).ok()?, commit)?,
+        (None, Some(rev)) => repo.base_of(rev).ok()??,
+        (None, None) => return None,
+    };
+    let base_tree = repo.tree_of(&base).ok()?;
+    let kept = cache::read(&cache::entry(
+        &repo.common_dir().ok()?,
+        &base_tree,
+        &assertions,
+        &sub_said,
+    ))?;
+    let broke = kept.files?;
+    let lead = under("");
+    let mut paths: Vec<String> = repo
+        .changed(&base_tree, &tree)
+        .ok()?
+        .into_iter()
+        .filter(|path| path.starts_with(&lead))
+        .collect();
+    let changed = paths.len();
+    if changed > MOST_NARROW {
+        return None;
+    }
+    paths.extend(broke.iter().map(|file| under(file)));
+    paths.extend(repo.ignores(&tree).ok()?);
+    for name in [
+        ASSERTIONS,
+        ACCEPTED,
+        crate::seal::SEAL,
+        crate::owners::OWNERS,
+    ] {
+        paths.push(under(name));
+    }
+    paths.sort();
+    paths.dedup();
+    Some(Narrow {
+        tree,
+        paths,
+        changed,
+    })
+}
+
+/// Whether `path` is a file on disk that `tree` does not hold.
+fn on_disk_only(repo: &Repo, tree: &str, folder: &Path, path: &str) -> bool {
+    let name = path.rsplit_once(".drift/").map_or(path, |(_, name)| name);
+    folder.join(".drift").join(name).is_file()
+        && repo
+            .git(&["rev-parse", "-q", "--verify", &format!("{tree}:{path}")])
+            .is_err()
 }
 
 /// What a commit was found to break, by the assertions as they are now:
@@ -381,7 +532,35 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         (Some(repo), Some(rev)) => Some(repo.commit_of(rev)?),
         _ => None,
     };
+    // Only the files that changed since a base whose breaks are kept,
+    // where that says as much as all of them.
+    let narrow = match &repo {
+        Some(repo)
+            if (options.staged || commit.is_some()) && !options.no_base && !options.whole =>
+        {
+            narrow_of(repo, commit.as_deref(), options, &folder, &sub)
+        }
+        _ => None,
+    };
     let root = match (&repo, options.staged) {
+        (Some(repo), _) if narrow.is_some() => {
+            let started = Instant::now();
+            let narrow = narrow.as_ref().expect("checked above");
+            let made = Scratch::new()?;
+            repo.write_paths(&narrow.tree, &made, &narrow.paths)?;
+            let root = made.tree().join(&sub);
+            fs::create_dir_all(&root).map_err(|why| format!("what changed: {why}"))?;
+            timings.say(
+                &format!(
+                    "{} files that changed since the base, and {} more that broke something there or say what is left out: written out",
+                    narrow.changed,
+                    narrow.paths.len().saturating_sub(narrow.changed)
+                ),
+                started.elapsed(),
+            );
+            scratch = Some(made);
+            root
+        }
         (Some(repo), _) if commit.is_some() => {
             let started = Instant::now();
             let made = Scratch::new()?;
@@ -501,10 +680,20 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
     timings.say("checked", found.checking);
     // What a commit breaks is kept, as a base's is: the commit after it
     // is compared with it.
-    if let (Some(repo), Some(commit)) = (&repo, &commit)
-        && let (Ok(tree), Ok(git_dir)) = (repo.tree_of(commit), repo.common_dir())
+    // So is what is staged: the commit made of it is the next one's
+    // base. Not where its assertions were not staged with it.
+    let tree_checked = match (&repo, &commit, &narrow) {
+        (_, _, Some(narrow)) => Some(narrow.tree.clone()),
+        (Some(repo), Some(commit), None) => repo.tree_of(commit).ok(),
+        (Some(repo), None, None) if options.staged && !borrowed => Scratch::new()
+            .ok()
+            .and_then(|scratch| repo.staged_tree(&scratch).ok()),
+        _ => None,
+    };
+    if let (Some(repo), Some(tree)) = (&repo, &tree_checked)
+        && let Ok(git_dir) = repo.common_dir()
     {
-        let entry = cache::entry(&git_dir, &tree, &assertions, &sub.to_string_lossy());
+        let entry = cache::entry(&git_dir, tree, &assertions, &sub.to_string_lossy());
         cache::write(&entry, &as_base(&found));
     }
 
@@ -594,6 +783,47 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             read
         })
         .collect();
+    // A call that was there at the base, in the same file, and is now
+    // known by another fingerprint because the function around it was
+    // renamed, or it was moved to another function of the file, is not
+    // new: each call of the base's that is gone speaks for one such.
+    if let Some(base) = &before {
+        let now: std::collections::BTreeSet<String> = breaks
+            .iter()
+            .map(|broken| broken.fingerprint.clone())
+            .collect();
+        let mut gone: Vec<&str> = base
+            .calls
+            .iter()
+            .filter(|(fingerprint, _)| !now.contains(fingerprint))
+            .map(|(_, key)| key.as_str())
+            .collect();
+        let mut moved = 0;
+        for broken in &mut breaks {
+            let Some(only) = &broken.only_here else {
+                continue;
+            };
+            if broken.status != Status::Blocking {
+                continue;
+            }
+            let key = cache::moved_key(&broken.requirement, &broken.file, &only.callee);
+            if let Some(at) = gone.iter().position(|had| *had == key) {
+                gone.swap_remove(at);
+                broken.status = Status::Existing;
+                moved += 1;
+            }
+        }
+        if moved > 0 {
+            notes.push(format!(
+                "{moved} of the calls broken before {} known by another fingerprint now: the function around {} was renamed, or {} moved within {} file. What was accepted of {} is to be accepted again (drift gate accept)",
+                if moved == 1 { "is" } else { "are" },
+                if moved == 1 { "it" } else { "them" },
+                if moved == 1 { "it was" } else { "they were" },
+                if moved == 1 { "its" } else { "their" },
+                if moved == 1 { "it" } else { "them" },
+            ));
+        }
+    }
     if let Some(files) = &options.files {
         let files: Vec<String> = files
             .iter()

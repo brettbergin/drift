@@ -85,9 +85,9 @@ struct ArchRulesTests {
     @Test("A requirement is said in a few words")
     func requirementSaid() {
         #expect(ArchRules.Requirement(name: "x", from: "request", to: "sql", through: "auth", broken: 0).said
-            == "every path from request to sql passes auth")
+            == "Paths from request to sql pass auth")
         #expect(ArchRules.Requirement(name: "x", from: "*", to: "eval", through: nil, broken: 2).said
-            == "no path from any source to eval")
+            == "No path from any source to eval")
     }
 
     @Test("Whether a folder's own rules require anything")

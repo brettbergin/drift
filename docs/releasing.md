@@ -115,7 +115,9 @@ Nothing to do for each release: publishing it is enough. The workflow
 release is published. It builds drift for Linux at the release's tag
 on x86-64 and arm64 (`Scripts/linux-dist.sh`), adds
 `drift-<version>-linux-<arch>.tar.gz` and `drift_<version>_<arch>.deb`
-to the release. When it succeeds, `.github/workflows/linux-pages.yml`
+to the release, and the gate alone for CI,
+`drift-check-<version>-linux-<arch>.tar.gz` with its `.sha256` and a
+detached signature `.sig` (docs/gate.md, In CI). When it succeeds, `.github/workflows/linux-pages.yml`
 writes the apt repository and the update feed from the three newest
 releases that have .debs (`Scripts/linux-apt-repo.sh`) and deploys
 them to GitHub Pages, https://brettbergin.github.io/drift. That is a
@@ -126,7 +128,8 @@ builds a release by hand (and then writes the site); Actions > Linux
 pages > Run workflow writes the site alone.
 
 The repository's `Release` file, the update feed (`linux.json`, with a
-detached signature `linux.json.sig`) and nothing else are signed with
+detached signature `linux.json.sig`), the gate's tarballs (each with
+its `.sig`) and nothing else are signed with
 the Linux release key, an OpenPGP key kept apart from the Mac's so
 that the Mac's never leaves the Keychain. Its secret half is the
 repository secret `DRIFT_LINUX_SIGNING_KEY`. Each Linux release build
@@ -154,6 +157,56 @@ in the signed feed, unpacks it beside itself, runs the new `drift
 --version` and only then swaps the two folders and restarts. `make
 linux-update-check` tries each of these, and each refusal, against a
 local feed made with a key it throws away.
+
+## Homebrew
+
+Nothing to do for each release: publishing it is enough.
+`Casks/drift.rb` is a cask of the release's notarized disk image, and
+this repository is its tap:
+
+```bash
+brew tap brettbergin/drift https://github.com/brettbergin/drift
+brew install --cask brettbergin/drift/drift
+```
+
+The workflow `.github/workflows/cask.yml` runs when a release is
+published. It downloads `drift-<version>.dmg` from the release, writes
+its version and SHA-256 into the cask (`Scripts/cask.sh VERSION DMG`,
+which changes those two lines and nothing else), and commits that to
+main as github-actions. Actions > Homebrew cask > Run workflow, with a
+tag, writes a release by hand. A pre-release is not written. If main
+takes only pull requests, the push fails and says so: let
+github-actions past the rule, or run `Scripts/cask.sh` and open the
+pull request yourself.
+
+The cask says `auto_updates true`: drift updates itself, so `brew
+upgrade` leaves an installed drift alone unless told `--greedy`, and
+either way of updating ends at the same app. `brew uninstall --cask
+--zap drift` also removes `~/.config/drift` and drift's folders under
+`~/Library`.
+
+`make cask-check` holds the script and the cask to this (it writes a
+made-up disk image into a copy; with ruby, checks the cask as Ruby).
+It does not run `brew`: `brew audit --cask --online
+brettbergin/drift/drift` and `brew style` on a Mac do that.
+
+To move the cask to a tap of its own (`brettbergin/homebrew-drift`,
+which makes the first line `brew tap brettbergin/drift` alone): copy
+`Casks/drift.rb` there as it is, and point the workflow's last step
+at that repository with a token that may push to it.
+
+The cask links the `drift` command into Homebrew's bin: the app
+carries the launcher at `Contents/Resources/drift` (`Scripts/bundle.sh`
+copies `Scripts/drift` there; a script goes with the resources, which
+the app's signature seals, and would break `codesign --verify --deep
+--strict` under `Helpers`). The launcher follows that link to the app it
+is in, so `drift check` and `drift gate` run that app's drift-check
+wherever the app is; `drift gate install` writes the link's path into
+the hooks, which stays put across upgrades. A disk image from before
+0.1.51 has no launcher in it, and `brew install` of it with this cask
+stops at the `binary` line: the cask's version must name a release
+built with it. `make cask-check` holds the cask's line and bundle.sh's
+copy to the same path.
 
 ## What an installed drift does
 

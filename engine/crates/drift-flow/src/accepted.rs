@@ -197,6 +197,89 @@ pub fn append(text: &str, entries: &[Accepted]) -> Result<String, String> {
     Ok(written)
 }
 
+/// `text`, an accepted file, with the entry of `fingerprint` taken
+/// out: the break is the gate's to hold again. It is written by the
+/// same hand as [`append`], for the editors' Remove.
+///
+/// - Every other entry stays as it is written, its comments too. A
+///   comment written straight over the entry taken out goes with it;
+///   what is over that, past a blank line, is the file's and stays.
+/// - With no entry of that fingerprint it is `text`.
+///
+/// # Errors
+///
+/// When `text` cannot be read ([`AcceptedFile::parse`]), or what would
+/// be written could not be: it is not written over.
+pub fn remove(text: &str, fingerprint: &str) -> Result<String, String> {
+    use toml_edit::{DocumentMut, Item};
+    let fingerprint = fingerprint.trim();
+    if AcceptedFile::parse(text)?.get(fingerprint).is_none() {
+        return Ok(text.to_string());
+    }
+    let mut document: DocumentMut = text.parse().map_err(|why| format!("{why}"))?;
+    let Some(list) = document
+        .get_mut("accepted")
+        .and_then(Item::as_array_of_tables_mut)
+    else {
+        return Ok(text.to_string());
+    };
+    // Each entry of that fingerprint goes. What is over one, down to
+    // the last blank line, is not its own, and stays.
+    let prefix = |entry: &toml_edit::Table| {
+        entry
+            .decor()
+            .prefix()
+            .and_then(toml_edit::RawString::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let mut kept_over = String::new();
+    loop {
+        let found = list.iter().position(|entry| {
+            entry
+                .get("fingerprint")
+                .and_then(Item::as_str)
+                .is_some_and(|found| found.trim() == fingerprint)
+        });
+        let Some(index) = found else {
+            break;
+        };
+        let over = list.get(index).map(prefix).unwrap_or_default();
+        let mut own = over.len();
+        for line in over.split_inclusive('\n').rev() {
+            if line.trim().is_empty() {
+                break;
+            }
+            own -= line.len();
+        }
+        let stays = &over[..own];
+        list.remove(index);
+        match list.get_mut(index) {
+            Some(next) => {
+                let had = prefix(next);
+                let joined = if stays.trim().is_empty() && index > 0 {
+                    had
+                } else {
+                    format!("{stays}{}", had.trim_start_matches('\n'))
+                };
+                next.decor_mut().set_prefix(joined);
+            }
+            None => kept_over.push_str(stays),
+        }
+    }
+    let mut written = document.to_string();
+    let kept_over = kept_over.trim_matches('\n');
+    if !kept_over.is_empty() {
+        if !written.is_empty() && !written.ends_with("\n\n") {
+            written.push('\n');
+        }
+        written.push_str(kept_over);
+        written.push('\n');
+    }
+    AcceptedFile::parse(&written).map_err(|why| format!("as it would be written: {why}"))?;
+    Ok(written)
+}
+
 /// Now, RFC 3339, in UTC to the second.
 #[must_use]
 pub fn now() -> String {
@@ -289,6 +372,60 @@ mod tests {
             append("", &[bare("a"), bare("b")]).unwrap(),
             "[[accepted]]\nfingerprint = \"a\"\n\n[[accepted]]\nfingerprint = \"b\"\n"
         );
+    }
+
+    #[test]
+    fn removing_takes_one_entry_out_and_leaves_the_rest_as_written() {
+        let file = "# What we let through, and why.\n\n\
+                    [[accepted]]\nfingerprint = \"abc\"  # the search\nwhy = \"public\"\n\n\
+                    # Billing, until the new export.\n\
+                    [[accepted]]\nfingerprint = \"def\"\nby = \"Ada\"\nticket = 7\n\n\
+                    [[accepted]]\nfingerprint = \"ghi\"\n";
+        // The middle one goes with the comment written straight over it.
+        assert_eq!(
+            remove(file, "def").unwrap(),
+            "# What we let through, and why.\n\n\
+             [[accepted]]\nfingerprint = \"abc\"  # the search\nwhy = \"public\"\n\n\
+             [[accepted]]\nfingerprint = \"ghi\"\n"
+        );
+        // The first goes, and the file's own heading stays.
+        assert_eq!(
+            remove(file, "abc").unwrap(),
+            "# What we let through, and why.\n\n\
+             # Billing, until the new export.\n\
+             [[accepted]]\nfingerprint = \"def\"\nby = \"Ada\"\nticket = 7\n\n\
+             [[accepted]]\nfingerprint = \"ghi\"\n"
+        );
+        // The last goes.
+        assert_eq!(
+            remove(file, "ghi").unwrap(),
+            "# What we let through, and why.\n\n\
+             [[accepted]]\nfingerprint = \"abc\"  # the search\nwhy = \"public\"\n\n\
+             # Billing, until the new export.\n\
+             [[accepted]]\nfingerprint = \"def\"\nby = \"Ada\"\nticket = 7\n"
+        );
+        // One that is not there changes nothing, byte for byte.
+        assert_eq!(remove(file, "zzz").unwrap(), file);
+        assert_eq!(remove("", "abc").unwrap(), "");
+        // The only one goes and the heading stays; what is left reads.
+        let one = "# Debt.\n\n[[accepted]]\nfingerprint = \"abc\"\n";
+        let left = remove(one, "abc").unwrap();
+        assert_eq!(left, "# Debt.\n");
+        assert!(AcceptedFile::parse(&left).unwrap().is_empty());
+        assert_eq!(
+            remove("[[accepted]]\nfingerprint = \"abc\"\n", "abc").unwrap(),
+            ""
+        );
+        // What was appended is taken out again as it was put in.
+        let entry = Accepted {
+            fingerprint: "new".to_string(),
+            why: Some("there before".to_string()),
+            ..Accepted::default()
+        };
+        let more = append(file, &[entry]).unwrap();
+        assert_eq!(remove(&more, "new").unwrap(), file);
+        // A file that cannot be read is not written over.
+        assert!(remove("[[accepted]\n", "abc").is_err());
     }
 
     #[test]

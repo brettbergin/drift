@@ -13,47 +13,134 @@ import Foundation
 
 /// What a folder requires of its paths, and what breaks it.
 public enum ArchRules {
-    /// A requirement, and how many paths break it.
+    /// A requirement, and how many paths or calls break it.
     public struct Requirement: Decodable, Equatable, Sendable {
         public var name: String
         public var from: String
         public var to: String
         /// The marks a path is to pass. Nil: no path may go at all.
         public var through: String?
+        /// How the mark is to be passed, said when it is by value.
+        public var by: String?
+        /// The marks whose calls it is about (Only Here), and where they
+        /// may be made.
+        public var calls: String?
+        public var onlyIn: [String]
+        /// How many break it for sure and are not accepted.
         public var broken: Int
+        /// How many drift could not tell of. They never block.
+        public var uncertain: Int
+        /// How many the folder's `.drift/accepted.toml` accepts.
+        public var accepted: Int
 
-        public init(name: String, from: String, to: String, through: String?, broken: Int) {
+        public init(
+            name: String, from: String, to: String, through: String?, by: String? = nil, calls: String? = nil,
+            onlyIn: [String] = [], broken: Int, uncertain: Int = 0, accepted: Int = 0
+        ) {
             self.name = name
             self.from = from
             self.to = to
             self.through = through
+            self.by = by
+            self.calls = calls
+            self.onlyIn = onlyIn
             self.broken = broken
+            self.uncertain = uncertain
+            self.accepted = accepted
         }
 
-        /// What it requires, in a few words.
+        private enum CodingKeys: String, CodingKey {
+            case name, from, to, through, by, calls, onlyIn, broken, uncertain, accepted
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            name = try container.decode(String.self, forKey: .name)
+            from = try container.decodeIfPresent(String.self, forKey: .from) ?? ""
+            to = try container.decodeIfPresent(String.self, forKey: .to) ?? ""
+            through = try container.decodeIfPresent(String.self, forKey: .through)
+            by = try container.decodeIfPresent(String.self, forKey: .by)
+            calls = try container.decodeIfPresent(String.self, forKey: .calls)
+            onlyIn = try container.decodeIfPresent([String].self, forKey: .onlyIn) ?? []
+            broken = try container.decodeIfPresent(Int.self, forKey: .broken) ?? 0
+            uncertain = try container.decodeIfPresent(Int.self, forKey: .uncertain) ?? 0
+            accepted = try container.decodeIfPresent(Int.self, forKey: .accepted) ?? 0
+        }
+
+        /// What it requires, as a sentence, whatever kind it is
+        /// (`Assertions.sentence`).
         public var said: String {
-            let from = from == "*" ? "any source" : from
-            let to = to == "*" ? "any sink" : to
-            if let through { return "every path from \(from) to \(to) passes \(through)" }
-            return "no path from \(from) to \(to)"
+            Assertions.sentence(from: from, to: to, through: through, byValue: by == "value", calls: calls, onlyIn: onlyIn)
+        }
+
+        /// What breaks one of its kind, in a word: a path, a write, a
+        /// call.
+        func breaks(many: Bool) -> String {
+            switch Assertions.Kind.of(from: from, through: through, calls: calls) {
+            case .onlyHere: many ? "calls" : "call"
+            case .everyWrite: many ? "writes" : "write"
+            default: many ? "paths" : "path"
+            }
         }
     }
 
-    /// A path that breaks a requirement: where its sink is, which is
-    /// where it is marked, and what is said there.
+    /// What breaks a requirement: a path at its sink, a write, or a call
+    /// made where it may not be. Where it is, which is where it is
+    /// marked, and what is said there.
     public struct Broken: Decodable, Equatable, Sendable {
         public var requirement: String
         public var through: String?
+        public var by: String?
+        /// Whether drift could not tell: said, never counted as broken.
+        public var uncertain: Bool
+        /// Whether the folder's `.drift/accepted.toml` accepts it.
+        public var accepted: Bool
         public var said: String
         public var file: String
         public var at: Flow.Place
+        /// What it is known by from one check to the next.
+        public var fingerprint: String?
+        /// For a call made where it may not be: the marks the
+        /// requirement is about, what is called as written, and where it
+        /// may be.
+        public var calls: String?
+        public var callee: String?
+        public var onlyIn: [String]
         public var path: Flow.Path
 
+        private enum CodingKeys: String, CodingKey {
+            case requirement, through, by, uncertain, accepted, said, file, at, fingerprint, calls, callee, onlyIn, path
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            requirement = try container.decode(String.self, forKey: .requirement)
+            through = try container.decodeIfPresent(String.self, forKey: .through)
+            by = try container.decodeIfPresent(String.self, forKey: .by)
+            uncertain = try container.decodeIfPresent(Bool.self, forKey: .uncertain) ?? false
+            accepted = try container.decodeIfPresent(Bool.self, forKey: .accepted) ?? false
+            said = try container.decodeIfPresent(String.self, forKey: .said) ?? ""
+            file = try container.decode(String.self, forKey: .file)
+            at = try container.decode(Flow.Place.self, forKey: .at)
+            fingerprint = try container.decodeIfPresent(String.self, forKey: .fingerprint)
+            calls = try container.decodeIfPresent(String.self, forKey: .calls)
+            callee = try container.decodeIfPresent(String.self, forKey: .callee)
+            onlyIn = try container.decodeIfPresent([String].self, forKey: .onlyIn) ?? []
+            path = try container.decode(Flow.Path.self, forKey: .path)
+        }
+
+        /// What it is known by: its own fingerprint, or its path's.
+        public var knownBy: String? { fingerprint ?? path.fingerprint }
+
+        /// Whether it is one the gate would block on: drift is sure of it
+        /// and nobody accepted it.
+        public var blocks: Bool { !uncertain && !accepted }
+
         /// What it is known by from one check to the next: the
-        /// requirement and the path's fingerprint, or where it is if it
-        /// has none.
+        /// requirement and its fingerprint, or where it is if it has
+        /// none.
         var identity: String {
-            "\(requirement)\n\(path.fingerprint ?? "\(file):\(at.line)")"
+            "\(requirement)\n\(knownBy ?? "\(file):\(at.line)")"
         }
     }
 
@@ -114,13 +201,13 @@ public enum ArchRules {
             return "Not checked yet: the rules are checked in a window with this folder in front."
         }
         let broken = progress.requirements.filter { $0.broken > 0 }
-        let paths = broken.reduce(0) { $0 + $1.broken }
+        let places = broken.reduce(0) { $0 + $1.broken }
         let all = progress.requirements.count
         var said: String
         if broken.isEmpty {
-            said = all == 1 ? "The 1 rule holds: no path breaks it." : "All \(all) rules hold: no path breaks one."
+            said = all == 1 ? "The 1 rule holds: nothing breaks it." : "All \(all) rules hold: nothing breaks one."
         } else {
-            said = "\(broken.count) of \(all) \(all == 1 ? "rule is" : "rules are") broken, by \(paths) \(paths == 1 ? "path" : "paths")."
+            said = "\(broken.count) of \(all) \(all == 1 ? "rule is" : "rules are") broken, in \(places) \(places == 1 ? "place" : "places")."
         }
         if waiting { said += " Counted before the changes that wait for Apply." }
         return said
@@ -133,15 +220,35 @@ public enum ArchRules {
         guard let found = progress?.requirements.first(where: { $0.name == name }) else { return "" }
         switch found.broken {
         case 0: return "holds"
-        case 1: return "1 path breaks it"
-        default: return "\(found.broken) paths break it"
+        case 1: return "1 \(found.breaks(many: false)) breaks it"
+        default: return "\(found.broken) \(found.breaks(many: true)) break it"
         }
     }
 
-    /// What breaks a rule in `progress` that did not in `before`.
+    /// What breaks a rule in `progress` that did not in `before`: only
+    /// what drift is sure of and nobody accepted.
     public static func newlyBroken(_ progress: Progress, before: Progress?) -> [Broken] {
-        let had = Set((before?.broken ?? []).map(\.identity))
-        return progress.broken.filter { !had.contains($0.identity) }
+        let had = Set((before?.broken ?? []).filter(\.blocks).map(\.identity))
+        return progress.broken.filter { $0.blocks && !had.contains($0.identity) }
+    }
+
+    /// Whether anything in `progress` breaks a rule as the gate would
+    /// block it.
+    public static func blocks(_ progress: Progress?) -> Bool {
+        progress?.broken.contains(where: \.blocks) ?? false
+    }
+
+    /// What is said in the status line once a check is done, given the
+    /// check before: a break that is new as it appears, and the last one
+    /// going. What is accepted, and what drift is not sure of, is not
+    /// news.
+    public static func news(_ progress: Progress, before: Progress?) -> String? {
+        let new = newlyBroken(progress, before: before)
+        if let first = new.first {
+            let more = new.count == 1 ? "" : " (and \(new.count - 1) more)"
+            return "Breaks \(first.requirement): \(first.file):\(first.at.line + 1)\(more)"
+        }
+        return blocks(before) && !blocks(progress) ? "No architecture rule is broken now" : nil
     }
 
     /// A row of the list of what is broken.
@@ -155,12 +262,12 @@ public enum ArchRules {
     /// What is broken, as a list shows it: the requirement, then where
     /// and what is said there.
     public static func rows(of progress: Progress) -> [Row] {
-        progress.broken.map { broken in
+        progress.broken.filter { !$0.accepted }.map { broken in
             let prefix = "\(broken.requirement): "
             let said = broken.said.hasPrefix(prefix) ? String(broken.said.dropFirst(prefix.count)) : broken.said
             return Row(
                 title: broken.requirement,
-                detail: "\(broken.file):\(broken.at.line + 1)   \(said)",
+                detail: "\(broken.file):\(broken.at.line + 1)   \(said)\(broken.uncertain ? "   (not sure)" : "")",
                 file: broken.file,
                 at: broken.at.start
             )

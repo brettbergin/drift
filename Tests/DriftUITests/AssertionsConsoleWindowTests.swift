@@ -1,0 +1,252 @@
+import AppKit
+import DriftCore
+import Testing
+@testable import DriftUI
+
+/// The Flow Console's Assertions section in a window: an assertion
+/// written with the form and what it would break seen first, a break
+/// accepted and taken back, a census with a way made the one way, Make
+/// This the Sanctioned Way..., and the gate installed and taken out
+/// through drift-check, in a repository of the test's own.
+@MainActor
+@Suite("Assertions in the Flow Console")
+struct AssertionsConsoleWindowTests {
+    private final class Kept {
+        var folders: [FlowFolder] = []
+        var told: [String] = []
+    }
+
+    private let kept = Kept()
+
+    private static let crypto = "from cryptography.fernet import Fernet\n\nKEY = b'k'\n\n\ndef seal(data):\n    return Fernet(KEY).encrypt(data)\n"
+    private static let export = "from cryptography.fernet import Fernet\n\n\ndef export_rows(key, rows):\n    return Fernet(key).encrypt(rows)\n"
+    private static let repository = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    private func window(_ files: [String: String] = ["app/crypto.py": crypto, "billing/export.py": export]) throws -> (EditorWindowController, FlowFolder) {
+        let folder = try FlowFolder(files)
+        kept.folders.append(folder)
+        return (try folder.window(), folder)
+    }
+
+    /// The console at Assertions, whose alerts are written down, not put
+    /// up.
+    private func console(_ controller: EditorWindowController) throws -> FlowConsoleTab {
+        let console = try #require(controller.openFlowConsole(at: .requirements))
+        let kept = kept
+        console.tell = { heading, body in kept.told.append("\(heading): \(body)") }
+        console.confirmProposal = { _ in Issue.record("asked to confirm, which no test said to expect"); return false }
+        console.askReason = { _ in Issue.record("asked for a reason, which no test said to expect"); return nil }
+        console.confirmUninstall = { Issue.record("asked to uninstall, which no test said to expect"); return false }
+        console.askSanction = { _, _, _ in Issue.record("asked what it is the one way to do, which no test said to expect"); return nil }
+        return console
+    }
+
+    private func settle(_ controller: EditorWindowController) throws {
+        controller.checkArchitectureIfDue(at: Date().addingTimeInterval(60))
+        try controller.finishCheckingArchitecture()
+    }
+
+    private func click(_ console: FlowConsoleTab, _ name: String) throws {
+        let button = try #require(console.control(name) as? NSButton, "no \(name)")
+        button.performClick(nil)
+    }
+
+    private func text(_ console: FlowConsoleTab, _ name: String) -> String? {
+        (console.control(name) as? NSTextField)?.stringValue
+    }
+
+    private func type(_ text: String, into name: String, of console: FlowConsoleTab) throws {
+        let field = try #require(console.control(name) as? NSTextField, "no \(name)")
+        field.stringValue = text
+        _ = field.sendAction(field.action, to: field.target)
+    }
+
+    private func choose(_ title: @escaping (String) -> Bool, in name: String, of console: FlowConsoleTab) throws {
+        let popup = try #require(console.control(name) as? NSPopUpButton, "no \(name)")
+        let index = try #require(popup.itemTitles.firstIndex(where: title), "\(popup.itemTitles)")
+        popup.selectItem(at: index)
+        _ = popup.sendAction(popup.action, to: popup.target)
+    }
+
+    @Test("An assertion is written with the form, what it would break shown first; its break is accepted with a reason, and taken back")
+    func formAndAccepting() throws {
+        let (controller, folder) = try window()
+        let console = try console(controller)
+        #expect(console.control("census.take") != nil)
+        try click(console, "requirements.add")
+        try choose({ $0 == Assertions.Kind.onlyHere.title }, in: "requirement.form.kind", of: console)
+        try type("Encryption has one way", into: "requirement.form.name", of: console)
+        try choose({ $0.contains("cipher") }, in: "requirement.form.calls", of: console)
+        // Without a place, it says what it needs, and saves nothing.
+        try click(console, "requirement.form.preview")
+        #expect(console.message == "Choose what the calls are of, and add a place, first")
+        try type("app/crypto.py::seal", into: "requirement.form.place", of: console)
+        #expect(text(console, "requirement.form.place.0") == "app/crypto.py::seal")
+        #expect(text(console, "requirement.form.reads_as")?.contains("app/crypto.py::seal") == true)
+
+        try click(console, "requirement.form.preview")
+        try console.finishCensus()
+        #expect(text(console, "requirement.form.preview.said") == "What it would break: 1 call today, which you can accept as debt once it is saved")
+        #expect((console.control("requirement.form.preview.0") as? NSButton)?.title.hasPrefix("billing/export.py:5") == true)
+
+        try click(console, "requirement.form.save")
+        #expect(folder.read(".drift/flow.toml").contains("calls = \"cipher\""))
+        #expect(console.message == "Encryption has one way is written")
+        try settle(controller)
+        #expect(text(console, "requirement.0.standing") == "1 broken")
+
+        // Accepting asks why; with no reason, nothing is accepted.
+        console.askReason = { _ in "  " }
+        try click(console, "requirement.0.break.0.accept")
+        #expect(console.message == "Not accepted: a break is accepted with a reason")
+        #expect(folder.read(".drift/accepted.toml").isEmpty)
+        var asked = ""
+        console.askReason = { body in
+            asked = body
+            return "the export is rewritten next month"
+        }
+        try click(console, "requirement.0.break.0.accept")
+        #expect(asked.hasSuffix("Why is it accepted?"))
+        #expect(folder.read(".drift/accepted.toml").contains("the export is rewritten next month"))
+        try settle(controller)
+        #expect(text(console, "requirement.0.standing") == "Holds\(Assertions.dot)1 accepted")
+        #expect(text(console, "accepted.0.detail")?.contains("the export is rewritten next month") == true)
+
+        // Taken back, the gate holds it again.
+        try click(console, "accepted.0.remove")
+        #expect(console.message == "The break is no longer accepted: the gate holds it again")
+        try settle(controller)
+        #expect(text(console, "requirement.0.standing") == "1 broken")
+        #expect(kept.told == [])
+    }
+
+    @Test("A census lists each way the folder does a thing; one made the one way writes the assertion, and accepts what breaks it as debt")
+    func census() throws {
+        let (controller, folder) = try window()
+        let console = try console(controller)
+        try click(console, "census.take")
+        try console.finishCensus()
+        let family = try #require((0 ..< 20).first { (console.control("census.\($0)") as? NSButton)?.title.contains("(cipher)") == true })
+        let way = try #require((0 ..< 5).first { (console.control("census.\(family).way.\($0)") as? NSButton)?.title.contains("seal") == true })
+        var asked: Assertions.Confirm?
+        console.confirmProposal = { confirm in
+            asked = confirm
+            return true
+        }
+        try click(console, "census.\(family).way.\(way).choose")
+        #expect(asked?.button == "Write and Accept 1")
+        let rules = folder.read(".drift/flow.toml")
+        #expect(rules.contains("[[require]]") && rules.contains("calls = \"cipher\"") && rules.contains("kind = \"sanctioned\""))
+        #expect(folder.read(".drift/accepted.toml").contains(Assertions.whyBefore))
+        #expect(console.message == "One way to encrypt is written. 1 break accepted in .drift/accepted.toml")
+        try settle(controller)
+        #expect(text(console, "requirement.0.standing") == "Holds\(Assertions.dot)1 accepted")
+        #expect(kept.told == [])
+    }
+
+    @Test("Make This the Sanctioned Way... in words of one's own marks the function, and opens the form to finish; none is guessed")
+    func sanctionInOwnWords() throws {
+        let (controller, folder) = try window(["app/auth.py": "def check(user):\n    return user.ok\n"])
+        let console = try console(controller)
+        controller.openFile("app/auth.py")
+        controller.goTo(TextPosition(line: 1, column: 4))
+        var offered: [String] = ["?"]
+        console.askSanction = { heading, _, titles in
+            #expect(heading == "Make check the Sanctioned Way")
+            offered = titles
+            return .words("check the login")
+        }
+        controller.makeSanctionedWay(nil)
+        try console.finishCensus()
+        #expect(offered == [])
+        let rules = folder.read(".drift/flow.toml")
+        #expect(rules.contains("[[mark]]") && rules.contains("kind = \"check-the-login\""))
+        #expect(!rules.contains("[[require]]"))
+        #expect(console.message == "check is marked as check-the-login. Say what must go through it, and Add")
+        #expect(console.draft?.through == "check-the-login")
+        #expect(console.control("requirement.form.save") != nil)
+    }
+
+    @Test("Make This the Sanctioned Way... needs a function at the caret, in a folder")
+    func sanctionNeedsAFunction() throws {
+        let (controller, _) = try window(["app/auth.py": "x = 1\n"])
+        controller.openFile("app/auth.py")
+        controller.makeSanctionedWay(nil)
+        #expect(controller.flowConsoles.isEmpty)
+        for action in [#selector(EditorWindowController.makeSanctionedWay(_:)), #selector(EditorWindowController.showGateStatus(_:))] {
+            #expect(controller.validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: "")))
+        }
+    }
+
+    /// git with settings of the test's own, never this Mac's.
+    private static func git(_ arguments: [String], in folder: String, home: String) throws {
+        let ran = Assertions.run("/usr/bin/env", ["git"] + arguments, in: folder, environment: environment(home))
+        try #require(ran.exit == 0, "git \(arguments): \(ran.err)")
+    }
+
+    private static func environment(_ home: String) -> [String: String] {
+        ["HOME": home, "GIT_CONFIG_GLOBAL": "\(home)/gitconfig", "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "Ada",
+         "GIT_AUTHOR_EMAIL": "ada@example.com", "GIT_COMMITTER_NAME": "Ada", "GIT_COMMITTER_EMAIL": "ada@example.com"]
+    }
+
+    @Test("Gate Status: the gate is read, installed and taken out through drift-check, off the main thread")
+    func gate() throws {
+        let (controller, folder) = try window(["app/auth.py": "def check(user):\n    return user.ok\n"])
+        let root = folder.top.path
+        let home = root + "/.home"
+        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+        try Data("[user]\n\tname = Ada\n\temail = ada@example.com\n".utf8).write(to: URL(fileURLWithPath: home + "/gitconfig"))
+        try Self.git(["init", "-q", "-b", "main"], in: root, home: home)
+        try Self.git(["add", "app"], in: root, home: home)
+        try Self.git(["commit", "-q", "-m", "first"], in: root, home: home)
+        let program = Self.repository.appendingPathComponent("engine/target/debug/drift-check").path
+        try #require(FileManager.default.isExecutableFile(atPath: program))
+
+        controller.showGateStatus(nil)
+        let console = try #require(controller.focusedConsole)
+        #expect(console.section == .requirements)
+        let kept = kept
+        console.tell = { heading, body in kept.told.append("\(heading): \(body)") }
+        console.helper = Assertions.GateHelper(program: program, environment: Self.environment(home))
+        console.gateProgram = { Assertions.GateProgram(path: program, said: nil) }
+        console.readStands()
+        console.finishGateWork()
+        #expect(text(console, "gate.title")?.hasSuffix("The gate is not installed") == true)
+        #expect(text(console, "seal.title")?.hasSuffix("Not sealed") == true)
+
+        try click(console, "gate.install")
+        #expect(console.message == "Installing the gate")
+        console.finishGateWork()
+        #expect(kept.told == [])
+        #expect(console.message == "The gate is installed: a commit that newly breaks an assertion is refused here")
+        #expect(text(console, "gate.title")?.hasSuffix("The gate is installed") == true)
+        #expect(FileManager.default.fileExists(atPath: root + "/.git/hooks/pre-commit"))
+
+        var asked = false
+        console.confirmUninstall = {
+            asked = true
+            return false
+        }
+        try click(console, "gate.uninstall")
+        #expect(asked)
+        #expect(text(console, "gate.title")?.hasSuffix("The gate is installed") == true)
+        console.confirmUninstall = { true }
+        try click(console, "gate.uninstall")
+        console.finishGateWork()
+        #expect(console.message == "The gate is taken out: nothing holds a commit here")
+        #expect(text(console, "gate.title")?.hasSuffix("The gate is not installed") == true)
+    }
+
+    @Test("Outside a repository the strip says so, and offers nothing to install")
+    func noRepository() throws {
+        let (controller, folder) = try window(["app/auth.py": "x = 1\n"])
+        let console = try console(controller)
+        let program = Self.repository.appendingPathComponent("engine/target/debug/drift-check").path
+        console.helper = Assertions.GateHelper(program: program, environment: Self.environment(folder.top.path))
+        console.readStands()
+        console.finishGateWork()
+        #expect(text(console, "gate.title")?.hasSuffix("This folder is not in a git repository") == true)
+        #expect(console.control("gate.install") == nil)
+    }
+}

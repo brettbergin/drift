@@ -100,13 +100,12 @@ struct ArchRulesWindowTests {
 
         let console = try #require(controller.openFlowConsole(at: .requirements))
         #expect(console.section == .requirements)
-        #expect((console.control("requirement.0.sentence") as? NSTextField)?.stringValue == "Paths from request to sql must pass auth")
-        #expect((console.control("requirement.0.broken") as? NSButton)?.title == "1 path break it")
-        #expect(FlowConsole.count(of: .requirements, in: try #require(console.config), broken: 1) == "1 · 1 !")
+        #expect((console.control("requirement.0.sentence") as? NSTextField)?.stringValue == "Paths from request to sql pass auth")
+        #expect((console.control("requirement.0.standing") as? NSTextField)?.stringValue == "1 broken")
+        #expect(FlowConsole.count(of: .requirements, in: try #require(console.config), broken: 1) == "1 · 1 broken")
         // Its breaking path is listed, and goes to the sink.
-        (console.control("requirement.0.broken") as? NSButton)?.performClick(nil)
-        let path = try #require(console.control("requirement.0.path.0") as? NSButton)
-        #expect(path.title.hasPrefix("store/db.py:2"))
+        let path = try #require(console.control("requirement.0.break.0") as? NSButton)
+        #expect(path.title.contains("store/db.py:2"))
         path.performClick(nil)
         #expect(controller.currentTab.path == root + "/store/db.py")
         #expect((try controller.editorDocument.info()).caret.line == 1)
@@ -122,10 +121,11 @@ struct ArchRulesWindowTests {
         #expect(folder.read(".drift/flow.toml") == Self.rules.replacingOccurrences(of: "to = \"sql\"", with: "to = \"eval\""))
         try settle(controller)
         #expect(controller.archFound?.broken == [])
-        #expect((console.control("requirement.0.standing") as? NSTextField)?.stringValue == "kept")
+        #expect((console.control("requirement.0.standing") as? NSTextField)?.stringValue == "Holds")
 
         // With its requirement taken out, the folder requires nothing.
-        (console.control("requirement.0.remove") as? NSButton)?.performClick(nil)
+        (console.control("requirement.0.edit") as? NSButton)?.performClick(nil)
+        (console.control("requirement.form.remove") as? NSButton)?.performClick(nil)
         try settle(controller)
         #expect(controller.architectureFound(in: root) == nil)
         #expect(console.config?.requirements == [])

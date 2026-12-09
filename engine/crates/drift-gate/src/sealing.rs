@@ -154,6 +154,9 @@ pub struct Key {
     pub plain: bool,
     /// How it was chosen, in words.
     pub from: String,
+    /// Whether `ssh-keygen` is kept from asking at a terminal when it
+    /// signs: for a window, which has none a person is looking at.
+    no_terminal: bool,
     _scratch: Option<Private>,
 }
 
@@ -177,6 +180,7 @@ impl Key {
             key,
             plain: false,
             from: from.to_string(),
+            no_terminal: false,
             _scratch: Some(scratch),
         })
     }
@@ -202,6 +206,7 @@ impl Key {
                 key,
                 plain: false,
                 from: format!("{from} ({said}, by the ssh-agent)"),
+                no_terminal: false,
                 _scratch: None,
             });
         }
@@ -232,6 +237,7 @@ impl Key {
             keytype,
             key,
             from: format!("{from} ({said})"),
+            no_terminal: false,
             _scratch: None,
         })
     }
@@ -294,7 +300,15 @@ impl Key {
         if self.agent {
             args.push("-U");
         }
-        let signed = ssh_keygen(&args, message.as_bytes())?;
+        // With no terminal to ask at, a passphrase is asked for by the
+        // desktop's askpass, or not at all: never at a terminal the
+        // person is not looking at.
+        let env: &[(&str, &str)] = if self.no_terminal {
+            &[("SSH_ASKPASS_REQUIRE", "force")]
+        } else {
+            &[]
+        };
+        let signed = seal::ssh_keygen_with(&args, message.as_bytes(), env)?;
         let signature = String::from_utf8_lossy(&signed.stdout).trim().to_string();
         if !signed.status.success() || !signature.starts_with("-----BEGIN SSH SIGNATURE-----") {
             let why = String::from_utf8_lossy(&signed.stderr);
@@ -540,13 +554,122 @@ fn seal_main(args: &[String]) -> Result<i32, String> {
         });
     }
 
-    let mut files = Files::in_folder(&folder)?;
+    let ready = match prepare(&folder, history.as_ref(), &sub, &options)? {
+        Prepared::Already { signer, at } => {
+            println!("drift gate seal: already sealed by {signer} ({at}); nothing changed since.");
+            return Ok(EXIT_CLEAN);
+        }
+        Prepared::Ready(ready) => ready,
+    };
+
+    // What this seals, in words.
+    match &ready.last {
+        Some((who, at)) => println!(
+            "drift gate seal: what this seals, changed since the last seal by an owner ({who}, \
+             {at}):"
+        ),
+        None => println!(
+            "drift gate seal: nothing here was sealed by an owner before, so this seals all of it:"
+        ),
+    }
+    if ready.changes.is_empty() {
+        println!("  - nothing in the three files: only the seal itself");
+    }
+    for change in &ready.changes {
+        println!("  - {}", change.line());
+    }
+    let weaker = ready
+        .changes
+        .iter()
+        .filter(|change| change.effect == Effect::Weaker)
+        .count();
+    if weaker > 0 {
+        println!("{weaker} of these make the gate hold less (weaker).");
+    }
+    if matches!(ready.ground.trust, Trust::FirstUse) {
+        println!(
+            "The owners are first set here: no commit before lists any, so {OWNERS} as it is now \
+             is the one that counts."
+        );
+    }
+    if let Some(warning) = ready.plain_key() {
+        eprintln!("drift gate seal: warning: {warning}");
+    }
+    if !options.yes {
+        if !std::io::stdin().is_terminal() {
+            return Err(format!(
+                "not sealed: there is no terminal to ask at. Sealing is a person's to do: run it \
+                 where you can read the above, or give --yes to sign without being asked (the key \
+                 is then all that asks: {})",
+                ready.key.from
+            ));
+        }
+        if !asked(&format!(
+            "Seal this as {}, with {}?",
+            ready.signer,
+            ready.key.said()
+        )) {
+            println!("drift gate seal: not sealed.");
+            return Ok(EXIT_BLOCKED);
+        }
+    }
+    let made = ready.finish()?;
+    println!(
+        "drift gate seal: sealed by {} at {} (number {}).",
+        made.signer, made.at, made.serial
+    );
+    println!(
+        "Commit {SEAL}{} with the change it seals: the gate holds a commit to the seal it carries.",
+        if made.owners_written {
+            format!(" and {OWNERS}")
+        } else {
+            String::new()
+        }
+    );
+    Ok(EXIT_CLEAN)
+}
+
+/// All that is settled before a seal is signed: the key, whose keys
+/// count, who signs, and what the seal is over.
+struct Ready {
+    folder: PathBuf,
+    files: Files,
+    key: Key,
+    owners_new: Option<String>,
+    ground: Ground,
+    signer: String,
+    /// The last seal by an owner in the history, and what changed
+    /// since it, in words.
+    last: Option<(String, String)>,
+    changes: Vec<crate::describe_change::Change>,
+}
+
+/// What asking to seal comes to before anything is signed.
+enum Prepared {
+    /// The seal there is stands: nothing changed since.
+    Already {
+        signer: String,
+        at: String,
+    },
+    Ready(Box<Ready>),
+}
+
+/// Settles what a seal of `folder` would be: nothing is signed or
+/// written.
+fn prepare(
+    folder: &Path,
+    history: Option<&History>,
+    sub: &Path,
+    options: &SealOptions,
+) -> Result<Prepared, String> {
+    let pin = options.owners.as_deref();
+    let mut files = Files::in_folder(folder)?;
     let edits = options.init || options.add_owner.is_some() || options.remove_owner.is_some();
     if files.owners.is_none() && !edits {
         // Sealing was on, and its owners file is gone: taking the seal
         // off is an owner's to do, and is done by sealing that.
         let was_on = !matches!(
-            seal::ground(history.as_ref(), &sub, None, None, pin)?.trust,
+            seal::ground(history, sub, None, None, pin)?.trust,
             Trust::FirstUse
         );
         if !was_on {
@@ -556,18 +679,18 @@ fn seal_main(args: &[String]) -> Result<i32, String> {
             ));
         }
     }
-    let key = Key::choose(options.key.as_deref(), history.as_ref())?;
+    let key = Key::choose(options.key.as_deref(), history)?;
     let owners_now = files
         .owners
         .as_ref()
         .map(|owners| String::from_utf8_lossy(owners).into_owned());
-    let owners_new = owners_edited(&options, owners_now.as_deref(), &key, history.as_ref())?;
+    let owners_new = owners_edited(options, owners_now.as_deref(), &key, history)?;
     if let Some(new) = &owners_new {
         files.owners = Some(new.clone().into_bytes());
     }
 
     // Whose keys count: the signer is to be one of them.
-    let ground: Ground = seal::ground(history.as_ref(), &sub, None, None, pin)?;
+    let ground: Ground = seal::ground(history, sub, None, None, pin)?;
     let counted: Vec<Owner> = ground
         .trust
         .owners(&files)
@@ -587,111 +710,173 @@ fn seal_main(args: &[String]) -> Result<i32, String> {
     if owners_new.is_none() {
         let verdict = seal::judge(&files, &ground.trust, ground.before.as_deref())?;
         if verdict.state == State::Sealed {
-            println!(
-                "drift gate seal: already sealed by {} ({}); nothing changed since.",
-                verdict.signer.as_deref().unwrap_or("an owner"),
-                verdict.at.as_deref().unwrap_or("no time said")
-            );
-            return Ok(EXIT_CLEAN);
+            return Ok(Prepared::Already {
+                signer: verdict.signer.unwrap_or_else(|| "an owner".to_string()),
+                at: verdict.at.unwrap_or_else(|| "no time said".to_string()),
+            });
         }
     }
-
-    // What this seals, in words.
-    let last = seal::last_sealed(history.as_ref(), &sub, &ground)?;
+    let last = seal::last_sealed(history, sub, &ground)?;
     let changes = seal::changes_since(last.as_ref().map(|(files, _, _)| files), &files);
-    match &last {
-        Some((_, who, at)) => println!(
-            "drift gate seal: what this seals, changed since the last seal by an owner ({who}, \
-             {at}):"
-        ),
-        None => println!(
-            "drift gate seal: nothing here was sealed by an owner before, so this seals all of it:"
-        ),
-    }
-    if changes.is_empty() {
-        println!("  - nothing in the three files: only the seal itself");
-    }
-    for change in &changes {
-        println!("  - {}", change.line());
-    }
-    let weaker = changes
-        .iter()
-        .filter(|change| change.effect == Effect::Weaker)
-        .count();
-    if weaker > 0 {
-        println!("{weaker} of these make the gate hold less (weaker).");
-    }
-    if matches!(ground.trust, Trust::FirstUse) {
-        println!(
-            "The owners are first set here: no commit before lists any, so {OWNERS} as it is now \
-             is the one that counts."
-        );
-    }
-    if key.plain {
-        eprintln!(
-            "drift gate seal: warning: {} is a file with no passphrase. Any program \
+    Ok(Prepared::Ready(Box::new(Ready {
+        folder: folder.to_path_buf(),
+        files,
+        key,
+        owners_new,
+        ground,
+        signer,
+        last: last.map(|(_, who, at)| (who, at)),
+        changes,
+    })))
+}
+
+/// A seal that was made and written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Made {
+    /// Who sealed: the owner whose key signed.
+    pub signer: String,
+    /// When.
+    pub at: String,
+    /// The seal's number.
+    pub serial: u64,
+    /// Whether `.drift/owners` was written too.
+    pub owners_written: bool,
+    /// What to say of the key, when it is a file with no passphrase:
+    /// a seal by it says only that something running as the person
+    /// sealed.
+    pub warning: Option<String>,
+}
+
+impl Ready {
+    /// What is to be said of a key that asks nothing, if this is one.
+    fn plain_key(&self) -> Option<String> {
+        self.key.plain.then(|| {
+            format!(
+                "{} is a file with no passphrase. Any program \
              running as you can read it and seal, so a seal by it says only that something \
              running as you sealed. Give it a passphrase (ssh-keygen -p -f FILE), keep it in an \
              ssh-agent that confirms each use (ssh-add -c), or use a security key.",
-            key.from
-        );
-    }
-    if !options.yes {
-        if !std::io::stdin().is_terminal() {
-            return Err(format!(
-                "not sealed: there is no terminal to ask at. Sealing is a person's to do: run it \
-                 where you can read the above, or give --yes to sign without being asked (the key \
-                 is then all that asks: {})",
-                key.from
-            ));
-        }
-        if !asked(&format!("Seal this as {signer}, with {}?", key.said())) {
-            println!("drift gate seal: not sealed.");
-            return Ok(EXIT_BLOCKED);
-        }
+                self.key.from
+            )
+        })
     }
 
-    let number = |seal: Option<&[u8]>| {
-        seal.and_then(|seal| Seal::parse(&String::from_utf8_lossy(seal)).ok())
-            .map_or(0, |seal| seal.serial)
-    };
-    let serial = number(files.seal.as_deref()).max(number(ground.before.as_deref())) + 1;
-    let mut made = Seal::over(&files, serial, &signer, &seal::now());
-    made.signature = key.sign(&made.message())?;
-    files.seal = Some(made.written().into_bytes());
-    // Not written unless it would count: a seal that does not verify
-    // is worse than none, for it looks like one.
-    let verdict = seal::judge(&files, &ground.trust, ground.before.as_deref())?;
-    if verdict.state != State::Sealed {
-        return Err(format!(
-            "the seal just made does not verify, and was not written: {}",
-            verdict.why
-        ));
-    }
-    let write = |name: &str, bytes: &[u8]| -> Result<(), String> {
-        let path = folder.join(name);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|why| format!("{name}: {why}"))?;
+    /// Signs and writes the seal, and the owners if they changed.
+    fn finish(mut self) -> Result<Made, String> {
+        let number = |seal: Option<&[u8]>| {
+            seal.and_then(|seal| Seal::parse(&String::from_utf8_lossy(seal)).ok())
+                .map_or(0, |seal| seal.serial)
+        };
+        let serial =
+            number(self.files.seal.as_deref()).max(number(self.ground.before.as_deref())) + 1;
+        let mut made = Seal::over(&self.files, serial, &self.signer, &seal::now());
+        made.signature = self.key.sign(&made.message())?;
+        self.files.seal = Some(made.written().into_bytes());
+        // Not written unless it would count: a seal that does not verify
+        // is worse than none, for it looks like one.
+        let verdict = seal::judge(
+            &self.files,
+            &self.ground.trust,
+            self.ground.before.as_deref(),
+        )?;
+        if verdict.state != State::Sealed {
+            return Err(format!(
+                "the seal just made does not verify, and was not written: {}",
+                verdict.why
+            ));
         }
-        fs::write(&path, bytes).map_err(|why| format!("{name}: {why}"))
-    };
-    if let Some(new) = &owners_new {
-        write(OWNERS, new.as_bytes())?;
-    }
-    write(SEAL, files.seal.as_deref().unwrap_or_default())?;
-    println!(
-        "drift gate seal: sealed by {signer} at {} (number {serial}).",
-        made.at
-    );
-    println!(
-        "Commit {SEAL}{} with the change it seals: the gate holds a commit to the seal it carries.",
-        if owners_new.is_some() {
-            format!(" and {OWNERS}")
-        } else {
-            String::new()
+        let write = |name: &str, bytes: &[u8]| -> Result<(), String> {
+            let path = self.folder.join(name);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|why| format!("{name}: {why}"))?;
+            }
+            fs::write(&path, bytes).map_err(|why| format!("{name}: {why}"))
+        };
+        if let Some(new) = &self.owners_new {
+            write(OWNERS, new.as_bytes())?;
         }
-    );
-    Ok(EXIT_CLEAN)
+        write(SEAL, self.files.seal.as_deref().unwrap_or_default())?;
+        Ok(Made {
+            warning: self.plain_key(),
+            signer: self.signer,
+            at: made.at,
+            serial,
+            owners_written: self.owners_new.is_some(),
+        })
+    }
+}
+
+/// How the seal of the working tree of `folder` stands, with what
+/// changed since the last seal by an owner in words: what `drift gate
+/// seal --status` says, for a window to show ([`Said::json`]). Nothing
+/// is signed.
+///
+/// # Errors
+///
+/// When the folder or its history cannot be read, or it has owners and
+/// `ssh-keygen` cannot be run.
+pub fn status_of(folder: &Path) -> Result<Said, String> {
+    let (folder, _, sub) = place(Some(folder))?;
+    standing(&folder, &sub, None, false)
+}
+
+/// What a window asks of [`seal_folder`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sealing {
+    /// Start sealing here (`--init`): write `.drift/owners` with the
+    /// key chosen as the first owner's, and the first seal.
+    pub init: bool,
+    /// Who the first owner is (`--identity`); left out, git's
+    /// `user.email`.
+    pub identity: Option<String>,
+    /// The key to seal with (`--key`); left out, the one git is told
+    /// of or an ssh-agent's first, as `drift gate seal` chooses.
+    pub key: Option<PathBuf>,
+}
+
+/// What [`seal_folder`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sealed {
+    /// The seal there is stands, and nothing was signed.
+    Already {
+        /// Who made it.
+        signer: String,
+        /// When.
+        at: String,
+    },
+    /// A seal was made and written.
+    Made(Made),
+}
+
+/// Seals the assertions of `folder` as `drift gate seal --yes` does:
+/// an editor's Approve, the person having been shown what changed
+/// ([`status_of`]). It is for a program with no terminal: `ssh-keygen`
+/// is told never to ask at one (`SSH_ASKPASS_REQUIRE=force`), so a key
+/// that needs a passphrase asks through the desktop's askpass or an
+/// agent, and where there is neither the signing fails and says so.
+/// It runs `ssh-keygen` and may wait on the person: not for a thread
+/// that draws.
+///
+/// # Errors
+///
+/// When there is no key, the key is not an owner's, `ssh-keygen` will
+/// not sign, or the seal made would not verify: nothing is written.
+pub fn seal_folder(folder: &Path, how: &Sealing) -> Result<Sealed, String> {
+    let (folder, history, sub) = place(Some(folder))?;
+    let options = SealOptions {
+        init: how.init,
+        identity: how.identity.clone(),
+        key: how.key.clone(),
+        yes: true,
+        ..SealOptions::default()
+    };
+    match prepare(&folder, history.as_ref(), &sub, &options)? {
+        Prepared::Already { signer, at } => Ok(Sealed::Already { signer, at }),
+        Prepared::Ready(mut ready) => {
+            ready.key.no_terminal = true;
+            ready.finish().map(Sealed::Made)
+        }
+    }
 }
 
 /// What was asked of `gate accept`.

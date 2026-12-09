@@ -172,6 +172,29 @@ symbols = [
   "*::pbkdf2::verify",
 ]
 
+# A digest or a keyed digest of anything, by the names the crates give
+# their types. A type a program names itself (`type HmacSha256 =
+# Hmac<Sha256>`) is the program's, and is not found.
+[[mark]]
+name = "Rust hashing (sha2, sha1, md-5, sha3, blake, hmac, ring)"
+kind = "hash"
+symbols = [
+  "Sha256::new", "Sha256::digest", "*::Sha256::new", "*::Sha256::digest",
+  "Sha224::new", "Sha224::digest", "Sha384::new", "Sha384::digest",
+  "Sha512::new", "Sha512::digest", "*::Sha512::new", "*::Sha512::digest",
+  "Sha1::new", "Sha1::digest", "*::Sha1::new", "*::Sha1::digest",
+  "Md5::new", "Md5::digest", "*::Md5::new", "*::Md5::digest", "md5::compute",
+  "Sha3_256::new", "Sha3_256::digest", "Sha3_512::new", "Sha3_512::digest",
+  "Blake2b512::new", "Blake2b512::digest", "Blake2s256::new",
+  "Blake2s256::digest", "blake3::hash", "blake3::Hasher::new",
+  "blake3::keyed_hash",
+  "Hmac::new_from_slice", "Hmac::*::new_from_slice",
+  "*::Hmac::new_from_slice", "*::Hmac::*::new_from_slice",
+  "ring::digest::digest", "digest::digest", "ring::digest::Context::new",
+  "digest::Context::new", "ring::hmac::Key::new", "hmac::Key::new",
+  "ring::hmac::sign", "hmac::sign", "ring::hmac::verify", "hmac::verify",
+]
+
 [[mark]]
 name = "Rust tokens (jsonwebtoken)"
 kind = "token"

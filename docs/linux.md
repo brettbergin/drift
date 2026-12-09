@@ -510,6 +510,17 @@ Each is usable on its own; screenshots go in the PR that lands it.
   signed feed and that the new drift starts, then restarts.
   `updates.check` and `updates.interval_minutes` are read; the time of
   the last check is kept in the state folder (`update-checked`).
+- The gate (docs/gate.md, On Linux; docs/assertions.md, A6): an
+  installed drift has `drift-check` beside it (`PREFIX/bin`), in the
+  tarball, the .deb and the Flatpak, and `drift check ...` and `drift
+  gate ...` run it in drift's place before a window starts, every word
+  as typed (`drift_shell::gate_cli`). Hooks written by `drift gate
+  install` name `PREFIX/bin/drift-check`, which an apt upgrade and a
+  tarball's own update leave at the same path. In a Flatpak `gate
+  install` is refused without `--program`. `make linux-gate-check`
+  (in `make linux-check` and CI) installs into a scratch prefix and
+  sees a breaking commit refused, with `--no-verify` too. Each
+  release also has the gate alone for CI, `drift-check-<version>-linux-<arch>.tar.gz`.
   `drift --version`, and `drift --update-now` for scripts
   (`make linux-update-check`).
 - L5: search in files, one folder. Find in Files (Ctrl+Shift+F) shows
@@ -752,7 +763,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
     rules are checked again too.
   - A function's history is colored as the editor colors the language of
     the file each version was in.
-  - A folder's marks and requirements are set in its Flow Console
+  - A folder's marks and assertions are set in its Flow Console
     (below); Settings > Architecture Rules is gone, as on the Mac.
 
 - The command line and features (docs/extending.md), done. drift
@@ -902,7 +913,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
   `drift-shell::flow_console`), the Mac's twin. Flow > Flow Console
   (Ctrl+Alt+Shift+C: the Mac's Cmd+Opt+Shift+F is Format Document's
   here) opens a tab of the window's folder, one to a window, with
-  Overview, Sources & Sinks, Requirements, Reviews and Look down its
+  Overview, Sources & Sinks, Assertions, Reviews and Look down its
   side. It reads `flow.config` and writes only through
   `flow.config_edit`, with the version it read, so a change made by
   hand meanwhile is never written over; it watches `.drift` and draws
@@ -910,16 +921,49 @@ Each is usable on its own; screenshots go in the PR that lands it.
   language, switched on or off, with how many paths of the last look
   it starts or ends; a pack's rule copied into the folder to override
   it; the folder's own changed, taken out, added, and tried first
-  (`flow.config_try`). Requirements as sentences, each with how it
-  stands and the paths that break it. Reviews with those the last look
-  did not find. Look: the `[look]` bounds and test files. The tab is
-  not kept in the session.
+  (`flow.config_try`). Assertions: see below. Reviews with those the
+  last look did not find. Look: the `[look]` bounds and test files.
+  The tab is not kept in the session.
   Settings > Flow has `flow.auto_look` and `flow.group_by`, as on the
   Mac, and opens the console of the window it was opened over.
   What Flow Looks For opens the console at Sources & Sinks, which also
   lists names `disable` switches off that no rule has, each to take
   out. A sink's form has the argument it judges and whether it builds;
   Look has "Ask language servers where calls go" (`[look] servers`).
+
+- Assertions in the Flow Console (A7 of docs/assertions.md): done on
+  Linux, ahead of the Mac, which still says Requirements
+  (`drift-gtk/src/flow/console/assertions.rs` and `flow/adopt.rs`; the
+  model, with every word shown, in `drift-shell::assertions`; what it
+  does is in docs/flow.md, "Assertions"). Over the list, how the gate
+  and the seal stand, with Install, Uninstall, Check Them Now, Start
+  Sealing and Approve; every kind of assertion as a sentence with its
+  breaks broken, not sure and accepted, and a form for each kind;
+  Find the Ways, the census, with Make This the One Way; and Accepted
+  Breaks. Two commands: Gate Status (`flow.gate_status`) and Make
+  This the Sanctioned Way... (`flow.sanction`, in the editor's menu
+  too).
+  - The gate is linked, not run: `drift-gtk` depends on `drift-gate`
+    and `drift-flow` and calls `status::of`, `status::check_unchecked`,
+    `install::install_at` and `uninstall_at`, `sealing::status_of` and
+    `seal_folder`, and reads `.drift/accepted.toml` with
+    `drift_flow::accepted`, each off the main thread. Nothing of the
+    gate's text is parsed. Accepting a break and taking one back go
+    through the engine (`flow.accept`, `flow.unaccept`).
+  - Install needs the program the hooks run, `drift-check`: the one
+    beside `drift`, then one on `PATH`, then a checkout's
+    `engine/target/release` or `debug`. With none, Install says so
+    and how to build it. In a Flatpak Install is refused in the words
+    `drift gate install` uses there (docs/gate.md, On Linux): the
+    hooks would name a path only the sandbox has.
+  - Signing has no terminal. `seal_folder` runs ssh-keygen with
+    `SSH_ASKPASS_REQUIRE=force`, so a passphrase is asked for by the
+    desktop's askpass or an agent, or the signing fails at once with
+    what ssh-keygen said, shown with `drift gate seal` to run in a
+    terminal. OpenSSH before 8.4 does not know the variable and uses
+    askpass only with no terminal, which is so here.
+  - libadwaita 1.5 crashes measuring an `AdwAlertDialog` whose content
+    width is set: the dialogs here ask the width of their content.
 
 ## Parity gaps (audit of 2026-12-08)
 

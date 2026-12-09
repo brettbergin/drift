@@ -66,7 +66,7 @@ struct FlowConsoleTests {
         #expect(flask.as == .source)
         #expect(config.rules.contains { $0.name == "Template rendering" && !$0.on })
         #expect(config.requirements == [
-            FlowConfig.Requirement(name: "Logins are checked", from: "request", to: "sql", through: "auth"),
+            FlowConfig.Requirement(name: "Logins are checked", from: "request", to: "sql", through: "auth", by: "call"),
         ])
         #expect(config.look == config.usual)
         #expect(config.most.limit >= config.usual.limit)
@@ -157,7 +157,7 @@ struct FlowConsoleTests {
         #expect(config.rules.contains { $0.name == "Our shell" && $0.symbols == ["run_shell", "sh"] })
         #expect(!config.rules.contains { $0.name == "Our own shell" })
         #expect(config.requirements.map(\.name) == ["Logins are checked", "No queue to shell"])
-        #expect(FlowConsole.sentence(config.requirements[1]) == "Paths from queue to command must not exist")
+        #expect(FlowConsole.sentence(config.requirements[1]) == "No path from queue to command")
         try workspace.editFlowConfig([.remove(.source, "The queue"), .unrequire("No queue to shell")], version: config.version)
         config = try workspace.flowConfig()
         #expect(!config.rules.contains { $0.name == "The queue" })
@@ -282,8 +282,8 @@ struct FlowConsoleTests {
     @Test("A requirement is said as a sentence")
     func sentence() {
         #expect(FlowConsole.sentence(FlowConfig.Requirement(name: "n", from: "request", to: "sql", through: "auth"))
-            == "Paths from request to sql must pass auth")
-        #expect(FlowConsole.sentence(FlowConfig.Requirement(name: "n", from: "*", to: "command")) == "Paths from anything to command must not exist")
+            == "Paths from request to sql pass auth")
+        #expect(FlowConsole.sentence(FlowConfig.Requirement(name: "n", from: "*", to: "command")) == "No path from any source to command")
     }
 
     @Test("New names are ones no rule or requirement has yet")
@@ -310,7 +310,7 @@ struct FlowConsoleTests {
         let config = try Self.decode(Self.answer)
         #expect(FlowConsole.count(of: .rules, in: config) == "2")
         #expect(FlowConsole.count(of: .requirements, in: config) == "1")
-        #expect(FlowConsole.count(of: .requirements, in: config, broken: 3) == "1 · 3 !")
+        #expect(FlowConsole.count(of: .requirements, in: config, broken: 3) == "1 · 3 broken")
         #expect(FlowConsole.count(of: .reviews, in: config) == "3")
         #expect(FlowConsole.count(of: .overview, in: config) == nil)
         #expect(FlowConsole.count(of: .look, in: config) == nil)
@@ -324,14 +324,14 @@ struct FlowConsoleTests {
             "Languages: python",
             "Rules: 2 on, 1 off, 0 of this folder's own",
             "No look has been made yet: Flow > Find Flows",
-            "Requirements: 1, 1 naming what no rule is",
+            "Assertions: 1, not checked yet, 1 naming what no rule is",
             "Reviewed: 2 fine, 1 to fix",
             "Tests are left out",
         ])
         let found = Flow.Progress(done: true, cancelled: false, files: 4, read: 4, paths: [], truncated: true, problems: [], testsLeftOut: 2)
         let lines = FlowConsole.overview(config, found: found, broken: 0)
         #expect(lines[3] == "Last look: 0 paths in 4 files, 2 test files left out, stopped at a bound")
-        #expect(lines[4] == "Requirements: 1, none broken, 1 naming what no rule is")
+        #expect(lines[4] == "Assertions: 1, all holding, 1 naming what no rule is")
     }
 
     @Test("Bounds are kept between the least and the most each may be")

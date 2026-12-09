@@ -10,6 +10,7 @@ use drift_syntax::{Language, Pattern, Syntax};
 use serde::Serialize;
 
 use crate::link::{self, Statements};
+use crate::own;
 use crate::{Catalog, Defined, Rule, names};
 
 /// Where something is in a file. Lines count from 0, and columns are in
@@ -390,7 +391,14 @@ impl Reader {
     pub fn read(&self, syntax: &Syntax, text: &Rope) -> Facts {
         let functions = self.functions(syntax, text);
         let calls = self.calls(syntax, text);
-        let sites = |finders: &[Finder], sinks: bool| -> Vec<Site> {
+        let imports = self.imports(syntax, text);
+        let kept = !functions.is_empty() || !calls.is_empty();
+        let mut written = if kept {
+            text.slice_to_string(0..text.len_bytes())
+        } else {
+            String::new()
+        };
+        let sites = |finders: &[Finder], sinks: bool, marks: bool| -> Vec<Site> {
             // Each place, and which rule found it: in the order of the
             // file, and of the rules where two find one place.
             let mut found: Vec<(usize, Site)> = Vec::new();
@@ -417,12 +425,28 @@ impl Reader {
                     }
                 }
                 for call in &calls {
-                    if finder
-                        .rule
-                        .symbols
-                        .iter()
-                        .any(|symbol| names(symbol, &call.callee))
-                    {
+                    let symbols = &finder.rule.symbols;
+                    let named = symbols.iter().any(|symbol| names(symbol, &call.callee));
+                    // A family is a library's own calls. A name the
+                    // file makes itself is not one, and a name it
+                    // imports is what it is imported as.
+                    let found = if marks {
+                        (named
+                            && !(!finder.rule.folder
+                                && own::made_here(
+                                    &call.callee,
+                                    call.bytes.start,
+                                    &functions,
+                                    &imports,
+                                    &written,
+                                )))
+                            || own::imported_as(&call.callee, &imports).is_some_and(|full| {
+                                symbols.iter().any(|symbol| names(symbol, &full))
+                            })
+                    } else {
+                        named
+                    };
+                    if found {
                         places.push(site(call.bytes.clone(), call.at));
                     }
                 }
@@ -443,14 +467,14 @@ impl Reader {
             found.sort_by_key(|(which, site)| (site.bytes.start, Reverse(site.bytes.end), *which));
             found.into_iter().map(|(_, site)| site).collect()
         };
-        let (mut sources, mut sinks) = (sites(&self.sources, false), sites(&self.sinks, true));
-        let marks = sites(&self.marks, false);
-        let kept = !functions.is_empty() || !calls.is_empty();
-        let written = if kept || !sources.is_empty() || !sinks.is_empty() {
-            text.slice_to_string(0..text.len_bytes())
-        } else {
-            String::new()
-        };
+        let (mut sources, mut sinks) = (
+            sites(&self.sources, false, false),
+            sites(&self.sinks, true, false),
+        );
+        let marks = sites(&self.marks, false, true);
+        if !kept && (!sources.is_empty() || !sinks.is_empty()) {
+            written = text.slice_to_string(0..text.len_bytes());
+        }
         if !sources.is_empty() || !sinks.is_empty() {
             let statements = Statements::of(&written);
             for source in &mut sources {
@@ -479,7 +503,7 @@ impl Reader {
         Facts {
             functions,
             calls,
-            imports: self.imports(syntax, text),
+            imports,
             sources,
             sinks,
             marks,

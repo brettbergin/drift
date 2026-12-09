@@ -10,6 +10,7 @@
 //! nothing here words a path as a finding that data arrives. What is not
 //! drawing is `drift_shell::flow`, `flow_graph`, `arch`, and `history`.
 
+mod adopt;
 pub(crate) mod console;
 mod graph;
 pub(crate) mod history;
@@ -97,6 +98,8 @@ struct State {
     refresh_timer: Option<glib::SourceId>,
     /// What each item of the list's menu last shown does.
     menu: Vec<MenuAction>,
+    /// The folder's census, for adopting assertions.
+    adopt: adopt::Adopt,
 }
 
 impl Flows {
@@ -133,6 +136,9 @@ impl Flows {
         }
         if let Some(check) = state.check.take() {
             let _ = engine.run("arch.cancel", json!({ "check": check }));
+        }
+        if let Some(census) = state.adopt.close() {
+            let _ = engine.run("flow.census_cancel", json!({ "census": census }));
         }
         if let Some(graph) = state.graph.take() {
             graph.window.close();
@@ -193,6 +199,14 @@ pub fn install(window: &Window) {
     add("flow.mark_sink", |window| mark(window, "sink"));
     add("flow.mark_check", mark_check);
     add("flow.check_rules", |window| check(window, true));
+    add("flow.sanction", adopt::sanction);
+    // Gate Status is the top of the console's Assertions.
+    add("flow.gate_status", |window| {
+        window.open_console();
+        if let Some(console) = window.console() {
+            console.show(drift_shell::flow_console::Section::Requirements);
+        }
+    });
     add("flow.export_report", |window| export(window, "markdown"));
     add("flow.export_sarif", |window| export(window, "sarif"));
     add("git.function_history", history::show);

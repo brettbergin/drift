@@ -25,7 +25,7 @@ struct EditorMenuTests {
             "code.rename", "code.quick_fix", "code.format", nil,
             "edit.cut", "edit.copy", "edit.paste", nil,
             "flow.goes_from_here", "flow.reaches_here", "flow.origin",
-            "flow.mark_source", "flow.mark_sink", "flow.mark_check", nil,
+            "flow.mark_source", "flow.mark_sink", "flow.mark_check", "flow.sanction", nil,
             "git.blame_line", "git.function_history", "git.stage_change", "git.discard_change", nil,
             "+split",
         ])

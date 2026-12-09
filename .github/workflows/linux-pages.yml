@@ -50,7 +50,7 @@ jobs:
             --json tagName --jq '.[].tagName' | sed 's/^v//' | sort -t. -k1,1nr -k2,2nr -k3,3nr | sed 's/^/v/'); do
             if gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir files --pattern '*.deb' 2>/dev/null; then
               if [[ $kept == 0 ]]; then
-                gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir files --pattern 'drift-*-linux-*.tar.gz'
+                gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir files --pattern 'drift-[0-9]*-linux-*.tar.gz'
                 newest=${tag#v}
               fi
               kept=$((kept + 1))

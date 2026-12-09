@@ -52,14 +52,32 @@ query = '''
   (#any-of? @sent "pbkdf2_hmac" "pbkdf2_hmac_sha1" "scrypt")) @mark
 '''
 
+# A digest or a keyed digest of anything.
+[[mark]]
+name = "Ruby hashing (Digest, OpenSSL::Digest, OpenSSL::HMAC)"
+kind = "hash"
+query = '''
+(call
+  receiver: (_) @to
+  method: (identifier) @sent
+  (#any-of? @to
+    "Digest::MD5" "Digest::SHA1" "Digest::SHA2" "Digest::SHA256"
+    "Digest::SHA384" "Digest::SHA512" "Digest::RMD160"
+    "::Digest::MD5" "::Digest::SHA1" "::Digest::SHA256" "::Digest::SHA512"
+    "OpenSSL::Digest" "OpenSSL::Digest::MD5" "OpenSSL::Digest::SHA1"
+    "OpenSSL::Digest::SHA256" "OpenSSL::Digest::SHA384"
+    "OpenSSL::Digest::SHA512" "OpenSSL::HMAC")
+  (#any-of? @sent "new" "digest" "hexdigest" "base64digest" "file")) @mark
+'''
+
 [[mark]]
 name = "Ruby tokens (JWT)"
 kind = "token"
 query = '''
 (call
-  receiver: (constant) @to
+  receiver: (_) @to
   method: (identifier) @sent
-  (#eq? @to "JWT")
+  (#any-of? @to "JWT" "::JWT")
   (#any-of? @sent "encode" "decode")) @mark
 '''
 
@@ -120,6 +138,13 @@ query = '''
   method: (identifier) @sent
   (#eq? @to "Net::HTTP")
   (#any-of? @sent "get" "get_response" "post" "post_form" "start" "new")) @mark
+(call
+  receiver: (_) @to
+  method: (identifier) @sent
+  (#any-of? @to
+    "Net::HTTP::Get" "Net::HTTP::Post" "Net::HTTP::Put" "Net::HTTP::Patch"
+    "Net::HTTP::Delete" "Net::HTTP::Head")
+  (#eq? @sent "new")) @mark
 (call
   receiver: (constant) @to
   method: (identifier) @sent

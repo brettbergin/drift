@@ -113,7 +113,8 @@ extension EditorWindowController {
             listBrokenRules(progress)
         } else if let first = ArchRules.newlyBroken(progress, before: before).first {
             say(first.said)
-        } else if before.map({ !$0.broken.isEmpty }) == true, progress.broken.isEmpty {
+        } else if ArchRules.blocks(before), !ArchRules.blocks(progress) {
+            // An accepted break, or one drift is not sure of, is not news.
             say("No architecture rule is broken")
         } else if progress.problems != (before?.problems ?? []), let problem = progress.problems.first {
             say(problem)

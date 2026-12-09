@@ -7,10 +7,14 @@
 //! what the file says already, comments too, stays as it is written.
 //! What is accepted is then left out of what the folder's check marks
 //! (`arch.poll`), as the gate leaves it out of what blocks.
+//!
+//! `flow.unaccept` takes entries out again, through
+//! `drift_flow::accepted::remove`: the break is marked again, and is
+//! the gate's to hold.
 
 use std::fs;
 
-use drift_flow::accepted::{ACCEPTED, Accepted, AcceptedFile, append, now};
+use drift_flow::accepted::{ACCEPTED, Accepted, AcceptedFile, append, now, remove};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -125,8 +129,76 @@ fn flow_accept(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
     }))
 }
 
-pub(crate) const COMMANDS: &[CommandSpec] = &[CommandSpec {
-    name: "flow.accept",
-    title: "Accept a Break of a Requirement",
-    run: flow_accept,
-}];
+#[derive(Deserialize)]
+struct UnacceptArgs {
+    workspace: u64,
+    fingerprints: Vec<String>,
+}
+
+/// Takes each fingerprint's entry out of the folder's
+/// `.drift/accepted.toml`, and marks again what the folder's check
+/// found of them.
+fn flow_unaccept(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let UnacceptArgs {
+        workspace,
+        fingerprints,
+    } = parse(args)?;
+    let root = engine.workspace(workspace)?.root().to_path_buf();
+    let mut asked: Vec<&str> = Vec::new();
+    for fingerprint in &fingerprints {
+        let fingerprint = fingerprint.trim();
+        if fingerprint.is_empty() {
+            return Err(CommandError::new(
+                "bad_arguments",
+                "an accepted break is taken out by its fingerprint",
+            ));
+        }
+        if !asked.contains(&fingerprint) {
+            asked.push(fingerprint);
+        }
+    }
+    if asked.is_empty() {
+        return Err(CommandError::new(
+            "bad_arguments",
+            "there is nothing to take out",
+        ));
+    }
+    let path = root.join(ACCEPTED);
+    let before = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(why) => return Err(refused(format!("{ACCEPTED}: {why}"))),
+    };
+    let had = AcceptedFile::parse(&before).map_err(|why| refused(format!("{ACCEPTED}: {why}")))?;
+    let mut after = before.clone();
+    let mut removed: Vec<&str> = Vec::new();
+    for fingerprint in asked {
+        if had.get(fingerprint).is_none() {
+            continue;
+        }
+        after = remove(&after, fingerprint).map_err(|why| refused(format!("{ACCEPTED}: {why}")))?;
+        removed.push(fingerprint);
+    }
+    if after != before {
+        fs::write(&path, &after).map_err(|why| refused(format!("{ACCEPTED}: {why}")))?;
+    }
+    engine.mark_arch_again(workspace);
+    Ok(json!({
+        "path": ACCEPTED,
+        "removed": removed,
+        "waits_for_seal": root.join(OWNERS).is_file(),
+    }))
+}
+
+pub(crate) const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "flow.accept",
+        title: "Accept a Break of a Requirement",
+        run: flow_accept,
+    },
+    CommandSpec {
+        name: "flow.unaccept",
+        title: "Take Back an Accepted Break",
+        run: flow_unaccept,
+    },
+];

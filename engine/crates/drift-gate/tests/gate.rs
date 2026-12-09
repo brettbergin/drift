@@ -652,6 +652,88 @@ fn status_lists_what_went_round_the_gate_and_checks_it_when_asked() {
 }
 
 #[test]
+fn the_json_says_all_a_window_shows_of_the_gate() {
+    // A window that runs the program reads only this (`gate status
+    // --json`, `gate check-unchecked --json`), and parses no text.
+    let repo = committed(APP_CHECKED);
+    let none = repo.check(&["gate", "status", "--json"]);
+    assert_eq!(none.code, 1, "{none:?}");
+    let none = none.json();
+    assert_eq!(none["installed"], json!(null));
+    assert_eq!(none["in_place"], json!(false));
+    assert_eq!(none["hooks"][0]["state"], json!("missing"));
+
+    assert_eq!(repo.check(&["gate", "install"]).code, 0);
+    let status = repo.check(&["gate", "status", "--json"]);
+    assert_eq!(status.code, 0, "{status:?}");
+    let status = status.json();
+    assert_eq!(status["ok"], json!(true));
+    assert_eq!(status["in_place"], json!(true));
+    assert!(status["installed"]["at"].is_string(), "{status}");
+    assert_eq!(status["hooks_path"], json!({"set": null, "away": false}));
+    let names: Vec<&str> = status["hooks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hook| hook["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["pre-commit", "reference-transaction", "pre-push"]);
+    for hook in status["hooks"].as_array().unwrap() {
+        assert_eq!(hook["state"], json!("drift"), "{hook}");
+        assert_eq!(hook["program_present"], json!(true), "{hook}");
+        assert!(hook["program"].is_string(), "{hook}");
+        assert_eq!(hook["if_missing"], json!("block"), "{hook}");
+        assert_eq!(hook["chained"], json!(false), "{hook}");
+    }
+    assert_eq!(status["unchecked"], json!([]));
+
+    // A commit round the gate that breaks an assertion: checked when
+    // asked, what its check said is in the JSON, and it stays listed.
+    repo.write("app.py", APP);
+    let bad = commit_round(&repo, "skip the login");
+    let listed = repo.check(&["gate", "status", "--json"]).json();
+    assert_eq!(listed["unchecked"][0]["commit"], json!(bad));
+    assert_eq!(listed["unchecked"][0]["subject"], json!("skip the login"));
+    assert_eq!(listed["unchecked"][0]["checked"], json!(null));
+    assert_eq!(listed["unchecked"][0].get("said"), None);
+    let checked = repo.check(&["gate", "check-unchecked", "--json"]);
+    assert_eq!(checked.code, 1, "{checked:?}");
+    let checked = checked.json();
+    assert_eq!(checked["unchecked"][0]["commit"], json!(bad));
+    assert_eq!(checked["unchecked"][0]["checked"], json!(1));
+    let said = checked["unchecked"][0]["said"].as_str().unwrap_or_default();
+    assert!(said.contains("Logins are checked"), "{checked}");
+    assert_eq!(checked["checked_now"], json!([]));
+
+    assert_eq!(repo.check(&["gate", "uninstall"]).code, 0);
+    let gone = repo.check(&["gate", "status", "--json"]).json();
+    assert_eq!(gone["installed"], json!(null));
+    assert_eq!(gone["hooks"][0]["state"], json!("missing"));
+
+    // A folder in no checkout: said to a program too, as no repository
+    // and not as the gate failing.
+    let outside = repo.beside("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let ran = repo.check(&["gate", "status", &outside.to_string_lossy(), "--json"]);
+    assert_eq!(ran.code, 2, "{ran:?}");
+    assert!(ran.err.contains("not in a checkout"), "{ran:?}");
+    let none = ran.json();
+    assert_eq!(none["repository"], json!(null));
+    assert_eq!(none["installed"], json!(null));
+    assert_eq!(none["exit"], json!(2));
+    assert!(
+        none["problem"]
+            .as_str()
+            .unwrap()
+            .contains("not in a checkout"),
+        "{none}"
+    );
+    // Without --json nothing is on standard output.
+    let ran = repo.check(&["gate", "status", &outside.to_string_lossy()]);
+    assert_eq!((ran.code, ran.out.as_str()), (2, ""), "{ran:?}");
+}
+
+#[test]
 fn status_says_when_git_is_pointed_at_other_hooks() {
     let repo = gated(APP_CHECKED);
     let elsewhere = repo.top().join("elsewhere");

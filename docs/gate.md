@@ -11,12 +11,21 @@ the apps link, driven by the commands they send it (`workspace.open`,
 The gate's git hooks and CI run it. docs/assertions.md is
 the plan it is part of.
 
-On a Mac it comes with the app: the binary `drift-check`, in the
-bundle at `Contents/Helpers/drift-check`, which finds the packs and
-grammars the app carries. The launcher `make install` puts in
-`~/.local/bin` runs it: `drift check ...` is `drift-check check ...`
-and `drift gate ...` is `drift gate ...`. Elsewhere (Linux, CI)
-build it from a checkout until those ship (milestone A6):
+It comes with drift, as the binary `drift-check`, and is typed as
+drift's own: `drift check ...` is `drift-check check ...` and `drift
+gate ...` is `drift-check gate ...`.
+
+- **On a Mac** it is in the app's bundle at
+  `Contents/Helpers/drift-check`, where it finds the packs and
+  grammars the app carries. The `drift` command runs it: the launcher
+  `make install` puts in `~/.local/bin`, or the one the app carries at
+  `Contents/Resources/drift`, which Homebrew links onto the search
+  path.
+- **On Linux** it is installed beside `drift` (On Linux, below).
+- **In CI** each release has it alone for Linux, and a GitHub action
+  runs it on a pull request (In CI, below).
+
+From a checkout:
 
 ```sh
 cd engine && cargo build --release -p drift-gate
@@ -28,7 +37,8 @@ engine/target/release/drift-check --staged --base HEAD
 ```
 drift check [PATH] [--staged | --commit REV] [--base REV | --no-base]
             [--files FILE...] [--format text|json|sarif] [--strict]
-            [--verbose] [--owners FILE] [--packs DIR] [--grammars DIR]
+            [--whole] [--verbose] [--owners FILE] [--packs DIR]
+            [--grammars DIR]
 drift gate install | uninstall | status | check-unchecked
 drift gate seal [PATH] [--init] [--key FILE] [--yes] ...
 drift gate accept FINGERPRINT... --why REASON
@@ -75,6 +85,30 @@ drift gate accept FINGERPRINT... --why REASON
   drift's version, so a second check against the same commit checks
   one tree, not two. What `--commit` finds is kept the same way, so
   the commit made after it has its base already.
+- **A change is checked by reading what changed.** Where every
+  requirement is about where calls are made (`calls`, `only_in`, of
+  marks no definition is tied to), what a file breaks is told by that
+  file alone. So when what the base broke is kept, what is staged, and
+  a commit, are checked by writing out and reading only the files that
+  differ from the base and the files that broke something there; the
+  rest are as they were. It says what reading everything says (a test
+  compares the two), and a commit to a repository of twelve thousand
+  files is checked in about a second instead of twenty
+  (docs/assertions-proof.md). `--whole` reads everything. A requirement
+  about paths, more than 2000 files changed, or assertions on disk
+  that are not staged: everything is read.
+- What is staged and checked is kept as a commit's is, by its tree: it
+  is the base of the commit after it.
+- **A call that was there is not new because the function around it
+  was renamed.** A call made where it may not be is known by its
+  file, the functions it is in, and what is called. Rename the
+  function, or move the call to another function of the same file,
+  and its fingerprint is another. Compared with a base, each call of
+  the base's that is gone speaks for one call now broken of the same
+  requirement, file, and callee: it is said as broken before
+  (`existing`), with a note that what was accepted of it is to be
+  accepted again. A second such call in the file is new. A call moved
+  to another file, or in a file that was renamed, is new.
 - `--files a.py b.py` reports, and blocks on, only the breaks whose
   place or any step of whose path is in one of those files, given
   whole or from the current folder: for a hook that runs after an
@@ -386,21 +420,24 @@ The file has one writer, the engine's (`drift_flow::accepted::append`):
 (docs/commands.md) all write through it, so an entry is the same
 whoever made it: `fingerprint`, then what it has of `requirement`,
 `by`, `at`, `why`, `where`, in that order, after what the file holds.
+`drift_flow::accepted::remove` takes an entry out the same way, with
+the comment lines straight over it and nothing else: the Flow
+Console's Remove (docs/flow.md, "Assertions").
 The engine reads the file as the gate does: `arch.poll` says an
 accepted break with `accepted: true`, counts it as `accepted` and not
 as `broken`, and does not underline it.
 
-### In CI
+### The seal in CI
 
 ```sh
-drift-check --base origin/main --strict --owners "$RUNNER_TEMP/owners"
+drift-check --commit "$HEAD" --base "$BASE" --owners "$RUNNER_TEMP/owners"
 ```
 
-On the pull request's head, this holds the seal to the pinned owners
-(without `--owners`, to those `origin/main` lists), and `--strict`
-makes an unsealed tree block though it is a working tree that is
-checked. The pinned file is a secret or a file of the runner's, not
-one from the checkout.
+On a pull request's head, this holds the seal across its commits to
+the pinned owners (without `--owners`, to those where the head left
+the base, moved on as Whose keys count says). The pinned file is a
+secret or a file of the runner's, not one from the checkout. In CI,
+below, has the whole step.
 
 ### What it does not keep out
 
@@ -728,6 +765,15 @@ drift gate check-unchecked [PATH] [--json]
   the launcher (`~/.local/bin/drift`), which stays put when drift
   updates itself or is installed again and runs the `drift-check` of
   the app that is there then.
+- **Install in the Flow Console on the Mac** (Assertions, docs/flow.md)
+  names, so that the hooks outlive an update, in this order: the
+  launcher at `~/.local/bin/drift` if it is there; else a `drift` on
+  the search path (or in `/opt/homebrew/bin`, `/usr/local/bin`) that
+  is the launcher an app carries, as Homebrew links it; else the
+  app's own `Contents/Helpers/drift-check`, and it says so: those hooks
+  keep working as drift updates itself, which replaces the app where
+  it is, and stop if the app is moved or deleted. Install the drift
+  command and install the gate again to have them run that.
 - A hook already there that is not drift's is kept: it is moved to
   `<name>.drift-chained`, and drift's script runs it first, with the
   arguments and the input git gave. If it refuses, so does the hook.
@@ -893,8 +939,12 @@ The JSON is `schema` 1: `ok`, `in_place`, `installed` (`at`, `drift`,
 `commit`, `hooks`) or null, `hooks_dir`, `hooks_path` (`set`, `away`),
 `hooks` (each `name`, `state`, `program`, `program_present`,
 `if_missing`, `chained`), `branch`, `unchecked` (each `commit`,
-`subject`, and `checked`: null, or the exit status of checking it
-now), `checked_now`, `ledger` (how many lines), `exit`.
+`subject`, `checked`: null, or the exit status of checking it now,
+and `said`, what that check reported, only where it did not pass),
+`checked_now`, `ledger` (how many lines), `exit`. Where there is no
+checkout, `--json` still writes an object, with `repository` null and
+`problem` saying why, and exits 2: a program can tell a folder that
+is in no repository from a gate that could not be read.
 
 ### What gets round it
 
@@ -915,14 +965,197 @@ not make it impossible on a machine the committer controls:
   on them, and a pushed tag only by `pre-push`.
 
 The place nothing gets round is the repository everyone pushes to:
-`drift-check --commit` on every commit of a pull request, as a
-required check (A6).
+`drift-check --commit` on a pull request's head, as a required check
+(In CI, below).
+
+## On Linux
+
+An installed drift has the gate: `drift check` and `drift gate` are
+typed as drift's own.
+
+```sh
+drift check --staged --base HEAD
+drift gate install
+```
+
+- **Where it is.** `drift-check` is installed beside `drift`:
+  `/usr/bin/drift-check` from the apt repository, `drift/bin/drift-check`
+  in the tarball, `PREFIX/bin/drift-check` from `make linux-install`.
+  It reads the packs and grammars the app does
+  (`PREFIX/share/drift`).
+- **What `drift check` does.** `drift` runs that `drift-check` in its
+  own place before any window starts, with every word as typed:
+  `drift check X` is `drift-check check X`, `drift gate Y` is
+  `drift-check gate Y`. What it reads, prints, and exits with are
+  `drift-check`'s. A file called `check` or `gate` is opened as
+  `./check`. A drift run from a checkout takes the engine's build
+  (`engine/target/debug/drift-check`); `make linux` builds both.
+- **What the hooks name.** `drift gate install` writes hooks that run
+  `PREFIX/bin/drift-check` by its whole path. An apt upgrade writes
+  the new one at the same path, and a tarball install that updates
+  itself swaps its whole folder at the same path, so the hooks hold
+  after an update with nothing done. A tarball folder that is moved
+  takes its `drift-check` with it: run `drift gate install` again, or
+  the hooks refuse (install, uninstall, above).
+- **The Flatpak** carries `drift-check`, and `drift check` runs in
+  it. It does not install the gate: the hooks would name a path only
+  the sandbox has, and git outside would refuse every commit. `drift
+  gate install` says so there and writes nothing, unless `--program
+  FILE` names a `drift-check` outside the sandbox; the Flow Console's
+  Install says the same and writes nothing.
+
+`make linux-gate-check` (part of `make linux-check`) holds this: from
+an install in a scratch prefix it types `drift check --version`,
+installs the gate in a scratch repository, and sees a commit that
+breaks an assertion refused with `--no-verify` and without, one that
+does not made, and the hooks still running after the files are
+written again.
+
+## In CI
+
+A pull request is held where nothing local can skip it: a step that
+runs `drift-check` on the pull request's head against the branch it
+merges into, made a required check. It fails on a new break or an
+unsealed change. Each release has the gate alone for this,
+`drift-check-<version>-linux-x86_64.tar.gz` and `-linux-aarch64.tar.gz`:
+one folder, `drift-check/`, with the program and its `packs` and
+`grammars` beside it. It needs glibc 2.39 or later (Ubuntu 24.04,
+Debian 13), git, and `ssh-keygen` where assertions are sealed; it
+links no GTK.
+
+### GitHub Actions
+
+```yaml
+name: drift check
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  drift-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: brettbergin/drift/.github/actions/drift-check@v0.1.51
+        with:
+          version: 0.1.51
+```
+
+Put the release you use where `0.1.51` is, in both places. Then make
+it required: Settings > Rules > Rulesets, a ruleset for the default
+branch, Require status checks to pass, and add `drift-check`.
+
+The action (`.github/actions/drift-check/action.yml`) downloads that
+release's `drift-check` for the runner, checks it against the
+release's `.sha256`, and runs
+
+```sh
+drift-check check . --commit <head> --base <base>
+```
+
+with the pull request's head and base. `fetch-depth: 0` is needed: it
+looks for where the head left the base. What that one command holds:
+
+- **Breaks**: what the head breaks that the commit where it left the
+  base does not. A break put in by one commit of the pull request and
+  taken out by a later one is not there at the head, and does not
+  fail.
+- **The seal**: the head's assertions must be sealed, by the owners
+  where it left the base. A commit on the way that changes
+  `.drift/owners` moves them on only if it is itself sealed by the
+  owners before it (Whose keys count), so a commit that swaps in a key
+  and a later one that seals with it fail. With `owners`, the pinned
+  file counts instead, whatever any commit lists.
+
+| Input | Default | |
+|---|---|---|
+| `version` | `latest` | The release whose `drift-check` runs. `latest` is the newest release that has one. Pin it. |
+| `base` | the pull request's base; for a push, where the branch was | What the head is compared with. |
+| `owners` | none | A file of the owners whose seal counts, outside the checkout. |
+| `strict` | `false` | `--strict`: a check that stopped at a bound fails (exit 3). |
+| `sarif-upload` | `false` | Uploads the SARIF to code scanning. The job needs `security-events: write`, which a pull request from a fork does not get. |
+| `every-commit` | `false` | Also holds each commit between the base and the head by itself, for branches merged by rebase, where each lands as it is. |
+| `path` | `.` | The folder whose `.drift/flow.toml` is held. |
+| `sha256` | none | The SHA-256 the tarball must have, for a pinned version. |
+
+Its outputs are `exit` (Exit status, above), `sarif` (the file, written
+whether or not it is uploaded), and `program`. What the check said is
+in the job's summary.
+
+Pinned owners, and SARIF in code scanning:
+
+```yaml
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: The owners whose seal counts
+        env:
+          OWNERS: ${{ secrets.DRIFT_OWNERS }}
+        run: printf '%s\n' "$OWNERS" >"$RUNNER_TEMP/owners"
+      - uses: brettbergin/drift/.github/actions/drift-check@v0.1.51
+        with:
+          version: 0.1.51
+          owners: ${{ runner.temp }}/owners
+          sarif-upload: true
+```
+
+A pull request from a fork gets no secrets: its `owners` file would be
+empty, and no seal would count. Leave the pin out for those, or keep
+the owners in a file the runner has.
+
+**What still gets round it.** The workflow is a file in the
+repository, and a pull request runs its own copy: one that takes the
+step out still reports a check of the same name. Have changes under
+`.github/` need an owner's review (CODEOWNERS and a ruleset), or
+require the workflow from an organization's ruleset, which runs it
+from a ref the pull request cannot change. And the owners that count
+without a pin are those where the head left the base, not those the
+base lists now: where an owner has been taken out, pin the owners.
+
+### Any other CI
+
+Two commands after the download. `HEAD` is the commit to hold and
+`BASE` the branch it merges into, in a clone with its history:
+
+```sh
+version=0.1.51
+name=drift-check-$version-linux-$(uname -m).tar.gz
+url=https://github.com/brettbergin/drift/releases/download/v$version
+curl -fsSLO "$url/$name"
+curl -fsSLO "$url/$name.sha256"
+sha256sum -c "$name.sha256"
+tar -xzf "$name"
+
+drift-check/drift-check --commit "$HEAD" --base "$BASE"
+drift-check/drift-check --commit "$HEAD" --base "$BASE" --format sarif >drift-check.sarif || true
+```
+
+The first is the check: fail the job on any exit but 0, and make the
+job required for a merge. The second writes the same findings as
+SARIF, for a system that shows them. Add `--owners FILE` to both to
+pin the owners.
+
+The `.sha256` is from the same release as the tarball: it shows the
+download is whole, not who made it. Each tarball also has a detached
+signature by drift's Linux release key (docs/releasing.md), the key
+the apt repository is signed with:
+
+```sh
+curl -fsSLO "$url/$name.sig"
+curl -fsSL -o drift.gpg https://brettbergin.github.io/drift/drift.gpg
+gpgv --keyring ./drift.gpg "$name.sig" "$name"
+```
 
 ## What it does not do yet
 
-- Say so in a window: the Flow Console shows the gate's status in A7.
-- Ship for Linux and CI: the Linux binary, release assets, and the CI
-  step are the rest of A6. The Mac app carries it.
+- Run alone on a macOS CI runner: each release has `drift-check` by
+  itself for Linux; on a Mac it is in the app.
 - Block only on paths at full trust: every break blocks for now
   (docs/assertions.md, What it will not do).
 - Make fingerprints: each break's is the engine's own, as

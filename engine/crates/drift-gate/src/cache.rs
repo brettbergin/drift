@@ -28,6 +28,22 @@ pub struct Base {
     pub unsure: BTreeSet<String>,
     /// Whether its check stopped at a bound.
     pub truncated: bool,
+    /// The files that held a break, sure or not, from the folder. None
+    /// where that was not kept: a check compared with this one then
+    /// reads every file.
+    pub files: Option<BTreeSet<String>>,
+    /// Each call made where it may not be: its fingerprint, and what
+    /// it is known by when the function around it is renamed or it is
+    /// moved to another function of its file ([`moved_key`]).
+    pub calls: Vec<(String, String)>,
+}
+
+/// What a call made where it may not be is known by apart from the
+/// functions it is written in: the requirement, the file, and what is
+/// called.
+#[must_use]
+pub fn moved_key(requirement: &str, file: &str, callee: &str) -> String {
+    format!("{requirement}\n{file}\n{callee}")
 }
 
 /// Where what a check of `tree`, with `assertions`, of the folder `sub`
@@ -59,6 +75,13 @@ pub fn read(entry: &Path) -> Option<Base> {
         // checked again.
         unsure: all("unsure")?,
         truncated: kept["truncated"].as_bool()?,
+        files: all("files"),
+        calls: kept["calls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|pair| Some((pair[0].as_str()?.to_string(), pair[1].as_str()?.to_string())))
+            .collect(),
     })
 }
 
@@ -76,6 +99,8 @@ pub fn write(entry: &Path, base: &Base) {
         "fingerprints": base.fingerprints,
         "unsure": base.unsure,
         "truncated": base.truncated,
+        "files": base.files,
+        "calls": base.calls,
     });
     // Written beside and moved over, so that a check at the same moment
     // reads all of it or none.

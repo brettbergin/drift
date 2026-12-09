@@ -119,6 +119,18 @@ impl Repo {
         self.run(args).map_err(|why| why.to_string())
     }
 
+    /// What git prints for `args`, as it is, not trimmed.
+    ///
+    /// # Errors
+    ///
+    /// What git said, when it would not.
+    pub fn git_raw(&self, args: &[&str]) -> Result<String, String> {
+        self.git
+            .run(self.root(), args)
+            .map(|printed| String::from_utf8_lossy(&printed).into_owned())
+            .map_err(|why| why.to_string())
+    }
+
     /// The same, handing git `input` to read.
     ///
     /// # Errors
@@ -228,6 +240,100 @@ impl Repo {
             .map_err(|why| why.to_string());
         let _ = std::fs::remove_file(&copy);
         tree
+    }
+
+    /// Writes out to `scratch`'s tree only `paths` of what `tree` (a
+    /// tree or a commit) holds, by an index of the gate's own. A path
+    /// the tree does not hold is passed over.
+    ///
+    /// # Errors
+    ///
+    /// When git cannot.
+    pub fn write_paths(
+        &self,
+        tree: &str,
+        scratch: &Scratch,
+        paths: &[String],
+    ) -> Result<(), String> {
+        let index = scratch.index();
+        let git = self
+            .git
+            .clone()
+            .with_env("GIT_INDEX_FILE", &index.to_string_lossy());
+        let to = prefix(&scratch.tree());
+        std::fs::create_dir_all(scratch.tree()).map_err(|why| why.to_string())?;
+        git.run(self.root(), &["read-tree", tree])
+            .and_then(|_| git.run(self.root(), &["ls-files", "-z"]))
+            .and_then(|held| {
+                let held = String::from_utf8_lossy(&held).into_owned();
+                let held: std::collections::HashSet<&str> = held.split('\0').collect();
+                let mut fed = String::new();
+                for path in paths.iter().filter(|path| held.contains(path.as_str())) {
+                    fed.push_str(path);
+                    fed.push('\0');
+                }
+                git.feed(
+                    self.root(),
+                    &[
+                        "checkout-index",
+                        "-q",
+                        "-f",
+                        "-z",
+                        "--stdin",
+                        &format!("--prefix={to}"),
+                    ],
+                    fed.as_bytes(),
+                )
+            })
+            .map(|_| ())
+            .map_err(|why| format!("{tree} could not be written out: {why}"))
+    }
+
+    /// The paths, from the top of the repository, of the files that
+    /// are not the same in the trees `before` and `after`: changed,
+    /// added, or taken out. A file renamed is both its names.
+    ///
+    /// # Errors
+    ///
+    /// When git cannot.
+    pub fn changed(&self, before: &str, after: &str) -> Result<Vec<String>, String> {
+        self.git_raw(&[
+            "diff-tree",
+            "-r",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            before,
+            after,
+        ])
+        .map(|printed| {
+            printed
+                .split('\0')
+                .filter(|path| !path.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .map_err(|why| why.to_string())
+    }
+
+    /// The paths in `tree` of the files that say what a listing leaves
+    /// out (`.gitignore`, `.ignore`).
+    ///
+    /// # Errors
+    ///
+    /// When git cannot.
+    pub fn ignores(&self, tree: &str) -> Result<Vec<String>, String> {
+        self.git_raw(&["ls-tree", "-r", "--name-only", "-z", tree])
+            .map(|printed| {
+                printed
+                    .split('\0')
+                    .filter(|path| {
+                        matches!(path.rsplit('/').next(), Some(".gitignore" | ".ignore"))
+                    })
+                    .map(str::to_string)
+                    .collect()
+            })
+            .map_err(|why| why.to_string())
     }
 
     /// Writes what `commit` holds out to `scratch`'s tree, by an index
