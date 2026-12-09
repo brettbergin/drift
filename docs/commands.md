@@ -2104,6 +2104,7 @@ Configure Language Servers: Says where language servers are looked for, how long
 | `path` | array of string |  | The folders to look for servers' programs in, after a project's own. |
 | `timeout_ms` | number |  | How long a server is given to answer. |
 | `settings` | string |  | Where your settings file is, for what it says of servers (`[servers.<name>]`). Read each time it is given: a server whose settings changed is told, and one to be started another way is started again. |
+| `database` | boolean |  | Your settings for servers are in the settings database (`config.open`), each server an entry of kind `server` holding its `command` and `settings`. Read each time it is given, as a file is. Refused as `no_config` when no database is open. |
 
 ### `lsp.definition`
 

@@ -398,6 +398,20 @@ fn kind_word(kind: &str) -> Result<(), CommandError> {
 }
 
 impl Engine {
+    /// What counts for each entry of `kind`, by name: the person's, or
+    /// without one, what drift comes with.
+    pub(crate) fn config_entries(
+        &mut self,
+        kind: &str,
+    ) -> Result<Vec<(String, Value)>, CommandError> {
+        Ok(self
+            .config()?
+            .entries(kind, None)?
+            .into_iter()
+            .filter_map(|entry| Some((entry.name, entry.user.or(entry.seed)?)))
+            .collect())
+    }
+
     fn config(&mut self) -> Result<&mut Store, CommandError> {
         self.config.as_mut().ok_or_else(|| {
             CommandError::new(

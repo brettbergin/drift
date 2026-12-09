@@ -3339,6 +3339,11 @@ const ALL: &[Described] = &[
                 STRING,
                 "Where your settings file is, for what it says of servers (`[servers.<name>]`). Read each time it is given: a server whose settings changed is told, and one to be started another way is started again.",
             ),
+            opt(
+                "database",
+                BOOLEAN,
+                "Your settings for servers are in the settings database (`config.open`), each server an entry of kind `server` holding its `command` and `settings`. Read each time it is given, as a file is. Refused as `no_config` when no database is open.",
+            ),
         ],
         result: "Nothing: `null`.",
     },
