@@ -174,6 +174,9 @@ final class UpdateController {
         let alert = NSAlert()
         alert.messageText = notice.title
         alert.informativeText = notice.detail
+        if !notice.notes.isEmpty {
+            alert.accessoryView = Self.notesView(notice.notes)
+        }
         if let action = notice.action {
             alert.addButton(withTitle: action.title)
             alert.addButton(withTitle: action == .install ? "Later" : "Close")
@@ -189,6 +192,41 @@ final class UpdateController {
         } else {
             chosen(alert.runModal())
         }
+    }
+
+    /// The tallest the notes box grows before it scrolls. Long notes
+    /// once made the sheet taller than the screen, and its buttons could
+    /// not be reached.
+    static let notesMaxHeight: CGFloat = 240
+
+    /// A release's notes in a box that scrolls past `notesMaxHeight`.
+    static func notesView(_ notes: String) -> NSView {
+        let width: CGFloat = 360
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: notesMaxHeight))
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .bezelBorder
+        let size = scroll.contentSize
+        let text = NSTextView(frame: NSRect(origin: .zero, size: size))
+        text.isEditable = false
+        text.isSelectable = true
+        text.drawsBackground = false
+        text.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        text.textContainerInset = NSSize(width: 4, height: 4)
+        text.isVerticallyResizable = true
+        text.isHorizontallyResizable = false
+        text.autoresizingMask = [.width]
+        text.textContainer?.containerSize = NSSize(width: size.width, height: .greatestFiniteMagnitude)
+        text.textContainer?.widthTracksTextView = true
+        text.string = notes
+        scroll.documentView = text
+        // Short notes get a short box.
+        if let container = text.textContainer, let layout = text.layoutManager {
+            layout.ensureLayout(for: container)
+            let used = layout.usedRect(for: container).height + text.textContainerInset.height * 2 + 4
+            scroll.frame.size.height = min(notesMaxHeight, max(40, ceil(used)))
+        }
+        return scroll
     }
 
     private func perform(_ action: UpdateNotice.Action, over window: NSWindow?) {
