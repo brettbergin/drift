@@ -29,7 +29,7 @@ LINKED_LIB := build/engine/libdrift.a
 TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
-.PHONY: engine build test app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
+.PHONY: engine build test gate-e2e app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
 	release release-key publish check-update grammars pack-types feature notices icons \
 	linux linux-run linux-test linux-lint linux-smoke linux-check linux-bench linux-install linux-dist linux-flatpak \
 	linux-update-check
@@ -84,6 +84,14 @@ notices:
 test: engine grammars
 	$(CARGO) test $(CARGO_FLAGS) --workspace
 	swift test $(TEST_FLAGS)
+
+# The gate, end to end (docs/assertions-proof.md): a small service
+# adopts drift, and a script that only runs git tries each way past it.
+# Linux and the Mac both; cargo test -p drift-gate --test e2e runs the
+# same script with the debug build.
+gate-e2e: grammars
+	$(CARGO) build $(CARGO_FLAGS) --release -p drift-gate
+	Scripts/gate-e2e.sh engine/target/release/drift-check
 
 # build/drift.app, release and debug.
 app:
