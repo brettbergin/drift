@@ -334,6 +334,7 @@ fn found(
                     site,
                     calls,
                     callee,
+                    shown,
                     only_in,
                 } => {
                     // The call alone, at both ends, for what reads
@@ -350,6 +351,7 @@ fn found(
                     entry["path"] = json!(alone);
                     entry["calls"] = json!(calls);
                     entry["callee"] = json!(callee);
+                    entry["shown"] = json!(shown);
                     entry["only_in"] = json!(only_in);
                 }
             }
@@ -608,22 +610,22 @@ impl Document {
 pub(crate) const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "arch.cancel",
-        title: "Stop Checking Architecture Rules",
+        title: "Stop Checking Assertions",
         run: arch_cancel,
     },
     CommandSpec {
         name: "arch.poll",
-        title: "Architecture Rules Broken So Far",
+        title: "Assertions Broken So Far",
         run: arch_poll,
     },
     CommandSpec {
         name: "arch.start",
-        title: "Check Architecture Rules",
+        title: "Check Assertions",
         run: arch_start,
     },
     CommandSpec {
         name: "arch.wait",
-        title: "Wait for Architecture Rules",
+        title: "Wait for the Check of Assertions",
         run: arch_wait,
     },
 ];

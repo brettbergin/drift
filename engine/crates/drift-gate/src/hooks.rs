@@ -53,7 +53,7 @@ fn here(hook: &str) -> Result<Repo, i32> {
     install::repo_at(None).map_err(|why| {
         eprintln!(
             "drift gate ({hook}): {why}\n\
-             drift gate ({hook}): refused, since nothing could be checked. `drift-check gate uninstall` takes the gate out."
+             drift gate ({hook}): refused, since nothing could be checked. `drift gate uninstall` takes the gate out."
         );
         EXIT_BAD
     })

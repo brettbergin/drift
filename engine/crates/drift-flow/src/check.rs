@@ -44,6 +44,10 @@ pub enum Breaks {
         calls: String,
         /// What is called, as it is written: `Fernet`, `AES.new`.
         callee: String,
+        /// What is called with what it is sent to, to show: Ruby's
+        /// `OpenSSL::Cipher.new`, whose `callee` is `new`. The
+        /// fingerprint is made of `callee`, not of this.
+        shown: String,
         /// The places it may be made, as the requirement lists them.
         only_in: Vec<String>,
     },
@@ -109,11 +113,9 @@ impl Broken {
         }
         let path = match &self.breaks {
             Breaks::Path(path) => path,
-            Breaks::Call {
-                callee, only_in, ..
-            } => {
+            Breaks::Call { shown, only_in, .. } => {
                 return format!(
-                    "{}: {callee} is called here, outside {}",
+                    "{}: {shown} is called here, outside {}",
                     self.requirement,
                     only_in.join(" and ")
                 );
@@ -206,6 +208,7 @@ pub fn check(
                                 site: outside.site,
                                 calls: requirement.calls.clone().unwrap_or_default(),
                                 callee: outside.callee,
+                                shown: outside.shown,
                                 only_in: requirement.only_in.clone(),
                             },
                         }),

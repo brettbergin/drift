@@ -82,6 +82,10 @@ pub struct OnlyHere {
     pub calls: String,
     /// What is called, as it is written: `Fernet`, `AES.new`.
     pub callee: String,
+    /// What is called with what it is sent to, to show: Ruby's
+    /// `OpenSSL::Cipher.new`, whose `callee` is `new`. A break is
+    /// known and paired by `callee`.
+    pub shown: String,
     /// The places it may be made, as the requirement lists them.
     pub only_in: Vec<String>,
 }
@@ -262,6 +266,11 @@ impl Break {
         let only_here = broken["callee"].as_str().map(|callee| OnlyHere {
             calls: word(&broken["calls"]).to_string(),
             callee: callee.to_string(),
+            shown: broken["shown"]
+                .as_str()
+                .filter(|shown| !shown.is_empty())
+                .unwrap_or(callee)
+                .to_string(),
             only_in: broken["only_in"]
                 .as_array()
                 .into_iter()
@@ -280,7 +289,7 @@ impl Break {
             };
             let mut site = step("site", site, texts);
             site.rule = None;
-            site.to = Some(only_here.callee.clone());
+            site.to = Some(only_here.shown.clone());
             steps.push(site);
         } else if path.is_object() {
             // With no source (every call of the sink), the path starts

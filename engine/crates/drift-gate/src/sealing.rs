@@ -34,7 +34,7 @@ use crate::{EXIT_BAD, EXIT_BLOCKED, EXIT_CLEAN};
 pub const SEAL_USAGE: &str = "\
 drift gate seal: sign this folder's assertions as they are, as an owner.
 
-Usage: drift-check gate seal [PATH] [options]
+Usage: drift gate seal [PATH] [options]
 
 Shows what changed in .drift/flow.toml, .drift/accepted.toml, and
 .drift/owners since the last seal by an owner, in words, asks, and
@@ -74,8 +74,8 @@ be done.
 pub const ACCEPT_USAGE: &str = "\
 drift gate accept: write a break into .drift/accepted.toml.
 
-Usage: drift-check gate accept FINGERPRINT... --why REASON [options]
-       drift-check gate accept --all-current --why REASON [options]
+Usage: drift gate accept FINGERPRINT... --why REASON [options]
+       drift gate accept --all-current --why REASON [options]
 
 A fingerprint is in every report of drift check. The entry says who,
 when, and why, and waits for a seal: drift gate seal.

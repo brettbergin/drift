@@ -32,7 +32,7 @@ use crate::catalog::{Defined, Project, names_rule};
 use crate::check::{Broken, check};
 use crate::config::{As, Edit, RequirementEntry, RuleEntry};
 use crate::graph::{Bounds, File, Known, Map, Node, Resolved, Target, imports_known};
-use crate::only::{callee, inside, written_in};
+use crate::only::{callee, inside, shown, written_in};
 use crate::{Call, Place, Requirement, Site};
 
 /// The kind of the mark that choosing a sanctioned way writes. It is
@@ -112,6 +112,9 @@ impl WayKind {
 pub struct Direct {
     /// What is called, as it is written: `Fernet`, `AES.new`.
     pub callee: String,
+    /// What is called with what it is sent to, to show: Ruby's
+    /// `OpenSSL::Cipher.new`, whose `callee` is `new`.
+    pub shown: String,
     /// The rule that makes it one of the family.
     pub rule: String,
     /// Where it is.
@@ -169,6 +172,9 @@ pub struct Way {
 pub struct Callee {
     /// What is called, as it is written.
     pub callee: String,
+    /// What is called with what it is sent to, to show: two of one
+    /// `callee` sent to two things are two of these.
+    pub shown: String,
     /// How many times.
     pub calls: usize,
 }
@@ -213,7 +219,8 @@ struct Gathered<'a> {
 #[derive(Default)]
 struct Group<'a> {
     rules: Vec<String>,
-    callees: BTreeMap<String, usize>,
+    /// By what is shown, then what is called.
+    callees: BTreeMap<(String, String), usize>,
     ways: Vec<Gathered<'a>>,
 }
 
@@ -295,7 +302,10 @@ pub fn census(
                 continue;
             }
             seen.push(place);
-            *group.callees.entry(callee(file, site)).or_default() += 1;
+            *group
+                .callees
+                .entry((shown(file, site), callee(file, site)))
+                .or_default() += 1;
             let function = owner(file, site);
             match group
                 .ways
@@ -353,9 +363,13 @@ fn family(files: &[File], map: &Map, kind: &str, group: Group) -> Family {
     let mut callees: Vec<Callee> = group
         .callees
         .into_iter()
-        .map(|(callee, calls)| Callee { callee, calls })
+        .map(|((shown, callee), calls)| Callee {
+            callee,
+            shown,
+            calls,
+        })
         .collect();
-    callees.sort_by(|a, b| b.calls.cmp(&a.calls).then_with(|| a.callee.cmp(&b.callee)));
+    callees.sort_by(|a, b| b.calls.cmp(&a.calls).then_with(|| a.shown.cmp(&b.shown)));
     let mut libraries = group.rules;
     libraries.sort();
     Family {
@@ -440,6 +454,7 @@ fn way(files: &[File], map: &Map, gathered: &Gathered) -> Way {
         .take(MOST_DIRECT)
         .map(|site| Direct {
             callee: callee(file, site),
+            shown: shown(file, site),
             rule: site.rule.clone(),
             at: site.at,
             text: site.text.clone(),

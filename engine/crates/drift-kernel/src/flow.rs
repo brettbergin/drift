@@ -125,6 +125,9 @@ pub(crate) struct Progress {
     /// For a census: what it found, and the files it read, which what
     /// choosing a way would break is worked out from.
     pub(crate) census: Option<(drift_flow::Census, Arc<Vec<File>>)>,
+    /// For a census: every file is read, and who calls what is being
+    /// worked out.
+    pub(crate) counting: bool,
 }
 
 /// What a look and whoever asks about it share.
