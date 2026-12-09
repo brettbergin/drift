@@ -195,9 +195,18 @@ which makes the first line `brew tap brettbergin/drift` alone): copy
 `Casks/drift.rb` there as it is, and point the workflow's last step
 at that repository with a token that may push to it.
 
-Not there yet: the `drift` command. The app does not carry the
-launcher (`Scripts/drift`), so the cask links none; the line for it
-is in the cask, commented out.
+The cask links the `drift` command into Homebrew's bin: the app
+carries the launcher at `Contents/Resources/drift` (`Scripts/bundle.sh`
+copies `Scripts/drift` there; a script goes with the resources, which
+the app's signature seals, and would break `codesign --verify --deep
+--strict` under `Helpers`). The launcher follows that link to the app it
+is in, so `drift check` and `drift gate` run that app's drift-check
+wherever the app is; `drift gate install` writes the link's path into
+the hooks, which stays put across upgrades. A disk image from before
+0.1.51 has no launcher in it, and `brew install` of it with this cask
+stops at the `binary` line: the cask's version must name a release
+built with it. `make cask-check` holds the cask's line and bundle.sh's
+copy to the same path.
 
 ## What an installed drift does
 

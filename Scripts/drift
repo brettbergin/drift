@@ -21,10 +21,42 @@
 #
 # It opens the installed app by path (DRIFT_APP overrides it), since a dev
 # build in build/ has the same name. `make install` puts this in
-# ~/.local/bin.
+# ~/.local/bin; the app carries a copy at Contents/Resources/drift, which
+# Homebrew links into its bin. Run from inside an app, through any links,
+# it opens that app; run from anywhere else, /Applications/drift.app.
 set -euo pipefail
 
-APP="${DRIFT_APP:-/Applications/drift.app}"
+# Where this file really is: each link followed (BSD readlink has no -f),
+# a relative one from the folder of the link.
+real_self() {
+  local path="$0" target
+  while [[ -L $path ]]; do
+    target="$(readlink "$path")"
+    if [[ $target == /* ]]; then
+      path="$target"
+    else
+      path="$(dirname "$path")/$target"
+    fi
+  done
+  printf '%s/%s' "$(cd -P "$(dirname "$path")" && pwd)" "$(basename "$path")"
+}
+
+# The app this file is inside, if it is in one (X.app/Contents/Resources).
+app_around_self() {
+  local real resources contents
+  real="$(real_self)"
+  resources="$(dirname "$real")"
+  contents="$(dirname "$resources")"
+  if [[ $(basename "$resources") == Resources && $(basename "$contents") == Contents && $(dirname "$contents") == *.app ]]; then
+    printf '%s' "$(dirname "$contents")"
+  fi
+}
+
+APP="${DRIFT_APP:-}"
+if [[ -z $APP ]]; then
+  APP="$(app_around_self)"
+fi
+APP="${APP:-/Applications/drift.app}"
 
 usage() {
   sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'

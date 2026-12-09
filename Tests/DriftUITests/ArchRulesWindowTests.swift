@@ -100,7 +100,7 @@ struct ArchRulesWindowTests {
 
         let console = try #require(controller.openFlowConsole(at: .requirements))
         #expect(console.section == .requirements)
-        #expect((console.control("requirement.0.sentence") as? NSTextField)?.stringValue == "Paths from request to sql must pass auth")
+        #expect((console.control("requirement.0.sentence") as? NSTextField)?.stringValue == "Paths from request to sql pass auth")
         #expect((console.control("requirement.0.broken") as? NSButton)?.title == "1 path break it")
         #expect(FlowConsole.count(of: .requirements, in: try #require(console.config), broken: 1) == "1 · 1 !")
         // Its breaking path is listed, and goes to the sink.

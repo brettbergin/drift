@@ -62,6 +62,13 @@ cmp -s "$work/broken.rb" "$work/broken-once.rb" || fail "a cask without a sha256
 # The cask in the repository: a version, a sum of the right length, and Ruby.
 grep -qE '^  version "[0-9]+(\.[0-9]+)+"$' "$here/Casks/drift.rb" || fail "Casks/drift.rb has no version"
 grep -qE '^  sha256 "[0-9a-f]{64}"$' "$here/Casks/drift.rb" || fail "Casks/drift.rb has no sha256"
+# The `drift` command it links is where Scripts/bundle.sh puts the
+# launcher in the app.
+grep -qxF '  binary "#{appdir}/drift.app/Contents/Resources/drift"' "$here/Casks/drift.rb" ||
+  fail "Casks/drift.rb does not link the drift command from Contents/Resources/drift"
+# shellcheck disable=SC2016 # bundle.sh's own words, $APP and all
+grep -qF 'Scripts/drift "$APP/Contents/Resources/drift"' "$here/Scripts/bundle.sh" ||
+  fail "Scripts/bundle.sh does not put the drift command at Contents/Resources/drift"
 if command -v ruby >/dev/null; then
   ruby -c "$here/Casks/drift.rb" >/dev/null || fail "Casks/drift.rb is not Ruby"
   ruby -c "$cask" >/dev/null || fail "the cask as written is not Ruby"

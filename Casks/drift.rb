@@ -25,16 +25,14 @@ cask "drift" do
   # drift updates itself (drift > Check for Updates): brew upgrade leaves
   # it alone unless told --greedy.
   auto_updates true
-  depends_on macos: ">= :sonoma"
   depends_on arch: :arm64
+  depends_on macos: :sonoma
 
   app "drift.app"
-  # TODO(A6, Mac half): the `drift` command. The app carries drift-check
-  # (Contents/Helpers) but not the launcher that runs it: Scripts/drift
-  # is installed by `make install` alone, so a drift from Homebrew has
-  # no `drift check` or `drift gate` to type. Once Scripts/bundle.sh
-  # puts the launcher in the bundle, name it here, e.g.:
-  # binary "#{appdir}/drift.app/Contents/Resources/drift"
+  # The `drift` command: open files, `drift check`, `drift gate`. The
+  # app carries it (Scripts/bundle.sh), and it finds the app through
+  # this link.
+  binary "#{appdir}/drift.app/Contents/Resources/drift"
 
   zap trash: [
     "~/.config/drift",

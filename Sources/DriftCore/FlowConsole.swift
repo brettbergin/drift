@@ -25,7 +25,7 @@ public enum FlowConsole {
             switch self {
             case .overview: "Overview"
             case .rules: "Sources & Sinks"
-            case .requirements: "Requirements"
+            case .requirements: "Assertions"
             case .reviews: "Reviews"
             case .look: "Look"
             }
@@ -62,7 +62,7 @@ public enum FlowConsole {
             return "\(on)"
         case .requirements:
             guard !config.requirements.isEmpty else { return nil }
-            if let broken, broken > 0 { return "\(config.requirements.count) · \(broken) !" }
+            if let broken, broken > 0 { return "\(config.requirements.count) \u{b7} \(broken) broken" }
             return "\(config.requirements.count)"
         case .reviews:
             let all = config.reviews.fine + config.reviews.fix
@@ -100,10 +100,14 @@ public enum FlowConsole {
             lines.append("No look has been made yet: Flow > Find Flows")
         }
         if config.requirements.isEmpty {
-            lines.append("Requirements: none")
+            lines.append("Assertions: none, nothing is asserted of this folder yet")
         } else {
-            var standing = "Requirements: \(config.requirements.count)"
-            if let broken { standing += broken == 0 ? ", none broken" : ", \(plural(broken, "path")) breaking them" }
+            var standing = "Assertions: \(config.requirements.count)"
+            switch broken {
+            case nil: standing += ", not checked yet"
+            case 0?: standing += ", all holding"
+            case let broken?: standing += ", broken in \(plural(broken, "place"))"
+            }
             let unknown = config.requirements.count { !$0.unknown.isEmpty }
             if unknown > 0 { standing += ", \(unknown) naming what no rule is" }
             lines.append(standing)
@@ -210,13 +214,7 @@ public enum FlowConsole {
 
     /// What a requirement says, as a sentence.
     public static func sentence(_ requirement: FlowConfig.Requirement) -> String {
-        let ends = "Paths from \(word(requirement.from)) to \(word(requirement.to))"
-        guard let through = requirement.through, !through.isEmpty else { return "\(ends) must not exist" }
-        return "\(ends) must pass \(word(through))"
-    }
-
-    private static func word(_ said: String) -> String {
-        said == "*" ? "anything" : said
+        requirement.sentence
     }
 
     /// What a requirement's ends and mark can be chosen from: each
