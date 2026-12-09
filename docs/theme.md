@@ -8,9 +8,12 @@ palette. Source text is painted by role (a keyword, a string, a
 comment), and each role takes one of those colors, so drift follows the
 theme through light and dark with nothing to set.
 
-To give a role another color, pick it in Settings > Syntax Colors, or
-put it in `~/.config/drift/theme.toml`, beside `config.toml` and
-`keys.toml`:
+To give a role another color, pick it in Settings > Syntax Colors. What
+you pick is kept in drift's settings database with the rest of your
+settings, on the Mac and on Linux ([config.md](config.md), The settings
+database). A `theme.toml` put in drift's settings folder
+(`~/.config/drift`) is still taken in, and renamed
+`theme.toml.imported`; it is written like this:
 
 ```toml
 [syntax]
@@ -19,11 +22,11 @@ comment = 8             # one of the palette's sixteen, 0 to 15
 string = "foreground"   # or "background"
 ```
 
-- drift reads the file again the moment you save it.
+- Every window takes a change in at once.
 - A color you name stays that color when the theme changes; a palette
   number follows the theme.
-- A mistake is reported with its line, in the system log (`make logs`)
-  and on standard error, and changes nothing else.
+- A mistake is reported in the system log (`make logs`) and on
+  standard error, and changes nothing else.
 
 A parameter is told from any other variable by its slant, not its
 color: it is drawn in your font's italic, or in the font leaned over if
@@ -40,7 +43,7 @@ A parameter has the color `variable` has, also when you give
 
 ## Every role
 
-| Role | What it is | Without the file |
+| Role | What it is | Unless you give it another |
 |---|---|---|
 | `plain` | Text nothing claims | the foreground |
 | `keyword` | `if`, `def`, `import` | 5, magenta |

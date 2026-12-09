@@ -21,11 +21,11 @@ struct SettingsWindowTests {
 
         init(
             config: String? = nil, keys: String? = nil, theme: String? = nil, folders: [String] = [], features: [FeatureProgram] = [],
-            servers: [LanguageServers.Known] = []
+            servers: [LanguageServers.Known] = [], database: (any SettingsDatabase)? = nil
         ) throws {
             root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("drift-settings-window-\(UUID().uuidString)", isDirectory: true)
-            location = DriftConfigLocation(directory: root.appendingPathComponent("config/drift", isDirectory: true))
+            location = DriftConfigLocation(directory: root.appendingPathComponent("config/drift", isDirectory: true), database: database)
             try FileManager.default.createDirectory(at: location.themes, withIntermediateDirectories: true)
             if let config { try Data(config.utf8).write(to: location.config) }
             if let keys { try Data(keys.utf8).write(to: location.keys) }
@@ -591,6 +591,28 @@ struct SettingsWindowTests {
         (controller.control("general.open_keys") as? NSButton)?.performClick(nil)
         (controller.control("general.open_theme") as? NSButton)?.performClick(nil)
         #expect(fixture.opened == [fixture.location.config, fixture.location.keys, fixture.location.theme])
+    }
+
+    @Test("With a database, General says the settings are kept in it and opens no file, and Apply keeps a change there")
+    func generalKept() throws {
+        let database = InMemorySettingsDatabase()
+        let fixture = try Fixture(database: database)
+        let controller = fixture.controller!
+        #expect((controller.control("general.folder") as? NSTextField)?.stringValue == fixture.location.directory.path)
+        #expect(controller.control("general.open_config") == nil)
+        #expect(controller.control("general.open_keys") == nil)
+        #expect(controller.control("general.open_theme") == nil)
+        let said = try #require(controller.control("general.kept") as? NSTextField).stringValue
+        #expect(said.contains("settings database") && said.contains("config.export") && said.contains(".imported"))
+
+        controller.select(.editor)
+        let wrap = try #require(controller.control("editor.soft_wrap") as? NSButton)
+        wrap.performClick(nil)
+        controller.apply()
+        #expect(fixture.applied == [[.config]])
+        #expect(database.entries("setting").map(\.name) == ["editor.soft_wrap"])
+        #expect(fixture.settings.softWrap)
+        #expect(!FileManager.default.fileExists(atPath: fixture.location.config.path), "no file is written")
     }
 
     @Test("With no folder open, Project says so")

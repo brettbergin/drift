@@ -1,53 +1,55 @@
 # Settings
 
-Everything here can be set in drift's Settings window: drift >
+What you set in drift is kept in drift's settings database, on the Mac
+and on Linux, apart from what drift comes with (see The settings
+database, below). It is set in drift's Settings window: drift >
 Settings... (Cmd+,), or File > Settings.... Pick a kind of setting in
 its side, change what is on the right, and press Apply: nothing takes
-effect, and no file is touched, until you do. Revert drops what you
-have not applied, and Restore Defaults puts the kind you are looking
-at back to how drift comes. The window writes the files this page
-describes, and leaves your comments and every other line of them as
-they were, so you can still edit them by hand.
+effect until you do. Revert drops what you have not applied, and
+Restore Defaults puts the kind you are looking at back to how drift
+comes.
 
-drift's own settings go in `~/.config/drift/config.toml`, beside
-`keys.toml`. There is no need for the file: without it, or without a
-line in it, a setting has the value in the table below.
-(`$XDG_CONFIG_HOME/drift` is used when that is set, and
-`DRIFT_CONFIG_DIR` names the folder outright.)
+This page names each setting as `config.toml` does, which is still a
+way to hand drift settings: put one in drift's settings folder,
+`~/.config/drift` (`$XDG_CONFIG_HOME/drift` when that is set, and the
+folder `DRIFT_CONFIG_DIR` names outright), and drift takes it into the
+database and renames it `config.toml.imported`. A setting you have not
+set has the value in the table below.
 
 ```toml
 [editor]
 soft_wrap = true
 ```
 
-- drift reads the file again the moment you save it. A setting you
-  change takes effect at once, in every open window.
-- A mistake is reported with its line, in the system log (`make logs`)
-  and on standard error, and changes nothing else: the other lines
-  still apply.
+- A setting you change takes effect at once, in every open window, and
+  in every drift that is running within a second.
+- A mistake is reported in the system log (`make logs`) and on
+  standard error, and changes nothing else: the other settings still
+  apply.
 - The look (theme, font, padding, cursor) is the `appearance` table.
   View > Increase and Decrease Font Size (Cmd+=, Cmd+-) change the
   editor's text size, and the side's, the tabs', and the status line's
   with it, until drift quits, and Reset Font Size (Cmd+0) puts it back
   to `appearance.font_size`. The color of each kind of source text is
-  in `theme.toml`; see [theme.md](theme.md). Keys are in `keys.toml`;
-  see [keys.md](keys.md).
+  a syntax color; see [theme.md](theme.md). Keys are in
+  [keys.md](keys.md).
 - drift does not read your Ghostty config, as it did up to 0.1.18.
 
-The file is TOML, of which drift reads tables, dotted keys, strings,
-numbers, booleans, and arrays.
+A file taken in is TOML, of which drift reads tables, dotted keys,
+strings, numbers, booleans, and arrays.
 
 ## The settings database
 
-drift is moving what you set out of these files and into one database,
-`drift.sqlite`, which it seeds with what it comes with each time it
-starts. drift for Linux keeps its settings there now; the Mac still
-reads the files, and follows.
+Both drifts, the Mac's and Linux's, keep what you set in one
+database, `drift.sqlite`, which drift seeds with what it comes with
+each time it starts, and no longer in `config.toml`, `keys.toml`,
+`theme.toml` and a file a theme.
 
 - Where: `~/.local/share/drift/drift.sqlite` on Linux
   (`$XDG_DATA_HOME/drift` when that is set),
   `~/Library/Application Support/drift/drift.sqlite` on the Mac. With
-  `DRIFT_CONFIG_DIR` set it is in that folder.
+  `DRIFT_CONFIG_DIR` set it is in that folder, so a drift given a
+  folder of its own keeps everything there.
 - What you set is kept apart from what drift comes with. An update
   changes only drift's side; Restore Defaults takes yours away.
 - The files you had are taken in the first time, and each is renamed
@@ -57,6 +59,10 @@ reads the files, and follows.
   no longer where they live.
 - Every window, and every drift that is running, takes in a change
   within a second of its being made.
+- If the database cannot be opened, drift says so in the system log
+  and reads the files in the settings folder, as it did before.
+- On the Mac a smoke check or a benchmark (`make smoke`, `make bench`)
+  does not open the database: it reads the files, and changes nothing.
 - `drift ctl config.export` writes out what you have set, as JSON, and
   `drift ctl config.load` takes it in, on this machine or another.
   `config.get`, `config.set` and `config.reset` read and change one
@@ -95,8 +101,10 @@ reads the files, and follows.
 
 drift comes with Drift Dark, Drift Light, Catppuccin Mocha, Catppuccin
 Latte, Dracula, Gruvbox Dark, Gruvbox Light, Nord, One Dark, Tokyo
-Night, and GitHub Light. A theme of your own is a file in
-`~/.config/drift/themes`, named for the theme:
+Night, and GitHub Light. A theme of your own is kept in the settings
+database, an entry of kind `theme` under its name. Hand drift one as a
+file in `~/.config/drift/themes`, named for the theme: it is taken in
+and renamed `Mine.toml.imported`.
 
 ```toml
 # ~/.config/drift/themes/Mine.toml
@@ -114,11 +122,10 @@ palette = [
 - `palette` is the sixteen colors source text is painted from
   ([theme.md](theme.md)): black, red, green, yellow, blue, magenta,
   cyan, white, and then the bright eight.
-- What a file leaves out is as it is in a plain theme of its kind, and
-  a mistake is reported with its line.
-- A file with the name of a theme drift comes with is used instead of
-  it.
-- drift reads the folder again the moment a file in it is saved.
+- What a theme leaves out is as it is in a plain theme of its kind.
+- A theme of yours with the name of a theme drift comes with is used
+  instead of it.
+- A file put in the folder is taken in the moment it is saved.
 
 ## Language servers
 
@@ -157,8 +164,10 @@ typeCheckingMode = "strict"
   file cannot say how a server is started: a `command` in it is
   ignored, and said to have been in the status line, so that opening
   someone else's folder does not choose what is run on your machine.
+- In the settings database a server is one entry of kind `server`,
+  under its name, holding its `command` and `settings`.
 - These are not in the table above: they have no value of their own
-  without the file.
+  until you set them.
 
 ## A feature's settings
 
@@ -174,4 +183,6 @@ mark_saved = false
 What it may hold is the feature's to say, in its `feature.toml`. A
 value that is not the kind of thing the feature's own is, and a name
 the feature does not declare, is left out and said in the log. The
-feature is told as soon as the file is saved.
+feature is told as soon as a change is applied. In the settings
+database each is an entry of kind `feature`, named
+`<feature>.<name>`: `todo.item`.

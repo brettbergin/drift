@@ -469,8 +469,9 @@ item = "Task"
 - **The feature is told them when it registers**: `settings` in the
   answer to `feature.register` is every declared setting, with the
   person's value in its place where they gave one.
-- **And when they change.** Saving config.toml, or the feature's
-  `feature.toml`, with something else sends the feature
+- **And when they change.** A change to them in the settings
+  database (Settings > Extensions, `drift ctl config.set`), or saving
+  the feature's `feature.toml` with something else, sends the feature
   `{"event": "settings.changed", "feature": "todo", "settings": {...}}`,
   the whole of them again. It is not sent when nothing of that
   feature's changed.

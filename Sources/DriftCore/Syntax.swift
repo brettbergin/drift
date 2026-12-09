@@ -237,11 +237,10 @@ extension DriftConfigLocation {
     /// The theme file: colors for roles, over the theme's.
     public var theme: URL { directory.appendingPathComponent("theme.toml") }
 
-    /// The theme file, read. Nil if there is none or it cannot be read
-    /// as text.
+    /// The theme file, read: from the database when there is one. Nil
+    /// if there is no file or it cannot be read as text.
     public func readTheme() -> TOMLDocument? {
-        guard let data = try? Data(contentsOf: theme), let text = String(data: data, encoding: .utf8) else { return nil }
-        return TOMLDocument.parse(text)
+        text(of: .theme).map(TOMLDocument.parse)
     }
 }
 
