@@ -11,8 +11,12 @@ the apps link, driven by the commands they send it (`workspace.open`,
 The gate's git hooks and CI run it. docs/assertions.md is
 the plan it is part of.
 
-It is the binary `drift-check` (crate `engine/crates/drift-gate`).
-Until it is shipped (milestone A6), build it from a checkout:
+On a Mac it comes with the app: the binary `drift-check`, in the
+bundle at `Contents/Helpers/drift-check`, which finds the packs and
+grammars the app carries. The launcher `make install` puts in
+`~/.local/bin` runs it: `drift check ...` is `drift-check check ...`
+and `drift gate ...` is `drift gate ...`. Elsewhere (Linux, CI)
+build it from a checkout until those ship (milestone A6):
 
 ```sh
 cd engine && cargo build --release -p drift-gate
@@ -22,12 +26,12 @@ engine/target/release/drift-check --staged --base HEAD
 ## Usage
 
 ```
-drift-check [check] [PATH] [--staged | --commit REV] [--base REV | --no-base]
+drift check [PATH] [--staged | --commit REV] [--base REV | --no-base]
             [--files FILE...] [--format text|json|sarif] [--strict]
             [--verbose] [--owners FILE] [--packs DIR] [--grammars DIR]
-drift-check gate install | uninstall | status | check-unchecked
-drift-check gate seal [PATH] [--init] [--key FILE] [--yes] ...
-drift-check gate accept FINGERPRINT... --why REASON
+drift gate install | uninstall | status | check-unchecked
+drift gate seal [PATH] [--init] [--key FILE] [--yes] ...
+drift gate accept FINGERPRINT... --why REASON
 ```
 
 - `PATH` is the folder: by default the top of the repository the
@@ -307,7 +311,7 @@ It is not a proof of anything.
 ### drift gate seal
 
 ```
-drift-check gate seal [PATH] [--key FILE] [--identity NAME] [--init] [--yes]
+drift gate seal [PATH] [--key FILE] [--identity NAME] [--init] [--yes]
                       [--add-owner FILE.pub --identity NAME] [--remove-owner NAME]
                       [--owners FILE] [--status [--json] [--commit REV [--before REV]]]
 ```
@@ -358,8 +362,8 @@ So does an agent that holds a key without confirming.
 ### drift gate accept
 
 ```
-drift-check gate accept FINGERPRINT... --why REASON [--by NAME] [--force]
-drift-check gate accept --all-current --why REASON [--by NAME]
+drift gate accept FINGERPRINT... --why REASON [--by NAME] [--force]
+drift gate accept --all-current --why REASON [--by NAME]
                         [--folder DIR] [--packs DIR] [--grammars DIR]
 ```
 
@@ -427,13 +431,13 @@ one from the checkout.
 
 ## Adopting it: gate init
 
-`drift-check gate init` shows how a folder does each thing today, and
+`drift gate init` shows how a folder does each thing today, and
 writes the assertion for the way a person chooses, with what breaks it
 today accepted, so that the gate blocks only what is new. Nothing is
 written without a choice.
 
 ```
-drift-check gate init [PATH] [--choose KIND=PLACE]... [--dry-run]
+drift gate init [PATH] [--choose KIND=PLACE]... [--dry-run]
                       [--all] [--json] [--packs DIR] [--grammars DIR]
 ```
 
@@ -483,7 +487,7 @@ Encryption (cipher): 4 ways, 10 uses
   read, is exit 2, and nothing is written: one bad choice among
   several writes none of them.
 
-After it, `drift-check` exits 0: every break is accepted. A new call
+After it, `drift check` exits 0: every break is accepted. A new call
 of a cipher anywhere else exits 1 and says the message: "One way to
 encrypt: use app.security.crypto.seal". Commit both files.
 
@@ -492,8 +496,8 @@ folder's assertions are sealed (it has `.drift/owners`) it says "This
 waits for a seal", and until an owner runs `drift gate seal` the hooks
 refuse the commit, listing the requirement added and each break
 accepted; `--json` says `waits_for_seal`. Where they are not, it
-offers `drift-check gate seal --init`. Either way it names `drift-check
-gate install`, which is what holds every commit to what was written.
+offers `drift gate seal --init`. Either way it names `drift gate
+install`, which is what holds every commit to what was written.
 
 ## Where the packs are
 
@@ -695,19 +699,18 @@ there without passing the mark, which is not to say data arrives.
 
 ## The gate
 
-`drift-check gate install` in a repository makes a commit that newly
+`drift gate install` in a repository makes a commit that newly
 breaks an assertion impossible to make there by any ordinary means: by
 a person, a script, or an agent of any kind, with `--no-verify` or
-without. It is three git hooks that run `drift-check`. It rests on
+without. It is three git hooks that run drift. It rests on
 git, `sh`, and drift, and on nothing an agent or its maker provides:
-no agent's hooks, settings, or variables are read. (Until drift ships
-a launcher, A6, `drift gate ...` is typed `drift-check gate ...`.)
+no agent's hooks, settings, or variables are read.
 
 ```
-drift-check gate install [PATH] [--if-missing block|allow] [--program FILE]
-drift-check gate uninstall [PATH]
-drift-check gate status [PATH] [--json] [--check]
-drift-check gate check-unchecked [PATH] [--json]
+drift gate install [PATH] [--if-missing block|allow] [--program FILE]
+drift gate uninstall [PATH]
+drift gate status [PATH] [--json] [--check]
+drift gate check-unchecked [PATH] [--json]
 ```
 
 ### install, uninstall
@@ -719,9 +722,12 @@ drift-check gate check-unchecked [PATH] [--json]
   one install holds them all. It needs a checkout: a bare repository
   is held by CI.
 - Each hook is a short `sh` script whose second line is
-  `# drift gate`. It runs the `drift-check` that installed it, by its
-  whole path (`--program FILE` names another, such as a launcher that
-  stays put when drift is updated).
+  `# drift gate`. It runs `PROGRAM gate hook NAME`, by the program's
+  whole path: the `drift-check` that installed it, or the one
+  `--program FILE` names. `drift gate install` from the launcher names
+  the launcher (`~/.local/bin/drift`), which stays put when drift
+  updates itself or is installed again and runs the `drift-check` of
+  the app that is there then.
 - A hook already there that is not drift's is kept: it is moved to
   `<name>.drift-chained`, and drift's script runs it first, with the
   arguments and the input git gave. If it refuses, so does the hook.
@@ -734,18 +740,20 @@ drift-check gate check-unchecked [PATH] [--json]
   drift's version, the commit checked out, the hooks folder, and what
   every branch was at. Commits that were there before the gate are not
   asked about.
-- **If `drift-check` is gone** (drift was removed or moved), the hook
+- **If the program is gone** (drift was removed or moved), the hook
   runs a `drift-check` on the search path if there is one. If there is
   none it **refuses**, and says how to mend it (install drift, run
   `gate install` again) and how to take the gate out by hand. A gate
   that is gone does not open without a word. `--if-missing allow`
-  makes the hooks say so and let through instead.
+  makes the hooks say so and let through instead. Where the launcher
+  is there and the app is not, the launcher says drift is not
+  installed and the hook refuses, `--if-missing allow` or not.
 
 ### What each hook does
 
 | Hook | When git runs it | What drift does |
 |---|---|---|
-| `pre-commit` | `git commit`, before the message | `drift-check --staged --base HEAD`. Says what is wrong early: assertions that are not sealed first, then what is broken. `--no-verify` skips it. |
+| `pre-commit` | `git commit`, before the message | `drift check --staged --base HEAD`. Says what is wrong early: assertions that are not sealed first, then what is broken. `--no-verify` skips it. |
 | `reference-transaction` | Whenever refs are about to change, whatever asked | **The hold.** Holds each branch about to move to the seal, and checks a commit the gate has not let through. Nothing on a command line skips it. |
 | `pre-push` | `git push`, before anything leaves | Checks what is about to leave that the gate never checked, its seal first. `git push --no-verify` skips it. |
 
@@ -794,13 +802,13 @@ What that comes to, as git 2.43 does each:
 | `git rebase` | the picks move a detached `HEAD`, which is no branch and is not checked. The branch moves once, at the end, and the tip is checked against where the branch left: that covers every commit of the rebase. Refused, the branch is where it was and the rebase is left unfinished (`git rebase --abort`) |
 | `git pull` | as a merge or a fast-forward: what comes in is checked once, at the tip |
 | `git reset --hard X`, `git branch -f`, `git update-ref` | back to a commit the branch holds, or to one in the ledger: free. Anywhere else: checked |
-| `git fetch`, `git stash`, tags, notes | not branches: never checked, and `drift-check` is not started |
+| `git fetch`, `git stash`, tags, notes | not branches: never checked, and drift is not started |
 | `git branch -m`, `git branch -c` | git does not run the hook for the new name; the commit is the same one |
 | a detached `HEAD` | commits made there are not checked until a branch is put on them |
 
 git runs this hook for every change of every ref, three times over
 (`prepared`, `committed`, `aborted`). The script itself looks at what
-it is handed and starts `drift-check` only when a branch is about to
+it is handed and starts drift only when a branch is about to
 move to another commit; and a commit that carries no
 `.drift/flow.toml` (and breaks no seal) is let through without a tree
 written out.
@@ -839,7 +847,7 @@ new), `assertions` a hash of the `.drift/flow.toml` and
 line speaks for its commit and for the commits that came with it
 since its base: a rebase or a pull moves a branch over several
 commits, and the check of where it lands is the check of them all.
-The hooks, `gate status --check`, and `drift-check --commit` enter
+The hooks, `gate status --check`, and `drift check --commit` enter
 what passes; nothing is entered for what is staged, which is not a
 commit yet.
 
@@ -849,7 +857,7 @@ push, and CI does not read it.
 
 ### status: what going round the gate looks like
 
-`drift-check gate status` says, and `--json` gives the same:
+`drift gate status` says, and `--json` gives the same:
 
 - each hook: `drift` (the script this version writes), `stale`
   (drift's, of another version or changed by hand), `other` (not
@@ -866,9 +874,9 @@ push, and CI does not read it.
 ```
 drift gate: in place, and gone round in /home/ada/shop.
 Installed 2026-12-09T10:00:00Z (drift 0.1.49); hooks in /home/ada/shop/.git/hooks.
-  pre-commit: drift's; runs /usr/local/bin/drift-check
-  reference-transaction: drift's; runs /usr/local/bin/drift-check
-  pre-push: drift's; runs /usr/local/bin/drift-check
+  pre-commit: drift's; runs /Users/you/.local/bin/drift
+  reference-transaction: drift's; runs /Users/you/.local/bin/drift
+  pre-push: drift's; runs /Users/you/.local/bin/drift
 1 commit of main never checked by the gate: made round it, or brought in from elsewhere:
   c56e2cd79967 skip the login
 Check them now: drift gate status --check
@@ -913,7 +921,8 @@ required check (A6).
 ## What it does not do yet
 
 - Say so in a window: the Flow Console shows the gate's status in A7.
-- Ship: the Mac helper, the Linux binary, and the CI step are A6.
+- Ship for Linux and CI: the Linux binary, release assets, and the CI
+  step are the rest of A6. The Mac app carries it.
 - Block only on paths at full trust: every break blocks for now
   (docs/assertions.md, What it will not do).
 - Make fingerprints: each break's is the engine's own, as

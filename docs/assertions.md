@@ -184,7 +184,7 @@ person choosing.
 It is built (A5). The engine takes the census (`flow.census_start`,
 `flow.census_poll`) and says what a choice would write and break
 without writing (`flow.census_propose`): docs/flow.md, The census.
-`drift-check gate init` prints it, asks at a terminal or takes
+`drift gate init` prints it, asks at a terminal or takes
 `--choose cipher=app/security/crypto.py::seal`, and writes the
 requirement and the accepted breaks: docs/gate.md, Adopting it. It
 then says what is next: where the assertions are sealed, that what it
@@ -232,6 +232,6 @@ released after it merges.
 | A4 | The gate: `drift gate install/uninstall/status`, the three hooks, the ledger, `--commit` | drift-gate |
 | A4b | The seal: `.drift/seal`, `.drift/owners`, `drift gate seal/accept`, refusing what is not sealed | drift-gate |
 | A5 | Census and `drift gate init`; engine `flow.census` | engine, drift-gate |
-| A6 | `drift check` shipped: Mac app helper and launcher, Linux binary, release assets, CI step; drift itself from Homebrew (a cask of the notarized DMG, kept in step by each release) | Makefile, Scripts, linux, release workflow |
+| A6 | `drift check` shipped: Mac app helper and launcher (built: `Contents/Helpers/drift-check`, `drift check`, `drift gate`), Linux binary, release assets, CI step; drift itself from Homebrew (a cask of the notarized DMG, kept in step by each release) | Makefile, Scripts, linux, release workflow |
 | A7 | Assertions in the Flow Console, Make This the Sanctioned Way | Linux, Mac |
 | A8 | End to end: an agent in a scratch repo is stopped from adding a second way to encrypt; corpora show zero false blocks | tests, docs |
