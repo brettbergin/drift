@@ -93,7 +93,7 @@ pub(crate) fn outside(files: &[File], requirement: &Requirement) -> Vec<Outside>
 }
 
 /// The functions `site` is written in, outermost first.
-fn enclosing<'a>(file: &'a File, site: &Site) -> Vec<&'a Function> {
+pub(crate) fn enclosing<'a>(file: &'a File, site: &Site) -> Vec<&'a Function> {
     let mut within: Vec<&Function> = file
         .facts
         .functions
@@ -108,7 +108,7 @@ fn enclosing<'a>(file: &'a File, site: &Site) -> Vec<&'a Function> {
 
 /// What `site` calls, as it is written: the call's callee if a call is
 /// the place, or else the place's text up to what it is handed.
-fn callee(file: &File, site: &Site) -> String {
+pub(crate) fn callee(file: &File, site: &Site) -> String {
     let written: String = file
         .facts
         .calls
@@ -130,7 +130,7 @@ fn callee(file: &File, site: &Site) -> String {
 
 /// Whether `site` of `file` is inside `place`: a glob of files, or a
 /// function of them as `file::function`.
-fn inside(file: &File, site: &Site, place: &str) -> bool {
+pub(crate) fn inside(file: &File, site: &Site, place: &str) -> bool {
     let (files, function) = match place.split_once("::") {
         None => (place, None),
         Some((files, function)) => (files, Some(function)),
@@ -180,7 +180,7 @@ const OPENS: [&str; 14] = [
 /// The names of what `function` is written in, outermost first: each
 /// line it is indented under that opens a class, a module, an impl, or
 /// a function, and a Go method's receiver.
-fn written_in(text: &str, function: &Function) -> Vec<String> {
+pub(crate) fn written_in(text: &str, function: &Function) -> Vec<String> {
     let start = function.bytes.start.min(text.len());
     let Some(line_start) = text
         .get(..start)

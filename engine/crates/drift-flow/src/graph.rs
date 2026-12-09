@@ -346,6 +346,13 @@ fn joined(folder: &str, relative: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// Whether the imports of `family`'s languages are read ([`modules`]):
+/// where they are not, a call from another file can only be told by
+/// its name.
+pub(crate) fn imports_known(family: &str) -> bool {
+    matches!(family, "python" | "javascript")
+}
+
 /// The files of `paths` that `module`, imported in the file at `from`,
 /// is: by the way `family` names modules. None if that cannot be told
 /// (a family whose imports are not known, a name a build tool makes

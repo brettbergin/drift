@@ -183,7 +183,7 @@ impl Timings {
 
 /// The folder asked for, whole; else the top of the repository the
 /// current folder is in; else the current folder.
-fn folder_of(options: &Options) -> Result<PathBuf, Unreadable> {
+pub(crate) fn folder_of(options: &Options) -> Result<PathBuf, Unreadable> {
     let here = std::env::current_dir()
         .map_err(|why| format!("the current folder cannot be read: {why}"))?;
     if let Some(path) = &options.path {

@@ -139,8 +139,9 @@ where = "db.py:2"                    # for a person reading it
 A break's fingerprint is in every report. Words the gate does not know
 are let be; a file that is not TOML, or an entry with no fingerprint
 in quotes, is exit 2. `drift gate accept` writes entries (The seal,
-below), and where the folder's assertions are sealed an entry counts
-only once sealed.
+below), `drift gate init` writes the entries for what breaks a new
+assertion on the day it is made (Adopting it, below), and where the
+folder's assertions are sealed an entry counts only once sealed.
 
 ## The seal
 
@@ -402,6 +403,68 @@ one from the checkout.
 - **Old seals of other folders.** A seal names no repository. Two
   folders with the same three files and the same owner would take
   each other's seal, which opens nothing: it is over the same files.
+
+## Adopting it: gate init
+
+`drift-check gate init` shows how a folder does each thing today, and
+writes the assertion for the way a person chooses, with what breaks it
+today accepted, so that the gate blocks only what is new. Nothing is
+written without a choice.
+
+```
+drift-check gate init [PATH] [--choose KIND=PLACE]... [--dry-run]
+                      [--all] [--json] [--packs DIR] [--grammars DIR]
+```
+
+It takes the engine's census (`flow.census_start`, docs/flow.md, The
+census): for each family, every function that calls it, the most
+called first.
+
+```
+Encryption (cipher): 4 ways, 10 uses
+   1. app/security/crypto.py::seal     6 callers (1 not sure)   Fernet
+   2. utils/fields.py::encrypt_field   2 callers                AES.new
+   3. billing/export.py::export_rows   direct                   Fernet (line 6)
+   4. legacy/sync.py (top level)       direct                   AES.new (line 6)
+```
+
+- A way with callers is a wrapper: a function the rest of the folder
+  calls. `direct` is the family called where it stands, at the top of
+  a file or in a function nothing calls. "Not sure" are callers matched
+  by name alone; they are counted, and nothing blocks on them.
+- The first 10 ways of a family are listed; `--all` lists every one.
+- **At a terminal** it asks, for each family done more than one way,
+  which is the sanctioned one: a number, a number and `f` for that
+  way's whole file, or Enter to skip. It shows what it would write and
+  asks once more before writing.
+- **`--choose cipher=app/security/crypto.py::seal`** chooses without
+  asking, for a hook or a script: a function as listed, or a file or a
+  glob of files (`cipher=app/security`), several with commas between,
+  and `--choose` again for another family. A family done one way can
+  be chosen too, which keeps a second way from appearing.
+- **What is written.** Into `.drift/flow.toml`, by the engine's
+  `flow.config_edit`, so that comments and every other line stay: a
+  requirement `One way to encrypt` (`calls = "cipher"`, `only_in` the
+  places, a `message` naming the function: "use
+  app.security.crypto.seal") and, for one function, a mark of kind
+  `sanctioned` tied to its definition. Into `.drift/accepted.toml`,
+  under what it holds: each call that breaks the requirement today,
+  with `why = "there before the assertion (gate init)"`, `by` git's
+  `user.name`, and when. They are listed as they are written: debt to
+  pay down. Choosing the same again writes nothing twice.
+- **`--dry-run`** writes nothing and shows what would be written and
+  accepted. **`--json`** gives the census (`families`, as
+  `flow.census_poll` gives them), each choice's proposal (`proposals`,
+  as `flow.census_propose` gives it), the entries accepted
+  (`accepted`), `dry_run`, and whether anything was `written`.
+- A choice that names a place where no call of the family is made, a
+  family nothing calls, or rules or an accepted file that cannot be
+  read, is exit 2, and nothing is written: one bad choice among
+  several writes none of them.
+
+After it, `drift-check` exits 0: every break is accepted. A new call
+of a cipher anywhere else exits 1 and says the message: "One way to
+encrypt: use app.security.crypto.seal". Commit both files.
 
 ## Where the packs are
 

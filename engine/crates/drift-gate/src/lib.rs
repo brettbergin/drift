@@ -6,6 +6,9 @@
 //!   with what a person accepted ([`accepted`]) let through. It drives
 //!   the engine the apps link by the commands they send it
 //!   ([`drive`]), so what it finds is what the editor underlines.
+//! - [`init`] is `drift gate init`: the census of how a folder does
+//!   each thing today, and the assertion and accepted breaks that
+//!   choosing a sanctioned way writes.
 //! - [`git`] writes what is staged, or what a commit holds, out to a
 //!   scratch folder to be checked as a folder is; [`cache`] keeps what a
 //!   commit was found to break.
@@ -29,6 +32,7 @@ pub mod drive;
 pub mod gate;
 pub mod git;
 pub mod hooks;
+pub mod init;
 pub mod install;
 pub mod ledger;
 pub mod output;

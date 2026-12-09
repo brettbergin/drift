@@ -23,6 +23,7 @@ mod describe;
 mod document;
 mod estimate;
 mod flow;
+mod flow_census;
 mod flow_config;
 mod flow_origin;
 mod flow_servers;
@@ -191,6 +192,9 @@ pub struct Engine {
     /// The looks for where a path came in, each with the folder it is
     /// of: one a folder.
     flow_origins: BTreeMap<u64, (u64, flow_origin::Origin)>,
+    /// The censuses of how folders do each thing that are under way or
+    /// over and not let go of: one a folder.
+    censuses: BTreeMap<u64, flow_census::Census>,
 }
 
 impl Default for Engine {
@@ -225,6 +229,7 @@ impl Engine {
             checks: BTreeMap::new(),
             arch_found: BTreeMap::new(),
             flow_origins: BTreeMap::new(),
+            censuses: BTreeMap::new(),
         };
         for command in commands::BUILT_IN
             .iter()
@@ -232,6 +237,7 @@ impl Engine {
             .chain(search::COMMANDS)
             .chain(flow::COMMANDS)
             .chain(flow_config::COMMANDS)
+            .chain(flow_census::COMMANDS)
             .chain(arch::COMMANDS)
             .chain(flow_origin::COMMANDS)
             .chain(fold::COMMANDS)

@@ -176,6 +176,16 @@ accepts the places that break it today (so the gate blocks only what
 is new), listed as debt to pay down. Nothing is written without the
 person choosing.
 
+It is built (A5). The engine takes the census (`flow.census_start`,
+`flow.census_poll`) and says what a choice would write and break
+without writing (`flow.census_propose`): docs/flow.md, The census.
+`drift-check gate init` prints it, asks at a terminal or takes
+`--choose cipher=app/security/crypto.py::seal`, and writes the
+requirement and the accepted breaks: docs/gate.md, Adopting it.
+Callers are counted as a look works out calls, by imports and then by
+name; one matched by name alone is counted and said as not sure. The
+mark is of kind `sanctioned`, tied to the definition.
+
 ## In the editor
 
 On the Mac and Linux both:

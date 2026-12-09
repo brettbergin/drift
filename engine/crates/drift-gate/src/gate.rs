@@ -23,6 +23,7 @@ Usage: drift-check gate install [PATH] [--if-missing block|allow] [--program FIL
        drift-check gate uninstall [PATH]
        drift-check gate status [PATH] [--json] [--check]
        drift-check gate check-unchecked [PATH]
+       drift-check gate init [PATH] [--choose KIND=PLACE]... [--dry-run]
        drift-check gate seal [PATH] [--init] [--key FILE] [--yes] ...
        drift-check gate accept FINGERPRINT... --why REASON
 
@@ -35,6 +36,8 @@ Usage: drift-check gate install [PATH] [--if-missing block|allow] [--program FIL
                      in place and nothing is unchecked, else 1
   status --check     check those commits now, and enter what passes
   check-unchecked    the same as status --check
+  init               show how the folder does each thing today, and
+                     write the assertion for the way chosen (init --help)
   seal               sign the assertions, what is accepted, and whose
                      keys count, as their owner (seal --help)
   accept             accept a break, with a reason (accept --help)
@@ -135,6 +138,7 @@ pub fn main(args: &[String]) -> i32 {
         Some("check-unchecked") => status::main(rest, true),
         Some("hook") => hooks::main(rest),
         Some("seal" | "accept") => crate::sealing::main(args),
+        Some("init") => crate::init::main(rest),
         Some("-h" | "--help" | "help") => {
             print!("{USAGE}");
             EXIT_CLEAN

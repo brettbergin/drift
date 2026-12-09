@@ -701,6 +701,69 @@ What Flow Looks For: What is looked for in a folder: for each language that has 
 |---|---|---|---|
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 
+### `flow.census_cancel`
+
+Stop Taking the Census: Calls a census off and forgets it.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `census` | number | yes | The census, by the number `flow.census_start` gave it. |
+
+### `flow.census_poll`
+
+The Census So Far: How a census is getting on, and once it is done how the folder does each thing today: for each family (the marks of one kind) with a call in the folder, every way it is done. A way is a function that calls the family itself, with how many calls there are of it elsewhere in the folder, worked out as a look works out calls (imports, names); or a use at the top of a file or in a function nothing calls.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Whether it is `done` or `cancelled`, how many `files` there are and how many are `read`, how many `tests_left_out`, `problems`, and `families`, empty until it is done: each `{kind, title, calls, uses, ways, libraries, callees}`. `kind` is the marks' kind (`cipher`) and `title` what a person calls it (`Encryption`); `calls` how many calls of the family itself there are and `uses` how many places the folder does it (the calls of each wrapper, and the calls made outside any); `libraries` the names of the rules found; `callees` what is called as it is written, each `{callee, calls}`, the most called first. A way is `{kind, function, file, place, at, calls, direct, callers, unsure, caller_sites}`: `kind` is `wrapper` (a function others call) or `direct`; `function` its name with what it is written in (`Vault.seal`), null at the top of a file, and `at` where its name is; `place` is the way as a requirement's `only_in` writes it (`file::function`, or the file); `calls` how many calls of the family it makes and `direct` the first 20, each `{callee, rule, at, text}`; `callers` how many calls there are of it from outside it, `unsure` how many of those drift is not sure are to it (matched by name alone from another file, or to a name several functions have), and `caller_sites` the first 5, each `{file, function, at, unsure}`. Ways are the most called first. Lines count from 0.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `census` | number | yes | The census, by the number `flow.census_start` gave it. |
+
+### `flow.census_propose`
+
+What Choosing a Sanctioned Way Would Write: What choosing where a family is called would write, and what would break it today: a requirement that the family's calls are made only in the places chosen (Only Here), a mark tied to the definition if one function was chosen, and each call elsewhere, by the fingerprint a check gives it, so that what is there already can be accepted and only what is new blocks. It reads what the census read. Nothing is written: hand `edits` to `flow.config_edit` when the person says.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{kind, requirement, mark, edits, written, allowed, breaks, already, path, problem}`: the `requirement` and the `mark` (null when a file was chosen, several places were, or the function is not found alone) as `flow.config_edit` takes them, and both as its `edits`; `written`, what the edits alone write, as TOML; `allowed`, how many calls of the family are inside the places; `breaks`, each call outside them as `{fingerprint, requirement, file, function, at, callee, text, said}`; `already`, the names of requirements the folder has about the same calls; `path`, the rules file; and `problem`, why that file would not take the edits, or null. Refused as `bad_choice` when nothing calls the family, or no call of it is in the places; as `not_done` while the census is not done.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `census` | number | yes | A census that is done, by the number `flow.census_start` gave it. |
+| `kind` | string | yes | The family: `cipher`. |
+| `places` | array of string | yes | Where its calls may be made: a way's `place` (`app/security/crypto.py::seal`), or files by glob. At most 100. |
+
+### `flow.census_start`
+
+Take a Census of How the Folder Does Each Thing: Sets a census of a folder going: how it does each thing today, before anything is required of it. Whatever census the folder had is called off. Text that is open and not saved is read as it is; tests are left out unless the folder's own rules say `tests = true`.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{census, listing}`: the census's number, and whether the folder was still being listed.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `kinds` | array of string |  | Only these families (`cipher`, `password-hash`); left out, every kind of mark with a call in the folder. |
+
+### `flow.census_wait`
+
+Wait for the Census: Does not answer until a census is over. For tests: it holds every window up while it waits.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `census` | number | yes | The census, by the number `flow.census_start` gave it. |
+
 ### `flow.config`
 
 Flow Configuration: Everything that sets what flow looks for in a folder, for a window to show as one thing: every pack's rules and the folder's own, each saying where it comes from and whether it is switched off; what the folder requires; how far a look goes; whether tests are read; and how many paths have been reviewed.
@@ -2191,7 +2254,7 @@ Forget Marks: Forgets places kept with `mark.set`. One that is not this document
 
 - Access: `edit`
 - Changes: nothing
-- Gives: Nothing.
+- Gives: Nothing: `null`.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
