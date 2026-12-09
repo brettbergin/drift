@@ -433,34 +433,10 @@ extension EditorWindowController {
         markForFlow(as: .sink)
     }
 
-    /// What What Flow Looks For lists: every rule in force, language
-    /// by language, its sources and then its sinks; and over them the
-    /// rules that are switched off. Choosing a rule switches it off,
-    /// or on.
-    func flowCatalogItems() -> [PaletteItem] {
-        guard let workspace, let catalog = try? workspace.flowCatalog() else { return [] }
-        func items(_ rules: [Flow.Rule], _ what: String, in language: Flow.Language) -> [PaletteItem] {
-            rules.map { rule in
-                let detail = [language.pack, what, rule.kind, rule.framework].compactMap(\.self).joined(separator: "   ")
-                // Choosing a rule switches it off.
-                return PaletteItem(title: rule.name, detail: detail) { [weak self] in
-                    self?.switchFlowRule(rule.name, off: true)
-                }
-            }
-        }
-        let inForce = catalog.languages.flatMap { language in
-            items(language.sources, "source", in: language) + items(language.sinks, "sink", in: language)
-        }
-        // What is switched off first: it is what is come back for,
-        // and the rules in force are many.
-        return flowRulesOffItems(catalog) + inForce
-    }
-
-    /// Lists the sources and sinks that are looked for in this folder,
-    /// to switch one off or on.
+    /// What Flow Looks For: the folder's Flow Console, at its sources
+    /// and sinks, where each is switched off or on.
     @objc public func showFlowCatalog(_: Any?) {
-        guard workspace != nil else { return }
-        showList(flowCatalogItems(), placeholder: "What flow looks for: Return switches a rule off, or on", emptyMessage: "No language here has a catalog")
+        _ = openFlowConsole(at: .rules)
     }
 
     // MARK: The graph

@@ -660,6 +660,11 @@ public final class FlowPanelView: NSView {
             return "Stopped, with \(progress.read) of \(counted(progress.files, "file", "files")) read"
         }
         guard progress.done else {
+            if let servers = progress.servers, servers.asking {
+                return servers.asked == 0
+                    ? "Asking language servers"
+                    : "Asking language servers: \(servers.answered) of \(counted(servers.asked, "call", "calls")) answered"
+            }
             return "Looking: \(progress.read) of \(counted(progress.files, "file", "files"))"
         }
         var paths = progress.paths.isEmpty ? "No paths" : counted(progress.paths.count, "path", "paths")

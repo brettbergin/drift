@@ -984,6 +984,21 @@ extension Flow {
     }
 
     /// How a look is getting on, and, once it is done, what it found.
+    /// How a look's calls being put to the language servers stands.
+    public struct Servers: Decodable, Equatable, Sendable {
+        /// Whether it is still asking.
+        public var asking: Bool
+        /// How many calls are asked about, and how many were answered.
+        public var asked: Int
+        public var answered: Int
+
+        public init(asking: Bool, asked: Int, answered: Int) {
+            self.asking = asking
+            self.asked = asked
+            self.answered = answered
+        }
+    }
+
     public struct Progress: Decodable, Equatable, Sendable {
         public var done: Bool
         public var cancelled: Bool
@@ -1004,6 +1019,9 @@ extension Flow {
         /// The one function the look was asked about, if it was and
         /// there is one.
         public var asked: Asked?
+        /// The look's calls put to the language servers: nil when it
+        /// does not ask them.
+        public var servers: Servers?
 
         public init(
             done: Bool, cancelled: Bool, files: Int, read: Int, paths: [Path], truncated: Bool, problems: [String],

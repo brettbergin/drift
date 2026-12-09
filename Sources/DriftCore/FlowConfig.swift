@@ -96,12 +96,20 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
         /// Whether one of the folder's own takes this pack rule's
         /// place.
         public var overridden: Bool
+        /// Of a sink: the one argument judged, counted from 0; nil for
+        /// every one.
+        public var argument: Int?
+        /// Of a sink: whether what it is handed builds a command, so
+        /// that it is never judged fixed.
+        public var builds: Bool
 
         public init(
             as role: Role, name: String, kind: String, framework: String? = nil, language: String? = nil,
             symbols: [String] = [], query: String? = nil, defined: Defined? = nil, from: String = "folder",
-            on: Bool = true, overridden: Bool = false
+            on: Bool = true, overridden: Bool = false, argument: Int? = nil, builds: Bool = false
         ) {
+            self.argument = argument
+            self.builds = builds
             self.as = role
             self.name = name
             self.kind = kind
@@ -187,6 +195,8 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
     public var disable: [String]
     /// Whether tests are looked through.
     public var tests: Bool
+    /// Whether a look puts its calls to the language servers.
+    public var servers: Bool
     /// The bounds a look goes by.
     public var look: Bounds
     /// Those `[look]` sets.
@@ -247,11 +257,17 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
         public var query: String?
         public var symbols: [String]
         public var defined: Defined?
+        /// A sink's argument judged; left out for every one.
+        public var argument: Int?
+        /// True for a sink that builds a command; left out otherwise.
+        public var builds: Bool?
 
         public init(
             name: String, kind: String, framework: String? = nil, language: String? = nil, query: String? = nil,
-            symbols: [String] = [], defined: Defined? = nil
+            symbols: [String] = [], defined: Defined? = nil, argument: Int? = nil, builds: Bool = false
         ) {
+            self.argument = argument
+            self.builds = builds ? true : nil
             self.name = name
             self.kind = kind
             self.framework = framework
@@ -265,7 +281,8 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
         public init(_ rule: Rule) {
             self.init(
                 name: rule.name, kind: rule.kind, framework: rule.framework, language: rule.language,
-                query: rule.query, symbols: rule.symbols, defined: rule.defined
+                query: rule.query, symbols: rule.symbols, defined: rule.defined,
+                argument: rule.argument, builds: rule.builds
             )
         }
     }
@@ -302,6 +319,8 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
         case enable(String)
         /// Whether test files are looked through.
         case tests(Bool)
+        /// Whether a look puts its calls to the language servers.
+        case servers(Bool)
         /// Sets a bound; nil takes it out, for the usual.
         case look(Bound, Int?)
         /// Adds a rule, or changes the one called `was` (or its own
@@ -315,7 +334,7 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
         case unrequire(String)
 
         private enum Keys: String, CodingKey {
-            case op, name, value, bound, `as`, rule, was, requirement
+            case op, name, value, bound, `as`, rule, was, requirement, on
         }
 
         public func encode(to encoder: any Encoder) throws {
@@ -330,6 +349,9 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
             case let .tests(value):
                 try container.encode("tests", forKey: .op)
                 try container.encode(value, forKey: .value)
+            case let .servers(on):
+                try container.encode("servers", forKey: .op)
+                try container.encode(on, forKey: .on)
             case let .look(bound, value):
                 try container.encode("look", forKey: .op)
                 try container.encode(bound, forKey: .bound)
