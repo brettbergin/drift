@@ -576,3 +576,152 @@ fn a_pack_family_is_there_in_any_folder_without_a_mark_written() {
         );
     }
 }
+
+// A family's bare names, and whose they are (`src/own.rs`). The shapes
+// are the ones real code had: a test file's own `exec` step runner, a
+// vendored library's `var exec = uncurry(...)`, a method handed a
+// `fetch` to run, and a component taking `fetch` out of its props.
+
+#[test]
+fn a_bare_name_the_file_makes_itself_is_not_the_librarys() {
+    let source = "\
+const exec = async (description, fn) => { await fn(); };
+var randomBytes = uncurry(hex.bytes);
+function steps() {
+  exec('open the page', () => {});
+  randomBytes(4);
+}
+class Coalesced {
+  run(fetch, force) {
+    this.current = fetch().finally(() => {});
+  }
+}
+function List({ fetch, options }) {
+  return fetch(options);
+}
+function Other(props) {
+  const { fetch } = props;
+  return fetch({});
+}
+const load = (url) => fetch(url); // http-client
+function real(url) {
+  return fetch(url); // http-client
+}
+class Store {
+  async fetch(id) {
+    return fetch('/api/' + id); // http-client
+  }
+}
+";
+    holds("javascript", source, "//");
+    holds("typescript", source, "//");
+}
+
+#[test]
+fn a_bare_name_imported_from_a_file_beside_is_not_the_librarys() {
+    holds(
+        "javascript",
+        "\
+import { execSync } from './steps';
+import { randomBytes } from 'node:crypto';
+function f(cmd) {
+  execSync(cmd);
+  randomBytes(16); // random
+}
+",
+        "//",
+    );
+    holds(
+        "python",
+        "\
+from .net import urlopen
+from cryptography.fernet import Fernet
+
+def create_engine(url):
+    return url
+
+def f(url, key):
+    urlopen(url)
+    create_engine(url)
+    Fernet(key) # cipher
+",
+        "#",
+    );
+}
+
+#[test]
+fn a_name_imported_from_a_library_is_the_librarys_whatever_it_is_called() {
+    holds(
+        "javascript",
+        "\
+import JWT from 'jsonwebtoken';
+import { exec } from 'node:child_process';
+const { spawn: start } = require('child_process');
+import { exec as step } from './steps';
+function f(token, cmd) {
+  JWT.decode(token); // token
+  exec(cmd); // subprocess
+  start(cmd); // subprocess
+  step(cmd);
+}
+",
+        "//",
+    );
+    holds(
+        "python",
+        "\
+import subprocess as sp
+from subprocess import Popen
+from hashlib import pbkdf2_hmac
+from Crypto.Cipher import AES as A
+
+def f(cmd, pw, salt, key):
+    sp.run(cmd) # subprocess
+    Popen(cmd) # subprocess
+    pbkdf2_hmac('sha256', pw, salt, 1000) # password-hash
+    A.new(key, A.MODE_GCM) # cipher
+",
+        "#",
+    );
+}
+
+#[test]
+fn a_bare_exec_no_library_was_imported_as_is_not_a_subprocess() {
+    holds(
+        "javascript",
+        "\
+import { exec } from 'k6/execution';
+function f(text) {
+  exec(text);
+}
+",
+        "//",
+    );
+}
+
+#[test]
+fn the_calls_real_code_made_that_were_missed_are_found() {
+    holds(
+        "python",
+        "\
+def f(req, url, pw, salt):
+    _urllib.request.urlopen(req) # http-client
+    urllib2.urlopen(url) # http-client
+    pbkdf2_hmac('sha256', pw, salt, 1000) # password-hash
+",
+        "#",
+    );
+    holds(
+        "ruby",
+        "\
+def f(uri, payload, key, token)
+  Net::HTTP::Post.new(uri) # http-client
+  Net::HTTP::Get.new(uri) # http-client
+  ::JWT.encode(payload, key, 'RS256') # token
+  ::JWT.decode(token, key) # token
+  Net::HTTPSuccess.new(uri)
+end
+",
+        "#",
+    );
+}

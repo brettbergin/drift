@@ -340,9 +340,12 @@ fn family(files: &[File], map: &Map, kind: &str, group: Group) -> Family {
         .map(|gathered| way(files, map, gathered))
         .collect();
     ways.sort_by(|a, b| {
-        b.callers
-            .cmp(&a.callers)
-            .then_with(|| (b.callers - b.unsure).cmp(&(a.callers - a.unsure)))
+        // The calls drift is sure of say most: a name half the
+        // folder's methods have (`update`, `start`) is not the way
+        // most of it goes.
+        (b.callers - b.unsure)
+            .cmp(&(a.callers - a.unsure))
+            .then_with(|| b.callers.cmp(&a.callers))
             .then_with(|| b.calls.cmp(&a.calls))
             .then_with(|| a.file.cmp(&b.file))
             .then_with(|| a.function.cmp(&b.function))
@@ -370,6 +373,63 @@ fn family(files: &[File], map: &Map, kind: &str, group: Group) -> Family {
         libraries,
         callees,
     }
+}
+
+/// Whether `call`, written in the file `from` and matched to
+/// `function` of `file` by its name alone, is written as a call of
+/// something else: of a module the calling file imports that is not
+/// `file` (`json.loads` is not `signing.py`'s `loads`), or of another
+/// type than the one `function` is written in (`HeaderMap::new()` is
+/// not `impl Client`'s `new`).
+fn anothers(call: &Call, from: &File, file: &File, function: &crate::Function) -> bool {
+    let callee: String = call.callee.chars().filter(|c| !c.is_whitespace()).collect();
+    let callee = callee.replace("?.", ".").replace("::", ".");
+    let mut parts: Vec<&str> = callee.split('.').collect();
+    if parts.len() < 2 {
+        return false;
+    }
+    parts.pop();
+    let (head, on) = (parts[0], parts[parts.len() - 1]);
+    let named =
+        |text: &str| !text.is_empty() && text.chars().all(|c| c.is_alphanumeric() || c == '_');
+    if let Some(import) = from
+        .facts
+        .imports
+        .iter()
+        .find(|import| import.local == head)
+    {
+        // What the import is of, by its last name, against the file's.
+        let path = std::path::Path::new(&file.path);
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("");
+        let stem = if matches!(stem, "__init__" | "index" | "mod" | "lib") {
+            path.parent()
+                .and_then(|folder| folder.file_name())
+                .and_then(|name| name.to_str())
+                .unwrap_or(stem)
+        } else {
+            stem
+        };
+        let last = |text: &str| {
+            text.rsplit(['.', '/', ':'])
+                .find(|part| !part.is_empty())
+                .unwrap_or("")
+                .to_string()
+        };
+        let of = [
+            last(&import.module),
+            import.name.clone().unwrap_or_default(),
+        ];
+        return !of.iter().any(|name| name == stem);
+    }
+    let typed = on.chars().next().is_some_and(char::is_uppercase);
+    if typed && named(on) && !matches!(on, "Self") {
+        let outer = written_in(&file.facts.text, function);
+        return outer.last().is_some_and(|within| within != on);
+    }
+    false
 }
 
 fn way(files: &[File], map: &Map, gathered: &Gathered) -> Way {
@@ -429,6 +489,11 @@ fn way(files: &[File], map: &Map, gathered: &Gathered) -> Way {
             && function.bytes.start <= call.bytes.start
             && call.bytes.end <= function.bytes.end;
         if own {
+            continue;
+        }
+        if matches!(target.resolved, Resolved::Name { .. })
+            && anothers(call, &files[from.file], file, function)
+        {
             continue;
         }
         let not_sure = !sure(target, call, &files[from.file].family);

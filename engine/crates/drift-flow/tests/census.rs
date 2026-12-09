@@ -351,3 +351,75 @@ fn the_sanctioned_way_itself_is_not_a_family() {
         .collect();
     assert_eq!(kinds, ["cipher"]);
 }
+
+// What real code showed (docs/assertions-proof.md): calls counted as
+// callers that are written as calls of something else.
+
+#[test]
+fn a_call_of_a_module_the_file_imports_is_not_a_call_of_another_files_function() {
+    let files = real(&[
+        (
+            "core/signing.py",
+            "from itsdangerous import TimestampSigner\n\ndef loads(text, key):\n    return TimestampSigner(key).unsign(text)\n",
+        ),
+        (
+            "admin/models.py",
+            "import json\n\ndef message(raw):\n    return json.loads(raw)\n",
+        ),
+        (
+            "sessions/base.py",
+            "from core import signing\n\ndef decode(text, key):\n    return signing.loads(text, key)\n",
+        ),
+    ]);
+    let census = taken(&files);
+    let way = &family(&census, "token").ways[0];
+    assert_eq!(way.place, "core/signing.py::loads");
+    let callers: Vec<&str> = way
+        .caller_sites
+        .iter()
+        .map(|caller| caller.file.as_str())
+        .collect();
+    assert_eq!(callers, ["sessions/base.py"], "{way:#?}");
+    assert_eq!(way.callers, 1);
+}
+
+#[test]
+fn a_way_drift_is_sure_is_called_comes_before_one_matched_by_a_common_name() {
+    let files = real(&[
+        (
+            "core/update.py",
+            "import subprocess\n\ndef update():\n    subprocess.Popen('git pull', shell=True)\n",
+        ),
+        (
+            "core/shell.py",
+            "import subprocess\n\ndef run_tool(argv):\n    return subprocess.run(argv)\n\ndef a():\n    run_tool(['ls'])\n\ndef b():\n    run_tool(['id'])\n",
+        ),
+        (
+            "wire/digest.py",
+            "def digest(h, parts):\n    h.update(parts[0])\n    h.update(parts[1])\n    h.update(parts[2])\n",
+        ),
+    ]);
+    let census = taken(&files);
+    let ways = &family(&census, "subprocess").ways;
+    assert_eq!(
+        lines(family(&census, "subprocess")),
+        [
+            "wrapper core/shell.py::run_tool callers=2 unsure=0 subprocess.run@4",
+            "wrapper core/update.py::update callers=3 unsure=3 subprocess.Popen@4",
+        ],
+        "{ways:#?}"
+    );
+}
+
+#[test]
+fn a_call_of_another_types_function_of_the_same_name_is_not_a_caller() {
+    let files = real(&[(
+        "src/api.rs",
+        "pub struct Client;\n\nimpl Client {\n    pub fn new() -> Self {\n        let _http = reqwest::Client::builder();\n        Client\n    }\n}\n\nfn headers() {\n    let _map = HeaderMap::new();\n    let _zero = Zeroizing::new(1);\n}\n\nfn start() {\n    let _client = Client::new();\n}\n",
+    )]);
+    let census = taken(&files);
+    assert_eq!(
+        lines(family(&census, "http-client")),
+        ["wrapper src/api.rs::Client.new callers=1 unsure=0 reqwest::Client::builder@5"]
+    );
+}

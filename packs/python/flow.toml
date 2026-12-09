@@ -213,7 +213,7 @@ symbols = [
 name = "Python password hashing (bcrypt, argon2, passlib, hashlib, werkzeug, Django)"
 kind = "password-hash"
 symbols = [
-  "bcrypt.hashpw", "bcrypt.checkpw", "bcrypt.kdf",
+  "bcrypt.hashpw", "bcrypt.checkpw", "bcrypt.kdf", "pbkdf2_hmac",
   "PasswordHasher", "argon2.PasswordHasher", "argon2.hash_password",
   "argon2.low_level.hash_secret", "argon2.low_level.hash_secret_raw",
   "low_level.hash_secret", "low_level.hash_secret_raw",
@@ -282,7 +282,7 @@ symbols = [
   "httpx.get", "httpx.post", "httpx.put", "httpx.patch", "httpx.delete",
   "httpx.head", "httpx.options", "httpx.request", "httpx.stream",
   "httpx.Client", "httpx.AsyncClient",
-  "urllib.request.urlopen", "request.urlopen", "urlopen",
+  "urllib.request.urlopen", "request.urlopen", "urlopen", "*.urlopen",
   "urllib.request.Request", "aiohttp.ClientSession", "aiohttp.request",
   "urllib3.PoolManager", "urllib3.request", "http.client.HTTPConnection",
   "http.client.HTTPSConnection", "client.HTTPConnection",

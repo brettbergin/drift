@@ -221,7 +221,11 @@ symbols = [
 # one may be made (`calls = "cipher"`, docs/flow.md, Architecture
 # rules). A mark is neither a source nor a sink: these change no path.
 # Each names a library's own calls as they are written, so that a
-# program's own `encrypt` or `connect` is not one.
+# program's own `encrypt` or `connect` is not one. A bare name here
+# (`fetch`, `execSync`) is not one where the file makes that name
+# itself, and a name a file imports is what it is imported as: `exec`
+# taken from `child_process` is `child_process.exec`, which is why a
+# bare `exec` is not listed (a test's own step runner is called that).
 
 [[mark]]
 name = "JavaScript cipher (node:crypto, Web Crypto, crypto-js, tweetnacl, libsodium)"
@@ -308,7 +312,7 @@ symbols = [
   "child_process.spawnSync", "child_process.execFile",
   "child_process.execFileSync", "child_process.fork", "cp.exec",
   "cp.execSync", "cp.spawn", "cp.spawnSync", "cp.execFile",
-  "cp.execFileSync", "cp.fork", "exec", "execSync", "spawnSync",
+  "cp.execFileSync", "cp.fork", "execSync", "spawnSync",
   "execFile", "execFileSync", "execa", "execaSync", "execaCommand",
   "shell.exec",
 ]
