@@ -252,16 +252,16 @@ struct ArchRulesStandingTests {
 
     @Test("How many rules are broken and by how many paths, or that all hold")
     func counted() {
-        #expect(ArchRules.standing(of: progress([2, 0, 3]), requires: true, waiting: false) == "2 of 3 rules are broken, in 5 places.")
-        #expect(ArchRules.standing(of: progress([1]), requires: true, waiting: false) == "1 of 1 rule is broken, in 1 place.")
-        #expect(ArchRules.standing(of: progress([0, 0]), requires: true, waiting: false) == "All 2 rules hold: nothing breaks one.")
-        #expect(ArchRules.standing(of: progress([0]), requires: true, waiting: false) == "The 1 rule holds: nothing breaks it.")
+        #expect(ArchRules.standing(of: progress([2, 0, 3]), requires: true, waiting: false) == "2 of 3 assertions are broken, in 5 places.")
+        #expect(ArchRules.standing(of: progress([1]), requires: true, waiting: false) == "1 of 1 assertion is broken, in 1 place.")
+        #expect(ArchRules.standing(of: progress([0, 0]), requires: true, waiting: false) == "All 2 assertions hold: nothing breaks one.")
+        #expect(ArchRules.standing(of: progress([0]), requires: true, waiting: false) == "The 1 assertion holds: nothing breaks it.")
     }
 
     @Test("A count made before what waits for Apply says so, and a folder not checked or requiring nothing says that")
     func uncounted() {
         #expect(ArchRules.standing(of: progress([1, 0]), requires: true, waiting: true)
-            == "1 of 2 rules are broken, in 1 place. Counted before the changes that wait for Apply.")
+            == "1 of 2 assertions are broken, in 1 place. Counted before the changes that wait for Apply.")
         #expect(ArchRules.standing(of: nil, requires: true, waiting: false)
             == "Not checked yet: the rules are checked in a window with this folder in front.")
         #expect(ArchRules.standing(of: nil, requires: false, waiting: false) == "This folder requires nothing yet.")

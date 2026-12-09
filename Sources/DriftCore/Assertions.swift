@@ -242,7 +242,7 @@ public enum Assertions {
             // assertion's own message stands in its title.
             let title = saidOf(broken)
             var shown = place
-            if let callee = broken.callee, !callee.isEmpty, !title.contains(callee) {
+            if let callee = broken.callee.map({ shownOr(broken.shown, $0) }), !callee.isEmpty, !title.contains(callee) {
                 shown = "\(place)\(dot)calls \(callee)"
             }
             let detail = switch state {
@@ -456,12 +456,28 @@ public enum Assertions {
     /// What a family calls, as it is written, and how often.
     public struct Callee: Decodable, Equatable, Sendable {
         public var callee: String
+        /// What is called with what it is sent to (`OpenSSL::Cipher.new`,
+        /// whose `callee` is `new`): what to show. Nil from an engine
+        /// that does not say it.
+        public var shown: String?
         public var calls: Int
+
+        /// What to show of it: `shown`, else `callee`.
+        public var said: String { shownOr(shown, callee) }
+    }
+
+    /// What to show of a call: `shown` where the engine says it, else
+    /// `callee`.
+    static func shownOr(_ shown: String?, _ callee: String) -> String {
+        guard let shown, !shown.isEmpty else { return callee }
+        return shown
     }
 
     /// One call of a family, made by a way itself.
     public struct Direct: Decodable, Equatable, Sendable {
         public var callee: String
+        /// What to show in its place, if the engine says (`Callee.shown`).
+        public var shown: String?
         public var rule: String
         public var at: Flow.Place
         public var text: String
@@ -519,14 +535,24 @@ public enum Assertions {
             function != nil ? place : "\(file) (top level)"
         }
 
+        /// Its row's first line: the function, which is what a person
+        /// chooses; the top of a file by the file's own name.
+        public var name: String {
+            function ?? "\(file.split(separator: "/").last.map(String.init) ?? file), at the top of the file"
+        }
+
+        /// Its row's second line: the file it is in, from the folder.
+        public var fileSaid: String { file }
+
         /// What it calls, as written, each once: "Fernet", "AES.new x2".
         public var callees: String {
             var seen: [(callee: String, times: Int)] = []
             for direct in direct {
-                if let index = seen.firstIndex(where: { $0.callee == direct.callee }) {
+                let shown = shownOr(direct.shown, direct.callee)
+                if let index = seen.firstIndex(where: { $0.callee == shown }) {
                     seen[index].times += 1
                 } else {
-                    seen.append((direct.callee, 1))
+                    seen.append((shown, 1))
                 }
             }
             return seen.map { $0.times > 1 ? "\($0.callee) x\($0.times)" : $0.callee }.joined(separator: ", ")
@@ -579,7 +605,7 @@ public enum Assertions {
 
         /// What it calls in all: "AES.new 2, Fernet 2".
         public var called: String {
-            callees.map { "\($0.callee) \($0.calls)" }.joined(separator: ", ")
+            callees.map { "\($0.said) \($0.calls)" }.joined(separator: ", ")
         }
     }
 
@@ -589,20 +615,37 @@ public enum Assertions {
         public var cancelled = false
         public var files = 0
         public var read = 0
+        /// What it is doing, as the engine says: `reading`, `counting`,
+        /// `done`, `cancelled`. Nil from an engine that does not say.
+        public var phase: String?
         public var testsLeftOut = 0
         public var problems: [String] = []
         public var families: [Family] = []
 
-        public init(done: Bool = false, files: Int = 0, read: Int = 0) {
+        public init(done: Bool = false, cancelled: Bool = false, files: Int = 0, read: Int = 0, phase: String? = nil) {
             self.done = done
+            self.cancelled = cancelled
             self.files = files
             self.read = read
+            self.phase = phase
         }
+
+        /// Whether it is under way: its button waits, and a spinner turns.
+        public var working: Bool { !done && !cancelled }
 
         /// What is said over the families: how it is getting on, or what
         /// it found.
         public var said: String {
-            if !done { return "Reading: \(read) of \(files) files" }
+            if cancelled { return "The census was called off." }
+            if !done {
+                // What it is doing is the engine's to say (`phase`): every
+                // file read is not yet the end of it.
+                if phase == "counting" {
+                    return "Counting the ways: \(read) of \(files) files read, working out who calls what..."
+                }
+                if files == 0 { return "Counting the ways: listing the folder's files..." }
+                return "Counting the ways: \(read) of \(files) files read..."
+            }
             if families.isEmpty { return "No family the packs know, and no mark of this folder's, is called here." }
             let several = families.count { $0.ways.count > 1 }
             var said = "\(count(families.count, "family", "families")) found in \(count(files, "file", "files"))."
@@ -620,12 +663,23 @@ public enum Assertions {
         public var function: String?
         public var at: Flow.Place
         public var callee: String
+        /// What to show in its place, if the engine says (`Callee.shown`).
+        public var shown: String?
         public var text: String
         public var said: String
 
+        /// What is called and in which function: "Fernet  in export_rows".
+        /// With `place` under it, it is `line` on two lines.
+        public var what: String {
+            "\(shownOr(shown, callee))  \(function.map { "in \($0)" } ?? "at the top of the file")"
+        }
+
+        /// Where it is: "billing/export.py:6".
+        public var place: String { whereOf(file, at) }
+
         /// "billing/export.py:6  Fernet  in export_rows".
         public var line: String {
-            "\(whereOf(file, at))  \(callee)  \(function.map { "in \($0)" } ?? "at the top of the file")"
+            "\(whereOf(file, at))  \(what)"
         }
     }
 
@@ -669,6 +723,7 @@ public enum Assertions {
                 : "\(n == 1 ? "1 call breaks it" : "\(n) calls break it") today. \(n == 1 ? "It is" : "They are") accepted as debt in .drift/accepted.toml, so the gate blocks only what is new:"
             return Confirm(
                 heading: name, body: body, written: written, debt: debt, breaks: breaks.map(\.line),
+                parts: breaks.map { ConfirmBreak(what: $0.what, place: $0.place, line: $0.line) },
                 canWrite: problem == nil && !edits.isEmpty, button: n == 0 ? "Write" : "Write and Accept \(n)"
             )
         }
@@ -702,10 +757,21 @@ public enum Assertions {
         public var debt: String
         /// Each call that breaks it today, a line each.
         public var breaks: [String]
+        /// The same, each as what is called, and where.
+        public var parts: [ConfirmBreak] = []
         /// Whether it can be written at all.
         public var canWrite: Bool
         /// What the button that writes says.
         public var button: String
+    }
+
+    /// One call that breaks a proposal, as the confirmation lists it: what
+    /// is called and in which function, then where.
+    public struct ConfirmBreak: Equatable, Sendable {
+        public var what: String
+        public var place: String
+        /// Both on one line.
+        public var line: String
     }
 
     /// Who accepts a break: git's `user.name`, or the login name.
@@ -1319,7 +1385,7 @@ public enum Assertions {
                 // What makes the gate hold less is read first.
                 let changes = status.changes.filter { $0.effect == "weaker" } + status.changes.filter { $0.effect != "weaker" }
                 if changes.isEmpty { lines.append(SealLine(text: "Nothing in the three files: only the seal itself.")) }
-                for change in changes {
+                for change in changes.prefix(changesShown) {
                     let effect = switch change.effect {
                     case "weaker": " (weaker)"
                     case "stronger": " (stronger)"
@@ -1327,6 +1393,7 @@ public enum Assertions {
                     }
                     lines.append(SealLine(text: "\(change.file): \(change.said)\(effect)", weaker: change.effect == "weaker"))
                 }
+                if let more = moreChanges(changes.count) { lines.append(SealLine(text: more)) }
                 let weaker = changes.count { $0.effect == "weaker" }
                 if weaker > 0 {
                     lines.append(SealLine(text: "\(weaker == 1 ? "1 of these makes" : "\(weaker) of these make") the gate hold less."))

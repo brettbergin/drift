@@ -88,7 +88,7 @@ struct AssertionsConsoleWindowTests {
         try click(console, "requirement.form.preview")
         try console.finishCensus()
         #expect(text(console, "requirement.form.preview.said") == "What it would break: 1 call today, which you can accept as debt once it is saved")
-        #expect((console.control("requirement.form.preview.0") as? NSButton)?.title.hasPrefix("billing/export.py:5") == true)
+        #expect((console.control("requirement.form.preview.0") as? ClickLabel)?.stringValue.hasPrefix("billing/export.py:5") == true)
 
         try click(console, "requirement.form.save")
         #expect(folder.read(".drift/flow.toml").contains("calls = \"cipher\""))
@@ -128,7 +128,8 @@ struct AssertionsConsoleWindowTests {
         try click(console, "census.take")
         try console.finishCensus()
         let family = try #require((0 ..< 20).first { (console.control("census.\($0)") as? NSButton)?.title.contains("(cipher)") == true })
-        let way = try #require((0 ..< 5).first { (console.control("census.\(family).way.\($0)") as? NSButton)?.title.contains("seal") == true })
+        let way = try #require((0 ..< 5).first { (console.control("census.\(family).way.\($0)") as? ClickLabel)?.stringValue == "seal" })
+        #expect(text(console, "census.\(family).way.\(way).file") == Assertions.soft("app/crypto.py"))
         var asked: Assertions.Confirm?
         console.confirmProposal = { confirm in
             asked = confirm
@@ -248,5 +249,82 @@ struct AssertionsConsoleWindowTests {
         console.finishGateWork()
         #expect(text(console, "gate.title")?.hasSuffix("This folder is not in a git repository") == true)
         #expect(console.control("gate.install") == nil)
+    }
+
+    // MARK: A large folder
+
+    /// A folder whose cipher is called `n` ways: a function of its own in
+    /// each of `n` files.
+    private func many(_ n: Int) throws -> (EditorWindowController, FlowFolder) {
+        var files: [String: String] = [:]
+        for index in 0 ..< n {
+            files["app/part\(index).py"] = "from cryptography.fernet import Fernet\n\n\ndef seal\(index)(key, data):\n    return Fernet(key).encrypt(data)\n"
+        }
+        return try window(files)
+    }
+
+    /// The buttons under `view`.
+    private func buttons(in view: NSView) -> Int {
+        view.subviews.reduce(view is NSButton ? 1 : 0) { $0 + buttons(in: $1) }
+    }
+
+    @Test("A census of hundreds of ways is shown ten at a time, with more on asking, and drawn once")
+    func aLargeCensus() throws {
+        let (controller, _) = try many(240)
+        let console = try console(controller)
+        try click(console, "census.take")
+        // Under way: said where it is, and its button waits.
+        #expect((console.control("census.take") as? NSButton)?.isEnabled == false)
+        #expect(text(console, "census.progress")?.hasPrefix("Counting the ways") == true)
+        try console.finishCensus()
+        let family = try #require((0 ..< 20).first { (console.control("census.\($0)") as? NSButton)?.title.contains("(cipher)") == true })
+        // The most called first, ten of them, and what is left said.
+        #expect(console.control("census.\(family).way.9") != nil)
+        #expect(console.control("census.\(family).way.10") == nil)
+        #expect(text(console, "census.\(family).more.said") == "230 more, less called")
+        #expect((console.control("census.\(family).more") as? NSButton)?.title == "Show 50 More")
+        // Not a button a way: the page holds a few dozen, not hundreds.
+        #expect(buttons(in: console.view) < 40)
+        // Drawn once: what else changes leaves it as it is.
+        let drawn = console.partsDrawn["census"]
+        console.reload()
+        console.rebuild(keepScroll: true)
+        #expect(console.partsDrawn["census"] == drawn)
+        // Asking for more shows fifty more, where they are.
+        try click(console, "census.\(family).more")
+        #expect(console.control("census.\(family).way.59") != nil)
+        #expect(console.control("census.\(family).way.60") == nil)
+        #expect(text(console, "census.\(family).more.said") == "180 more, less called")
+        #expect(kept.told == [])
+    }
+
+    @Test("Hundreds of breaks made debt at once are listed a part at a time")
+    func manyBreaksAccepted() throws {
+        let (controller, folder) = try many(120)
+        let console = try console(controller)
+        try click(console, "census.take")
+        try console.finishCensus()
+        let family = try #require((0 ..< 20).first { (console.control("census.\($0)") as? NSButton)?.title.contains("(cipher)") == true })
+        var asked: Assertions.Confirm?
+        console.confirmProposal = { confirm in
+            asked = confirm
+            return true
+        }
+        try click(console, "census.\(family).way.0.choose")
+        #expect(asked?.button == "Write and Accept 119")
+        #expect(asked?.parts.count == 119)
+        #expect(asked?.parts.first.map { $0.what.hasPrefix("Fernet  in seal") && $0.place.hasPrefix("app/part") } == true)
+        #expect(folder.read(".drift/accepted.toml").contains(Assertions.whyBefore))
+        try settle(controller)
+        // The accepted: ten, and the rest counted.
+        #expect(console.control("accepted.9") != nil)
+        #expect(console.control("accepted.10") == nil)
+        #expect(text(console, "accepted.more.said") == "109 more")
+        // Under the assertion: fifty, and how many more there are.
+        #expect(console.control("requirement.0.break.49") != nil)
+        #expect(console.control("requirement.0.break.50") == nil)
+        #expect(text(console, "requirement.0.more") == "and 69 more: Flow > Check Assertions lists every one")
+        #expect(buttons(in: console.view) < 120)
+        #expect(kept.told == [])
     }
 }

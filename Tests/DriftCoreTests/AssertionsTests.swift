@@ -206,9 +206,9 @@ struct AssertionsTests {
         // Two of the four are breaks the gate would block on.
         #expect(ArchRules.newlyBroken(checked, before: nil).count == 2)
         #expect(ArchRules.news(checked, before: nil) == "Breaks One way to encrypt: billing/export.py:6 (and 1 more)")
-        #expect(ArchRules.standing(of: checked, requires: true, waiting: false) == "1 of 3 rules are broken, in 2 places.")
+        #expect(ArchRules.standing(of: checked, requires: true, waiting: false) == "1 of 3 assertions are broken, in 2 places.")
         #expect(ArchRules.standing(of: "One way to encrypt", in: checked) == "2 calls break it")
-        #expect(ArchRules.summary(of: checked) == "1 architecture rule broken: One way to encrypt")
+        #expect(ArchRules.summary(of: checked) == "1 assertion broken: One way to encrypt")
         // The list leaves out what is accepted, and says what it is not
         // sure of.
         let rows = ArchRules.rows(of: checked)
@@ -222,7 +222,7 @@ struct AssertionsTests {
         // gone.
         var after = checked
         after.broken.removeAll { $0.blocks }
-        #expect(ArchRules.news(after, before: checked) == "No architecture rule is broken now")
+        #expect(ArchRules.news(after, before: checked) == "No assertion is broken now")
     }
 
     // MARK: The form
@@ -419,7 +419,7 @@ struct AssertionsTests {
         #expect(ways[0].callerSites[0].said == "app/accounts.py:7  in register")
         #expect(ways[0].callerSites[1].said == "tools/cli.py:4  at the top of the file  (not sure)")
         // Not done yet, and nothing found.
-        #expect(Assertions.Census(files: 40, read: 12).said == "Reading: 12 of 40 files")
+        #expect(Assertions.Census(files: 40, read: 12).said == "Counting the ways: 12 of 40 files read...")
         #expect(Assertions.Census(done: true).said.hasPrefix("No family the packs know"))
     }
 

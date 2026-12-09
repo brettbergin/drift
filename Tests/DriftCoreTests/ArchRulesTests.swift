@@ -54,7 +54,7 @@ struct ArchRulesTests {
         #expect(broken.at.start == TextPosition(line: 1, column: 4))
         #expect(broken.said == "Logins are checked: Flask request data at app.py:7 reaches here by calls, passing no auth")
         #expect(broken.path.steps.map(\.place) == ["app.py:7", "app.py:8", "store/db.py:2"])
-        #expect(ArchRules.summary(of: found) == "1 architecture rule broken: Logins are checked")
+        #expect(ArchRules.summary(of: found) == "1 assertion broken: Logins are checked")
     }
 
     @Test("A folder that requires nothing is checked at once, and nothing is said")

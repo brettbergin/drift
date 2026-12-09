@@ -86,8 +86,21 @@ public final class FlowConsoleTab: PaneTab {
     var gitName: String?
     /// The census under way or last taken, and what waits for it.
     var censusID: UInt64?
-    var census: Assertions.Census?
+    var census: Assertions.Census? {
+        didSet { censusDrawn += 1 }
+    }
+    /// How many times the census changed: what its part is kept by.
+    var censusDrawn = 0
     var censusTimer: Timer?
+    /// What says how the census is getting on, changed in place.
+    weak var censusSaid: NSTextField?
+    weak var censusSpinner: NSProgressIndicator?
+    /// What says how the check of the assertions is getting on.
+    weak var checkingSaid: NSTextField?
+    /// How many times more was asked for, of each family's ways (by
+    /// kind) and of the accepted breaks.
+    var waysAsked: [String: Int] = [:]
+    var acceptedAsked = 0
     var afterCensus: [(UInt64) -> Void] = []
     /// The census's families folded away, by kind.
     var folded: Set<String> = []
@@ -116,6 +129,9 @@ public final class FlowConsoleTab: PaneTab {
     var found: () -> Flow.Progress? = { nil }
     /// What the window's last check of the folder's requirements found.
     var checked: () -> ArchRules.Progress? = { nil }
+    /// Whether the window is checking the folder's assertions, and how
+    /// far it has read.
+    var checking: () -> (under: Bool, progress: ArchRules.Progress?) = { (false, nil) }
     /// The personal settings the Look section shows.
     var settings: () -> (autoLook: Bool, groupBy: FlowGrouping) = { (true, .kind) }
     /// The folder's file was changed from here: the window looks again.
@@ -133,6 +149,19 @@ public final class FlowConsoleTab: PaneTab {
     private var handlers: [SettingsAction] = []
     /// Its controls by name. For tests.
     private(set) var controls: [String: NSView] = [:]
+
+    /// A part of a page, kept while what it is drawn from is the same: a
+    /// census of thousands of ways is drawn once, not at every change.
+    private struct Part {
+        var key: AnyHashable
+        var views: [NSView]
+        var handlers: [SettingsAction]
+        var controls: [String: NSView]
+    }
+
+    private var parts: [String: Part] = [:]
+    /// How many times each part was drawn. For tests.
+    private(set) var partsDrawn: [String: Int] = [:]
     /// The query being typed, while the rule form shows.
     private weak var queryView: NSTextView?
 
@@ -143,6 +172,7 @@ public final class FlowConsoleTab: PaneTab {
         view = FlowConsoleView(theme: theme)
         view.onPick = { [weak self] section in self?.show(section) }
         view.onFocus = { [weak self] in self?.onFocus() }
+        view.onWidth = { [weak self] in self?.rebuild(keepScroll: true) }
     }
 
     public var title: String {
@@ -706,6 +736,39 @@ public final class FlowConsoleTab: PaneTab {
         return views
     }
 
+    // MARK: Parts
+
+    /// The part called `name`: drawn by `draw`, or as it was last drawn
+    /// if `key` (and the width there is) is the same.
+    func part(_ name: String, key: AnyHashable, _ draw: () -> [NSView]) -> [NSView] {
+        let key = AnyHashable([key, AnyHashable(Int(contentWidth))])
+        if let kept = parts[name], kept.key == key {
+            handlers += kept.handlers
+            controls.merge(kept.controls) { _, kept in kept }
+            return kept.views
+        }
+        let firstHandler = handlers.count
+        let before = Set(controls.keys)
+        let views = draw()
+        parts[name] = Part(
+            key: key, views: views, handlers: Array(handlers[firstHandler...]),
+            controls: controls.filter { !before.contains($0.key) }
+        )
+        partsDrawn[name, default: 0] += 1
+        return views
+    }
+
+    /// Lets go of every part drawn: each is drawn again when next shown.
+    func forgetParts() {
+        parts = [:]
+    }
+
+    /// The width text in the section takes: what there is, up to 1000.
+    var contentWidth: CGFloat {
+        let there = (view.detail.contentSize.width / 40).rounded(.down) * 40 - 44
+        return there > 200 ? min(there, 1000) : 640
+    }
+
     // MARK: Making controls
 
     func keep(_ run: @escaping (Any?) -> Void) -> SettingsAction {
@@ -746,7 +809,7 @@ public final class FlowConsoleTab: PaneTab {
 
     func wrapping(_ text: String) -> NSTextField {
         let label = NSTextField(wrappingLabelWithString: text)
-        label.preferredMaxLayoutWidth = 640
+        label.preferredMaxLayoutWidth = contentWidth
         label.isSelectable = true
         return label
     }

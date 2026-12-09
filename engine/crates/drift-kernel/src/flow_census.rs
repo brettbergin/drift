@@ -128,15 +128,18 @@ fn census_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     let spawned = thread::Builder::new()
         .name("drift-census".to_owned())
         .spawn(move || {
-            take(
-                &from,
-                &files,
-                packs,
-                kinds.as_deref(),
-                &unsaved,
-                &kept,
-                &running,
-            );
+            let shared = running.clone();
+            shared.run("census", || {
+                take(
+                    &from,
+                    &files,
+                    packs,
+                    kinds.as_deref(),
+                    &unsaved,
+                    &kept,
+                    &running,
+                );
+            });
         });
     if spawned.is_err() {
         shared.finish(|progress| {

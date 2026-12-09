@@ -157,6 +157,25 @@ impl Shared {
         });
         self.done.notify_all();
     }
+
+    /// Runs `work`, the whole of what a thread of its own does for a look,
+    /// a check or a census. If it panics, that is a problem of `what`,
+    /// said, and it is over: nothing waits on it for ever, and the app it
+    /// is in goes on.
+    pub(crate) fn run(&self, what: &str, work: impl FnOnce()) {
+        if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+            let why = panic
+                .downcast_ref::<&str>()
+                .map(|why| (*why).to_owned())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "for no reason it gave".to_owned());
+            self.finish(|progress| {
+                progress
+                    .problems
+                    .push(format!("the {what} stopped part way: {why}"));
+            });
+        }
+    }
 }
 
 /// What a look through a folder found in each of its files, for the
@@ -845,19 +864,22 @@ pub(crate) fn begin(engine: &mut Engine, args: Value) -> Result<(u64, Look, bool
     let spawned = thread::Builder::new()
         .name("drift-flow".to_owned())
         .spawn(move || {
-            look(
-                &from,
-                &files,
-                tests,
-                packs,
-                &unsaved,
-                &bounds,
-                &known,
-                &kept,
-                since.as_ref(),
-                ask.as_ref(),
-                &running,
-            );
+            let shared = running.clone();
+            shared.run("look", || {
+                look(
+                    &from,
+                    &files,
+                    tests,
+                    packs,
+                    &unsaved,
+                    &bounds,
+                    &known,
+                    &kept,
+                    since.as_ref(),
+                    ask.as_ref(),
+                    &running,
+                )
+            });
         });
     if spawned.is_err() {
         // No thread to be had: a look that found nothing, and says so.
@@ -1303,3 +1325,27 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         run: flow_wait,
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::Shared;
+
+    #[test]
+    fn work_that_panics_is_a_problem_of_its_own_and_over() {
+        let shared = Shared::new();
+        shared.run("census", || panic!("a file it could not read"));
+        let progress = shared.progress.lock().unwrap();
+        assert!(progress.done);
+        assert_eq!(
+            progress.problems,
+            ["the census stopped part way: a file it could not read"]
+        );
+    }
+
+    #[test]
+    fn work_that_ends_is_left_to_say_so_itself() {
+        let shared = Shared::new();
+        shared.run("check", || {});
+        assert!(!shared.progress.lock().unwrap().done);
+    }
+}

@@ -218,7 +218,12 @@ fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let (running, from) = (shared.clone(), root.clone());
     let spawned = thread::Builder::new()
         .name("drift-arch".to_owned())
-        .spawn(move || check_folder(&from, &files, packs, &unsaved, &kept, &running));
+        .spawn(move || {
+            let shared = running.clone();
+            shared.run("check", || {
+                check_folder(&from, &files, packs, &unsaved, &kept, &running);
+            });
+        });
     if spawned.is_err() {
         shared.finish(|progress| {
             progress
