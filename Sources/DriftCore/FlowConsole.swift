@@ -178,6 +178,8 @@ public enum FlowConsole {
         if let framework = rule.framework, !framework.isEmpty { parts.append(framework) }
         parts.append(rule.isFolders ? "this folder's" : "pack")
         if rule.overridden { parts.append("overridden by this folder") }
+        if let argument = rule.argument { parts.append("judges argument \(argument)") }
+        if rule.builds { parts.append("builds a command") }
         return parts.joined(separator: " · ")
     }
 

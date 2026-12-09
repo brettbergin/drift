@@ -732,6 +732,10 @@ A pack's rule is changed by Override in This Folder, which copies it
 into the folder's file, where it takes the pack's place. A rule being
 written is tried before it is saved (`flow.config_try`). Your own
 `flow.auto_look` and `flow.group_by` (docs/config.md) are in Look too.
+A sink's form also sets which argument it judges and whether it
+builds a command (`argument`, `builds`); Look switches `servers`, a
+look's calls put to the language servers, and the Flow panel says how
+many they have answered while it asks.
 
 ## Commands
 

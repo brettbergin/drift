@@ -197,6 +197,39 @@ struct FlowConsoleWindowTests {
         #expect(try rule(console, "The queue, read", from: "folder").kind == "queue")
     }
 
+    @Test("A sink says which argument is judged and whether it builds a command; a source has neither")
+    func sinkArgument() throws {
+        let (controller, folder) = try window()
+        let console = try #require(controller.openFlowConsole(at: .rules))
+        try click(console, "rules.add.source")
+        #expect(console.control("form.argument") == nil)
+        #expect(console.control("form.builds") == nil)
+        try click(console, "form.cancel")
+        let shell = try rule(console, "Our own shell", from: "folder")
+        try click(console, "\(FlowConsoleTab.key(shell)).edit")
+        try type("x", into: "form.argument", of: console)
+        try click(console, "form.save")
+        #expect(console.message == "The argument judged is a number from 0, or blank for every one")
+        #expect(console.ruleForm != nil)
+        try type("0", into: "form.argument", of: console)
+        let builds = try #require(console.control("form.builds") as? NSButton)
+        builds.state = .on
+        _ = builds.sendAction(builds.action, to: builds.target)
+        try click(console, "form.save")
+        #expect(console.ruleForm == nil)
+        let saved = try rule(console, "Our own shell", from: "folder")
+        #expect(saved.argument == 0)
+        #expect(saved.builds)
+        #expect(folder.read(".drift/flow.toml").contains("argument = 0"))
+        #expect((console.control("\(FlowConsoleTab.key(saved)).detail") as? NSTextField)?.stringValue.contains("judges argument 0 · builds a command") == true)
+        // Blank again: every argument.
+        try click(console, "\(FlowConsoleTab.key(saved)).edit")
+        #expect((console.control("form.argument") as? NSTextField)?.stringValue == "0")
+        try type("", into: "form.argument", of: console)
+        try click(console, "form.save")
+        #expect(try rule(console, "Our own shell", from: "folder").argument == nil)
+    }
+
     @Test("A rule that can find nothing is refused, and its form stays to be put right")
     func refused() throws {
         let (controller, folder) = try window()
@@ -249,6 +282,15 @@ struct FlowConsoleWindowTests {
         try click(console, "look.depth.usual")
         #expect(console.config?.look.depth == usual)
         #expect(console.config?.lookSet == [:])
+
+        let servers = try #require(console.control("look.servers") as? NSButton)
+        #expect(servers.state == .off)
+        servers.state = .on
+        _ = servers.sendAction(servers.action, to: servers.target)
+        #expect(console.config?.servers == true)
+        #expect(folder.read(".drift/flow.toml").contains("servers = true"))
+        #expect(console.message == "A look asks the language servers where calls go")
+        #expect(console.control("look.servers.note") != nil)
 
         let tests = try #require(console.control("look.tests") as? NSButton)
         tests.state = .on

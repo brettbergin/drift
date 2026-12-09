@@ -57,6 +57,9 @@ struct FlowConsoleTests {
         #expect(shell.from == "folder")
         #expect(shell.symbols == ["run_shell"])
         #expect(shell.on)
+        #expect(shell.argument == nil)
+        #expect(!shell.builds)
+        #expect(!config.servers)
         let flask = try #require(config.rules.first { $0.name == "Flask request data" })
         #expect(flask.from == "pack")
         #expect(flask.language == "python")
@@ -92,6 +95,33 @@ struct FlowConsoleTests {
         let back = try workspace.flowConfig()
         #expect(back.disable == ["Template rendering"])
         #expect(back.look == back.usual)
+    }
+
+    @Test("A sink's argument and whether it builds a command are written and said, and the servers switch is set")
+    func sinkAndServers() throws {
+        let (workspace, folder) = try open(["app.py": "x = 1\n", ".drift/flow.toml": Self.rules])
+        let before = try workspace.flowConfig()
+        let shell = FlowConfig.RuleEntry(name: "Our own shell", kind: "command", symbols: ["run_shell"], argument: 1, builds: true)
+        try workspace.editFlowConfig([.put(.sink, shell, was: "Our own shell"), .servers(true)], version: before.version)
+        let text = Self.read(folder, ".drift/flow.toml")
+        #expect(text.contains("argument = 1"))
+        #expect(text.contains("builds = true"))
+        #expect(text.contains("servers = true"))
+        let after = try workspace.flowConfig()
+        #expect(after.servers)
+        let ours = try #require(after.rules.first { $0.name == "Our own shell" })
+        #expect(ours.argument == 1)
+        #expect(ours.builds)
+        #expect(FlowConfig.RuleEntry(ours) == shell)
+        // A pack's SQL sink says the argument it judges.
+        #expect(after.rules.contains { $0.as == .sink && $0.from == "pack" && $0.argument == 0 })
+        // Taken out again.
+        let plain = FlowConfig.RuleEntry(name: "Our own shell", kind: "command", symbols: ["run_shell"])
+        try workspace.editFlowConfig([.put(.sink, plain, was: "Our own shell"), .servers(false)], version: after.version)
+        let back = try workspace.flowConfig()
+        #expect(!back.servers)
+        #expect(back.rules.first { $0.name == "Our own shell" }.map { ($0.argument, $0.builds) } ?? (9, true) == (nil, false))
+        #expect(!Self.read(folder, ".drift/flow.toml").contains("argument"))
     }
 
     @Test("A pack's rule is overridden by a copy of it in the folder, which then takes its place")
@@ -233,6 +263,11 @@ struct FlowConsoleTests {
         rule.overridden = true
         #expect(FlowConsole.detail(of: rule) == "sql · sqlite3 · pack · overridden by this folder")
         #expect(FlowConsole.detail(of: Self.rule("Mine", .mark, kind: "auth", from: "folder")) == "auth · this folder's")
+        var shell = Self.rule("Shell", .sink, kind: "command", from: "folder")
+        shell.argument = 0
+        #expect(FlowConsole.detail(of: shell) == "command · this folder's · judges argument 0")
+        shell.builds = true
+        #expect(FlowConsole.detail(of: shell) == "command · this folder's · judges argument 0 · builds a command")
     }
 
     @Test("A name switched off that no rule has is listed, to be taken out, once")
@@ -320,6 +355,9 @@ struct FlowConsoleTests {
         #expect(try json(.look(.each, nil)) == #"{"bound":"each","op":"look"}"#)
         #expect(try json(.look(.each, 3)) == #"{"bound":"each","op":"look","value":3}"#)
         #expect(try json(.tests(false)) == #"{"op":"tests","value":false}"#)
+        #expect(try json(.servers(true)) == #"{"on":true,"op":"servers"}"#)
+        #expect(try json(.put(.sink, FlowConfig.RuleEntry(name: "n", kind: "k", symbols: ["s"], argument: 0, builds: true)))
+            == #"{"as":"sink","op":"put","rule":{"argument":0,"builds":true,"kind":"k","name":"n","symbols":["s"]}}"#)
         #expect(try json(.remove(.mark, "m")) == #"{"as":"mark","name":"m","op":"remove"}"#)
         #expect(try json(.put(.sink, FlowConfig.RuleEntry(name: "n", kind: "k", symbols: ["s"]), was: "o"))
             == #"{"as":"sink","op":"put","rule":{"kind":"k","name":"n","symbols":["s"]},"was":"o"}"#)
@@ -331,17 +369,17 @@ struct FlowConsoleTests {
 
     private static let answer = """
     {"path": "/f/.drift/flow.toml", "exists": true, "version": "0123456789abcdef", "problem": null,
-     "disable": ["Template rendering"], "tests": false,
+     "disable": ["Template rendering"], "tests": false, "servers": false,
      "look": {"depth": 8, "returns": 4, "each": 3, "limit": 500}, "look_set": {},
      "usual": {"depth": 8, "returns": 4, "each": 3, "limit": 500},
      "most": {"depth": 32, "returns": 32, "each": 20, "limit": 5000},
      "rules": [
       {"as": "source", "name": "Flask request data", "kind": "request", "framework": "flask", "language": "python",
-       "symbols": [], "query": "(x) @source", "defined": null, "from": "pack", "on": true, "overridden": false},
+       "symbols": [], "query": "(x) @source", "defined": null, "from": "pack", "on": true, "overridden": false, "argument": null, "builds": false},
       {"as": "sink", "name": "SQL execution", "kind": "sql", "framework": null, "language": "python",
-       "symbols": ["execute"], "query": null, "defined": null, "from": "pack", "on": true, "overridden": false},
+       "symbols": ["execute"], "query": null, "defined": null, "from": "pack", "on": true, "overridden": false, "argument": null, "builds": false},
       {"as": "sink", "name": "Template rendering", "kind": "template", "framework": null, "language": "python",
-       "symbols": ["render"], "query": null, "defined": null, "from": "pack", "on": false, "overridden": false}
+       "symbols": ["render"], "query": null, "defined": null, "from": "pack", "on": false, "overridden": false, "argument": null, "builds": false}
      ],
      "requirements": [{"name": "New requirement", "from": "request", "to": "sql", "through": "auth", "message": null, "unknown": ["auth"]}],
      "reviews": {"fine": 2, "fix": 1, "problem": null},

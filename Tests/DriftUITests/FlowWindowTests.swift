@@ -135,6 +135,11 @@ struct FlowWindowTests {
             Flow.Progress(done: done, cancelled: cancelled, files: files, read: read, paths: paths, truncated: truncated, problems: problems)
         }
         #expect(said(progress(done: false, read: 12)) == "Looking: 12 of 40 files")
+        var asking = progress(done: false)
+        asking.servers = Flow.Servers(asking: true, asked: 12, answered: 5)
+        #expect(said(asking) == "Asking language servers: 5 of 12 calls answered")
+        asking.servers = Flow.Servers(asking: true, asked: 0, answered: 0)
+        #expect(said(asking) == "Asking language servers")
         #expect(said(progress()) == "No paths, in 40 files")
         #expect(said(progress(files: 1, read: 1)) == "No paths, in 1 file")
         #expect(said(progress(cancelled: true, read: 3)) == "Stopped, with 3 of 40 files read")
