@@ -135,6 +135,11 @@ struct FlowWindowTests {
             Flow.Progress(done: done, cancelled: cancelled, files: files, read: read, paths: paths, truncated: truncated, problems: problems)
         }
         #expect(said(progress(done: false, read: 12)) == "Looking: 12 of 40 files")
+        var asking = progress(done: false)
+        asking.servers = Flow.Servers(asking: true, asked: 12, answered: 5)
+        #expect(said(asking) == "Asking language servers: 5 of 12 calls answered")
+        asking.servers = Flow.Servers(asking: true, asked: 0, answered: 0)
+        #expect(said(asking) == "Asking language servers")
         #expect(said(progress()) == "No paths, in 40 files")
         #expect(said(progress(files: 1, read: 1)) == "No paths, in 1 file")
         #expect(said(progress(cancelled: true, read: 3)) == "Stopped, with 3 of 40 files read")
@@ -359,23 +364,27 @@ struct FlowWindowTests {
         #expect(controller.statusText.hasPrefix("No name at the caret   "), "\(controller.statusText)")
     }
 
-    @Test("What Flow Looks For lists the rules in force, each with its language and its kind")
+    @Test("What Flow Looks For opens the folder's Flow Console at Sources & Sinks, every rule there with its language and its kind")
     func catalog() throws {
         let (controller, _) = try window()
         controller.showFlowCatalog(nil)
-        #expect(controller.isShowingPalette)
-        controller.dismissPalette()
-        let rules = controller.flowCatalogItems()
-        let flask = try #require(rules.first { $0.title == "Flask request data" })
-        #expect(flask.detail == "python   source   request   flask")
-        let sql = rules.filter { $0.title == "SQL execution" }
-        #expect(sql.map(\.detail) == [
-            "bash   sink   sql", "go   sink   sql", "javascript   sink   sql", "python   sink   sql",
-            "rust   sink   sql", "tsx   sink   sql", "typescript   sink   sql",
-        ])
+        #expect(!controller.isShowingPalette)
+        let console = try #require(controller.focusedConsole)
+        #expect(console.section == .rules)
+        let config = try #require(console.config)
+        let flask = try #require(config.rules.first { $0.name == "Flask request data" })
+        #expect(FlowConsole.detail(of: flask).hasPrefix("request"))
+        #expect(console.control("\(FlowConsoleTab.key(flask)).switch") != nil)
+        let sql = config.rules.filter { $0.name == "SQL execution" }.compactMap(\.language)
+        #expect(sql == ["bash", "go", "javascript", "python", "rust", "tsx", "typescript"])
+        // Chosen again from elsewhere in the console, it goes back to
+        // Sources & Sinks, in the same tab.
+        console.show(.look)
+        controller.showFlowCatalog(nil)
+        #expect(controller.focusedConsole === console)
+        #expect(console.section == .rules)
+        #expect(controller.flowConsoles.count == 1)
     }
-
-    // MARK: The graph
 
     @Test("Show Flow Graph draws what was found: a box for each function, and choosing one goes to it")
     func graph() throws {
@@ -766,47 +775,6 @@ struct FlowWindowTests {
         // A mark that was taken back since the list was made.
         items[1].run()
         #expect(controller.statusText.hasPrefix("audit is not marked as a sink   "), "\(controller.statusText)")
-    }
-
-    @Test("Choosing a rule in What Flow Looks For switches it off, and choosing it again on; the lists follow")
-    func switchingARule() throws {
-        let (controller, folder) = try window()
-        try find(controller)
-        #expect(controller.flowPanel.list.flows.paths.count == 2)
-        let eval = try #require(controller.flowCatalogItems().first { $0.title == "Code evaluation" && $0.detail.hasPrefix("python") })
-        eval.run()
-        #expect(folder.read(".drift/flow.toml") == "disable = [\"Code evaluation\"]\n")
-        #expect(controller.statusText.hasPrefix("Code evaluation is switched off   "), "\(controller.statusText)")
-        #expect(controller.isShowingPalette, "the list is up again, as it now is")
-        controller.dismissPalette()
-        let off = controller.flowCatalogItems().filter { $0.title == "Code evaluation" }
-        #expect(off.count > 1, "by name, in every language that has it")
-        #expect(off.allSatisfy { $0.detail.hasSuffix("   switched off") })
-        #expect(off.contains { $0.detail == "python   sink   eval   switched off" }, "each with its language and its kind")
-        #expect(controller.flowCatalogItems().contains { $0.title == "SQL execution" && $0.detail == "python   sink   sql" })
-        // Having looked before, it looks again by itself.
-        try controller.finishLookingForFlows()
-        #expect(controller.flowPanel.list.flows.paths.map(\.title) == ["Flask request data to SQL execution"])
-        off[0].run()
-        #expect(folder.read(".drift/flow.toml") == "disable = []\n")
-        #expect(controller.statusText.hasPrefix("Code evaluation is switched on   "), "\(controller.statusText)")
-        controller.dismissPalette()
-        #expect(controller.flowCatalogItems().contains { $0.title == "Code evaluation" && $0.detail == "python   sink   eval" })
-        try controller.finishLookingForFlows()
-        #expect(controller.flowPanel.list.flows.paths.count == 2)
-        // A name in `disable` that no rule has is still listed, to
-        // be taken out.
-        try folder.write(".drift/flow.toml", "disable = [\"No such rule\"]\n")
-        let stray = controller.flowCatalogItems().filter { $0.title == "No such rule" }
-        #expect(stray.map(\.detail) == ["switched off"])
-        stray.first?.run()
-        #expect(folder.read(".drift/flow.toml") == "disable = []\n")
-        controller.dismissPalette()
-        // A `disable` that cannot be read is said, and left.
-        try folder.write(".drift/flow.toml", "disable = [\"a\", 2]\n")
-        eval.run()
-        #expect(controller.statusText.hasPrefix("Code evaluation could not be switched off: "), "\(controller.statusText)")
-        #expect(folder.read(".drift/flow.toml") == "disable = [\"a\", 2]\n")
     }
 
     @Test("Mark This Definition asks for a mark of the one thing the name at the caret is, and says what was made")

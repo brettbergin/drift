@@ -164,12 +164,22 @@ public enum FlowConsole {
         return counts
     }
 
+    /// The names `disable` switches off that no rule has: each once,
+    /// as written, to be taken out.
+    public static func strays(_ config: FlowConfig) -> [String] {
+        let named = Set(config.rules.map(\.name))
+        var seen = Set<String>()
+        return config.disable.filter { !named.contains($0) && seen.insert($0).inserted }
+    }
+
     /// What a rule's row says of it, after its name.
     public static func detail(of rule: FlowConfig.Rule) -> String {
         var parts = [rule.kind]
         if let framework = rule.framework, !framework.isEmpty { parts.append(framework) }
         parts.append(rule.isFolders ? "this folder's" : "pack")
         if rule.overridden { parts.append("overridden by this folder") }
+        if let argument = rule.argument { parts.append("judges argument \(argument)") }
+        if rule.builds { parts.append("builds a command") }
         return parts.joined(separator: " · ")
     }
 
