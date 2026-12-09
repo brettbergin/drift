@@ -55,6 +55,7 @@ fn requirement(from: &str, to: &str, through: Option<&str>) -> Requirement {
         to: to.to_string(),
         through: through.map(str::to_string),
         message: None,
+        ..Requirement::default()
     }
 }
 
@@ -68,10 +69,10 @@ fn broken(sources: &[(&str, &str)], requirements: &[Requirement]) -> Vec<String>
             format!(
                 "{}: {}:{} to {}:{}",
                 broken.requirement,
-                broken.path.source.file,
-                broken.path.source.at.line + 1,
-                broken.path.sink.file,
-                broken.path.sink.at.line + 1
+                broken.path().expect("a path").source.file,
+                broken.path().expect("a path").source.at.line + 1,
+                broken.path().expect("a path").sink.file,
+                broken.path().expect("a path").sink.at.line + 1
             )
         })
         .collect()
@@ -216,7 +217,8 @@ def unchecked(q):
     );
     assert_eq!(found.broken.len(), 1);
     let through: Vec<&str> = found.broken[0]
-        .path
+        .path()
+        .expect("a path")
         .hops
         .iter()
         .filter_map(|hop| hop.to.as_deref())
@@ -398,6 +400,7 @@ to = "eval"
                 to: "sql".to_string(),
                 through: Some("auth".to_string()),
                 message: Some("call require_login first".to_string()),
+                ..Requirement::default()
             },
             Requirement {
                 name: "No eval".to_string(),
@@ -405,6 +408,7 @@ to = "eval"
                 to: "eval".to_string(),
                 through: None,
                 message: None,
+                ..Requirement::default()
             },
         ]
     );

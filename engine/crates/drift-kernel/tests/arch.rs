@@ -189,7 +189,8 @@ fn a_path_that_skips_the_check_breaks_the_requirement_at_its_sink() {
     );
     assert_eq!(
         found["requirements"],
-        json!([{"name": "Logins are checked", "from": "request", "to": "sql", "through": "auth", "broken": 1}])
+        json!([{"name": "Logins are checked", "from": "request", "to": "sql", "through": "auth",
+                "calls": null, "only_in": [], "broken": 1}])
     );
     // The path is a path as a look gives one.
     assert_eq!(
@@ -369,7 +370,12 @@ fn a_name_is_marked_as_being_for_something() {
         .iter()
         .map(|mark| mark["name"].as_str().unwrap())
         .collect();
-    assert_eq!(marks, ["Login check", "check_user (marked auth)"]);
+    // The pack's families first, then the folder's own.
+    assert!(marks[0].starts_with("Python cipher"), "{marks:?}");
+    assert_eq!(
+        marks[marks.len() - 2..],
+        ["Login check", "check_user (marked auth)"]
+    );
     assert_eq!(
         catalog["requirements"][0]["name"],
         json!("Logins are checked")
@@ -397,4 +403,73 @@ fn closing_the_folder_takes_its_marks_back() {
         run(&mut engine, "lsp.problems", json!({}))["files"],
         json!([])
     );
+}
+
+#[test]
+fn a_call_made_outside_where_it_may_be_breaks_it_at_the_call_with_a_fingerprint() {
+    let crypto = "\
+from cryptography.fernet import Fernet
+
+
+def encrypt(key, data):
+    return Fernet(key).encrypt(data)
+";
+    let billing = "\
+def export(key, rows):
+    return Fernet(key).encrypt(rows)
+";
+    let tree = Tree::new(&[
+        ("app/security/crypto.py", crypto),
+        ("app/billing/export.py", billing),
+        (
+            ".drift/flow.toml",
+            "[[require]]\nname = \"One way to encrypt\"\ncalls = \"cipher\"\n\
+             only_in = [\"app/security/crypto.py\"]\n",
+        ),
+    ]);
+    let (mut engine, workspace) = tree.open();
+    let (doc, view) = open(&mut engine, &tree.path("app/billing/export.py"));
+    let found = checked(&mut engine, workspace);
+    assert_eq!(found["problems"], json!([]));
+    assert_eq!(
+        broken(&found),
+        [
+            "One way to encrypt at app/billing/export.py:1:11: One way to encrypt: Fernet is called \
+          here, outside app/security/crypto.py"
+        ]
+    );
+    assert_eq!(
+        found["requirements"],
+        json!([{"name": "One way to encrypt", "from": "", "to": "", "through": null,
+                "calls": "cipher", "only_in": ["app/security/crypto.py"], "broken": 1}])
+    );
+    let entry = &found["broken"][0];
+    let fingerprint = entry["fingerprint"]
+        .as_str()
+        .expect("a fingerprint")
+        .to_string();
+    assert_eq!(fingerprint.len(), 16);
+    assert_eq!(entry["calls"], json!("cipher"));
+    assert_eq!(entry["callee"], json!("Fernet"));
+    // A shell that reads only paths still reads it: the call alone, at
+    // both ends.
+    assert_eq!(
+        entry["path"]["sink"]["file"],
+        json!("app/billing/export.py")
+    );
+    assert_eq!(entry["path"]["hops"], json!([]));
+    assert_eq!(entry["path"]["fingerprint"], json!(fingerprint));
+    // Marked at the call, and said as a problem.
+    assert_eq!(
+        problems_marked(&engine, view, 2),
+        [vec![], vec![(11, 17, MARK_WARNING)]]
+    );
+    let said = run(&mut engine, "lsp.diagnostics", json!({"doc": doc}));
+    assert_eq!(said["diagnostics"][0]["code"], json!("One way to encrypt"));
+    // Lines written above it leave its fingerprint as it was.
+    tree.write("app/billing/export.py", &format!("import os\n\n{billing}"));
+    run(&mut engine, "doc.close", json!({"doc": doc}));
+    let again = checked(&mut engine, workspace);
+    assert_eq!(again["broken"][0]["at"]["line"], json!(3));
+    assert_eq!(again["broken"][0]["fingerprint"], json!(fingerprint));
 }

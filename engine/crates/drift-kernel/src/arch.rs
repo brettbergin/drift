@@ -29,7 +29,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::thread;
 
-use drift_flow::{Bounds, Project, Readers, Requirement, check, shown};
+use drift_flow::{Bounds, Breaks, Path as FlowPath, Project, Readers, Requirement, check, shown};
 use drift_lsp::read::{Diagnostic, Severity, Span};
 use drift_syntax::{Languages, Packs};
 use serde::Deserialize;
@@ -115,7 +115,11 @@ fn check_folder(
     for hop in checked
         .broken
         .iter_mut()
-        .flat_map(|broken| &mut broken.path.hops)
+        .filter_map(|broken| match &mut broken.breaks {
+            Breaks::Path(path) => Some(&mut path.hops),
+            Breaks::Call { .. } => None,
+        })
+        .flatten()
     {
         let text = texts.entry(hop.file.clone()).or_insert_with(|| {
             unsaved
@@ -139,6 +143,8 @@ fn check_folder(
                 "from": requirement.from,
                 "to": requirement.to,
                 "through": requirement.through,
+                "calls": requirement.calls,
+                "only_in": requirement.only_in,
                 "broken": checked.broken.iter().filter(|broken| broken.requirement == requirement.name).count(),
             })
         })
@@ -241,31 +247,59 @@ fn arch_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             .broken
             .iter()
             .map(|broken| {
-                let sink = &broken.path.sink;
+                let place = broken.place();
                 let said = broken.said();
                 marked
-                    .entry(root.join(&sink.file))
+                    .entry(root.join(&place.file))
                     .or_default()
                     .push(Diagnostic {
                         span: Span {
-                            line: u64::from(sink.at.line),
-                            column: u64::from(sink.at.column),
-                            end_line: u64::from(sink.at.end_line),
-                            end_column: u64::from(sink.at.end_column),
+                            line: u64::from(place.at.line),
+                            column: u64::from(place.at.column),
+                            end_line: u64::from(place.at.end_line),
+                            end_column: u64::from(place.at.end_column),
                         },
                         severity: Severity::Warning,
                         message: said.clone(),
                         source: Some(SAID_BY.to_string()),
                         code: Some(broken.requirement.clone()),
                     });
-                json!({
+                let mut entry = json!({
                     "requirement": broken.requirement,
                     "through": broken.through,
                     "said": said,
-                    "file": sink.file,
-                    "at": sink.at,
-                    "path": broken.path,
-                })
+                    "file": place.file,
+                    "at": place.at,
+                    "fingerprint": broken.fingerprint,
+                });
+                match &broken.breaks {
+                    Breaks::Path(path) => {
+                        entry["path"] = json!(path);
+                    }
+                    Breaks::Call {
+                        site,
+                        calls,
+                        callee,
+                        only_in,
+                    } => {
+                        // The call alone, at both ends, for what reads
+                        // only paths.
+                        let alone = FlowPath {
+                            source: site.clone(),
+                            hops: Vec::new(),
+                            sink: site.clone(),
+                            confidence: 1.0,
+                            fingerprint: broken.fingerprint.clone(),
+                            review: None,
+                            changed: None,
+                        };
+                        entry["path"] = json!(alone);
+                        entry["calls"] = json!(calls);
+                        entry["callee"] = json!(callee);
+                        entry["only_in"] = json!(only_in);
+                    }
+                }
+                entry
             })
             .collect();
         let answer = json!({

@@ -516,7 +516,10 @@ symbols = ["*.execute", "sqlalchemy.text"]
 
 The kinds the packs use: sources `request`, `environment`, `argv`,
 `input`, `file`, `browser`; sinks `sql`, `command`, `eval`,
-`deserialize`, `path`, `outbound`, `template`.
+`deserialize`, `path`, `outbound`, `template`; marks, the families
+(Architecture rules, Only here) `cipher`, `password-hash`, `token`,
+`random`, `sql-connect`, `http-client`, `subprocess`, `deserialize`.
+Ruby's catalog has only families yet: a look finds no path in Ruby.
 
 ## A folder's own rules: .drift/flow.toml
 
@@ -567,8 +570,8 @@ with the line that ties it there.
 
 ## Architecture rules
 
-A folder can say what it requires of its paths, and drift holds the
-code to it as it is typed. In the folder's `.drift/flow.toml`:
+A folder can say what it requires of its paths, and where the calls of
+a mark may be made, and drift holds the code to it as it is typed. In the folder's `.drift/flow.toml`:
 
 ```toml
 # What places are for. A mark is neither a source nor a sink.
@@ -610,7 +613,7 @@ In a window, a folder that requires anything is checked when it is
 opened, half a second after the typing stops (four seconds at most
 while it does not stop), and when a file is saved or the folder
 changes. Text that is not saved is read as it is. What breaks a rule
-is underlined at the path's sink as a warning is, and is a problem
+is underlined at the path's sink, or at the call, as a warning is, and is a problem
 like any other: F8 goes to it, Show Problems lists it, and it says
 which rule and where the path comes from ("Logins are checked: Flask
 request data at app.py:7 reaches here by calls, passing no auth"). A
@@ -659,8 +662,63 @@ applied: Apply waits and says what is missing.
 It is by calls and not by values, as all of flow is: a mark on the way
 is passed whether or not it checks the data that goes by, and a path
 that breaks a rule says that calls lead there, not that data arrives.
-A requirement whose `from`, `to`, or `through` no rule is called or is
-of is said as a problem: it could never be broken.
+A requirement whose `from`, `to`, `through`, or `calls` no rule is
+called or is of is said as a problem: it could never be broken.
+
+### Only here
+
+A requirement can say where the calls of a mark are made, and that
+they are made nowhere else: "only `app/security/crypto.py` calls a
+cipher". Each call made anywhere else breaks it, at the call. It is not
+about paths: a call is there or it is not, whatever reaches it, so no
+source or sink is needed.
+
+```toml
+[[require]]
+name = "One way to encrypt"
+calls = "cipher"      # marks: a rule's kind or its name, or "*"
+only_in = ["app/security/crypto.py", "legacy/sync.py::Vault.seal"]
+message = "encrypt with app.security.crypto.encrypt"   # optional
+```
+
+- **`calls`** names marks as `through` does: the folder's own, or a
+  family the packs ship (below), so `calls = "cipher"` works in any
+  folder without a mark written. One that no mark is called or is of
+  is said, as an unknown `through` is.
+- **`only_in`** lists the places, at least one. A place is a glob of
+  files from the folder (`*` is any of one name, `?` one character,
+  `**` any names; a folder is all that is in it), or one function of
+  them, `file::function`. A function's name can be dotted with what it
+  is written in, innermost last (`crypto.py::Vault.seal`): the lines
+  it is indented under that open a class, a module, an impl, or a
+  function name them, and a Go method's receiver does. A call in a
+  function written inside the one named is inside it.
+- **`from`, `to`, and `through`** do not go with `calls`: the file is
+  refused if they are there, and so is `only_in` without `calls`.
+- **What is said** at a call outside is the requirement's `message`,
+  or what is called and where it may be: "One way to encrypt: Fernet is
+  called here, outside app/security/crypto.py".
+
+Every break, of a path or of a call, has a `fingerprint` that lines
+moving do not change: of a path, the requirement and the path's
+fingerprint; of a call, the requirement, the mark, the file, the
+functions the call is in, and what is called (a second such call in one
+function is known by its turn).
+
+**Families** are marks the packs ship, of kinds a person need not
+write: `cipher`, `password-hash`, `token`, `random`, `sql-connect`,
+`http-client`, `subprocess`, and `deserialize`, for Python,
+JavaScript (and TypeScript and TSX), Go, Rust, and Ruby. Each names a
+library's own calls as they are written (`Fernet`, `AES.new`,
+`crypto.createCipheriv`, `aes.NewCipher`, `OpenSSL::Cipher.new`), so
+that a program's own `encrypt` or `connect` is not one; a library
+imported under another name is not found. `random` is randomness for
+secrets and randomness that is not, each its own rule so the name says
+which (`Python random module (not for secrets)`); Go's `rand` is both
+packages, as the file imports. Go and Rust have no `deserialize`: what
+is unsafe to load is not told by a call there. A family is switched off
+by its rule's name as any rule is, and a folder adds its own families
+as marks.
 
 A program outside drift asks the same (`arch.start`, `arch.poll`
 over the socket, docs/extending.md): an agent that has edited a file
@@ -738,7 +796,7 @@ written is tried before it is saved (`flow.config_try`). Your own
 | `flow.origin_cancel` | `origin`                                    | Calls it off and forgets it |
 | `flow.origin_wait` | `origin`                                      | For tests: does not answer until it is over |
 | `arch.start`   | `workspace`                                       | `{check, listing}`: a number for the check of the folder's requirements. A folder has one at a time |
-| `arch.poll`    | `check`                                           | `{done, cancelled, files, read, requirements, broken, truncated, problems}`: each requirement as `{name, from, to, through, broken}`, and each path that breaks one as `{requirement, through, said, file, at, path}`, `file` and `at` being its sink. Answered done for the first time, what is broken is marked in what is open |
+| `arch.poll`    | `check`                                           | `{done, cancelled, files, read, requirements, broken, truncated, problems}`: each requirement as `{name, from, to, through, calls, only_in, broken}`, and each break as `{requirement, through, said, file, at, fingerprint, path}`, `file` and `at` being the path's sink or the call. A call made outside where it may be has `calls`, `callee`, and `only_in` too, and its `path` is the call alone, at both ends. Answered done for the first time, what is broken is marked in what is open |
 | `arch.cancel`  | `check`                                           | Calls it off and forgets it |
 | `arch.wait`    | `check`                                           | For tests: does not answer until the check is over |
 

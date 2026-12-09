@@ -328,3 +328,54 @@ fn text_that_is_not_toml_is_not_written_over() {
         edit("[[sink\n", &edits(json!([{"op": "tests", "value": true}]))).expect_err("refused");
     assert!(why.contains("line 1"), "{why}");
 }
+
+#[test]
+fn a_requirement_about_where_calls_are_is_written_and_changed() {
+    let added = edited(
+        WRITTEN,
+        json!([{"op": "require", "requirement": {
+            "name": "One way to encrypt", "calls": "cipher",
+            "only_in": ["app/security/crypto.py", "app/legacy.py::seal"]
+        }}]),
+    );
+    assert!(
+        added.ends_with(
+            "[[require]]\nname = \"One way to encrypt\"\ncalls = \"cipher\"\n\
+             only_in = [\"app/security/crypto.py\", \"app/legacy.py::seal\"]\n"
+        ),
+        "{added}"
+    );
+    let project = Project::parse(&added).expect("it reads");
+    let only = &project.requirements()[1];
+    assert_eq!(only.calls.as_deref(), Some("cipher"));
+    assert_eq!(only.only_in.len(), 2);
+    // A requirement about paths made one about calls loses its ends,
+    // and back again.
+    let turned = edited(
+        &added,
+        json!([{"op": "require", "requirement": {
+            "name": "Logins first", "calls": "auth", "only_in": ["app/auth.py"]
+        }}]),
+    );
+    assert!(
+        !turned.contains("from =") && !turned.contains("through ="),
+        "{turned}"
+    );
+    let back = edited(
+        &turned,
+        json!([{"op": "require", "requirement": {
+            "name": "Logins first", "from": "request", "to": "sql"
+        }}]),
+    );
+    let project = Project::parse(&back).expect("it reads");
+    assert_eq!(project.requirements()[0].calls, None);
+    assert!(project.requirements()[0].only_in.is_empty());
+    // One with nowhere to be is refused, and nothing is written.
+    let refused = edit(
+        WRITTEN,
+        &edits(json!([{"op": "require", "requirement": {
+            "name": "Nowhere", "calls": "cipher"
+        }}])),
+    );
+    assert!(refused.expect_err("refused").contains("only_in"));
+}

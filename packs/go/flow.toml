@@ -146,3 +146,79 @@ name = "Template rendering"
 kind = "template"
 # What html/template is told is already safe, and so is not escaped.
 symbols = ["template.HTML", "template.JS", "template.URL", "template.HTMLAttr", "template.CSS"]
+
+# Families: what a call is for, so that a folder can say where calls of
+# one may be made (`calls = "cipher"`, docs/flow.md, Architecture
+# rules). A mark is neither a source nor a sink: these change no path.
+# Each names a package's own calls as they are written, so that a
+# program's own `Encrypt` or `Open` is not one. What is unsafe to load
+# is not told by a call in Go, and has no family here.
+
+[[mark]]
+name = "Go cipher (crypto/aes, crypto/cipher, x/crypto)"
+kind = "cipher"
+symbols = [
+  "aes.NewCipher", "des.NewCipher", "des.NewTripleDESCipher", "rc4.NewCipher",
+  "cipher.NewGCM", "cipher.NewGCMWithNonceSize", "cipher.NewGCMWithTagSize",
+  "cipher.NewCBCEncrypter", "cipher.NewCBCDecrypter", "cipher.NewCTR",
+  "cipher.NewCFBEncrypter", "cipher.NewCFBDecrypter", "cipher.NewOFB",
+  "chacha20poly1305.New", "chacha20poly1305.NewX", "secretbox.Seal",
+  "secretbox.Open", "box.Seal", "box.Open", "box.SealAnonymous",
+  "box.OpenAnonymous",
+]
+
+[[mark]]
+name = "Go password hashing (x/crypto bcrypt, argon2, scrypt, pbkdf2)"
+kind = "password-hash"
+symbols = [
+  "bcrypt.GenerateFromPassword", "bcrypt.CompareHashAndPassword",
+  "argon2.IDKey", "argon2.Key", "scrypt.Key", "pbkdf2.Key",
+]
+
+[[mark]]
+name = "Go tokens (golang-jwt, jwt-go)"
+kind = "token"
+symbols = [
+  "jwt.New", "jwt.NewWithClaims", "jwt.Parse", "jwt.ParseWithClaims",
+  "jwt.NewParser",
+]
+
+# Both crypto/rand and math/rand are `rand`: which a file means, its
+# imports say, and the rule says both.
+[[mark]]
+name = "Go rand (crypto/rand or math/rand, as the file imports)"
+kind = "random"
+symbols = [
+  "rand.Read", "rand.Int", "rand.Prime", "rand.Text", "rand.Intn",
+  "rand.IntN", "rand.N", "rand.Int31", "rand.Int31n", "rand.Int63",
+  "rand.Int63n", "rand.Uint32", "rand.Uint64", "rand.Float32",
+  "rand.Float64", "rand.Perm", "rand.Shuffle", "rand.Seed", "rand.New",
+  "rand.NewSource", "rand.NewPCG", "rand.NewChaCha8",
+]
+
+[[mark]]
+name = "Go database connections (database/sql, sqlx, pgx, gorm)"
+kind = "sql-connect"
+symbols = [
+  "sql.Open", "sql.OpenDB", "sqlx.Open", "sqlx.Connect", "sqlx.MustConnect",
+  "sqlx.MustOpen", "pgx.Connect", "pgx.ConnectConfig", "pgxpool.New",
+  "pgxpool.NewWithConfig", "pgxpool.Connect", "gorm.Open",
+]
+
+[[mark]]
+name = "Go HTTP clients (net/http, resty)"
+kind = "http-client"
+symbols = [
+  "http.Get", "http.Post", "http.PostForm", "http.Head", "http.NewRequest",
+  "http.NewRequestWithContext", "http.DefaultClient.Do",
+  "http.DefaultClient.Get", "http.DefaultClient.Post",
+  "http.DefaultClient.PostForm", "http.DefaultClient.Head", "resty.New",
+]
+
+[[mark]]
+name = "Go subprocesses (os/exec, syscall)"
+kind = "subprocess"
+symbols = [
+  "exec.Command", "exec.CommandContext", "syscall.Exec", "syscall.ForkExec",
+  "syscall.StartProcess", "os.StartProcess",
+]

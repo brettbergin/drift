@@ -510,6 +510,7 @@ fn what_is_looked_for_can_be_asked() {
             "go",
             "javascript",
             "python",
+            "ruby",
             "rust",
             "tsx",
             "typescript"
@@ -541,8 +542,9 @@ fn what_is_looked_for_can_be_asked() {
         (&flask["kind"], &flask["framework"]),
         (&json!("request"), &json!("flask"))
     );
-    assert_eq!(languages[6]["family"], "javascript");
-    assert_eq!(languages[4]["family"], "rust");
+    assert_eq!(languages[7]["family"], "javascript");
+    assert_eq!(languages[4]["family"], "ruby");
+    assert_eq!(languages[5]["family"], "rust");
 }
 
 #[test]

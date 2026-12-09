@@ -194,7 +194,7 @@ impl Reviews {
 
 /// FNV-1a, 64 bits: the same from one build to the next and on every
 /// machine, which the standard library's hasher does not promise.
-fn fnv(text: &str) -> u64 {
+pub(crate) fn fnv(text: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in text.bytes() {
         hash ^= u64::from(byte);

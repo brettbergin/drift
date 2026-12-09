@@ -133,6 +133,8 @@ fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
                 "to": requirement.to,
                 "through": requirement.through,
                 "message": requirement.message,
+                "calls": requirement.calls,
+                "only_in": requirement.only_in,
                 "unknown": requirement.unknown(&every),
             })
         })

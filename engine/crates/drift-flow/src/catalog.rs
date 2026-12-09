@@ -83,6 +83,12 @@ pub struct Catalog {
 /// `from` names to a sink `to` names passes a mark `through` names, or,
 /// with no `through`, that there is no such path at all. Each of the
 /// three is a rule's name or its kind; `*` is any.
+///
+/// Or, given `calls`, that every call a mark `calls` names is made
+/// only in the places `only_in` lists (Only Here): files by glob, or
+/// one function of a file as `file::function`. That is about where
+/// calls are, not about paths: `from`, `to`, and `through` are empty
+/// and none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Requirement {
     /// What it is called, which says what is broken.
@@ -96,6 +102,14 @@ pub struct Requirement {
     /// What to say where it is broken, in a person's words, if not
     /// what drift says.
     pub message: Option<String>,
+    /// The marks whose calls it is about, if it is about where calls
+    /// are: a rule's name or its kind (a family: `cipher`), or `*`.
+    pub calls: Option<String>,
+    /// Where those calls may be, and nowhere else: globs of files from
+    /// the folder (`app/security/*.py`, `lib/**`), or a function of
+    /// them, `file::function` (`app/crypto.py::seal`,
+    /// `app/crypto.py::Vault.seal`).
+    pub only_in: Vec<String>,
 }
 
 /// Whether `word`, a requirement's end or mark, names `rule`: by its
@@ -120,6 +134,16 @@ impl Requirement {
             }) || word == "*"
         };
         let mut said = Vec::new();
+        if let Some(calls) = &self.calls {
+            if !any(calls, &|catalog| &catalog.marks) {
+                said.push(format!(
+                    "the requirement \"{}\" is about calls of \"{calls}\", which no mark is called \
+                     or is of",
+                    self.name
+                ));
+            }
+            return said;
+        }
         if !any(&self.from, &|catalog| &catalog.sources) {
             said.push(format!(
                 "the requirement \"{}\" is from \"{}\", which no source is called or is of",
@@ -197,10 +221,12 @@ struct CatalogFile {
 #[serde(deny_unknown_fields)]
 struct RequirementFile {
     name: String,
-    from: String,
-    to: String,
+    from: Option<String>,
+    to: Option<String>,
     through: Option<String>,
     message: Option<String>,
+    calls: Option<String>,
+    only_in: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -340,7 +366,55 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
         return Err("a requirement has no name".to_string());
     }
     let word = |text: String| text.trim().to_string();
-    let (from, to) = (word(file.from), word(file.to));
+    let message = file.message.map(word).filter(|message| !message.is_empty());
+    if let Some(calls) = file.calls.map(word) {
+        if file.from.is_some() || file.to.is_some() || file.through.is_some() {
+            return Err(format!(
+                "the requirement \"{name}\" says calls and from, to, or through: calls is about \
+                 where calls are made, not about paths, so it goes alone"
+            ));
+        }
+        if calls.is_empty() {
+            return Err(format!(
+                "the requirement \"{name}\" says an empty mark whose calls it is about"
+            ));
+        }
+        let only_in: Vec<String> = file
+            .only_in
+            .unwrap_or_default()
+            .into_iter()
+            .map(word)
+            .collect();
+        if only_in.is_empty() {
+            return Err(format!(
+                "the requirement \"{name}\" is about calls of \"{calls}\" and says no only_in: \
+                 the places they may be made"
+            ));
+        }
+        if let Some(wrong) = only_in.iter().find(|place| !place_is_right(place)) {
+            return Err(format!(
+                "the requirement \"{name}\" has \"{wrong}\" in only_in, which names no place: \
+                 a glob of files, or file::function"
+            ));
+        }
+        return Ok(Requirement {
+            name,
+            message,
+            calls: Some(calls),
+            only_in,
+            ..Requirement::default()
+        });
+    }
+    if file.only_in.is_some() {
+        return Err(format!(
+            "the requirement \"{name}\" says only_in and no calls: only_in says where the calls \
+             of a mark may be made"
+        ));
+    }
+    let (from, to) = (
+        file.from.map(word).unwrap_or_default(),
+        file.to.map(word).unwrap_or_default(),
+    );
     if from.is_empty() {
         return Err(format!(
             "the requirement \"{name}\" says no source it is from"
@@ -360,8 +434,26 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
         from,
         to,
         through,
-        message: file.message.map(word).filter(|message| !message.is_empty()),
+        message,
+        calls: None,
+        only_in: Vec::new(),
     })
+}
+
+/// Whether `place`, one of a requirement's `only_in`, names somewhere:
+/// a glob, or a glob and a function's name after `::`.
+fn place_is_right(place: &str) -> bool {
+    match place.split_once("::") {
+        None => !place.is_empty(),
+        Some((file, function)) => {
+            !file.trim().is_empty()
+                && !function.trim().is_empty()
+                && function
+                    .replace("::", ".")
+                    .split('.')
+                    .all(|part| !part.trim().is_empty())
+        }
+    }
 }
 
 impl Project {

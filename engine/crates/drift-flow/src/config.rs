@@ -123,9 +123,11 @@ pub struct RuleEntry {
 pub struct RequirementEntry {
     /// What it is called.
     pub name: String,
-    /// The sources it is about.
+    /// The sources it is about. Empty for one about calls.
+    #[serde(default)]
     pub from: String,
-    /// The sinks it is about.
+    /// The sinks it is about. Empty for one about calls.
+    #[serde(default)]
     pub to: String,
     /// The marks a path is to pass; none, no path may go.
     #[serde(default)]
@@ -133,6 +135,14 @@ pub struct RequirementEntry {
     /// What to say where it is broken.
     #[serde(default)]
     pub message: Option<String>,
+    /// The marks whose calls it is about (Only Here); none, it is about
+    /// paths.
+    #[serde(default)]
+    pub calls: Option<String>,
+    /// Where those calls may be made: globs of files, or
+    /// `file::function`.
+    #[serde(default)]
+    pub only_in: Vec<String>,
 }
 
 /// Which of a folder's tables of rules an edit is about.
@@ -548,9 +558,21 @@ fn require(
         }
     };
     set(table, "name", Value::from(requirement.name.as_str()));
-    set(table, "from", Value::from(requirement.from.as_str()));
-    set(table, "to", Value::from(requirement.to.as_str()));
-    set_or_remove(table, "through", text(requirement.through.as_ref()));
+    if requirement.calls.is_some() {
+        // About where calls are: not about paths.
+        for key in ["from", "to", "through"] {
+            table.remove(key);
+        }
+        set_or_remove(table, "calls", text(requirement.calls.as_ref()));
+        set(table, "only_in", words(&requirement.only_in));
+    } else {
+        for key in ["calls", "only_in"] {
+            table.remove(key);
+        }
+        set(table, "from", Value::from(requirement.from.as_str()));
+        set(table, "to", Value::from(requirement.to.as_str()));
+        set_or_remove(table, "through", text(requirement.through.as_ref()));
+    }
     set_or_remove(table, "message", text(requirement.message.as_ref()));
     Ok(())
 }
