@@ -2955,7 +2955,7 @@ fn read_crate(
         .map(|reading| &reading.file.facts.text[..])
         .collect();
     let handout = Handing::new(texts, &["self"], true);
-    spread(&mut read, &edges, &seeds, &handout);
+    spread(&mut read.places, &edges, &seeds, &handout);
     forget_unreached(&mut read);
     if !read.natives.is_empty() {
         reaches.insert("native".to_string());

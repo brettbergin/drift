@@ -2900,7 +2900,7 @@ fn read_module(
         .map(|reading| &reading.file.facts.text[..])
         .collect();
     let handing = Handing::new(texts, &[], false);
-    spread(&mut read, &edges, &seeds, &handing);
+    spread(&mut read.places, &edges, &seeds, &handing);
     if !natives.is_empty() {
         reaches.insert("native".to_string());
     }

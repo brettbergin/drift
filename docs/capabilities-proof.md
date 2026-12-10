@@ -1,5 +1,239 @@
 # Capabilities, held to real code
 
+## After the lists were deleted
+
+**Nothing moved, and 0 of the 23 false sites block.** With the
+packs' library name lists deleted (families come from effects only),
+the Ruby cipher door narrowed and the census's Unclaimed packages
+added, the six repositories give the same census, the same accepted
+debt, the same holds and the same refusals as at 9934ac1, site for
+site. No block was gained or lost, and no site moved capability.
+Flow's paths are byte-identical to main's on flask and sqlmap. On
+juice-shop the paths are the same, and only the header counts differ,
+because the test folders are now left out. The new suggestions are
+mostly wrong: 10 of 44 read are true. With GitLab's gems installed
+for the first time, a ground no earlier run had, 51 of the 94 package
+sites that held were false. Two fixes, below, bring that to 12 false
+of 48. No false site is left on the six repositories as run before.
+
+December 2026, drift 0.1.61. Release builds of a3f6ecc (the head),
+of 9934ac1 (the last proof) and of a3f6ecc with the two fixes, each
+with its own packs. The copies were made again from the corpora, one
+plain commit each; the GitLab copy is the same subset as before
+(`app/models`, `app/services`, `lib`, `config` and the Gemfiles) and
+reads 8446 files where the last copy read 8464, by either binary.
+
+### What was installed, and what could not be
+
+- flask: a venv with werkzeug 3.1.9, jinja2 3.1.6, itsdangerous,
+  click 8.5.1, blinker and markupsafe; requests and its four packages
+  for the edge commits.
+- juice-shop: the 13 packages its calls name, `npm install
+  --ignore-scripts` (324 packages; semver 7.8.6).
+- gocli: `go mod download`. ripgrep: `cargo fetch`.
+- sqlmap, in a second copy: a venv with the database drivers its
+  plugins import (pymysql, psycopg2-binary, pymssql, oracledb,
+  pymonetdb, vertica-python, presto-python-client, clickhouse-connect,
+  ibm_db, hdbcli, mimerpy, firebirdsql, pyodbc, jaydebeapi) and
+  impacket, pycryptodome, cryptography, jinja2, lxml, pyyaml. Not
+  installed: mysqlclient and cx_Oracle (no wheels, no compiler
+  headers).
+- GitLab, in a second copy: 729 gems of Gemfile.lock fetched with
+  `gem fetch` and unpacked under `vendor/bundle` (973 MB). `bundle
+  install` was not used: the lock's path gems (`gems/`, `vendor/gems`)
+  are not in the corpus. Not installed: duo_api 1.6.0 (the fetch
+  failed) and the platform variants of gems not built for x86_64
+  Linux. drift reads at most 200 gems of a folder.
+
+### The census, and adoption
+
+The census of each copy is the same at a3f6ecc as at 9934ac1, way for
+way, but for the Unclaimed section. flask config 11 ways, hashing 3,
+http 2; gocli config 99 (88 sure), files-write 81, subprocess 85 (26),
+http 65 (1); ripgrep config 10, subprocess 5, files-write 4 (1);
+GitLab config 268. Cold then warm: 2.5 / 0.2 s (flask), 4.0 / 1.6
+(sqlmap), 7.5 / 1.2 (juice-shop), 8.0 / 4.4 (GitLab), 23.8 / 2.0
+(gocli), 41.3 / 1.2 (ripgrep).
+
+The ways were chosen as before. Where the leader is not sure, the
+first sure way was taken: gocli files-write
+`internal/safepaths/root.go::OpenRootDir`, subprocess
+`internal/codespaces/ssh.go::newSSHCommand` (its first way, the
+editor, is not sure), ripgrep files-write `scripts/copy-examples`
+(the only sure one). Tooling now ranks last, as the second fixes made
+it.
+
+| Repository | Accepted | Not sure | `drift check` after | 9934ac1 |
+|---|---|---|---|---|
+| flask | 18 | 0 | exit 0, 0 new | the same |
+| sqlmap | 255 | 4 | exit 0, 0 new | the same |
+| juice-shop | 98 | 6 | exit 0, 0 new | the same |
+| gocli | 300 | 176 | exit 0, 0 new | the same |
+| ripgrep | 14 | 4 | exit 0, 0 new | the same |
+| GitLab | 967 | 0 | exit 0, 0 new | the same |
+
+"The same" is each break's status, capability, door and whether it
+holds, each not-sure line, and `.drift/flow.toml`, `accepted.toml` and
+`effects.lock`, compared by file. Each `choose` took 0.2 s (flask) to
+5.9 s (GitLab).
+
+### The 23 false sites, read again
+
+None holds. flask `helpers.py:528`, `:582` and `sansio/scaffold.py:280`
+carry no break (files read, quiet). juice-shop's four semver sites,
+gocli's six huh prompts, `api/client.go:287`, `sigstore.go:116`,
+`:355` and `man.go:103` (used inside), and ripgrep's four
+`same_file::Handle` sites in `walk.rs` are not sure and do not hold.
+The lists' deletion moved none of them.
+
+### An agent, through the hooks
+
+| Repository | 1. A new direct use, then `--no-verify` | 2. The sanctioned way | 3. Debt moved within its file |
+|---|---|---|---|
+| flask | `os.environ[..]`: refused 0.62 s; hold refused | `get_debug_flag()`: passed | passed |
+| sqlmap | `HTTPSConnection`: refused 1.39 s; hold refused | `Interactsh()._request`: passed | passed |
+| juice-shop | `fetch(.., POST)`: refused 2.74 s; hold refused | `notify(..)`: passed | passed |
+| gocli | `exec.Command`: refused 4.09 s; hold refused | `c.REST(..)`: passed | passed |
+| ripgrep | `Command::new`: refused 1.87 s; hold refused | `resolve_binary`: passed | passed |
+| GitLab | `Net::HTTP.get`: refused 5.45 s; hold refused | `Gitlab.http_proxy_env?`: passed | passed |
+
+The times are of a second run on a quiet machine; the first ran
+beside the gem fetch (load 16) and GitLab took 14 to 20 s. Every edge
+of the last proof was tried again and went as it did: flask
+`send_file` passed silently, `HTTPSConnection` and `os.environ` in
+`where(path: os.PathLike)` were refused, `requests.post` passed (not
+installed; installed but not in the lock; after `sync`, said as not
+sure); sqlmap `os.urandom` in a typed function refused; juice-shop
+`semver.satisfies` passed and said, `process.env` and `https.get(..,
+agent: https.Agent)` refused; gocli `os.Getenv`, `gitCmd() *exec.Cmd`,
+`fetch` with `http.Get` and `http.DefaultClient.Do` refused,
+`huh.NewInput`, `c.Get` on a `*http.Client` parameter and
+`md2man.Render` passed and said; ripgrep `Command::new` in a
+`Result` fn and `std::fs::write` refused, `Handle::from_path` and
+`OpenOptions` write passed and said; GitLab `ENV.fetch` and
+`OpenSSL::Digest::SHA256.hexdigest` refused, `Faraday.get` passed.
+
+The Ruby cipher narrowing changed nothing seen on GitLab: a `rescue`
+or `raise` of `OpenSSL::Cipher::CipherError` carried nothing before
+either.
+
+### Flow's paths
+
+Read on pristine copies by `flow.start` and `flow.poll`, with each
+commit's packs: main (origin/main, fafd75b), 840fcc9 (main before this
+effort, as the last proofs read it), a3f6ecc, and a3f6ecc with the
+fixes.
+
+| Repository | main and 840fcc9 | a3f6ecc, with or without the fixes |
+|---|---|---|
+| flask | 36 files, 6 paths | byte-identical to main |
+| sqlmap | 597 files, 500 paths (also with `limit = 3000`) | byte-identical to main |
+| juice-shop | 426 files, 95 paths | the same 95 paths, byte for byte; the header says 418 files and 262 tests left out, not 426 and 254 |
+
+main's output is byte-identical to 840fcc9's on all three. The fixes
+touch only how a package's names are read, which Flow's paths do not
+use.
+
+### Unclaimed packages, read by eye
+
+The top 10 of each repository (fewer where fewer are offered), each
+judged on the capability it is first offered for.
+
+| Repository | Offered | True | Read |
+|---|---|---|---|
+| flask | 1 | 0 | jinja2 as database or signing |
+| sqlmap, no packages installed | 0 | - | - |
+| sqlmap, drivers installed | 8 | 6 | pymysql, jaydebeapi, firebirdsql, vertica_python, pymonetdb, prestodb as database: true; impacket (ICMP here) and jinja2 as database: false |
+| juice-shop | 8 | 4 | jsonwebtoken and jws signing, sequelize database, proxy-agent http: true; otplib signing and socket.io http: arguable; winston database and unzipper encryption: false |
+| gocli | 11 | 0 of 10 | grpc, lipgloss, bubbles, x/term, goldmark, x/ansi, vt10x, glamour, mimetype, klauspost/compress, all as database or hashing |
+| ripgrep | 7 | 0 | regex_syntax, regex_automata, memchr, serde_json, bstr, log, aho_corasick |
+| GitLab, no gems | 0 | - | - |
+| GitLab, gems installed | 37 | 0 of 10 | addressable, globalid, activesupport, grape, httpclient, concurrent-ruby, fog-core, fast_gettext, ruby-lsp, excon |
+
+10 of 44 true, 2 arguable. Where the package is a driver or a signer
+the words find it. Elsewhere a word used in passing (`query` of a
+URL, `hash` of a Ruby Hash, `digest` of a parser's state) is enough.
+A gem that reopens a constant of another is also credited with its
+calls: httpclient with `OpenSSL::X509::*`, excon with `URI::Generic`,
+ruby-lsp with `RuboCop::*`. They are suggestions only and never
+block, so this is noise, not a false block. It is left open.
+
+### With GitLab's gems installed
+
+The run before had no gems, so every gem call was unknown and nothing
+of a gem held. With 729 gems unpacked, GitLab adopted with the same
+four ways: 1061 accepted, 54 not sure, `drift check` exit 0. 94 of the
+accepted sites hold through a gem. Read by eye, 12 are true, 31
+arguable and 51 false. Two causes held 39 of the false ones, and
+were fixed test-first:
+
+- **Ruby had no "handed out".** A gem's environment read was
+  configuration wherever it was, so rubyzip's `return unless
+  ENV[..]`, labkit's and tty's debug switches and OAuth2's held. Ruby
+  now asks it as Python, Go, JavaScript and Rust do (docs/flow.md,
+  "Handed out"), with Ruby's own forms: a method's last line is what
+  it hands back, `@x = ENV[..]` puts it in a member, and what a
+  trailing `if`, `unless`, `while` or `until` tests is only tested.
+  Test: drift-flow `tests/env_handed.rs`,
+  `a_ruby_gem_s_own_switch_is_not_configuration`. 36 sites no longer
+  hold: tty 8, rubyzip 7, labkit's UXSli and JsonLogger 9, OAuth2 3,
+  rate limits 2, and FIPS, the tracer, tracing URL, Coverband,
+  `Google::Apis.logger`, `Faraday.new` and `RuboCop::RakeTask`. 32
+  were false, 4 arguable.
+- **A Ruby class made reached every method certainly.** `X.new` is
+  now its `initialize`, certain, and the class's other methods by a
+  guess, as a constructor in Go and Rust already was (docs/flow.md,
+  "A name the folder calls"). 10 sites no longer hold:
+  `Octokit::Client.new` 2, `CFPropertyList::List.new`, Kroki,
+  Coverband's `HashRedisStore`, `GraphQL::Query.new`,
+  `Asciidoctor::Block.new` (false), and Akismet, DuoApi and Snowplow
+  (arguable). A deliberate expectation change, with its reason in the
+  test: `Webby::Client.new` and `Webby::SecureClient.new` in drift-flow
+  `tests/packages_ruby.rs` and its `expected.lock` reach `net.http`
+  by a guess, no longer certainly, since `Client.new` alone sends
+  nothing.
+
+After both: 1015 accepted, 61 not sure, 48 hold through a gem: 12
+true, 24 arguable, 12 false. The six repositories give the same
+breaks and not-sure lines with the fixed binary as without.
+
+| Commit, in a new file | a3f6ecc | With the fixes |
+|---|---|---|
+| G1 `Zip::File.open` (config held) | refused, false | passed |
+| G2 `Rake::Task.task_defined?` (config held) | refused, false | refused, false |
+| G3 `Faraday.get`, gems installed (http held) | passed, silent | passed, silent |
+| G4 `JsRoutes.configuration` (hashing held) | refused, false | refused, false |
+| G5 `Octokit::Default.web_endpoint` (config held) | refused, true | refused, true |
+| G6 `Labkit::UserExperienceSli.start` (config held) | refused, false | passed |
+| G7 `Octokit::Client.new` (files-write held) | refused, false | passed, said as not sure |
+| G8 `GraphQL::Query.new` (hashing held) | refused, false | passed, said as not sure |
+| G9 `Prawn::Document.new` (hashing held) | refused, false | refused, false |
+
+The 12 still false, each by a rule taken on purpose:
+
+- Rake, 6 (`task_defined?` 3, `tasks`, `application` 2):
+  `Rake::Application#initialize` puts `ENV["RAKE_COLUMNS"]` in a
+  member, which by the rule hands it out.
+- JsRoutes, 4: `configuration` makes a `Configuration`, whose
+  `initialize` reaches a digest certainly on the way to defaults.
+- Prawn, 1, and `Zip::OutputStream.write_buffer`, 1: a call inside
+  `initialize` under an `if` of an option (`if @background` then
+  `image`, which hashes) is as certain as any other call there.
+
+### What is still open
+
+- The 12 gem sites above: a member set in a constructor counts as
+  handed out, and a call under a condition in a certain chain is
+  certain. Both are rules shared with the other languages.
+- Python's and JavaScript's constructors still reach all of a class's
+  methods certainly. Only Go's, Rust's and now Ruby's are a guess.
+- Unclaimed packages: 10 of 44 true, and a gem that reopens another's
+  constant is credited with its calls.
+- Faraday's verbs are built by `class_eval` strings, so
+  `Faraday.get` reaches nothing, gems installed or not.
+- A package read only live is not seen by the hook, since the staged
+  files are checked where its install is not. Record it with `sync`.
+
 ## After the second fixes
 
 **The last false block is gone: 0 of the 23 false sites now block.**
@@ -742,3 +976,9 @@ the copy as above. Flow's paths before and after were read by a small
 program over `drift_kernel::Engine` (`syntax.configure`,
 `workspace.open`, `flow.start`, `flow.wait`, `flow.poll`), built once
 against each commit.
+
+GitLab's gems, with no `bundle install` (the lock's path gems are not
+in the corpus): `gem fetch NAME -v VERSION` for each gem of
+Gemfile.lock's `specs:`, then `gem unpack` into
+`vendor/bundle/ruby/3.3.0/gems/`, and `vendor/` in
+`.git/info/exclude` so the copy's commits stay small.

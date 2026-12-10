@@ -190,11 +190,13 @@ fn each_name_a_folder_calls_has_what_its_gem_reaches() {
             "toolkit Toolkit.now: clock (certain) via Time.now",
             "toolkit-extras Toolkit::Extras.env_name: env (certain) via ENV",
             // `Client.new(..).get`, `new.get`, a class made, and one
-            // made from it.
+            // made from it. What a class made reaches only through
+            // its methods other than `initialize` is not certain:
+            // which are called on it is not followed.
             "webby Webby.get: net.http (certain) via Net::HTTP.start",
             "webby Webby::Client.get: net.http (certain) via Net::HTTP.start",
-            "webby Webby::Client.new: net.http (certain) via Net::HTTP.start",
-            "webby Webby::SecureClient.new: net.http (certain) via Net::HTTP.start",
+            "webby Webby::Client.new: net.http (by name) via Net::HTTP.start",
+            "webby Webby::SecureClient.new: net.http (by name) via Net::HTTP.start",
         ]
     );
 }
@@ -275,6 +277,17 @@ fn a_chain_is_kept_from_the_name_to_the_door_across_gems() {
             "webby/lib/webby/client.rb:15  Webby::Client#get calls perform",
         ]
     );
+    // A class made reaches its initialize certainly, and the methods
+    // the folder may call on what it made by a guess; the shortest
+    // way is kept.
+    let (_, made) = taken.packages.name("Webby::Client.new").unwrap();
+    assert_eq!(
+        made.effects[0].chain[..2],
+        [
+            "Webby::Client.new calls Webby::Client#request (of the Webby::Client it makes, not sure)",
+            "webby/lib/webby/client.rb:30  Webby::Client#request reaches Net::HTTP.start: net.http",
+        ]
+    );
     let (_, fetch) = taken.packages.name("Forward.fetch").unwrap();
     assert_eq!(
         fetch.effects[0].chain,
@@ -293,8 +306,8 @@ fn a_call_of_a_gem_is_an_effect_site_with_where_it_comes_from() {
         vec![
             "7: net.http Webby::Client.get read",
             "8: net.http Webby.get read",
-            "9: net.http Webby::Client.new read",
-            "10: net.http Webby::SecureClient.new read",
+            "9: net.http Webby::Client.new read by-name",
+            "10: net.http Webby::SecureClient.new read by-name",
             "15: fs.read Forward.fetch read by-name",
             "16: fs.write Forward.store read by-name",
             "20: net.http Relay.ping read",

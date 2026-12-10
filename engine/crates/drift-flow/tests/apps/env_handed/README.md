@@ -1,6 +1,6 @@
 # env_handed
 
-Packages that read the environment, in Python, Go and JavaScript,
+Packages that read the environment, in Python, Go, JavaScript and Ruby,
 and an app for each that calls them, for `tests/env_handed.rs`
 (docs/flow.md, "Dependencies", "Handed out"). Read as text, never
 installed, built or run.
