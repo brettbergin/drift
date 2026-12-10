@@ -1936,7 +1936,11 @@ by = "value"          # optional: "call" (the usual) or "value"
   (`db.save(key, encrypt(row))`: which of the two the requirement is
   about the sink's `argument` says, and without it drift cannot tell):
   the sink is said as uncertain (`uncertain: true`), as information
-  and not a warning, and is not counted as broken.
+  and not a warning, and is not counted as broken. Two such sinks in
+  one function are two, each known by its turn among them (after a
+  write of that function that breaks the requirement, if there is
+  one), as two calls of Only Here in one function are: a second is
+  new in a change.
 - **What breaks a requirement** is a path that does not. They are
   looked for as they are, not picked out of what Find Flows lists:
   ways that pass the mark are not taken, so a way that does not is

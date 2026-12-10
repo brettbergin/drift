@@ -673,6 +673,32 @@ fn a_check_against_a_base_lists_only_what_the_change_brings_unless_asked_for_all
     }
 }
 
+/// A second write drift cannot tell of, in a function that has one
+/// already, is a second break and new in the change: what is not sure
+/// is known by its turn among such writes in its function, as a call
+/// of Only Here is.
+#[test]
+fn a_second_unsure_write_in_one_function_is_new() {
+    let repo = sealed(&format!("{SEALED}{UNSURE}"));
+    let twice = UNSURE.replace(
+        "        db.save(self.pending)\n",
+        "        db.save(self.pending)\n        db.save(self.later)\n",
+    );
+    repo.write("app.py", &format!("{SEALED}{twice}"));
+    let ran = repo.check(&["--format", "json", "--base", "HEAD"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let report = ran.json();
+    assert_eq!(report["counts"]["not_sure"], json!(2), "{report}");
+    let ran = repo.check(&["--base", "HEAD"]);
+    assert!(ran.out.contains("app.py:14:9: Encrypted"), "{ran:?}");
+    assert!(!ran.out.contains("app.py:13:9"), "{ran:?}");
+    assert!(
+        ran.out
+            .contains("1 not sure from before this change, not listed (--all lists them)"),
+        "{ran:?}"
+    );
+}
+
 /// The hook says what the change brings that drift is not sure of,
 /// when it lets a commit through, and only that, with a line that
 /// sums it up; when it refuses, the breaks in full and of what is not
