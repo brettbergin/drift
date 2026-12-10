@@ -760,8 +760,9 @@ fn the_census_over_capabilities_counts_a_packages_names_as_ways_through_it() {
     );
     assert_eq!(handed["capabilities"], live["capabilities"]);
 
-    // The lock written: it is the record of what `crowd.pair` does,
-    // and the site holds.
+    // The lock written: it records what `crowd.pair` does as drift
+    // worked it out, by a method's name (`certain = false`), and a
+    // guess recorded is still a guess: the site does not hold.
     let id = packaged(&mut engine, json!({"workspace": workspace}));
     run(
         &mut engine,
@@ -772,7 +773,7 @@ fn the_census_over_capabilities_counts_a_packages_names_as_ways_through_it() {
     let (_, workers) = way(&locked, "subprocess", "main.py::workers");
     assert_eq!(
         (&workers["sites"], &workers["sure_sites"], &workers["sure"]),
-        (&json!(1), &json!(1), &json!(true))
+        (&json!(1), &json!(0), &json!(false))
     );
     let site = &workers["shown"][0];
     assert_eq!(
@@ -782,7 +783,7 @@ fn the_census_over_capabilities_counts_a_packages_names_as_ways_through_it() {
             &site["certain"],
             &site["holds"]
         ),
-        (&json!(true), &json!("lock"), &json!(false), &json!(true))
+        (&json!(true), &json!("lock"), &json!(false), &json!(false))
     );
     assert_eq!(site["package"]["how"], json!("lock"));
     // And with nothing installed, by the lock alone, the same.
