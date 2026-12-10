@@ -1588,6 +1588,21 @@ const ALL: &[Described] = &[
         result: "Nothing: `null`.",
     },
     Described {
+        name: "flow.capabilities_demote",
+        about: "Takes the requirement over a capability out of the folder's `.drift/flow.toml` (every `[[require]]` that says `capability =` it), and leaves the capability as the folder has it, its sanctioned ways and packages too. What was accepted of the requirement stays in `.drift/accepted.toml` and is said as orphaned: no requirement breaks by it now. The change waits for a seal where the folder's assertions are sealed.",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("capability", STRING, "The capability, by its name: `http`."),
+        ],
+        result: "`{capability, removed, edits, orphaned, path, waits_for_seal}`: the names of the requirements taken out, as `flow.config_edit` edits; each accepted entry of theirs as `{fingerprint, where}`; the rules file; and whether what was written waits for an owner's seal. Refused as `no_requirement` when no requirement is about the capability, as `bad_rules` when the rules cannot be read.",
+    },
+    Described {
         name: "flow.capabilities_poll",
         about: "How a census over a folder's capabilities is getting on, and once it is done every way the folder does each capability today (docs/flow.md, The census over capabilities). A capability is a kind of work told by effects (`packs/capabilities.toml`, and the folder's own `[[capability]]` tables). A way is a function of the folder's, or the top of a file, with a site of its own that carries the capability: its own call of a door, not one it reaches through the functions it calls. A call of a name of a package the folder imports, read where it is installed or recorded in `.drift/effects.lock`, is such a site too. Ways are grouped by what they go through (the package the door is of). Capabilities are ranked by spread: the ways with a sure site, most first, then how many things they go through, then how many files, then every way; the quiet ones after all the others. Inside one, the sanctioned ways come first, then the ways with a sure site by how many files call each surely, then by how many sure calls there are of each, and last the ways none of whose sites is sure. A site counts as sure where it is sure to be the door and what the door does is either worked out with no link by a name alone or is in the folder's effects lock: an effect of a package's name that drift derived through a link by name and only read now is said and not counted, and once the lock records it, it is. A file the folder leaves out (`ignore` in `.drift/flow.toml`, and what is under a directory called `node_modules`, `vendor`, `third_party` or `thirdparty` unless an entry `!path` says it is the folder's own) is no way and is counted nowhere. A folder can have thousands of ways of one capability, so each comes with a page of them. It says; nothing blocks on it.",
         access: "read",
@@ -1620,6 +1635,80 @@ const ALL: &[Described] = &[
             ),
         ],
         result: "Whether it is `done` or `cancelled`, what it is doing as `phase` (`reading` the files, reading the `packages` they import, `counting` once all is read, `done`, or `cancelled`), how many `files` there are and how many are `read`, how many `tests_left_out`, and `problems` (with the rules, the packs, the packages, or a capability that names a function the folder does not have). Once done: `truncated` and `unfinished` as `flow.summary_poll` says them, `total` (how many capabilities are answered), and `capabilities`, each `{name, title, does, effects, except, quiet, folder, ways_total, ways_sure, vias, files, sanctioned, sanctioned_missing, offset, more, groups}`: what rules call it, what a person calls it, what it is to do after \"one way to\", the effects that tell it and those under them that do not, whether it is one a program does everywhere (`quiet`: said last, for a window to fold away), whether the folder wrote or changed it, how many ways there are and how many have a sure site, how many things they go through and how many files they are in, the ways the folder says are sanctioned and those of them that are no way today, and a page of the ways: from `offset`, with `more` after it. `groups` is the page by what the ways go through, `{via, language, from, total, ways}`, and `version` where it is a package whose version is known: the package (empty for the language's own names and for functions pointed at), the language by its family, where it comes from (`own`: one of the language's own names; `runtime`: its runtime or standard library; `native`: a compiled package the boundary table names; `package`: a package the folder imports, by what was read of it or by the effects lock; `pointed`: a person pointed at the function), and how many ways go through it in all, on the page or not. A way is `{kind, function, file, place, at, via, language, from, effects, sites, sure_sites, sure, shown, callers, unsure_callers, caller_files, users, unsure_users, user_files, sanctioned, pointed}`: `wrapper` if calls elsewhere are worked out to be to it and `direct` if not, its function (null for the top of a file), its `place` as `sanctioned` and `only_in` write it, how many sites of the capability it has itself and how many count as sure, the first five as `{effect, module, name, at, text, indent, call, native, sure}` (a site that is a name of a package has also `origin` (`read`, `lock` or `declared`), `certain` (whether what the package does behind the name was worked out with no link by a name alone), `holds` (whether it counts: `sure`, and `certain` or by the lock) and `package`, `{name, version, how}`; a way through a package has its `version` where known), how many calls there are of it, how many of those are not sure and how many files they are in, and how many functions reach it through any number of calls (`users`), how many of those only through a call that is not sure, and how many files they are in. With `chains`, a way has `chains` too, each as `flow.why` says an effect.",
+    },
+    Described {
+        name: "flow.capabilities_promote",
+        about: "Makes the ways chosen the one way of a capability, as `flow.capabilities_propose` says it would, and writes it: the capability (`[[capability]]`, with `sanctioned` and `packages`) and a requirement `one way to <does>` with `capability`, `only_in`, and a message that names what to call, into `.drift/flow.toml` by the writer `flow.config_edit` uses; `.drift/effects.lock` by the writer `flow.lock_write` uses, where calls of packages that carry the capability were read where they are installed and the lock does not record them (once recorded, they hold); and, unless `accept` is false, an entry in `.drift/accepted.toml` for each call that breaks the requirement today, by the writer `flow.accept` uses, with `why` \"there when <capability> was given one way\": those that block, and those drift is not sure of, so that what is there already never blocks and only what is new does. Choosing the same capability again adds its places to the one requirement. Everything written waits for a seal where the folder's assertions are sealed, as any change to `.drift` does.",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req(
+                "capabilities",
+                NUMBER,
+                "A census over capabilities that is done, by the number `flow.capabilities_start` gave it.",
+            ),
+            req("capability", STRING, "The capability, by its name: `http`."),
+            req(
+                "sanctioned",
+                ARRAY,
+                "The ways chosen: a way's `place` (`app/net/client.py::request`), or files by glob (`app/net/**`). At most 100. Added to what the capability's `sanctioned` and its requirement's `only_in` say already.",
+            )
+            .items(STRING),
+            opt(
+                "packages",
+                ARRAY,
+                "Packages, by the name they are imported by, whose calls are this capability and no other of what it claims (`httpx` is HTTP): added to the capability's `packages`.",
+            )
+            .items(STRING),
+            opt(
+                "no_unrecorded",
+                BOOLEAN,
+                "Whether a call of a package `.drift/effects.lock` does not name breaks the requirement too, whatever the package does. Left out: as the requirement says already, else false.",
+            ),
+            opt(
+                "accept",
+                BOOLEAN,
+                "Whether what breaks it today is accepted, as debt. Left out: true.",
+            ),
+            opt(
+                "by",
+                STRING,
+                "Who accepts it, for the entries. Left out: `drift capabilities`.",
+            ),
+        ],
+        result: "What `flow.capabilities_propose` answers, and `{wrote, accepted, waits_for_seal}`: `wrote` is `{flow, lock, accepted}`, whether the rules and the lock were written and how many entries were accepted; `accepted` each entry as it was written. Refused as `flow.capabilities_propose` is, and as `not_written` when a file cannot be read as it is or written.",
+    },
+    Described {
+        name: "flow.capabilities_propose",
+        about: "What choosing ways as the one way of a capability would write and what it would break today, writing nothing (docs/capabilities.md, Definition): the capability (`[[capability]]` with the places added to its `sanctioned`), and a requirement over it (Only Here over every call that carries the capability across the folder's edge: `capability`, `only_in` the places, a message that names the function to use). Each call that would break it is said, split into those that would block (they hold: sure, and certain or recorded in `.drift/effects.lock`, or read now and to be recorded by the lock promoting writes) and those drift is not sure of; with the lock entries promoting would record, and how many break in each file. It reads what the census read.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "capabilities",
+                NUMBER,
+                "A census over capabilities that is done, by the number `flow.capabilities_start` gave it.",
+            ),
+            req("capability", STRING, "The capability, by its name: `http`."),
+            req(
+                "sanctioned",
+                ARRAY,
+                "The ways chosen: a way's `place` (`app/net/client.py::request`), or files by glob (`app/net/**`). At most 100. Added to what the capability's `sanctioned` and its requirement's `only_in` say already.",
+            )
+            .items(STRING),
+            opt(
+                "packages",
+                ARRAY,
+                "Packages, by the name they are imported by, whose calls are this capability and no other of what it claims (`httpx` is HTTP): added to the capability's `packages`.",
+            )
+            .items(STRING),
+            opt(
+                "no_unrecorded",
+                BOOLEAN,
+                "Whether a call of a package `.drift/effects.lock` does not name breaks the requirement too, whatever the package does. Left out: as the requirement says already, else false.",
+            ),
+        ],
+        result: "`{capability, title, entry, requirement, edits, written, path, allowed, blocking, not_sure, files, lock, lock_changes, already, problems}`: the capability's entry and the requirement as `flow.config_edit` takes them, and both as its `edits`; `written`, what the edits alone write, as TOML; `allowed`, how many calls that carry the capability are inside the places; `blocking` and `not_sure`, each break as `{fingerprint, requirement, file, function, at, text, said, where, callee, door, why, holds, origin}`; `files`, each file with how many of each (`{file, blocking, not_sure}`), the most first; `lock`, each package read now that the lock would record (`{package, version, names}`), and `lock_changes` what the lock would say changed, a line each; `already`, the name of the requirement over the capability the folder has, which the choice adds to, or null. Refused as `bad_choice` when no place is chosen, or nothing that carries the capability is done in the places; as `no_such_capability`; as `bad_rules` when the rules cannot be read; as `not_done` while the census is not done.",
     },
     Described {
         name: "flow.capabilities_start",

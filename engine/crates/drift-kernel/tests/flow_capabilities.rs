@@ -536,6 +536,7 @@ fn a_way_chosen_through_the_configuration_is_sanctioned_in_the_next_census() {
             "functions": [],
             "sanctioned": ["app/net/client.py::request"],
             "folder": true,
+            "weight": 100,
         })
     );
 }
@@ -578,4 +579,257 @@ fn a_census_is_known_by_its_number_and_a_folder_has_one_at_a_time() {
     assert_eq!(polled["phase"], json!("done"));
     assert!(polled["families"].is_array());
     assert!(polled.get("capabilities").is_none());
+}
+
+const CLIENT: &str = "app/net/client.py::request";
+
+fn checked(engine: &mut Engine, workspace: u64) -> Value {
+    let check = run(engine, "arch.start", json!({"workspace": workspace}))["check"]
+        .as_u64()
+        .expect("a number");
+    run(engine, "arch.wait", json!({"check": check}));
+    run(engine, "arch.poll", json!({"check": check}))
+}
+
+/// Each break as where it is and whether it was accepted.
+fn breaks(found: &Value) -> Vec<String> {
+    found["broken"]
+        .as_array()
+        .unwrap_or_else(|| panic!("broken: {found}"))
+        .iter()
+        .map(|broken| {
+            format!(
+                "{}:{} {}{}",
+                broken["file"].as_str().unwrap(),
+                broken["at"]["line"],
+                broken["requirement"].as_str().unwrap(),
+                if broken["accepted"] == json!(true) {
+                    " (accepted)"
+                } else {
+                    ""
+                }
+            )
+        })
+        .collect()
+}
+
+fn wheres(found: &Value, key: &str) -> Vec<String> {
+    found[key]
+        .as_array()
+        .unwrap_or_else(|| panic!("{key}: {found}"))
+        .iter()
+        .map(|broken| broken["where"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn choosing_one_way_says_what_it_would_write_and_break_and_writes_nothing() {
+    let tree = Tree::app();
+    let rules = fs::read_to_string(tree.0.join(".drift/flow.toml")).unwrap();
+    let (mut engine, workspace) = tree.open();
+    let id = counted(&mut engine, json!({"workspace": workspace}));
+    let proposed = run(
+        &mut engine,
+        "flow.capabilities_propose",
+        json!({"capabilities": id, "capability": "http", "sanctioned": [CLIENT]}),
+    );
+    assert_eq!(
+        fs::read_to_string(tree.0.join(".drift/flow.toml")).unwrap(),
+        rules,
+        "it wrote"
+    );
+    assert!(!tree.0.join(".drift/accepted.toml").exists(), "it wrote");
+    assert_eq!(proposed["capability"], json!("http"));
+    assert_eq!(proposed["entry"]["sanctioned"], json!([CLIENT]));
+    assert_eq!(
+        proposed["requirement"]["name"],
+        json!("one way to call out over HTTP")
+    );
+    assert_eq!(proposed["requirement"]["capability"], json!("http"));
+    assert_eq!(proposed["requirement"]["only_in"], json!([CLIENT]));
+    assert_eq!(
+        proposed["requirement"]["message"],
+        json!("Call out over HTTP with app.net.client.request")
+    );
+    assert_eq!(
+        proposed["written"],
+        json!(
+            "[[capability]]\nname = \"http\"\ntitle = \"Calls out over HTTP\"\nsanctioned = [\"app/net/client.py::request\"]\n\n\
+             [[require]]\nname = \"one way to call out over HTTP\"\ncapability = \"http\"\nonly_in = [\"app/net/client.py::request\"]\n\
+             message = \"Call out over HTTP with app.net.client.request\"\n"
+        )
+    );
+    assert_eq!(proposed["allowed"], json!(1));
+    assert_eq!(
+        wheres(&proposed, "blocking"),
+        [
+            "app/net/legacy.py:6",
+            "app/sync.py:4",
+            "web/api.js:2",
+            "web/server.js:4"
+        ]
+    );
+    assert_eq!(proposed["not_sure"], json!([]));
+    let legacy = &proposed["blocking"][0];
+    assert_eq!(legacy["function"], json!("fetch"));
+    assert_eq!(legacy["door"], json!("http.client.HTTPSConnection"));
+    assert_eq!(
+        legacy["why"],
+        json!("http.client.HTTPSConnection reaches net.http (a door of the runtime)")
+    );
+    assert_eq!(legacy["holds"], json!(true));
+    assert_eq!(
+        proposed["files"][0],
+        json!({"file": "app/net/legacy.py", "blocking": 1, "not_sure": 0})
+    );
+    assert_eq!(proposed["lock"], json!([]));
+    assert_eq!(proposed["already"], json!(null));
+    // A place where nothing calls out is no way to choose.
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.capabilities_propose",
+            json!({"capabilities": id, "capability": "http", "sanctioned": ["app/settings.py::setting"]}),
+        ),
+        "bad_choice"
+    );
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.capabilities_propose",
+            json!({"capabilities": id, "capability": "teleport", "sanctioned": [CLIENT]}),
+        ),
+        "no_such_capability"
+    );
+    // Proposing accepts nothing.
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.capabilities_propose",
+            json!({"capabilities": id, "capability": "http", "sanctioned": [CLIENT], "accept": true}),
+        ),
+        "bad_arguments"
+    );
+}
+
+#[test]
+fn promoting_writes_the_way_and_accepts_what_is_there_so_only_what_is_new_breaks() {
+    let tree = Tree::app();
+    let (mut engine, workspace) = tree.open();
+    let id = counted(&mut engine, json!({"workspace": workspace}));
+    let promoted = run(
+        &mut engine,
+        "flow.capabilities_promote",
+        json!({"capabilities": id, "capability": "http", "sanctioned": [CLIENT]}),
+    );
+    assert_eq!(promoted["wrote"]["flow"], json!(true));
+    assert_eq!(promoted["wrote"]["lock"], json!(false));
+    assert_eq!(promoted["wrote"]["accepted"], json!(4));
+    assert_eq!(promoted["waits_for_seal"], json!(false));
+    let rules = fs::read_to_string(tree.0.join(".drift/flow.toml")).unwrap();
+    assert!(
+        rules.contains(
+            "[[require]]\nname = \"one way to call out over HTTP\"\ncapability = \"http\"\n"
+        ),
+        "{rules}"
+    );
+    let accepted = fs::read_to_string(tree.0.join(".drift/accepted.toml")).unwrap();
+    assert_eq!(accepted.matches("[[accepted]]").count(), 4, "{accepted}");
+    assert!(
+        accepted.contains("why = \"there when http was given one way\""),
+        "{accepted}"
+    );
+    assert!(
+        accepted.contains("by = \"drift capabilities\""),
+        "{accepted}"
+    );
+    // What was there is debt; what is new breaks it, and says why.
+    let found = checked(&mut engine, workspace);
+    assert_eq!(found["problems"], json!([]), "{found}");
+    assert_eq!(
+        breaks(&found),
+        [
+            "app/net/legacy.py:5 one way to call out over HTTP (accepted)",
+            "app/sync.py:3 one way to call out over HTTP (accepted)",
+            "web/api.js:1 one way to call out over HTTP (accepted)",
+            "web/server.js:3 one way to call out over HTTP (accepted)"
+        ]
+    );
+    tree.write(
+        "app/later.py",
+        "import urllib.request\n\n\ndef later(url):\n    return urllib.request.urlopen(url)\n",
+    );
+    let (mut engine, workspace) = tree.open();
+    let found = checked(&mut engine, workspace);
+    let new: Vec<&Value> = found["broken"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|broken| broken.get("accepted").is_none())
+        .collect();
+    assert_eq!(new.len(), 1, "{found}");
+    assert_eq!(new[0]["file"], json!("app/later.py"));
+    assert_eq!(new[0]["callee"], json!("urllib.request.urlopen"));
+    assert_eq!(new[0]["capability"]["capability"], json!("http"));
+    assert_eq!(
+        new[0]["capability"]["why"],
+        json!("urllib.request.urlopen reaches net.http (a door of the runtime)")
+    );
+    assert_eq!(new[0]["capability"]["use"][0]["place"], json!(CLIENT));
+    assert_eq!(
+        found["requirements"][0]["capability"],
+        json!("http"),
+        "{found}"
+    );
+    // Choosing again adds a place to the one requirement.
+    let id = counted(&mut engine, json!({"workspace": workspace}));
+    let again = run(
+        &mut engine,
+        "flow.capabilities_promote",
+        json!({"capabilities": id, "capability": "http", "sanctioned": ["web/**"]}),
+    );
+    assert_eq!(again["already"], json!("one way to call out over HTTP"));
+    assert_eq!(again["requirement"]["only_in"], json!([CLIENT, "web/**"]));
+    let rules = fs::read_to_string(tree.0.join(".drift/flow.toml")).unwrap();
+    assert_eq!(rules.matches("[[require]]").count(), 1, "{rules}");
+    assert_eq!(rules.matches("name = \"http\"").count(), 1, "{rules}");
+}
+
+#[test]
+fn demoting_takes_the_requirement_out_and_says_its_debt_is_orphaned() {
+    let tree = Tree::app();
+    let (mut engine, workspace) = tree.open();
+    let id = counted(&mut engine, json!({"workspace": workspace}));
+    run(
+        &mut engine,
+        "flow.capabilities_promote",
+        json!({"capabilities": id, "capability": "http", "sanctioned": [CLIENT]}),
+    );
+    let demoted = run(
+        &mut engine,
+        "flow.capabilities_demote",
+        json!({"workspace": workspace, "capability": "http"}),
+    );
+    assert_eq!(demoted["removed"], json!(["one way to call out over HTTP"]));
+    assert_eq!(
+        demoted["orphaned"].as_array().unwrap().len(),
+        4,
+        "{demoted}"
+    );
+    let rules = fs::read_to_string(tree.0.join(".drift/flow.toml")).unwrap();
+    assert!(!rules.contains("[[require]]"), "{rules}");
+    assert!(
+        rules.contains("sanctioned = [\"app/net/client.py::request\"]"),
+        "{rules}"
+    );
+    let found = checked(&mut engine, workspace);
+    assert_eq!(found["broken"], json!([]), "{found}");
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.capabilities_demote",
+            json!({"workspace": workspace, "capability": "http"}),
+        ),
+        "no_requirement"
+    );
 }

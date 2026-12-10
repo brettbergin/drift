@@ -843,6 +843,19 @@ Stop Taking the Census Over Capabilities: Calls a census over a folder's capabil
 |---|---|---|---|
 | `capabilities` | number | yes | The census, by the number `flow.capabilities_start` gave it. |
 
+### `flow.capabilities_demote`
+
+Hold a Capability to One Way No More: Takes the requirement over a capability out of the folder's `.drift/flow.toml` (every `[[require]]` that says `capability =` it), and leaves the capability as the folder has it, its sanctioned ways and packages too. What was accepted of the requirement stays in `.drift/accepted.toml` and is said as orphaned: no requirement breaks by it now. The change waits for a seal where the folder's assertions are sealed.
+
+- Access: `files`
+- Changes: everything
+- Gives: `{capability, removed, edits, orphaned, path, waits_for_seal}`: the names of the requirements taken out, as `flow.config_edit` edits; each accepted entry of theirs as `{fingerprint, where}`; the rules file; and whether what was written waits for an owner's seal. Refused as `no_requirement` when no requirement is about the capability, as `bad_rules` when the rules cannot be read.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `capability` | string | yes | The capability, by its name: `http`. |
+
 ### `flow.capabilities_poll`
 
 The Census Over Capabilities So Far: How a census over a folder's capabilities is getting on, and once it is done every way the folder does each capability today (docs/flow.md, The census over capabilities). A capability is a kind of work told by effects (`packs/capabilities.toml`, and the folder's own `[[capability]]` tables). A way is a function of the folder's, or the top of a file, with a site of its own that carries the capability: its own call of a door, not one it reaches through the functions it calls. A call of a name of a package the folder imports, read where it is installed or recorded in `.drift/effects.lock`, is such a site too. Ways are grouped by what they go through (the package the door is of). Capabilities are ranked by spread: the ways with a sure site, most first, then how many things they go through, then how many files, then every way; the quiet ones after all the others. Inside one, the sanctioned ways come first, then the ways with a sure site by how many files call each surely, then by how many sure calls there are of each, and last the ways none of whose sites is sure. A site counts as sure where it is sure to be the door and what the door does is either worked out with no link by a name alone or is in the folder's effects lock: an effect of a package's name that drift derived through a link by name and only read now is said and not counted, and once the lock records it, it is. A file the folder leaves out (`ignore` in `.drift/flow.toml`, and what is under a directory called `node_modules`, `vendor`, `third_party` or `thirdparty` unless an entry `!path` says it is the folder's own) is no way and is counted nowhere. A folder can have thousands of ways of one capability, so each comes with a page of them. It says; nothing blocks on it.
@@ -858,6 +871,40 @@ The Census Over Capabilities So Far: How a census over a folder's capabilities i
 | `offset` | number |  | How many of the capability's ways to pass over first: only with `capability`. Left out, none. |
 | `limit` | number |  | The most ways each capability is answered with: 10 if left out, at most 200. |
 | `chains` | boolean |  | Whether each way comes with `chains`: for each effect of its sites, how it reaches the door, as `flow.why` says an effect. Left out, it does not. |
+
+### `flow.capabilities_promote`
+
+Make a Way the One Way of a Capability: Makes the ways chosen the one way of a capability, as `flow.capabilities_propose` says it would, and writes it: the capability (`[[capability]]`, with `sanctioned` and `packages`) and a requirement `one way to <does>` with `capability`, `only_in`, and a message that names what to call, into `.drift/flow.toml` by the writer `flow.config_edit` uses; `.drift/effects.lock` by the writer `flow.lock_write` uses, where calls of packages that carry the capability were read where they are installed and the lock does not record them (once recorded, they hold); and, unless `accept` is false, an entry in `.drift/accepted.toml` for each call that breaks the requirement today, by the writer `flow.accept` uses, with `why` "there when <capability> was given one way": those that block, and those drift is not sure of, so that what is there already never blocks and only what is new does. Choosing the same capability again adds its places to the one requirement. Everything written waits for a seal where the folder's assertions are sealed, as any change to `.drift` does.
+
+- Access: `files`
+- Changes: everything
+- Gives: What `flow.capabilities_propose` answers, and `{wrote, accepted, waits_for_seal}`: `wrote` is `{flow, lock, accepted}`, whether the rules and the lock were written and how many entries were accepted; `accepted` each entry as it was written. Refused as `flow.capabilities_propose` is, and as `not_written` when a file cannot be read as it is or written.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `capabilities` | number | yes | A census over capabilities that is done, by the number `flow.capabilities_start` gave it. |
+| `capability` | string | yes | The capability, by its name: `http`. |
+| `sanctioned` | array of string | yes | The ways chosen: a way's `place` (`app/net/client.py::request`), or files by glob (`app/net/**`). At most 100. Added to what the capability's `sanctioned` and its requirement's `only_in` say already. |
+| `packages` | array of string |  | Packages, by the name they are imported by, whose calls are this capability and no other of what it claims (`httpx` is HTTP): added to the capability's `packages`. |
+| `no_unrecorded` | boolean |  | Whether a call of a package `.drift/effects.lock` does not name breaks the requirement too, whatever the package does. Left out: as the requirement says already, else false. |
+| `accept` | boolean |  | Whether what breaks it today is accepted, as debt. Left out: true. |
+| `by` | string |  | Who accepts it, for the entries. Left out: `drift capabilities`. |
+
+### `flow.capabilities_propose`
+
+What Choosing the One Way of a Capability Would Write: What choosing ways as the one way of a capability would write and what it would break today, writing nothing (docs/capabilities.md, Definition): the capability (`[[capability]]` with the places added to its `sanctioned`), and a requirement over it (Only Here over every call that carries the capability across the folder's edge: `capability`, `only_in` the places, a message that names the function to use). Each call that would break it is said, split into those that would block (they hold: sure, and certain or recorded in `.drift/effects.lock`, or read now and to be recorded by the lock promoting writes) and those drift is not sure of; with the lock entries promoting would record, and how many break in each file. It reads what the census read.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{capability, title, entry, requirement, edits, written, path, allowed, blocking, not_sure, files, lock, lock_changes, already, problems}`: the capability's entry and the requirement as `flow.config_edit` takes them, and both as its `edits`; `written`, what the edits alone write, as TOML; `allowed`, how many calls that carry the capability are inside the places; `blocking` and `not_sure`, each break as `{fingerprint, requirement, file, function, at, text, said, where, callee, door, why, holds, origin}`; `files`, each file with how many of each (`{file, blocking, not_sure}`), the most first; `lock`, each package read now that the lock would record (`{package, version, names}`), and `lock_changes` what the lock would say changed, a line each; `already`, the name of the requirement over the capability the folder has, which the choice adds to, or null. Refused as `bad_choice` when no place is chosen, or nothing that carries the capability is done in the places; as `no_such_capability`; as `bad_rules` when the rules cannot be read; as `not_done` while the census is not done.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `capabilities` | number | yes | A census over capabilities that is done, by the number `flow.capabilities_start` gave it. |
+| `capability` | string | yes | The capability, by its name: `http`. |
+| `sanctioned` | array of string | yes | The ways chosen: a way's `place` (`app/net/client.py::request`), or files by glob (`app/net/**`). At most 100. Added to what the capability's `sanctioned` and its requirement's `only_in` say already. |
+| `packages` | array of string |  | Packages, by the name they are imported by, whose calls are this capability and no other of what it claims (`httpx` is HTTP): added to the capability's `packages`. |
+| `no_unrecorded` | boolean |  | Whether a call of a package `.drift/effects.lock` does not name breaks the requirement too, whatever the package does. Left out: as the requirement says already, else false. |
 
 ### `flow.capabilities_start`
 
