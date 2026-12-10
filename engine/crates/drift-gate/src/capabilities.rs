@@ -6,6 +6,12 @@
 //!   grouped by what they go through, and whether drift is sure of each.
 //! - `explain FILE:LINE`: what the line does that carries a capability,
 //!   how drift knows it, and what a requirement says of it there.
+//! - `point FILE:LINE`: what the function there looks like (its
+//!   effects, shape and callees), the capabilities its effects fit and
+//!   their ways, and the functions shaped like it
+//!   (`flow.capability_point`). Under each capability a person pointed
+//!   at or chose a way of, the census says such functions as "looks
+//!   like" lines: suggestions, counted in nothing.
 //! - `sync`: writes `.drift/effects.lock` from what the folder's
 //!   packages are read to do (`flow.lock_write`), and says what changed;
 //!   with `--check`, writes nothing, and exits 1 if it would change.
@@ -31,17 +37,24 @@ choosing one way of it.
 
 Usage: drift capabilities [PATH] [options]
        drift capabilities explain FILE:LINE [PATH] [options]
+       drift capabilities point FILE:LINE [PATH] [options]
        drift capabilities sync [PATH] [--check] [--live] [options]
        drift capabilities choose CAP=PLACE[,PLACE] [PATH] [options]
 
 With no word, the census: each capability the folder does (calling out
 over HTTP, reading its configuration, running programs), the most
 spread first, and every way it does each, grouped by what it goes
-through. A way drift is not sure of is said so.
+through. A way drift is not sure of is said so. Under a capability a
+person pointed at or chose a way of, the functions shaped like that way
+are said as \"looks like\": suggestions, never counted, never blocking.
 
   explain FILE:LINE   what the line does that carries a capability, how
                       drift knows (the door, or the package and how its
                       effect is known), and what a requirement says there
+  point FILE:LINE     what the function there looks like (its effects,
+                      parameters and callees), the capabilities its
+                      effects fit and their ways, and the functions
+                      shaped like it
   sync                write .drift/effects.lock from what the folder's
                       packages are read to do, and say what changed
     --check           write nothing; exit 1 if the lock would change
@@ -86,6 +99,13 @@ pub enum Doing {
     Census,
     /// `explain FILE:LINE`.
     Explain {
+        /// The file, as given.
+        file: String,
+        /// The line, from 1.
+        line: u64,
+    },
+    /// `point FILE:LINE`.
+    Point {
         /// The file, as given.
         file: String,
         /// The line, from 1.
@@ -138,21 +158,24 @@ impl Options {
         let mut options = Self::default();
         let mut args = args.iter().peekable();
         match args.peek().map(|word| word.as_str()) {
-            Some("explain") => {
+            Some(asked @ ("explain" | "point")) => {
+                let asked = asked.to_string();
                 args.next();
                 let at = args
                     .next()
-                    .ok_or("explain needs a place: FILE:LINE, as app/sync.py:4")?;
+                    .ok_or_else(|| format!("{asked} needs a place: FILE:LINE, as app/sync.py:4"))?;
                 let (file, line) = at
                     .rsplit_once(':')
                     .and_then(|(file, line)| Some((file, line.parse::<u64>().ok()?)))
                     .filter(|(file, line)| !file.is_empty() && *line > 0)
                     .ok_or_else(|| {
-                        format!("explain takes FILE:LINE, as app/sync.py:4, not {at:?}")
+                        format!("{asked} takes FILE:LINE, as app/sync.py:4, not {at:?}")
                     })?;
-                options.doing = Doing::Explain {
-                    file: file.to_string(),
-                    line,
+                let file = file.to_string();
+                options.doing = if asked == "point" {
+                    Doing::Point { file, line }
+                } else {
+                    Doing::Explain { file, line }
                 };
             }
             Some("sync") => {
@@ -429,6 +452,18 @@ fn through(group: &Value) -> String {
     }
 }
 
+/// A look-alike on its line: where it is, how alike, and what it
+/// shares.
+fn looks_like(lookalike: &Value) -> String {
+    let evidence: Vec<&str> = each(&lookalike["evidence"]).iter().map(word).collect();
+    format!(
+        "looks like: {}  {:.2}  ({})",
+        word(&lookalike["place"]),
+        lookalike["score"].as_f64().unwrap_or(0.0),
+        evidence.join("; ")
+    )
+}
+
 /// The census as a person reads it.
 #[must_use]
 pub fn census_text(folder: &str, found: &Value, all: bool) -> String {
@@ -522,6 +557,21 @@ pub fn census_text(folder: &str, found: &Value, all: bool) -> String {
                 counted(more, "way", "ways")
             );
         }
+        for lookalike in each(&capability["lookalikes"]) {
+            let _ = writeln!(out, "  {}", looks_like(lookalike));
+        }
+        let more = number(&capability["lookalikes_more"]);
+        if more > 0 {
+            let _ = writeln!(
+                out,
+                "    and {more} more {} (drift capabilities point lists them)",
+                if more == 1 {
+                    "look-alike"
+                } else {
+                    "look-alikes"
+                }
+            );
+        }
     }
     if quiet > 0 && !all {
         let _ = writeln!(
@@ -598,6 +648,187 @@ fn from_folder(file: &str, folder: &std::path::Path) -> String {
         Ok(inside) => inside.to_string_lossy().replace('\\', "/"),
         Err(_) => file.trim_start_matches("./").to_string(),
     }
+}
+
+/// What `flow.capability_point` says, as a person reads it.
+#[must_use]
+pub fn point_text(pointed: &Value) -> String {
+    let mut out = String::new();
+    let function = &pointed["function"];
+    let print = &pointed["fingerprint"];
+    let _ = writeln!(
+        out,
+        "{}, at {}:{}",
+        word(&function["place"]),
+        word(&function["file"]),
+        number(&function["at"]["line"]) + 1
+    );
+    let words = |list: &Value| -> String {
+        let all: Vec<&str> = each(list).iter().map(word).collect();
+        if all.is_empty() {
+            "none".to_string()
+        } else {
+            all.join(", ")
+        }
+    };
+    let _ = writeln!(
+        out,
+        "  effects: {} sure; {} not sure",
+        words(&print["effects_sure"]),
+        words(&print["effects_unsure"])
+    );
+    let shape = &print["shape"];
+    let mut how = vec![format!(
+        "takes {}",
+        if each(&shape["parameters"]).is_empty() {
+            "nothing".to_string()
+        } else {
+            words(&shape["parameters"])
+        }
+    )];
+    if shape["returns"] == json!(true) {
+        how.push("returns a value".to_string());
+    }
+    if shape["async"] == json!(true) {
+        how.push("async".to_string());
+    }
+    let _ = writeln!(out, "  shape: {}", how.join(", "));
+    let calls: Vec<String> = each(&print["calls"])
+        .iter()
+        .map(|call| match call["package"].as_str() {
+            Some(package) => format!("{} ({package})", word(&call["name"])),
+            None => word(&call["name"]).to_string(),
+        })
+        .collect();
+    let _ = writeln!(
+        out,
+        "  calls: {}",
+        if calls.is_empty() {
+            "nothing".to_string()
+        } else {
+            calls.join(", ")
+        }
+    );
+    if !each(&print["resolved"]).is_empty() {
+        let _ = writeln!(
+            out,
+            "  calls of the folder's: {}",
+            words(&print["resolved"])
+        );
+    }
+    let _ = writeln!(
+        out,
+        "  fingerprint: {} ({} tokens)",
+        word(&print["id"]),
+        number(&print["tokens"])
+    );
+    let named = each(&pointed["named_by"]);
+    if !named.is_empty() {
+        let _ = writeln!(out, "  already a way of: {}", words(&pointed["named_by"]));
+    }
+    let fits = each(&pointed["fits"]);
+    if fits.is_empty() {
+        out.push_str(
+            "
+Its effects fit no capability: flow.capability_define can name one for it.
+",
+        );
+    } else {
+        out.push_str(
+            "
+Its effects fit:
+",
+        );
+        for fit in fits {
+            let _ = writeln!(
+                out,
+                "  {} ({}){}: {}",
+                word(&fit["title"]),
+                word(&fit["name"]),
+                if fit["sure"] == json!(true) {
+                    ""
+                } else {
+                    ", not sure"
+                },
+                counted(number(&fit["ways_total"]), "way", "ways")
+            );
+            for way in each(&fit["ways"]) {
+                let _ = writeln!(
+                    out,
+                    "    {}{}",
+                    word(&way["place"]),
+                    if way["sanctioned"] == json!(true) {
+                        "   sanctioned"
+                    } else {
+                        ""
+                    }
+                );
+            }
+        }
+    }
+    let lookalikes = each(&pointed["lookalikes"]);
+    if pointed["trivial"] == json!(true) {
+        out.push_str(
+            "
+It is too small to say what is shaped like it.
+",
+        );
+    } else if lookalikes.is_empty() {
+        out.push_str(
+            "
+Nothing in the folder is shaped like it.
+",
+        );
+    } else {
+        out.push_str(
+            "
+Shaped like it (suggestions; none is counted or blocks):
+",
+        );
+        for lookalike in lookalikes {
+            let _ = writeln!(out, "  {}", looks_like(lookalike));
+        }
+        let more = number(&pointed["more"]);
+        if more > 0 {
+            let _ = writeln!(
+                out,
+                "  and {more} more {} (--all lists them)",
+                if more == 1 {
+                    "look-alike"
+                } else {
+                    "look-alikes"
+                }
+            );
+        }
+    }
+    out
+}
+
+fn point_main(options: &Options, file: &str, line: u64) -> Result<(String, i32), String> {
+    let mut opened = open(options)?;
+    let file = from_folder(file, &opened.folder);
+    let text = std::fs::read_to_string(opened.folder.join(&file))
+        .map_err(|why| format!("{file}: {why}"))?;
+    let Some(written) = text
+        .lines()
+        .nth(usize::try_from(line - 1).unwrap_or(usize::MAX))
+    else {
+        return Err(format!("{file} has no line {line}"));
+    };
+    let column = written[..written.len() - written.trim_start().len()]
+        .encode_utf16()
+        .count();
+    let id = census(&mut opened, None)?;
+    let limit = if options.all { 200 } else { 10 };
+    let pointed = run(
+        &mut opened.engine,
+        "flow.capability_point",
+        json!({"capabilities": id, "file": file, "line": line - 1, "column": column, "limit": limit}),
+    )?;
+    if options.json {
+        return Ok((pretty(&pointed), EXIT_CLEAN));
+    }
+    Ok((point_text(&pointed), EXIT_CLEAN))
 }
 
 fn explain_main(options: &Options, file: &str, line: u64) -> Result<(String, i32), String> {
@@ -1100,6 +1331,7 @@ pub fn main(args: &[String]) -> i32 {
     let done = match &options.doing {
         Doing::Census => census_main(&options),
         Doing::Explain { file, line } => explain_main(&options, file, *line),
+        Doing::Point { file, line } => point_main(&options, file, *line),
         Doing::Sync => sync_main(&options),
         Doing::Choose(chosen) => choose_main(&options, chosen),
     };
@@ -1138,6 +1370,15 @@ mod tests {
                 line: 4
             }
         );
+        let point = Options::parse(&args(&["point", "app/money.py:4"])).unwrap();
+        assert_eq!(
+            point.doing,
+            Doing::Point {
+                file: "app/money.py".into(),
+                line: 4
+            }
+        );
+        assert!(Options::parse(&args(&["point", "app/money.py"])).is_err());
         assert!(Options::parse(&args(&["explain", "app/sync.py"])).is_err());
         assert!(Options::parse(&args(&["explain", "app/sync.py:0"])).is_err());
         let sync = Options::parse(&args(&["sync", "--check"])).unwrap();
@@ -1214,6 +1455,70 @@ mod tests {
              \n\
              To make one way the only way: drift capabilities choose \
              http=app/net/client.py::request\n"
+        );
+    }
+
+    #[test]
+    fn look_alikes_are_said_under_their_capability() {
+        let found = json!({
+            "files": 3, "tests_left_out": 0,
+            "capabilities": [
+                {"name": "money", "title": "Money arithmetic", "quiet": false,
+                 "ways_total": 1, "ways_sure": 1, "vias": 1, "files": 1, "more": 0,
+                 "sanctioned": ["app/money.py::round_money"],
+                 "groups": [
+                    {"via": "", "language": "python", "from": "pointed", "total": 1,
+                     "ways": [{"kind": "wrapper", "file": "app/money.py",
+                               "place": "app/money.py::round_money", "function": "round_money",
+                               "callers": 2, "unsure_callers": 1, "sure": true,
+                               "sanctioned": true}]},
+                 ],
+                 "lookalikes": [
+                    {"place": "app/billing/invoice.py::to_cents_value", "score": 0.96,
+                     "evidence": ["the same normalised body", "both return a value"]},
+                 ],
+                 "lookalikes_more": 2},
+            ],
+        });
+        let said = census_text("/shop", &found, false);
+        assert!(
+            said.contains(
+                "     1. app/money.py::round_money   2 callers (1 not sure)   sanctioned, sure\n  \
+                 looks like: app/billing/invoice.py::to_cents_value  0.96  (the same normalised \
+                 body; both return a value)\n    \
+                 and 2 more look-alikes (drift capabilities point lists them)\n"
+            ),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn what_a_function_looks_like_reads_at_a_glance() {
+        let pointed = json!({
+            "function": {"file": "app/net/retry.py", "function": "get_with_retry",
+                         "place": "app/net/retry.py::get_with_retry", "at": {"line": 5}},
+            "fingerprint": {"effects_sure": ["clock.sleep"], "effects_unsure": [],
+                            "shape": {"parameters": ["url", "attempts", "delay"],
+                                      "returns": true, "async": false},
+                            "calls": [{"name": "get", "package": "requests"}, {"name": "range"}],
+                            "resolved": [], "id": "f1-0123456789ab", "tokens": 60},
+            "trivial": false, "fits": [], "named_by": [],
+            "lookalikes": [{"place": "app/jobs/sync.py::fetch_again", "score": 0.91,
+                            "evidence": ["both loop"]}],
+            "more": 0,
+        });
+        assert_eq!(
+            point_text(&pointed),
+            "app/net/retry.py::get_with_retry, at app/net/retry.py:6\n  \
+             effects: clock.sleep sure; none not sure\n  \
+             shape: takes url, attempts, delay, returns a value\n  \
+             calls: get (requests), range\n  \
+             fingerprint: f1-0123456789ab (60 tokens)\n\
+             \n\
+             Its effects fit no capability: flow.capability_define can name one for it.\n\
+             \n\
+             Shaped like it (suggestions; none is counted or blocks):\n  \
+             looks like: app/jobs/sync.py::fetch_again  0.91  (both loop)\n"
         );
     }
 }
