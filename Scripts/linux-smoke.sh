@@ -24,7 +24,7 @@ set -euo pipefail
 
 # Each wait here is how long the app takes on a laptop. DRIFT_SMOKE_PACE
 # makes every one that many times as long, for a slower machine (the CI
-# agents, 2).
+# agents, 3).
 pace=${DRIFT_SMOKE_PACE:-1}
 pause() { sleep "$(awk -v s="$1" -v p="$pace" 'BEGIN { print s * p }')"; }
 
@@ -129,19 +129,27 @@ fi
 
 # The command palette runs a command by its name. The list is filtered a
 # moment after what is typed, so Return waits for it; sooner, it runs the
-# first command of the whole list.
+# first command of the whole list. The command runs once the palette has
+# closed, which on a slow machine can be after a Ctrl+S sent at once, so
+# Ctrl+S is sent until the file shows it or the time is up.
 xdotool key --delay 40 ctrl+Home ctrl+shift+p
 pause 0.5
 xdotool type --delay 30 'toggle comment'
 pause 0.5
 xdotool key --delay 40 Return
-pause 0.3
-xdotool key --delay 40 ctrl+s
-pause 0.5
+for _ in $(seq 20); do
+    pause 0.3
+    xdotool key --delay 40 ctrl+s
+    pause 0.2
+    [[ "$(head -n 1 "$file")" == "// fn main() {" ]] && break
+done
 if [[ "$(head -n 1 "$file")" != "// fn main() {" ]]; then
-    import -window root "$out/fail-palette.png" 2>/dev/null || true
     echo "linux-smoke: the palette did not run Toggle Comment:" >&2
     head -n 1 "$file" | cat -A >&2
+    echo "linux-smoke: the windows there are:" >&2
+    xdotool search --onlyvisible --name '' getwindowname %@ >&2 2>/dev/null || true
+    echo "linux-smoke: what the app said:" >&2
+    tail -n 20 "$out/smoke.log" >&2 || true
     exit 1
 fi
 

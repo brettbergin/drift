@@ -93,4 +93,4 @@ jobs:
         run: |
           cargo build --manifest-path linux/Cargo.toml
           # A Pi is slower than the laptop the smoke run's waits were set on.
-          DRIFT_SMOKE_PACE=2 Scripts/linux-smoke.sh "$CARGO_TARGET_DIR/debug/drift" build/linux
+          DRIFT_SMOKE_PACE=3 Scripts/linux-smoke.sh "$CARGO_TARGET_DIR/debug/drift" build/linux
