@@ -1679,7 +1679,45 @@ fn outline(text: &str) -> (Outline, Vec<Import>) {
             let mut index = start + 1;
             while index <= end {
                 let Some(name) = tokens[index].word(text) else {
-                    // A pattern: `const { a } = ..`.
+                    // A pattern: `const { a, b: c } = x`, each `x.a`.
+                    if tokens[index].is(text, "{") {
+                        let close = closing(&tokens, index);
+                        if close < end
+                            && tokens[close + 1].is(text, "=")
+                            && let Some((of, after)) = chain_at(&tokens, text, close + 2)
+                            && (after > end || tokens[after].is(text, ";"))
+                            && of != "require"
+                        {
+                            let bytes_of = tokens[index].bytes.start..tokens[end].bytes.end;
+                            for (first, last) in pieces(&tokens, text, index, close) {
+                                let Some(key) = tokens[first].word(text) else {
+                                    continue;
+                                };
+                                let name = if last == first + 2 && tokens[first + 1].is(text, ":") {
+                                    tokens[last].word(text)
+                                } else if last == first {
+                                    Some(key)
+                                } else {
+                                    None
+                                };
+                                let Some(name) = name else {
+                                    continue;
+                                };
+                                value(
+                                    &mut found,
+                                    &mut taken,
+                                    name,
+                                    bytes_of.clone(),
+                                    Value {
+                                        alias: Some(format!("{of}.{key}")),
+                                        made: None,
+                                        required: None,
+                                        loaded: false,
+                                    },
+                                );
+                            }
+                        }
+                    }
                     break;
                 };
                 if !tokens
@@ -1731,6 +1769,18 @@ fn outline(text: &str) -> (Outline, Vec<Import>) {
                     let of = value_of(&tokens, text, value_from, to);
                     let required = of.required.clone();
                     let bytes_of = tokens[index].bytes.start..tokens[to].bytes.end;
+                    if required.is_none() || of.loaded {
+                        value(&mut found, &mut taken, name, bytes_of.clone(), of);
+                    } else if let Some((module, inner)) = required {
+                        // `const x = require("m").y`: what the pack
+                        // does not take as an import.
+                        taken.push(Import {
+                            local: name.to_string(),
+                            module,
+                            name: inner,
+                        });
+                    }
+                    // After the name, so that it is there to be the default.
                     if module_exports {
                         value(
                             &mut found,
@@ -1744,17 +1794,6 @@ fn outline(text: &str) -> (Outline, Vec<Import>) {
                                 loaded: false,
                             },
                         );
-                    }
-                    if required.is_none() || of.loaded {
-                        value(&mut found, &mut taken, name, bytes_of, of);
-                    } else if let Some((module, inner)) = required {
-                        // `const x = require("m").y`: what the pack
-                        // does not take as an import.
-                        taken.push(Import {
-                            local: name.to_string(),
-                            module,
-                            name: inner,
-                        });
                     }
                 }
                 index = to + 2;
@@ -1991,6 +2030,11 @@ fn outline(text: &str) -> (Outline, Vec<Import>) {
         }
         at = next_at;
     }
+    // Classes written out come first, in order; a class put together
+    // from assignments spans from the first to the last of them, so it
+    // is not written in any other: those come last, the latest first.
+    classes.sort_by_key(|class| class.bytes.start);
+    let written = classes.len();
     for (class, (bytes, bases)) in prototypes {
         let mut all = bases;
         all.extend(bases_of.remove(&class).unwrap_or_default());
@@ -2011,7 +2055,7 @@ fn outline(text: &str) -> (Outline, Vec<Import>) {
             }
         }
     }
-    classes.sort_by_key(|class| class.bytes.start);
+    classes[written..].sort_by_key(|class| std::cmp::Reverse(class.bytes.start));
     for class in classes {
         found.classes.push(ClassOutline {
             name: class.name,

@@ -637,6 +637,28 @@ fn code_files(top: &Path, folder: &Path, found: &mut Vec<PathBuf>) {
 /// twice, cold and then from what the first read kept, and prints what
 /// each name the folder calls reaches, to be read by eye.
 #[test]
+fn an_object_a_package_makes_and_takes_apart_is_its_class() {
+    // `const settings = module.exports = new Settings()`, with
+    // `Settings.prototype.get`, and an ESM wrapper that takes it apart:
+    // `export const { Store, read: readAll } = settings`.
+    let taken = take_with(
+        &fixture().join("made"),
+        None,
+        false,
+        None,
+        PackageBounds::default(),
+    );
+    assert_eq!(
+        told(&taken.packages),
+        vec![
+            "settings.Store: fs.write (certain) via fs.writeFileSync",
+            "settings.get: fs.read (certain) via fs.readFileSync",
+            "settings.readAll: fs.read (certain) via fs.readFileSync",
+        ]
+    );
+}
+
+#[test]
 #[ignore = "reads packages that are installed: say where with DRIFT_PACKAGES_FOLDER"]
 fn real_packages_read_by_eye() {
     let Some(folder) = std::env::var_os("DRIFT_PACKAGES_FOLDER") else {
