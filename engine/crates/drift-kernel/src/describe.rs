@@ -1712,6 +1712,30 @@ const ALL: &[Described] = &[
         result: "`{places, truncated, problem}`: each place as `{file, line, column, end_line, end_column, text}`, at most 200; whether there were more (or more than 5000 files); and why the rule finds nothing, if it cannot (no query and no symbols, a query that is wrong, a language with no catalog).",
     },
     Described {
+        name: "flow.effects",
+        about: "The effect sites of one file: each call its imports say is a call of one of its runtime's doors (`packs/<language>/effects.toml`: the network, files, the environment, another program, the clock, randomness, a cipher or digest, a database, standard output, native code), and each mention of a door whose mention is the effect (`os.environ`). Of an open document as it stands, or of a path with its text, or of a file as it is on disk. A library that reaches a door is none: only the runtime's own names are, and a few compiled packages for `crypto.*` and `db`. Answers at once: one file is read.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "An open document, by its number: its text as it stands, saved or not. Either this or `path`.",
+            ),
+            opt(
+                "path",
+                STRING,
+                "The file, whose name says its language. Either this or `doc`.",
+            ),
+            opt(
+                "text",
+                STRING,
+                "With `path`: the file's text. Left out, the file is read where it is.",
+            ),
+        ],
+        result: "`{language, effects, problems}`: the language it was read as (null, with no effects, for one with no catalog); each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native}`, in the order of the file: the `effect`, the door's `module` (empty for one of the language's own names) and `name`, where it is as `bytes` (`[start, end]`) and `at` (`{line, column, end_line, end_column}`, from 0, columns in UTF-16 units), the line to show as `text` and where that starts on the line (`indent`), whether it is `sure` (false only where the file imports the name from two places, of which the door is one), `how` (`import` or `global`), whether it is a `call` (false: a mention), and whether the door is `native` (a compiled package); and what is wrong with the packs' tables.",
+    },
+    Described {
         name: "flow.export",
         about: "What a look found, written out.",
         access: "read",
