@@ -17,7 +17,7 @@ module Shop
     end
 
     def relayed(url)
-      [Relay.ping(url), Relay.label(url)]
+      [Relay.ping(url), Relay.label(url), Relay::Pinger.fetch(url)]
     end
 
     def settings

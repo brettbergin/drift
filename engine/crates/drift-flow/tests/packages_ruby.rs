@@ -181,6 +181,8 @@ fn each_name_a_folder_calls_has_what_its_gem_reaches() {
             // Through another gem's constant.
             "relay Relay.label: nothing",
             "relay Relay.ping: net.http (certain) via Net::HTTP.start",
+            // Made from another gem's class, and `super` to it.
+            "relay Relay::Pinger.fetch: net.http (certain) via Net::HTTP.start",
             // Pure, beside methods named like an HTTP library's.
             "tidy Tidy.squish: nothing",
             "tidy Tidy::Box.new: nothing",
@@ -258,8 +260,19 @@ fn a_chain_is_kept_from_the_name_to_the_door_across_gems() {
         vec![
             "relay/lib/relay.rb:6  Relay.ping calls Webby::Client.get",
             "webby/lib/webby/client.rb:3  Webby::Client.get calls new.get",
-            "webby/lib/webby/client.rb:14  Webby::Client#get calls request",
-            "webby/lib/webby/client.rb:25  Webby::Client#request reaches Net::HTTP.start: net.http",
+            // A method called with no brackets, handed nothing.
+            "webby/lib/webby/client.rb:15  Webby::Client#get calls perform",
+            "webby/lib/webby/client.rb:19  Webby::Client#perform calls request",
+            "webby/lib/webby/client.rb:30  Webby::Client#request reaches Net::HTTP.start: net.http",
+        ]
+    );
+    let (_, pinger) = taken.packages.name("Relay::Pinger.fetch").unwrap();
+    assert_eq!(
+        pinger.effects[0].chain[..3],
+        [
+            "relay/lib/relay.rb:15  Relay::Pinger.fetch calls new.get",
+            "relay/lib/relay.rb:18  Relay::Pinger#get calls super",
+            "webby/lib/webby/client.rb:15  Webby::Client#get calls perform",
         ]
     );
     let (_, fetch) = taken.packages.name("Forward.fetch").unwrap();
@@ -285,6 +298,7 @@ fn a_call_of_a_gem_is_an_effect_site_with_where_it_comes_from() {
             "15: fs.read Forward.fetch read by-name",
             "16: fs.write Forward.store read by-name",
             "20: net.http Relay.ping read",
+            "20: net.http Relay::Pinger.fetch read",
             "24: clock Toolkit.now read",
             "24: env Toolkit::Extras.env_name read",
             "28: proc Shared.run read unsure",

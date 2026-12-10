@@ -256,6 +256,70 @@ const RUNTIME: &[&str] = &[
     "Zlib",
 ];
 
+/// The gems that are Ruby's own standard library, as a gem too (a
+/// default or a bundled gem): what they define is the runtime's, which
+/// the pack's table speaks for, whatever the lock says.
+const RUNTIME_GEMS: &[&str] = &[
+    "base64",
+    "benchmark",
+    "bigdecimal",
+    "cgi",
+    "csv",
+    "date",
+    "delegate",
+    "digest",
+    "drb",
+    "erb",
+    "etc",
+    "fcntl",
+    "fiddle",
+    "fileutils",
+    "find",
+    "forwardable",
+    "getoptlong",
+    "io-console",
+    "ipaddr",
+    "json",
+    "logger",
+    "matrix",
+    "net-ftp",
+    "net-http",
+    "net-imap",
+    "net-pop",
+    "net-protocol",
+    "net-smtp",
+    "observer",
+    "open-uri",
+    "open3",
+    "openssl",
+    "optparse",
+    "ostruct",
+    "pathname",
+    "pp",
+    "prime",
+    "pstore",
+    "psych",
+    "racc",
+    "readline",
+    "resolv",
+    "securerandom",
+    "set",
+    "shellwords",
+    "singleton",
+    "stringio",
+    "strscan",
+    "syslog",
+    "tempfile",
+    "time",
+    "timeout",
+    "tmpdir",
+    "tsort",
+    "uri",
+    "weakref",
+    "yaml",
+    "zlib",
+];
+
 /// Methods Ruby's own values have that a gem's classes often have
 /// too: a call of one by its name alone says nothing of whose it is.
 const COMMON: &[&str] = &[
@@ -1293,6 +1357,200 @@ fn arguments(text: &str) -> (Vec<String>, Option<String>) {
     (said, to)
 }
 
+/// Ruby's words that are no method's name.
+const KEYWORDS: &[&str] = &[
+    "BEGIN",
+    "END",
+    "__FILE__",
+    "__LINE__",
+    "__method__",
+    "alias",
+    "and",
+    "begin",
+    "break",
+    "case",
+    "class",
+    "def",
+    "defined?",
+    "do",
+    "else",
+    "elsif",
+    "end",
+    "ensure",
+    "false",
+    "for",
+    "if",
+    "in",
+    "module",
+    "next",
+    "nil",
+    "not",
+    "or",
+    "redo",
+    "rescue",
+    "retry",
+    "return",
+    "self",
+    "super",
+    "then",
+    "true",
+    "undef",
+    "unless",
+    "until",
+    "when",
+    "while",
+    "yield",
+];
+
+/// The names of `body`, a method's text after its first line, that are
+/// written alone: not after a `.`, `::`, `@`, `$` or `:`, not followed
+/// by a `(`, a `:` or a value put in it, outside strings and comments.
+/// Each with where it is in `body`.
+fn bare_names(body: &str) -> Vec<(usize, &str)> {
+    let mut found = Vec::new();
+    let start = body.find('\n').map_or(body.len(), |end| end + 1);
+    let bytes = body.as_bytes();
+    let mut at = start;
+    let mut quote: Option<u8> = None;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if let Some(open) = quote {
+            if byte == b'\\' {
+                at += 2;
+                continue;
+            }
+            if byte == open || byte == b'\n' {
+                quote = None;
+            }
+            at += 1;
+            continue;
+        }
+        match byte {
+            b'"' | b'\'' | b'`' => {
+                quote = Some(byte);
+                at += 1;
+                continue;
+            }
+            b'#' => {
+                at = body[at..].find('\n').map_or(bytes.len(), |end| at + end);
+                continue;
+            }
+            _ => {}
+        }
+        if byte.is_ascii_lowercase() || byte == b'_' {
+            let end = body[at..]
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .map_or(bytes.len(), |end| at + end);
+            let end = if matches!(bytes.get(end), Some(b'?' | b'!')) {
+                end + 1
+            } else {
+                end
+            };
+            let name = &body[at..end];
+            let before = body[..at].trim_end_matches([' ', '\t']);
+            let after = body[end..].trim_start_matches([' ', '\t']);
+            let led = before.ends_with(['.', '@', '$', ':']) || before.ends_with("&.");
+            let put = after.starts_with('=')
+                && !after.starts_with("==")
+                && !after.starts_with("=~")
+                && !after.starts_with("=>");
+            let followed = after.starts_with('(')
+                || (after.starts_with(':') && !after.starts_with("::"))
+                || put
+                || after.starts_with("||=")
+                || after.starts_with("+=")
+                || after.starts_with("-=");
+            let word_before =
+                at > 0 && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_');
+            if !led && !followed && !word_before && !KEYWORDS.contains(&name) {
+                found.push((at, name));
+            }
+            at = end;
+            continue;
+        }
+        if byte.is_ascii_alphanumeric() {
+            let end = body[at..]
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .map_or(bytes.len(), |end| at + end);
+            at = end;
+            continue;
+        }
+        at += 1;
+    }
+    found
+}
+
+/// The names a method's text puts values in, or is handed: its
+/// parameters, those of its blocks, and what it assigns.
+fn locals(body: &str) -> HashSet<&str> {
+    fn names(text: &str) -> impl Iterator<Item = &str> {
+        text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|name| name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_'))
+    }
+    // What its first line names: its parameters among them.
+    let mut found: HashSet<&str> = names(body.lines().next().unwrap_or_default()).collect();
+    let mut rest = body;
+    while let Some(open) = rest.find('|') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('|') else {
+            break;
+        };
+        if !after[..close].contains('\n') {
+            found.extend(names(&after[..close]));
+        }
+        rest = &after[close + 1..];
+    }
+    for line in body.lines() {
+        let said = line.trim_start();
+        let end = said
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(said.len());
+        let after = said[end..].trim_start();
+        let put = after.starts_with("||=")
+            || after.starts_with("+=")
+            || after.starts_with(',')
+            || (after.starts_with('=') && !after.starts_with("==") && !after.starts_with("=~"));
+        if end > 0 && put {
+            found.insert(&said[..end]);
+        }
+    }
+    found
+}
+
+/// Where `body` says `super`, if it does.
+fn super_at(body: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(found) = body[from..].find("super") {
+        let at = from + found;
+        let before = body[..at].chars().next_back();
+        let after = body[at + 5..].chars().next();
+        let alone = !before
+            .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.' || c == ':')
+            && !after.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let line = &body[body[..at].rfind('\n').map_or(0, |end| end + 1)..at];
+        if alone && !line.contains('#') && !line.contains('"') && !line.contains('\'') {
+            return Some(at);
+        }
+        from = at + 5;
+    }
+    None
+}
+
+/// What `class` is made from outside the gem, through the classes of
+/// the gem it is made from, if that is no class of Ruby's own.
+fn outside_above(read: &GemRead, class: &str) -> Option<String> {
+    let mut at = class.to_string();
+    for _ in 0..12 {
+        let above = read.spaces.get(&at)?.superclass.clone()?;
+        if !read.spaces.contains_key(&above) {
+            let first = above.split("::").next().unwrap_or(&above);
+            return (constant(&above) && !RUNTIME.contains(&first)).then_some(above);
+        }
+        at = above;
+    }
+    None
+}
+
 /// One call worked out inside a gem.
 struct Edge {
     from: u32,
@@ -1708,11 +1966,16 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
     let family = |read: &GemRead, class: &str, method: &str| -> String {
         let mut at = class.to_string();
         for _ in 0..12 {
-            let above = read
-                .spaces
-                .get(&at)
-                .and_then(|space| space.superclass.clone())
-                .filter(|above| read.instance(above, method, 0).is_some());
+            // What it is made from, or a module it takes in, that has
+            // the method too.
+            let above = read.spaces.get(&at).and_then(|space| {
+                space
+                    .superclass
+                    .iter()
+                    .chain(&space.includes)
+                    .find(|above| read.instance(above, method, 0).is_some())
+                    .cloned()
+            });
             match above {
                 Some(above) => at = above,
                 None => break,
@@ -1771,6 +2034,15 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
     for (place, method, line, callee) in by_name_handed {
         let file = read.places[place as usize].module.clone();
         by_name_edges(place, &method, line, &callee, &file, &read, &mut edges);
+    }
+    // The classes by the last name of each.
+    let mut by_last: HashMap<String, Vec<String>> = HashMap::new();
+    for whole in read.spaces.keys() {
+        let last = whole.rsplit("::").next().unwrap_or(whole);
+        by_last
+            .entry(last.to_string())
+            .or_default()
+            .push(whole.clone());
     }
     // Each call.
     for ((((source, file), whole), methods), top) in
@@ -1905,7 +2177,59 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                         } else {
                             read.singleton(&class, method, 0)
                         };
-                        if edge(found, StepHow::Import, &mut edges) || method == "new" {
+                        let made = edge(found, StepHow::Import, &mut edges);
+                        if method == "new" {
+                            // What it is made from outside the gem is
+                            // made too (`class Client < ::RedisClient`).
+                            let (mut places, mut outside) = (Vec::new(), Vec::new());
+                            read.all_instance(&class, 0, &mut places, &mut outside);
+                            for above in outside {
+                                let first = above.split("::").next().unwrap_or(&above);
+                                if RUNTIME.contains(&first) {
+                                    continue;
+                                }
+                                calls_out.insert(above.clone());
+                                seeds.push(Seed {
+                                    place: from,
+                                    what: format!("{above}.new"),
+                                    certain: true,
+                                    door: callee.clone(),
+                                    line,
+                                    outside: true,
+                                });
+                            }
+                            // Made by a class's own `new` and handed
+                            // on (`Faraday.new` makes a
+                            // `Faraday::Connection`): what it makes is
+                            // taken hold of, whose methods are called
+                            // later.
+                            if caller.as_ref().is_some_and(|caller| {
+                                caller.own
+                                    && read.places[caller.place as usize].name.ends_with(".new")
+                            }) {
+                                let (mut places, mut outside) = (Vec::new(), Vec::new());
+                                read.all_instance(&class, 0, &mut places, &mut outside);
+                                for place in places {
+                                    edge(Some(place), StepHow::Value, &mut edges);
+                                }
+                            }
+                            continue;
+                        }
+                        if made {
+                            continue;
+                        }
+                        // Had from what it is made from outside the
+                        // gem (`Client.config` of `Client < ::RedisClient`).
+                        if let Some(above) = outside_above(&read, &class) {
+                            calls_out.insert(above.clone());
+                            seeds.push(Seed {
+                                place: from,
+                                what: format!("{above}.{method}"),
+                                certain: true,
+                                door: callee.clone(),
+                                line,
+                                outside: true,
+                            });
                             continue;
                         }
                         let missing_here = read
@@ -1990,11 +2314,135 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                     continue;
                 }
             }
+            // A value named for a class of the gem's
+            // (`connection_adapter.call`, `@session.fetch`): that
+            // class's method, by name.
+            let receiver = before
+                .strip_suffix("&.")
+                .or_else(|| before.strip_suffix('.'))
+                .map(|receiver| receiver.trim_start_matches('@'))
+                .filter(|receiver| {
+                    !receiver.is_empty()
+                        && receiver
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                });
+            if let Some(receiver) = receiver {
+                let camel: String = receiver
+                    .split('_')
+                    .map(|part| {
+                        let mut chars = part.chars();
+                        chars.next().map_or(String::new(), |first| {
+                            first.to_ascii_uppercase().to_string() + chars.as_str()
+                        })
+                    })
+                    .collect();
+                let class = lexical(&known, &outer, &camel).or_else(|| {
+                    by_last
+                        .get(&camel)
+                        .filter(|all| all.len() == 1)
+                        .map(|all| all[0].clone())
+                });
+                if let Some(class) = class {
+                    let found = read
+                        .instance(&class, method, 0)
+                        .or_else(|| read.singleton(&class, method, 0));
+                    if edge(found, StepHow::Name, &mut edges) {
+                        continue;
+                    }
+                }
+            }
             // A method of a value: by its name alone.
             if call.builtin || COMMON.contains(&method) || method.ends_with('=') {
                 continue;
             }
             by_name_edges(from, method, line, &callee, &source.path, &read, &mut edges);
+        }
+    }
+    // A method called by its name alone, handed nothing and with no
+    // brackets (`current = http`), is no call in the tree: it is one
+    // where the name is a method of the same class, of the same kind,
+    // and nothing in the method is put in a name of it.
+    for ((file, methods), _) in readings
+        .iter()
+        .map(|(_, file)| *file)
+        .zip(&methods_of)
+        .zip(&tops)
+    {
+        let text: &str = &file.facts.text;
+        for (index, function) in file.facts.functions.iter().enumerate() {
+            let Some(Method {
+                place,
+                of: Some(of),
+                own,
+            }) = methods[index].clone()
+            else {
+                continue;
+            };
+            let Some(body) = text.get(function.bytes.clone()) else {
+                continue;
+            };
+            let locals = locals(body);
+            // `super`: the method of the class it is made from, in the
+            // gem or outside it.
+            let first_line = body.find('\n').unwrap_or(body.len());
+            if let Some(at) = super_at(&body[first_line..]) {
+                let byte = function.bytes.start + first_line + at;
+                let line = text[..byte].matches('\n').count() as u32;
+                let above = read
+                    .spaces
+                    .get(&of)
+                    .and_then(|space| space.superclass.clone());
+                let inside = above.as_ref().and_then(|above| {
+                    if own {
+                        read.singleton(above, &function.name, 0)
+                    } else {
+                        read.instance(above, &function.name, 0)
+                    }
+                });
+                if let Some(to) = inside {
+                    edges.push(Edge {
+                        from: place,
+                        to,
+                        line,
+                        callee: "super".to_string(),
+                        how: StepHow::Own,
+                    });
+                } else if let Some(above) = outside_above(&read, &of) {
+                    let what = format!("{above}{}{}", if own { "." } else { "#" }, function.name);
+                    calls_out.insert(above);
+                    seeds.push(Seed {
+                        place,
+                        what,
+                        certain: true,
+                        door: "super".to_string(),
+                        line,
+                        outside: true,
+                    });
+                }
+            }
+            for (at, name) in bare_names(body) {
+                if locals.contains(name) {
+                    continue;
+                }
+                let found = if own {
+                    read.singleton(&of, name, 0)
+                } else {
+                    read.instance(&of, name, 0)
+                };
+                if let Some(to) = found
+                    && to != place
+                {
+                    let byte = function.bytes.start + at;
+                    edges.push(Edge {
+                        from: place,
+                        to,
+                        line: text[..byte].matches('\n').count() as u32,
+                        callee: name.to_string(),
+                        how: StepHow::Own,
+                    });
+                }
+            }
         }
     }
     read.dropped = dropped;
@@ -2325,6 +2773,7 @@ impl Linker<'_> {
                 (Some(step), _) => {
                     let how = match step.how {
                         StepHow::Name => " (by name, not sure)",
+                        StepHow::Value => " (what it makes, not sure)",
                         _ => "",
                     };
                     lines.push(format!(
@@ -2383,9 +2832,10 @@ impl Linker<'_> {
             return all;
         }
         for got in &at.refs {
-            let Some((path, _)) = got.what.rsplit_once('.') else {
+            let Some(cut) = got.what.rfind(['.', '#']) else {
                 continue;
             };
+            let path = &got.what[..cut];
             let Owner::Gems(owners, sure) = self.index.owner(path) else {
                 continue;
             };
@@ -2748,6 +3198,9 @@ fn read(
         if !go_on() {
             all.truncated = true;
             return;
+        }
+        if RUNTIME_GEMS.contains(&spec.name.as_str()) {
+            continue;
         }
         match Ruby::find(&dirs, asked.folder, spec) {
             Some((dir, root)) => {

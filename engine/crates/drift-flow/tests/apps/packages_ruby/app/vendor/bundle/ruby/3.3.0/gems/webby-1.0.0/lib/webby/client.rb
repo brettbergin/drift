@@ -11,7 +11,12 @@ module Webby
     end
 
     def get(url)
-      request("GET", url)
+      @url = url
+      perform
+    end
+
+    def perform
+      request("GET", @url)
     end
 
     def post(url, body)

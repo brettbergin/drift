@@ -86,7 +86,7 @@ effects = []
 language = "ruby"
 name = "relay"
 version = "0.5.0"
-digest = "1cce0b1e4430e0f8e488003b66bdc5cb"
+digest = "b25b0fd5f57ba437053be77bf75692f4"
 how = "read"
 reaches = ["net.http"]
 
@@ -96,6 +96,12 @@ effects = []
 
 [[package.name_used]]
 name = "Relay.ping"
+effects = [
+    { effect = "net.http", certain = true, via = "Net::HTTP.start" },
+]
+
+[[package.name_used]]
+name = "Relay::Pinger.fetch"
 effects = [
     { effect = "net.http", certain = true, via = "Net::HTTP.start" },
 ]
@@ -148,7 +154,7 @@ effects = [
 language = "ruby"
 name = "webby"
 version = "1.0.0"
-digest = "cc84aabad7242716a0406bda001d0fce"
+digest = "d7306c324ad63862116f1333e8496d1b"
 how = "read"
 reaches = ["net.http"]
 
