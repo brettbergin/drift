@@ -76,7 +76,11 @@ fn said(found: &[Broken]) -> Vec<String> {
                 carrying.site.file,
                 carrying.site.at.line + 1,
                 carrying.callee,
-                if broken.uncertain { "not sure" } else { "blocks" },
+                if broken.uncertain {
+                    "not sure"
+                } else {
+                    "blocks"
+                },
                 broken.said()
             )
         })
@@ -115,8 +119,10 @@ fn a_call_that_carries_the_capability_outside_the_places_breaks_it_at_the_call()
     let found = broken(&files, &http(&["app/net/client.py::request"]));
     assert_eq!(
         said(&found),
-        ["app/billing/sync.py:6 http.client.HTTPSConnection blocks: one way to call out over HTTP: \
-          http.client.HTTPSConnection is http here, outside app/net/client.py::request"]
+        [
+            "app/billing/sync.py:6 http.client.HTTPSConnection blocks: one way to call out over HTTP: \
+          http.client.HTTPSConnection is http here, outside app/net/client.py::request"
+        ]
     );
     let Breaks::Capability(carrying) = &found[0].breaks else {
         unreachable!()
@@ -160,7 +166,10 @@ fn a_break_is_known_by_what_it_is_and_not_by_its_line() {
     let requirement = http(&["app/net/client.py::request"]);
     let before = broken(&real(&[("app/billing/sync.py", BILLING)]), &requirement);
     let moved = format!("\n\n# the same, lower down\n{BILLING}");
-    let after = broken(&real(&[("app/billing/sync.py", moved.as_str())]), &requirement);
+    let after = broken(
+        &real(&[("app/billing/sync.py", moved.as_str())]),
+        &requirement,
+    );
     assert_eq!(before.len(), 1);
     assert_eq!(before[0].fingerprint, after[0].fingerprint);
     assert_eq!(before[0].fingerprint.len(), 16);
@@ -224,7 +233,11 @@ fn a_capability_that_is_none_is_said_and_breaks_nothing() {
     );
     assert!(checked.broken.is_empty());
     assert_eq!(checked.problems.len(), 1);
-    assert!(checked.problems[0].contains("telepathy"), "{:?}", checked.problems);
+    assert!(
+        checked.problems[0].contains("telepathy"),
+        "{:?}",
+        checked.problems
+    );
 }
 
 #[test]
@@ -246,7 +259,11 @@ fn a_door_whose_package_is_a_file_of_the_folders_is_not_sure() {
     let Breaks::Capability(carrying) = &found[0].breaks else {
         unreachable!()
     };
-    assert!(carrying.why.contains("a file of this folder's"), "{}", carrying.why);
+    assert!(
+        carrying.why.contains("a file of this folder's"),
+        "{}",
+        carrying.why
+    );
 }
 
 // ---- through packages ----
@@ -282,8 +299,7 @@ impl Drop for Tree {
 
 impl Tree {
     fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("drift-held-{name}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("drift-held-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         copy(&fixture(), &path);
         let tree = Self(path);
@@ -462,13 +478,17 @@ fn a_call_of_a_package_the_lock_does_not_name_breaks_it_with_no_unrecorded() {
     // Whatever the package does: `single.stamp` reads the clock, and
     // `absent` is installed nowhere.
     assert!(
-        lines.iter().any(|line| line.starts_with("main.py:32 single.stamp blocks")
-            && line.contains("unrecorded package single")),
+        lines
+            .iter()
+            .any(|line| line.starts_with("main.py:32 single.stamp blocks")
+                && line.contains("unrecorded package single")),
         "{lines:#?}"
     );
     assert!(
-        lines.iter().any(|line| line.starts_with("main.py:44 absent.call blocks")
-            && line.contains("unrecorded package absent")),
+        lines
+            .iter()
+            .any(|line| line.starts_with("main.py:44 absent.call blocks")
+                && line.contains("unrecorded package absent")),
         "{lines:#?}"
     );
     // Inside the places it is let be, and what the lock names is as
@@ -541,7 +561,12 @@ fn a_requirement_over_a_capability_is_read_and_written_as_the_file_says() {
         "[[require]]\nname = \"x\"\ncapability = \"http\"\ncalls = \"cipher\"\nonly_in = [\"a.py\"]\n",
     );
     assert!(both.contains("capability and calls"), "{both}");
-    for path in ["from = \"request\"", "to = \"sql\"", "through = \"auth\"", "by = \"value\""] {
+    for path in [
+        "from = \"request\"",
+        "to = \"sql\"",
+        "through = \"auth\"",
+        "by = \"value\"",
+    ] {
         let said = refused(&format!(
             "[[require]]\nname = \"x\"\ncapability = \"http\"\n{path}\nonly_in = [\"a.py\"]\n"
         ));
@@ -569,5 +594,8 @@ fn a_requirement_over_a_capability_is_read_and_written_as_the_file_says() {
                         "to": "sql"}}]))
     .expect("edits");
     let back = edit(&written, &edits).expect("it applies");
-    assert!(!back.contains("capability") && !back.contains("no_unrecorded"), "{back}");
+    assert!(
+        !back.contains("capability") && !back.contains("no_unrecorded"),
+        "{back}"
+    );
 }

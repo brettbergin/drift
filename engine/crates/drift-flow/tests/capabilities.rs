@@ -911,11 +911,11 @@ fn a_folder_says_a_capabilitys_weight_and_the_packages_that_do_it() {
     assert!(spaced.contains("http x"), "{spaced}");
     let alone = refused("[[capability]]\nname = \"http\"\nclaims = [\"net\"]\n");
     assert!(alone.contains("claims"), "{alone}");
-    let nothing =
-        refused("[[capability]]\nname = \"http\"\npackages = [\"httpx\"]\nclaims = []\n");
+    let nothing = refused("[[capability]]\nname = \"http\"\npackages = [\"httpx\"]\nclaims = []\n");
     assert!(nothing.contains("claims no effect"), "{nothing}");
-    let teleport =
-        refused("[[capability]]\nname = \"http\"\npackages = [\"httpx\"]\nclaims = [\"teleport\"]\n");
+    let teleport = refused(
+        "[[capability]]\nname = \"http\"\npackages = [\"httpx\"]\nclaims = [\"teleport\"]\n",
+    );
     assert!(teleport.contains("teleport"), "{teleport}");
     let light = refused("[[capability]]\nname = \"http\"\nweight = 0\n");
     assert!(light.contains("weighs 0"), "{light}");

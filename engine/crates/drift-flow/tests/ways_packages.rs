@@ -596,19 +596,32 @@ fn a_folder_says_a_package_is_http_and_its_calls_are_http_and_no_other_network()
     assert_eq!(http.packages, ["wirey"]);
     assert_eq!(http.claimed(), ["net"]);
     let all = summaries(&taken.files, &[], &Bounds::default());
-    let census =
-        capability_census_of(&taken.files, &all, &capabilities, &taken.packages, &taken.left);
+    let census = capability_census_of(
+        &taken.files,
+        &all,
+        &capabilities,
+        &taken.packages,
+        &taken.left,
+    );
     assert_eq!(ways_of(&census, "calls.py::speak"), ["http"]);
     assert_eq!(ways_of(&census, "calls.py::fetch"), ["http"]);
     let speak = way(found(&census, "http"), "calls.py::speak");
-    assert_eq!((speak.via.as_str(), speak.from), ("wirey", ViaFrom::Package));
+    assert_eq!(
+        (speak.via.as_str(), speak.from),
+        ("wirey", ViaFrom::Package)
+    );
     // Claims that name what the package does not reach claim nothing.
     let project = Project::parse(
         "[[capability]]\nname = \"http\"\npackages = [\"wirey\"]\nclaims = [\"db\"]\n",
     )
     .expect("rules");
     let (capabilities, _) = shipped.over(&project);
-    let census =
-        capability_census_of(&taken.files, &all, &capabilities, &taken.packages, &taken.left);
+    let census = capability_census_of(
+        &taken.files,
+        &all,
+        &capabilities,
+        &taken.packages,
+        &taken.left,
+    );
     assert_eq!(ways_of(&census, "calls.py::speak"), ["network"]);
 }

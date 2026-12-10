@@ -82,9 +82,7 @@ mod value;
 mod ways;
 
 pub use ask::{Asked, AskedOf, ask, function_at, function_named};
-pub use capability::{
-    CAPABILITIES_FILE, Capabilities, Capability, CapabilityEntry, USUAL_WEIGHT,
-};
+pub use capability::{CAPABILITIES_FILE, Capabilities, Capability, CapabilityEntry, USUAL_WEIGHT};
 pub use catalog::{By, Catalog, Defined, Project, Requirement, Rule, names, names_rule};
 pub use catalogs::Catalogs;
 pub use census::{
@@ -92,7 +90,6 @@ pub use census::{
     family_title, propose,
 };
 pub use check::{Breaks, Broken, Checked, check};
-pub use held::{Carrying, Holding, SanctionedWay, check_capabilities};
 pub use config::{As, Bound, Edit, Look, RequirementEntry, RuleEntry, edit};
 pub use effects::{Door, EFFECTS, EffectHow, EffectSite, Effects, Origin, Use};
 pub use export::{markdown, sarif};
@@ -101,6 +98,7 @@ pub use graph::{
     Bounds, Changed, End, File, Found, Hop, HopKind, Known, MANIFEST, Path, Resolved, Spot,
     manifest_of, paths, paths_with,
 };
+pub use held::{Carrying, Holding, SanctionedWay, check_capabilities};
 pub use lasting::Lasting;
 pub use layout::{Layout, Said, Space, SpaceKind};
 pub use left::{KEPT_FOR_OTHERS, Left};

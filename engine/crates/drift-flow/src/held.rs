@@ -180,10 +180,9 @@ pub fn check_capabilities(
     let names: HashSet<&str> = files
         .iter()
         .flat_map(|file| {
-            file.path.split('/').map(|part| {
-                part.split_once('.')
-                    .map_or(part, |(stem, _)| stem)
-            })
+            file.path
+                .split('/')
+                .map(|part| part.split_once('.').map_or(part, |(stem, _)| stem))
         })
         .collect();
     let mut carried: BTreeMap<usize, Vec<Vec<usize>>> = BTreeMap::new();
@@ -263,10 +262,7 @@ pub fn check_capabilities(
                     if !of_file[at].contains(&wanted) || !outside(&site.bytes, site.at) {
                         continue;
                     }
-                    if unrecorded
-                        .iter()
-                        .any(|(bytes, ..)| *bytes == site.bytes)
-                    {
+                    if unrecorded.iter().any(|(bytes, ..)| *bytes == site.bytes) {
                         continue;
                     }
                     match calls.iter_mut().find(|call| call.bytes == site.bytes) {
@@ -284,8 +280,7 @@ pub fn check_capabilities(
             // Whether a door's package is a file of the folder's.
             let shadowed: HashSet<&str> = {
                 let maybe = calls.iter().flat_map(|call| &call.sites).any(|site| {
-                    site.how == crate::EffectHow::Import
-                        && names.contains(package(&site.module))
+                    site.how == crate::EffectHow::Import && names.contains(package(&site.module))
                 });
                 if maybe {
                     let map = map.get_or_insert_with(|| Map::new(files, bounds, known));
