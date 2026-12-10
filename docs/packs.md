@@ -164,6 +164,18 @@ native = true              # a compiled package that is itself the door
 - `native = true` is for a third-party package that is compiled code,
   which drift cannot read, and is itself the door. Only a door of
   `crypto.*` or `db` may be one.
+- In Rust and in Ruby a file says what is called another way, and a
+  door is written to match (docs/flow.md "Effects", "Rust" and
+  "Ruby"). In Rust `module` and a name are one path, joined by `::`
+  (`std::fs` and `File::open`), found as the path is written or as
+  the file's `use`s bring it in; a macro is named with its `!`
+  (`println!`), and the pack's `calls` query captures a macro's call
+  as `@macro` too. In Ruby `module` is what a call is sent to, as it
+  is written (`Net::HTTP`, `File`, `$stderr`), and `names` are the
+  methods sent to it; `module = ""` is a call sent to nothing, which
+  is Kernel's, and the name that is one backtick is what backticks
+  and `%x(..)` run (the pack's `calls` query captures a `subshell`
+  as both `@call` and `@callee`).
 - Only the runtime is named. A library that reaches a door
   (`requests`, `axios`, `reqwest`) is in no table: what it does is
   told by reading it where it is installed.

@@ -476,7 +476,10 @@ functions = '''
 (lambda) @function
 '''
 
-# What a call is: all of one as @call, what is called as @callee.
+# What a call is: all of one as @call, what is called as @callee. A
+# call captured as @macro too (Rust's `println!(..)`) is kept apart
+# from the calls, its name written with its `!`: no path goes through
+# one and no rule names one; only a door can (Effects, below).
 calls = '''
 (call function: (_) @callee) @call
 '''
@@ -575,7 +578,8 @@ language's doors in `effects.toml` (docs/packs.md), and
 docs/capabilities.md says what effects are for. This is the first
 part of that plan: only a file's own sites, by the runtime's names.
 What a function reaches through the functions it calls, and what a
-library reaches, are not worked out yet.
+library reaches, are not worked out yet. Python is shown first; Rust
+and Ruby say what is called in their own ways, below.
 
 ```python
 import os
@@ -631,6 +635,125 @@ of `os.environ` reads or sets, a module of the folder's own that has
 a door's name and is imported as the door is (`import random` beside
 a `random.py`), a value put in the name a module was imported as,
 and what `from x import *` brings in.
+
+### Rust
+
+What is called in Rust is a path, and a file says what a path starts
+with by its `use`s, so that is what is read (from the file's text,
+roughly, and for effects alone: Flow's own following of calls does
+not go by it).
+
+```rust
+use std::fs::{self, File};
+use std::process::*;
+use std::thread::sleep as pause;
+
+fn sync(path: &str) {
+    let text = fs::read_to_string(path);   // fs.read     std::fs read_to_string
+    let out = File::create("out");         // fs.write    std::fs File::create
+    let home = std::env::var("HOME");      // env         std::env var
+    Command::new("git").status();          // proc        std::process Command::new
+    pause(Duration::from_secs(1));         // clock.sleep std::thread sleep
+    println!("done");                      // stream      println!
+}
+```
+
+- A path is written out from its crate by what `use` brings in: a
+  name, `as`, `{self, a, b::{c}}`, a `use` of a name another `use`
+  brought in, and `extern crate a as b`. A path nothing brings in
+  starts at a crate (`std::env::var`, `::std::env::var`,
+  `libc::getenv`). It is a site if the longest door module it starts
+  with, and the rest as the name, is a door.
+- A `use` holds where it is written: in the braces it is in (a
+  function's, a block's) and those inside them, and no further out
+  than its module (the file, or a `mod name { }` written in it).
+- A glob (`use std::process::*`) may be what has a name only where
+  no item of the file's and no `use` of the name itself does: those
+  come first.
+- The program's own is no door: a path that starts at `crate`,
+  `self`, `super` or `Self`; at an item the file makes (`mod`,
+  `struct`, `enum`, `union`, `trait`, `type`, `const`, `static`,
+  `fn`); at a name `use` brings in from one of those or from a crate
+  that is no door (`use tokio::fs;`); and one bare name that the
+  function it is called in is handed or makes.
+- A macro is a door by its name with its `!`, as the language's own
+  (`println!`) or by its path (`std::println!`), unless the file
+  makes a macro of that name (`macro_rules!`) or brings one in
+  (`use defmt::println;`). A macro's call is kept apart from the
+  file's calls: no path goes through one.
+- A method of a value is no site (`command.spawn()`,
+  `"host:80".to_socket_addrs()`), nor a path through a type
+  (`<T as Read>::read`).
+
+A site is not sure where the file brings the name in from two places
+of which a door is one (under two `cfg`s), and where a glob nearer
+the call than what brought the name in could have it too.
+
+What is not looked at, and so can be wrong: a call written inside a
+macro's brackets (`assert!(fs::read(p).is_ok())`), which the tree
+does not read as a call, so it is missed; a macro a crate makes for
+all of its files under a name std has (`println!` in a program built
+without std), which is taken for std's; an item a macro writes; and
+functions declared in an `extern "C"` block, which are native code
+called by a name the file gives them: no door names them, and
+nothing says `native` of them yet.
+
+### Ruby
+
+Ruby has no import that says where a name comes from (`require` only
+loads a file, and is not looked at), and what is called is kept as
+the method's name alone. So a call is a door by what it is sent to,
+as it is written.
+
+```ruby
+def sync(url)
+  token = ENV["TOKEN"]              # env       ENV (a mention)
+  body = Net::HTTP.get(URI(url))    # net.http  Net::HTTP get
+  File.write("out", body)           # fs.write  File write
+  $stderr.puts "synced"             # stream    $stderr puts
+  system("logger", "synced")        # proc      system (Kernel's)
+  rev = `git rev-parse HEAD`        # proc      ` (Kernel's)
+end
+```
+
+- **Sent to a constant.** What is written before the method's name,
+  without a `::` it starts with, is a door's module letter for
+  letter, and the method one of its names: `Net::HTTP.get`,
+  `::File.read`, `File&.read`, `Kernel.system`. `Net::HTTP::Get.new`
+  is not `Net::HTTP`'s `new`.
+- **Sent to a stream by its name.** `$stdout`, `$stderr`, `STDOUT`
+  and `STDERR` are doors' modules as they are written.
+- **Sent to nothing.** `system("ls")`, `puts line`, `sleep 1` are
+  Kernel's, a door with no module, unless the file defines a method
+  of that name anywhere: then the call may be to the file's own, and
+  is no site. What is run in backticks, or `%x(..)`, is a call of
+  Kernel's method named with one backtick.
+- **By a mention.** `ENV` wherever it is written as a constant
+  (`ENV["HOME"]`, `ENV.fetch("PORT")`, `ENV` handed on), and not
+  `Config::ENV`, a string or a symbol. A call that is a door of its
+  own (`ENV.delete("X")`, `env.write`) is the one site.
+
+And nowhere else: a call sent to a variable, to `self`, or to what
+another call gave back (`shell.system("ls")`, `File.new(path).read`,
+`socket.write(..)`) is none. A constant the file itself defines
+(`class Random`, `module Logger`, `Random = ...`), wherever in the
+file, is taken to be what the file means by the name: `Random.rand`
+is then no door, and `::Random.rand` still is.
+
+Every site in Ruby is `global`, and sure. What is not looked at, and
+so can be wrong: a class or module of a door's name that another
+file of the program defines in a namespace the call is written in
+(`Gitlab::Logger` beside a `Logger.new` inside `module Gitlab`), and
+a method of Kernel's name that the class comes by from another file
+(a class it is made from, a module it takes in: `warn(..)` in a
+class whose parent defines `warn`): one file cannot see either, and
+both are for what follows calls through the folder to settle. Nor
+the mode `File.open`, `File.new` and `open` are handed (they are
+`fs.read` whatever it is), whether `ENV[...]` is read or set, and a
+call sent to nothing, handed nothing and written without brackets
+(`fork`), which the tree does not read as a call, so it is missed.
+
+### What is kept
 
 Sites are among what is kept of a file (`effects`, beside its
 sources and sinks), and are judged from what the file's tree said as

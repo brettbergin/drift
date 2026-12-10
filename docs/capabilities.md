@@ -256,7 +256,7 @@ C1 stands for Python. This table is kept as each lands.
 
 | | Stands |
 |---|---|
-| C1 | done for Python (`packs/python/effects.toml`, `flow.effects`; docs/flow.md "Effects"); other languages' tables in progress |
+| C1 | done for Python (`packs/python/effects.toml`, `flow.effects`; docs/flow.md "Effects"), Rust and Ruby; other languages' tables in progress |
 | C2 | not started |
 | C3 | not started |
 | C4 | not started |
