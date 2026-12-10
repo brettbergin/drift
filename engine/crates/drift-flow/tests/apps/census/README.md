@@ -18,5 +18,7 @@ started, or imported, and nothing here is to be tidied into one way.
   caller of the cipher's `seal`. `app/reports.py` calls `vault.seal`,
   which could be either, and is counted as not sure.
 - `node`: `lib/crypto.js::seal` (node:crypto) with two callers, and
-  `routes/export.js::exportAll`, which calls crypto-js where it
-  stands.
+  `routes/export.js::exportAll`, which calls Web Crypto's
+  `crypto.subtle.encrypt` where it stands. (It called crypto-js, which
+  does its work in JavaScript itself and so reaches no door: no way to
+  encrypt since the families are made of capabilities.)

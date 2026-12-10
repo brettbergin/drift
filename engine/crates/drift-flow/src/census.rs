@@ -46,8 +46,9 @@ pub const SANCTIONED: &str = "sanctioned";
 const MOST_DIRECT: usize = 20;
 const MOST_CALLERS: usize = 5;
 
-/// The families the packs ship, in the order they are said: its kind,
-/// what a person calls it, and what it is to do, after "one way to".
+/// The families (those made of capabilities, and `deserialize`, which
+/// the packs ship), in the order they are said: its kind, what a
+/// person calls it, and what it is to do, after "one way to".
 const FAMILIES: [(&str, &str, &str); 9] = [
     ("cipher", "Encryption", "encrypt"),
     ("password-hash", "Password hashing", "hash a password"),

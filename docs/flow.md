@@ -2169,11 +2169,21 @@ effects:
   declaration that makes a model encrypt later (`attr_encrypted`,
   `has_secure_password`), and a name a file uses without importing it
   are no effect at all; a folder that wants those held writes its own
-  mark of the family's kind, which counts as it always did.
+  mark of the family's kind, which counts as it always did. So is a
+  door bound to a name of the file's own by an assignment (`urlopen =
+  urllib.request.urlopen`): an assignment is no import, and is not
+  followed. A database driver or an HTTP client written in the
+  language itself (pg, mysql2, pgx, sqlx, reqwest) reaches a socket,
+  which is `network`, not `database` or `http`; Rust's std has no HTTP
+  door, so `http-client` finds nothing in Rust. A request made and not
+  yet sent (`http.NewRequest`, `Net::HTTP::Post.new`) is no door.
 - **What a capability finds that a list did not.** A library no list
   named (`pymssql`), another door of the runtime (`build_opener`,
-  `uuid4`, `crypt`), and HMAC, which the Python and Rust tables make
-  `crypto.sign` (`token`) where the lists made it `hash`. Compared with
+  `uuid4`, `crypt`, `Process.fork`, RbNaCl's `SimpleBox`), and HMAC,
+  which Python's table makes `crypto.sign` (`token`) where the list
+  made it `hash` (the other languages' tables keep it a digest, and
+  ActiveSupport's MessageVerifier, an HMAC, is `hash` where the Ruby
+  list made it `token`). Compared with
   a base, as the gate's hooks and CI compare, a call that was there
   before is not new whichever finds it.
 - **Packs that still have the lists** (a pack from before, or a folder

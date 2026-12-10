@@ -89,7 +89,7 @@ fn a_constant_is_the_nearest_of_its_name_from_where_the_call_is_written() {
 
 #[test]
 fn a_census_counts_a_call_sent_to_a_constant_in_ruby_as_sure() {
-    let files = folder(&[
+    let mut files = folder(&[
         (
             "lib/vault.rb",
             "require \"openssl\"\n\nclass Vault\n  def self.seal(key)\n    OpenSSL::Cipher.new(\"aes-256-gcm\")\n  end\nend\n",
@@ -99,6 +99,7 @@ fn a_census_counts_a_call_sent_to_a_constant_in_ruby_as_sure() {
             "def start(key)\n  Vault.seal(key)\nend\n\ndef other(vault, key)\n  vault.seal(key)\nend\n",
         ),
     ]);
+    common::families(&mut files);
     let taken = drift_flow::census(&files, &drift_flow::Bounds::default(), &[], None);
     let family = taken
         .families

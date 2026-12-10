@@ -370,8 +370,10 @@ fn a_name_is_marked_as_being_for_something() {
         .iter()
         .map(|mark| mark["name"].as_str().unwrap())
         .collect();
-    // The pack's families first, then the folder's own.
-    assert!(marks[0].starts_with("Python cipher"), "{marks:?}");
+    // The pack's marks first, then the folder's own. The families are
+    // no pack's marks now (they are made of capabilities): what the
+    // pack still ships is its unsafe loading.
+    assert!(marks[0].starts_with("Python unsafe loading"), "{marks:?}");
     assert_eq!(
         marks[marks.len() - 2..],
         ["Login check", "check_user (marked auth)"]
@@ -414,7 +416,11 @@ from cryptography.fernet import Fernet
 def encrypt(key, data):
     return Fernet(key).encrypt(data)
 ";
+    // Imported, as a call is a cipher's by what it is a call of.
     let billing = "\
+from cryptography.fernet import Fernet
+
+
 def export(key, rows):
     return Fernet(key).encrypt(rows)
 ";
@@ -434,7 +440,7 @@ def export(key, rows):
     assert_eq!(
         broken(&found),
         [
-            "One way to encrypt at app/billing/export.py:1:11: One way to encrypt: Fernet is called \
+            "One way to encrypt at app/billing/export.py:4:11: One way to encrypt: Fernet is called \
           here, outside app/security/crypto.py"
         ]
     );
@@ -461,8 +467,8 @@ def export(key, rows):
     assert_eq!(entry["path"]["fingerprint"], json!(fingerprint));
     // Marked at the call, and said as a problem.
     assert_eq!(
-        problems_marked(&engine, view, 2),
-        [vec![], vec![(11, 17, MARK_WARNING)]]
+        problems_marked(&engine, view, 5),
+        [vec![], vec![], vec![], vec![], vec![(11, 17, MARK_WARNING)]]
     );
     let said = run(&mut engine, "lsp.diagnostics", json!({"doc": doc}));
     assert_eq!(said["diagnostics"][0]["code"], json!("One way to encrypt"));
@@ -470,7 +476,7 @@ def export(key, rows):
     tree.write("app/billing/export.py", &format!("import os\n\n{billing}"));
     run(&mut engine, "doc.close", json!({"doc": doc}));
     let again = checked(&mut engine, workspace);
-    assert_eq!(again["broken"][0]["at"]["line"], json!(3));
+    assert_eq!(again["broken"][0]["at"]["line"], json!(6));
     assert_eq!(again["broken"][0]["fingerprint"], json!(fingerprint));
 }
 

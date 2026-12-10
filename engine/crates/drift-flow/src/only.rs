@@ -1,8 +1,9 @@
 //! Only Here: where the calls a mark names may be made.
 //!
 //! A requirement with `calls` and `only_in` says that every call of a
-//! mark (a family a pack ships, `cipher`, or a mark of the folder's
-//! own) is made inside one of the places listed, and nowhere else.
+//! mark (a family, `cipher`, made of the calls that carry its
+//! capability, a pack's mark, or a mark of the folder's own) is made
+//! inside one of the places listed, and nowhere else.
 //! Each call outside them breaks it, at the call. It is not about
 //! paths: a call is there or it is not, whatever reaches it.
 //!
