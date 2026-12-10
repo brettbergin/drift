@@ -198,135 +198,15 @@ symbols = [
   "Template", "jinja2.Template", "*.from_string", "Markup", "markupsafe.Markup",
 ]
 
-# Families: what a call is for, so that a folder can say where calls of
-# one may be made (`calls = "cipher"`, docs/flow.md, Architecture
-# rules). A mark is neither a source nor a sink: these change no path.
-# Each names a library's own calls as they are written, so that a
-# program's own `encrypt` or `connect` is not one.
-
-[[mark]]
-name = "Python cipher (cryptography, PyCryptodome, PyNaCl)"
-kind = "cipher"
-symbols = [
-  "Fernet", "fernet.Fernet", "cryptography.fernet.Fernet", "MultiFernet",
-  "fernet.MultiFernet", "AESGCM", "AESCCM", "AESSIV", "AESOCB3",
-  "ChaCha20Poly1305", "*.aead.AESGCM", "*.aead.ChaCha20Poly1305",
-  "algorithms.AES", "algorithms.AES128", "algorithms.AES256",
-  "algorithms.ChaCha20", "algorithms.TripleDES", "algorithms.Camellia",
-  "AES.new", "*.AES.new", "DES.new", "*.DES.new", "DES3.new", "*.DES3.new",
-  "ChaCha20.new", "*.ChaCha20.new", "ChaCha20_Poly1305.new",
-  "*.ChaCha20_Poly1305.new", "Salsa20.new", "*.Salsa20.new",
-  "Blowfish.new", "*.Blowfish.new", "ARC4.new", "*.ARC4.new",
-  "PKCS1_OAEP.new", "*.PKCS1_OAEP.new",
-  "SecretBox", "secret.SecretBox", "nacl.secret.SecretBox",
-  "public.Box", "nacl.public.Box",
-]
-
-[[mark]]
-name = "Python password hashing (bcrypt, argon2, passlib, hashlib, werkzeug, Django)"
-kind = "password-hash"
-symbols = [
-  "bcrypt.hashpw", "bcrypt.checkpw", "bcrypt.kdf", "pbkdf2_hmac",
-  "PasswordHasher", "argon2.PasswordHasher", "argon2.hash_password",
-  "argon2.low_level.hash_secret", "argon2.low_level.hash_secret_raw",
-  "low_level.hash_secret", "low_level.hash_secret_raw",
-  "CryptContext", "passlib.context.CryptContext",
-  "pbkdf2_sha256.hash", "pbkdf2_sha256.verify", "pbkdf2_sha512.hash",
-  "pbkdf2_sha512.verify", "sha256_crypt.hash", "sha256_crypt.verify",
-  "sha512_crypt.hash", "sha512_crypt.verify", "bcrypt_sha256.hash",
-  "bcrypt_sha256.verify",
-  "hashlib.pbkdf2_hmac", "hashlib.scrypt",
-  "generate_password_hash", "check_password_hash",
-  "security.generate_password_hash", "security.check_password_hash",
-  "make_password", "hashers.make_password", "hashers.check_password",
-]
-
-# A digest or a keyed digest of anything: a checksum, a cache key, a
-# signature. Hashing a password is its own family, above; a name taken
-# out of hashlib (`from hashlib import sha256`) is found as hashlib's.
-[[mark]]
-name = "Python hashing (hashlib, hmac)"
-kind = "hash"
-symbols = [
-  "hashlib.md5", "hashlib.sha1", "hashlib.sha224", "hashlib.sha256",
-  "hashlib.sha384", "hashlib.sha512", "hashlib.sha3_224", "hashlib.sha3_256",
-  "hashlib.sha3_384", "hashlib.sha3_512", "hashlib.shake_128",
-  "hashlib.shake_256", "hashlib.blake2b", "hashlib.blake2s", "hashlib.new",
-  "hashlib.file_digest", "hmac.new", "hmac.digest", "hmac.HMAC",
-]
-
-[[mark]]
-name = "Python tokens (PyJWT, python-jose, itsdangerous)"
-kind = "token"
-symbols = [
-  "jwt.encode", "jwt.decode", "*.jwt.encode", "*.jwt.decode",
-  "URLSafeTimedSerializer", "URLSafeSerializer", "TimedSerializer",
-  "TimestampSigner", "itsdangerous.URLSafeTimedSerializer",
-  "itsdangerous.URLSafeSerializer", "itsdangerous.TimedSerializer",
-  "itsdangerous.TimestampSigner", "itsdangerous.Signer",
-]
-
-[[mark]]
-name = "Python randomness for secrets (secrets, os.urandom, SystemRandom)"
-kind = "random"
-symbols = [
-  "secrets.token_bytes", "secrets.token_hex", "secrets.token_urlsafe",
-  "secrets.choice", "secrets.randbelow", "secrets.randbits",
-  "secrets.SystemRandom", "os.urandom", "random.SystemRandom", "SystemRandom",
-]
-
-[[mark]]
-name = "Python random module (not for secrets)"
-kind = "random"
-symbols = [
-  "random.random", "random.randint", "random.randrange", "random.choice",
-  "random.choices", "random.sample", "random.shuffle", "random.uniform",
-  "random.getrandbits", "random.randbytes", "random.seed", "random.Random",
-  "random.gauss", "random.triangular",
-]
-
-[[mark]]
-name = "Python database connections"
-kind = "sql-connect"
-symbols = [
-  "sqlite3.connect", "psycopg2.connect", "psycopg.connect",
-  "psycopg.AsyncConnection.connect", "psycopg2.pool.*", "pymysql.connect",
-  "MySQLdb.connect", "mysql.connector.connect", "asyncpg.connect",
-  "asyncpg.create_pool", "aiosqlite.connect", "aiomysql.connect",
-  "aiomysql.create_pool", "cx_Oracle.connect", "oracledb.connect",
-  "pyodbc.connect", "create_engine", "sqlalchemy.create_engine",
-  "create_async_engine", "asyncio.create_async_engine",
-  "sqlalchemy.ext.asyncio.create_async_engine",
-]
-
-[[mark]]
-name = "Python HTTP clients (requests, httpx, urllib, aiohttp, urllib3)"
-kind = "http-client"
-symbols = [
-  "requests.get", "requests.post", "requests.put", "requests.patch",
-  "requests.delete", "requests.head", "requests.options",
-  "requests.request", "requests.Session", "requests.session",
-  "httpx.get", "httpx.post", "httpx.put", "httpx.patch", "httpx.delete",
-  "httpx.head", "httpx.options", "httpx.request", "httpx.stream",
-  "httpx.Client", "httpx.AsyncClient",
-  "urllib.request.urlopen", "request.urlopen", "urlopen", "*.urlopen",
-  "urllib.request.Request", "aiohttp.ClientSession", "aiohttp.request",
-  "urllib3.PoolManager", "urllib3.request", "http.client.HTTPConnection",
-  "http.client.HTTPSConnection", "client.HTTPConnection",
-  "client.HTTPSConnection", "HTTPConnection", "HTTPSConnection",
-]
-
-[[mark]]
-name = "Python subprocesses (subprocess, os.system)"
-kind = "subprocess"
-symbols = [
-  "subprocess.run", "subprocess.call", "subprocess.check_call",
-  "subprocess.check_output", "subprocess.Popen", "subprocess.getoutput",
-  "subprocess.getstatusoutput", "os.system", "os.popen", "os.exec*",
-  "os.spawn*", "os.posix_spawn", "os.posix_spawnp",
-  "asyncio.create_subprocess_exec", "asyncio.create_subprocess_shell",
-]
-
+# Unsafe loading: a call that makes objects, or runs code, out of what
+# it reads, so that a folder can say where it may be made (`calls =
+# "deserialize"`, docs/flow.md, Architecture rules). A mark is neither a
+# source nor a sink: these change no path. It is a property of an
+# interface, not an effect, and so is the one family a pack still lists.
+# The others it listed (cipher, password-hash, hash, token, random,
+# sql-connect, http-client, subprocess) are capabilities now, told by
+# what a call does (effects.toml; docs/flow.md, "Families, read as
+# capabilities").
 [[mark]]
 name = "Python unsafe loading (pickle, yaml.load, marshal)"
 kind = "deserialize"

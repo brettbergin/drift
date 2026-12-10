@@ -254,7 +254,7 @@ pub fn real(sources: &[(&str, &str)]) -> Vec<File> {
     let (catalogs, problems) = Catalogs::load(languages.packs());
     assert!(problems.is_empty(), "{problems:?}");
     let mut readers = Readers::new(catalogs);
-    let files = sources
+    let mut files: Vec<File> = sources
         .iter()
         .map(|(path, source)| {
             readers
@@ -263,6 +263,11 @@ pub fn real(sources: &[(&str, &str)]) -> Vec<File> {
         })
         .collect();
     assert_eq!(readers.take_problems(), Vec::<String>::new());
+    // The families, made of the calls that carry their capabilities,
+    // as the engine makes them before it checks or takes a census.
+    let (capabilities, problems) = drift_flow::Capabilities::load(languages.packs());
+    assert!(problems.is_empty(), "{problems:?}");
+    drift_flow::families::apply(&mut files, &capabilities);
     files
 }
 
