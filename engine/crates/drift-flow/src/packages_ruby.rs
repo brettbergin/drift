@@ -761,6 +761,29 @@ fn plain(name: &str) -> String {
         .collect()
 }
 
+/// The constants `text` sets (`ALL = [...]`, `Error = Class.new`), at
+/// any depth, by the name written.
+fn assigned_in(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_start();
+        let Some(first) = line.chars().next() else {
+            continue;
+        };
+        if !first.is_ascii_uppercase() {
+            continue;
+        }
+        let end = line
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(line.len());
+        let rest = line[end..].trim_start();
+        if rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=~") {
+            names.push(line[..end].to_string());
+        }
+    }
+    names
+}
+
 /// The classes and modules `text`, a file of Ruby, opens, each by its
 /// whole name, as its lines and their indents say. A guess where a
 /// file is not indented as it nests, which is rare.
@@ -3151,6 +3174,12 @@ fn read(
             }
         }
     }
+    // The last name of each, for what is said unknown below.
+    let mut anywhere: HashSet<String> = opens
+        .iter()
+        .filter_map(|name| name.rsplit("::").next())
+        .map(str::to_string)
+        .collect();
     let folders = with_outer(opens.into_iter());
     // The constant paths the folder calls, and the names of each.
     let mut used: BTreeMap<String, BTreeMap<String, Vec<(usize, usize)>>> = BTreeMap::new();
@@ -3226,6 +3255,7 @@ fn read(
     // Which gem each name is of.
     let mut calls: BTreeMap<String, BTreeMap<String, Vec<CallOf>>> = BTreeMap::new();
     let mut unknown_names: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
+    let mut assigned_read = false;
     for (path, names) in &used {
         let owners: Vec<(String, bool)> = match index.owner(path) {
             Owner::Runtime => continue,
@@ -3244,8 +3274,23 @@ fn read(
                         .collect()
                 } else {
                     // Not installed: said by the gem its name guesses,
-                    // or by the constant.
+                    // or by the constant. A first name the folder
+                    // opens or sets anywhere (`ALL = [...]` in a
+                    // class, a class Rails loads by its file) is
+                    // taken as the folder's and not said.
                     if specs.is_empty() && asked.lock.is_none() {
+                        continue;
+                    }
+                    if !assigned_read {
+                        assigned_read = true;
+                        for &index in &written {
+                            let path = asked.folder.join(&files[index].path);
+                            if let Ok(text) = fs::read_to_string(path) {
+                                anywhere.extend(assigned_in(&text));
+                            }
+                        }
+                    }
+                    if anywhere.contains(path.split("::").next().unwrap_or(path)) {
                         continue;
                     }
                     let group = match guess(missing.iter().copied(), path) {
@@ -3703,6 +3748,10 @@ mod tests {
                 "rb_define_module(\"Oj\"); rb_define_class(\"PG\", x); rb_define_class_under(m, \"C\", x);"
             ),
             vec!["Oj", "PG"]
+        );
+        assert_eq!(
+            assigned_in("class A\n  ALL = [1].freeze\n  X == 1\n  Y =~ /a/\n  Z ||= 2\nend\n"),
+            vec!["ALL"]
         );
     }
 

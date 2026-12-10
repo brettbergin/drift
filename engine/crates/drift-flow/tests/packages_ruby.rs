@@ -704,6 +704,38 @@ fn real_gems() {
         if round == "warm" {
             continue;
         }
+        let tops: std::collections::BTreeSet<&str> = packages
+            .packages
+            .iter()
+            .flat_map(|package| &package.names)
+            .map(|name| name.name.split(['.', ':']).next().unwrap_or_default())
+            .collect();
+        println!(
+            "{} distinct constants at the top called, of no folder's",
+            tops.len()
+        );
+        if std::env::var_os("DRIFT_GEMS_BRIEF").is_some() {
+            for package in &packages.packages {
+                let calls: usize = package.names.iter().map(|name| name.calls).sum();
+                let some: Vec<&str> = package
+                    .names
+                    .iter()
+                    .take(3)
+                    .map(|name| name.name.as_str())
+                    .collect();
+                println!(
+                    "  {} {} {}: {} names, {} calls ({})",
+                    package.name,
+                    package.version.as_deref().unwrap_or("-"),
+                    package.how,
+                    package.names.len(),
+                    calls,
+                    some.join(", ")
+                );
+            }
+            println!("unknown: {:?}", packages.unknown);
+            continue;
+        }
         for package in &packages.packages {
             println!(
                 "{} {} {} [{}]{}",
