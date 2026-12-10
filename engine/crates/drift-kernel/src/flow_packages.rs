@@ -17,9 +17,11 @@
 //!
 //! No interpreter is run and nothing is installed: a package is
 //! files, read. Where packages are looked for is the folder's own
-//! virtualenv, what its `.drift/flow.toml` lists (`[dependencies]`),
-//! `$VIRTUAL_ENV`, Go's module cache (`$GOMODCACHE`, `$GOPATH`, the
-//! home folder) and cargo's (`$CARGO_HOME`, the home folder), which
+//! virtualenv or bundle, what its `.drift/flow.toml` lists
+//! (`[dependencies]`), the home folder, the system's folders, Go's
+//! module cache (`$GOMODCACHE`, `$GOPATH`) and cargo's
+//! (`$CARGO_HOME`), and the variables a locator names
+//! (`$VIRTUAL_ENV`, `$GEM_HOME`, ...), which
 //! are read here and nowhere deeper.
 
 use std::collections::{BTreeMap, HashMap};
@@ -42,22 +44,26 @@ use crate::flow::{KeptFiles, PROJECT, Shared, catalogs_for, read_folder, tests_w
 use crate::{CommandError, CommandSpec, Engine};
 
 /// Where drift runs, as far as packages go: `$VIRTUAL_ENV`,
-/// `$GOMODCACHE`, the first folder of `$GOPATH`, `$CARGO_HOME` and the
-/// home folder, each if it is set to something.
+/// `$GOMODCACHE`, the first folder of `$GOPATH`, `$CARGO_HOME`, the
+/// home folder and the variables each locator names, each if it is set
+/// to something, and the top of the file system.
 pub(crate) fn environment() -> Environment {
-    let path = |name: &str| {
-        std::env::var_os(name)
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from)
-    };
+    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     Environment {
-        virtual_env: path("VIRTUAL_ENV"),
-        go_mod_cache: path("GOMODCACHE"),
+        virtual_env: set("VIRTUAL_ENV").map(PathBuf::from),
+        go_mod_cache: set("GOMODCACHE").map(PathBuf::from),
         go_path: std::env::var_os("GOPATH").and_then(|paths| {
             std::env::split_paths(&paths).find(|path| !path.as_os_str().is_empty())
         }),
-        cargo_home: path("CARGO_HOME"),
-        home: path("HOME"),
+        cargo_home: set("CARGO_HOME").map(PathBuf::from),
+        home: set("HOME").map(PathBuf::from),
+        // What each language's locator asks for: `GEM_HOME`, ...
+        variables: drift_flow::locators()
+            .iter()
+            .flat_map(|locator| locator.variables().iter())
+            .filter_map(|name| Some((name.to_string(), set(name)?)))
+            .collect(),
+        system: Some(PathBuf::from("/")),
     }
 }
 

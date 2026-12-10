@@ -59,6 +59,8 @@ use crate::{EffectHow, EffectSite, File, Kept, Lasting, Origin, Readers, indent,
 mod go;
 #[path = "packages_python.rs"]
 mod python;
+#[path = "packages_ruby.rs"]
+mod ruby;
 #[path = "packages_rust.rs"]
 mod rust;
 
@@ -82,9 +84,17 @@ pub struct Environment {
     pub go_path: Option<PathBuf>,
     /// `$CARGO_HOME`, where it is set: cargo's registry is in it.
     pub cargo_home: Option<PathBuf>,
-    /// The home folder of whoever runs drift: `~/go` and `~/.cargo`
-    /// are in it.
+    /// The home folder of whoever runs drift, where packages a
+    /// person installed for themselves are: `~/go`, `~/.cargo`,
+    /// `~/.gem`, `~/.rbenv`.
     pub home: Option<PathBuf>,
+    /// The variables a locator asks for ([`Locator::variables`]), as
+    /// they were set: `GEM_HOME`, `GEM_PATH`.
+    pub variables: BTreeMap<String, std::ffi::OsString>,
+    /// The top of the file system, where packages installed for
+    /// every user are looked for (`/usr/lib/ruby/gems`). None: they
+    /// are not.
+    pub system: Option<PathBuf>,
 }
 
 /// How far packages are read.
@@ -341,6 +351,53 @@ pub trait Locator: Send + Sync {
         let _ = located;
         String::new()
     }
+    /// The environment variables that say where its packages are,
+    /// which whoever asks puts in [`Environment::variables`]. None, by
+    /// default.
+    fn variables(&self) -> &'static [&'static str] {
+        &[]
+    }
+    /// Whether `name`, as a lock writes it, is a name of `package`.
+    /// By default a name is written out from its package
+    /// (`requests.get` of `requests`); a package of Go's is a path, and
+    /// its packages are in it, and a name of a module further in a
+    /// package is written with a slash where the language writes that
+    /// so (`lodash/fp.merge`).
+    fn name_of(&self, package: &str, name: &str) -> bool {
+        name == package
+            || name
+                .strip_prefix(package)
+                .is_some_and(|rest| rest.starts_with(['.', '/']))
+    }
+    /// Reads the folder's packages into `all` in the language's own
+    /// way, and says it did: for a language whose files do not say by
+    /// an import which package a name is of (Ruby). False, by default:
+    /// the packages are then read by what the folder's files import.
+    #[allow(clippy::too_many_arguments)]
+    fn read_folder(
+        &self,
+        _asked: &Asked<'_>,
+        _files: &[File],
+        _languages: &mut Languages,
+        _readers: &mut Readers,
+        _go_on: &(dyn Fn() -> bool + Sync),
+        _progress: &dyn Fn(&str, usize, usize),
+        _all: &mut Packages,
+    ) -> bool {
+        false
+    }
+}
+
+/// Whether `name`, as a lock writes it, is a name of the package
+/// `package` of `language` ([`Locator::name_of`]).
+pub(crate) fn name_of(language: &str, package: &str, name: &str) -> bool {
+    match locators()
+        .iter()
+        .find(|locator| locator.language() == language)
+    {
+        Some(locator) => locator.name_of(package, name),
+        None => python::Python::default().name_of(package, name),
+    }
 }
 
 /// Every language's locator.
@@ -351,6 +408,7 @@ pub fn locators() -> Vec<Box<dyn Locator>> {
         Box::new(javascript::JavaScript::default()),
         Box::new(go::Go::default()),
         Box::new(rust::Rust::default()),
+        Box::new(ruby::Ruby),
     ]
 }
 
@@ -2508,6 +2566,9 @@ pub fn read(
         ..Packages::default()
     };
     for locator in locators() {
+        if locator.read_folder(asked, files, languages, readers, go_on, progress, &mut all) {
+            continue;
+        }
         let empty: Vec<String> = Vec::new();
         let listed = asked.listed.get(locator.language()).unwrap_or(&empty);
         let scoped = locator.for_folder(asked.folder, listed, asked.environment);
@@ -3156,7 +3217,21 @@ impl Packages {
     /// The package `name`.
     #[must_use]
     pub fn package(&self, name: &str) -> Option<&Used> {
-        self.packages.iter().find(|package| package.name == name)
+        self.packages
+            .iter()
+            .find(|package| package.name == name)
+            .or_else(|| {
+                // A name a package is called by that is not the
+                // package's own (Ruby's `Faraday` of `faraday`).
+                self.packages.iter().find(|package| {
+                    package.names.iter().any(|used| {
+                        used.name
+                            .split(['.', ':', '#'])
+                            .next()
+                            .is_some_and(|first| first == name)
+                    })
+                })
+            })
     }
 
     /// The package the module `module` (a site's, written out from
@@ -3178,16 +3253,27 @@ impl Packages {
     /// if the folder calls it.
     #[must_use]
     pub fn name(&self, name: &str) -> Option<(&Used, &UsedName)> {
-        let package = self
+        // The longest package whose name it starts with.
+        if let Some(package) = self
             .packages
             .iter()
             .filter(|package| {
                 name.strip_prefix(package.name.as_str())
                     .is_some_and(|rest| rest.starts_with(['.', '/']))
             })
-            .max_by_key(|package| package.name.len())?;
-        let used = package.names.iter().find(|used| used.name == name)?;
-        Some((package, used))
+            .max_by_key(|package| package.name.len())
+            && let Some(used) = package.names.iter().find(|used| used.name == name)
+        {
+            return Some((package, used));
+        }
+        // A name not written from its package's name (Ruby's
+        // `Faraday.get` of `faraday`).
+        self.packages.iter().find_map(|package| {
+            Some((
+                package,
+                package.names.iter().find(|used| used.name == name)?,
+            ))
+        })
     }
 
     /// The lock this comes to: an entry for each package the folder
