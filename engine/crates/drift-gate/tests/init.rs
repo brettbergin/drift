@@ -479,3 +479,45 @@ fn the_capabilities_are_offered_beside_the_families_and_one_can_be_chosen() {
     // What was there is accepted: the folder passes.
     assert_eq!(repo.check(&["check"]).code, 0);
 }
+
+#[test]
+fn it_leads_with_capabilities_and_a_capabilitys_name_chosen_is_its_one_way() {
+    let repo = app();
+    let ran = repo.check(&["gate", "init"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let capabilities = ran.out.find("Capabilities (").expect("capabilities");
+    let families = ran.out.find("Encryption (cipher)").expect("the family");
+    assert!(capabilities < families, "{}", ran.out);
+    assert!(
+        ran.out.contains("cipher is encryption"),
+        "the family is said as its capability: {}",
+        ran.out
+    );
+    // The family as the census says it, with its capability.
+    let report = repo.check(&["gate", "init", "--json"]).json();
+    assert_eq!(report["families"][0]["capability"], json!("encryption"));
+    // The old shape, and a capability's name in it.
+    let report = repo
+        .check(&[
+            "gate",
+            "init",
+            "--choose",
+            "encryption=app/security/crypto.py::seal",
+            "--dry-run",
+            "--json",
+        ])
+        .json();
+    assert_eq!(report["proposals"], json!([]), "{report}");
+    let chosen = report["capabilities_chosen"].as_array().expect("chosen");
+    assert_eq!(chosen.len(), 1, "{report}");
+    assert_eq!(chosen[0]["capability"], json!("encryption"));
+    let report = repo
+        .check(&["gate", "init", "--choose", SEAL, "--dry-run", "--json"])
+        .json();
+    assert_eq!(report["capabilities_chosen"], json!([]));
+    assert_eq!(
+        report["proposals"][0]["requirement"]["calls"],
+        json!("cipher")
+    );
+    assert!(!repo.root().join(".drift").exists());
+}
