@@ -294,6 +294,16 @@ pub(crate) fn look_wanted(root: &Path) -> drift_flow::Look {
         .unwrap_or_default()
 }
 
+/// What the folder at `root` leaves out of its ways: what its own
+/// rules say (`ignore`), and the directories that hold someone
+/// else's code (`drift_flow::Left`).
+pub(crate) fn left_wanted(root: &Path) -> drift_flow::Left {
+    let project = fs::read_to_string(root.join(PROJECT))
+        .ok()
+        .and_then(|text| Project::parse(&text).ok());
+    drift_flow::Left::of(project.as_ref())
+}
+
 pub(crate) fn tests_wanted(root: &Path) -> bool {
     fs::read_to_string(root.join(PROJECT))
         .ok()
@@ -409,7 +419,11 @@ pub(crate) fn found_at(
         .filter(|path| {
             path.strip_prefix(prefix).is_some_and(|inside| {
                 let name = inside.rsplit('/').next().unwrap_or(inside);
-                !name.contains('.') || readers.language_of(languages, inside, || None).is_some()
+                // A go.mod or a Cargo.toml says where the packages of
+                // the files beside it are: it is read with them.
+                !name.contains('.')
+                    || matches!(name, "go.mod" | "Cargo.toml")
+                    || readers.language_of(languages, inside, || None).is_some()
             })
         })
         .collect();

@@ -90,6 +90,11 @@ for pack in packs/*/; do
     cp "$pack/effects.toml" "$APP/Contents/Resources/packs/$name/"
   fi
 done
+# The capabilities drift ships, the same for every language: beside the
+# packs, where the engine looks for it.
+if [[ -f packs/capabilities.toml ]]; then
+  cp packs/capabilities.toml "$APP/Contents/Resources/packs/"
+fi
 # drift's own lockfile of the language servers it gets by npm when one
 # is found nowhere (ServerSupply): data, which nothing runs from here.
 mkdir -p "$APP/Contents/Resources/servers/npm"

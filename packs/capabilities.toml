@@ -1,0 +1,137 @@
+# The capabilities drift ships: the kinds of work a codebase wants
+# done one way, told apart by the effects a call has at the edge of
+# the language's runtime (each pack's effects.toml). It is the same
+# for every language. docs/capabilities.md says what a capability is
+# for, docs/packs.md what each key means.
+#
+# One [[capability]] each:
+#
+# - `name` is what a folder's own rules and a requirement call it:
+#   lower-case words with hyphens between.
+# - `title` is what a person calls it, and `does` what it is to do, as
+#   it follows "one way to".
+# - `effects` are the effects that make a place one of its: a place
+#   carries the capability if its effect is one listed or is under one
+#   (`net` is `net.http`, `net.raw` and the rest), unless it is one of
+#   `except`, or under one of those.
+# - `quiet = true` is for what a program does everywhere by its
+#   nature: reading a file, reading the clock, printing. The census
+#   says a quiet one after every other, for a window to fold away.
+# - `weight` is how heavy a kind of work it is. A call of a package's
+#   name reaches every effect the package does on its way, most of
+#   them in passing (`requests.get` reads the environment and the
+#   clock on its way to the network), so it carries only the heaviest
+#   capability its effects fit, all of the heaviest where they weigh
+#   the same. A door of the runtime's own has one effect, and weight
+#   does not matter to it. Left out, 50.
+#
+# A folder changes one of these, or adds its own, in a [[capability]]
+# of its `.drift/flow.toml`: there too `sanctioned`, the ways the
+# folder has chosen, and `functions`, for a capability no effect tells.
+#
+# They are said in this order where nothing else orders them.
+
+[[capability]]
+name = "http"
+title = "HTTP calls"
+does = "call out over HTTP"
+effects = ["net.http"]
+weight = 100
+
+# Every socket whose door does not say HTTP: TCP, TLS, mail, DNS. A
+# package that speaks HTTP over a socket of its own reaches both: it
+# is HTTP, so this weighs a little less than `http`.
+[[capability]]
+name = "network"
+title = "Other network"
+does = "open a connection that is not HTTP"
+effects = ["net"]
+except = ["net.http"]
+weight = 90
+
+[[capability]]
+name = "database"
+title = "Database access"
+does = "reach the database"
+effects = ["db"]
+weight = 100
+
+# The environment read. One written (`env.write`) is nobody's
+# configuration read, and is in no capability.
+[[capability]]
+name = "config"
+title = "Configuration and secrets"
+does = "read configuration"
+effects = ["env"]
+except = ["env.write"]
+weight = 50
+
+[[capability]]
+name = "subprocess"
+title = "Subprocesses"
+does = "run another program"
+effects = ["proc"]
+weight = 80
+
+# Both kinds, `random` and `random.secure`: a folder that wants them
+# held apart writes two of its own.
+[[capability]]
+name = "random"
+title = "Randomness"
+does = "get randomness"
+effects = ["random"]
+weight = 40
+
+[[capability]]
+name = "encryption"
+title = "Encryption"
+does = "encrypt"
+effects = ["crypto.cipher"]
+weight = 70
+
+[[capability]]
+name = "hashing"
+title = "Hashing"
+does = "hash"
+effects = ["crypto.digest", "crypto.kdf"]
+weight = 70
+
+[[capability]]
+name = "signing"
+title = "Signing"
+does = "sign"
+effects = ["crypto.sign"]
+weight = 70
+
+[[capability]]
+name = "files-write"
+title = "File storage"
+does = "write a file"
+effects = ["fs.write"]
+weight = 60
+
+# The quiet ones. Sleeping (`clock.sleep`) reads no time.
+[[capability]]
+name = "clock"
+title = "Clock"
+does = "read the clock"
+effects = ["clock"]
+except = ["clock.sleep"]
+quiet = true
+weight = 20
+
+[[capability]]
+name = "logging"
+title = "Logging and output"
+does = "write to standard output"
+effects = ["stream"]
+quiet = true
+weight = 10
+
+[[capability]]
+name = "files-read"
+title = "Files read"
+does = "read a file"
+effects = ["fs.read"]
+quiet = true
+weight = 30

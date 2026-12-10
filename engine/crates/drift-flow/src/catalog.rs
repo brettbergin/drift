@@ -76,6 +76,15 @@ pub struct Catalog {
     /// (`crate::effects`): a name, or a chain of names, as `@use`, and
     /// what holds names that are no mention (an import) as `@skip`.
     pub uses: Option<String>,
+    /// The query that finds what functions are written in
+    /// (`crate::Layout`): all of one as `@space`, its name, if it has
+    /// one, as `@name`, and what it is as `@module` (names are known
+    /// from outside by its name before theirs), `@type` (a type, or
+    /// one method of one), or `@own` (what is written in it is the
+    /// module's own); and the package a file says it is of as
+    /// `@package`. Which function of another file a call is to is
+    /// worked out from them (`crate::resolve`).
+    pub spaces: Option<String>,
     /// The names of the object every global name is a member of too
     /// (`globalThis`, `window`): `window.fetch` is the door `fetch`
     /// is.
@@ -133,6 +142,14 @@ pub struct Requirement {
     /// How a mark is to be passed: by a call above (the usual), or by
     /// the value a sink is handed being what the mark made.
     pub by: By,
+    /// The capability whose sites it is about, if it is about where a
+    /// capability is done (`http`): each call that carries it across
+    /// the folder's edge is made only inside `only_in`.
+    pub capability: Option<String>,
+    /// Of one about a capability: whether a call of a package the
+    /// folder's effects lock does not name breaks it too, whatever
+    /// the package does.
+    pub no_unrecorded: bool,
 }
 
 /// How a requirement's mark is to be passed.
@@ -183,6 +200,10 @@ impl Requirement {
             }) || word == "*"
         };
         let mut said = Vec::new();
+        if self.capability.is_some() {
+            // What capabilities there are is not the catalogs' to say.
+            return said;
+        }
         if let Some(calls) = &self.calls {
             if !any(calls, &|catalog| &catalog.marks) {
                 said.push(format!(
@@ -259,6 +280,7 @@ struct CatalogFile {
     #[serde(default)]
     builtins: Vec<String>,
     uses: Option<String>,
+    spaces: Option<String>,
     #[serde(default)]
     globals: Vec<String>,
     #[serde(default, rename = "source")]
@@ -280,6 +302,8 @@ struct RequirementFile {
     by: Option<String>,
     calls: Option<String>,
     only_in: Option<Vec<String>>,
+    capability: Option<String>,
+    no_unrecorded: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -299,6 +323,15 @@ struct ProjectFile {
     marks: Vec<ProjectRuleFile>,
     #[serde(default, rename = "require")]
     requirements: Vec<RequirementFile>,
+    // Where the folder's packages are installed, by language
+    // (`crate::packages`).
+    #[serde(default)]
+    dependencies: std::collections::BTreeMap<String, Vec<String>>,
+    #[serde(default, rename = "capability")]
+    capabilities: Vec<crate::capability::CapabilityEntry>,
+    // What is left out of the folder's ways (`crate::left`).
+    #[serde(default)]
+    ignore: Vec<String>,
 }
 
 /// What is wrong with `text` as TOML, in one line: the line it is on,
@@ -388,6 +421,7 @@ impl Catalog {
             imports: file.imports,
             builtins: file.builtins,
             uses: file.uses,
+            spaces: file.spaces,
             globals: file.globals,
             effects: Vec::new(),
             sources: rules("source", file.sources)?,
@@ -414,6 +448,13 @@ pub struct Project {
     sinks: Vec<ProjectRule>,
     marks: Vec<ProjectRule>,
     requirements: Vec<Requirement>,
+    /// Where its packages are installed, by language: paths from the
+    /// folder (`[dependencies] python = ["../shared/site-packages"]`).
+    dependencies: std::collections::BTreeMap<String, Vec<String>>,
+    /// Its own capabilities, as it writes them (`[[capability]]`).
+    capabilities: Vec<crate::capability::CapabilityEntry>,
+    /// What it leaves out of its ways, as it writes it (`ignore`).
+    ignore: Vec<String>,
 }
 
 /// `file` as a requirement, if it can mean something.
@@ -424,6 +465,57 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
     }
     let word = |text: String| text.trim().to_string();
     let message = file.message.map(word).filter(|message| !message.is_empty());
+    if file.no_unrecorded.is_some() && file.capability.is_none() {
+        return Err(format!(
+            "the requirement \"{name}\" says no_unrecorded and no capability: it is about the \
+             packages a capability's calls go through"
+        ));
+    }
+    if let Some(capability) = file.capability.map(word) {
+        if file.calls.is_some() {
+            return Err(format!(
+                "the requirement \"{name}\" says capability and calls: it is about one or the \
+                 other, the calls that carry a capability or the calls of a mark"
+            ));
+        }
+        if file.from.is_some() || file.to.is_some() || file.through.is_some() || file.by.is_some() {
+            return Err(format!(
+                "the requirement \"{name}\" says capability and from, to, through, or by: \
+                 capability is about where a capability is done, not about paths, so it goes alone"
+            ));
+        }
+        if capability.is_empty() {
+            return Err(format!(
+                "the requirement \"{name}\" says an empty capability"
+            ));
+        }
+        let only_in: Vec<String> = file
+            .only_in
+            .unwrap_or_default()
+            .into_iter()
+            .map(word)
+            .collect();
+        if only_in.is_empty() {
+            return Err(format!(
+                "the requirement \"{name}\" is about the capability \"{capability}\" and says no \
+                 only_in: the places it may be done"
+            ));
+        }
+        if let Some(wrong) = only_in.iter().find(|place| !place_is_right(place)) {
+            return Err(format!(
+                "the requirement \"{name}\" has \"{wrong}\" in only_in, which names no place: \
+                 a glob of files, or file::function"
+            ));
+        }
+        return Ok(Requirement {
+            name,
+            message,
+            only_in,
+            capability: Some(capability),
+            no_unrecorded: file.no_unrecorded.unwrap_or(false),
+            ..Requirement::default()
+        });
+    }
     if let Some(calls) = file.calls.map(word) {
         if file.from.is_some() || file.to.is_some() || file.through.is_some() || file.by.is_some() {
             return Err(format!(
@@ -464,8 +556,8 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
     }
     if file.only_in.is_some() {
         return Err(format!(
-            "the requirement \"{name}\" says only_in and no calls: only_in says where the calls \
-             of a mark may be made"
+            "the requirement \"{name}\" says only_in and no calls or capability: only_in says \
+             where the calls of a mark, or a capability, may be made"
         ));
     }
     // No `from` at all is every call of the sink; one written empty is
@@ -505,8 +597,7 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
         through,
         message,
         by,
-        calls: None,
-        only_in: Vec::new(),
+        ..Requirement::default()
     })
 }
 
@@ -561,6 +652,7 @@ impl Project {
             Ok(read)
         };
         Ok(Self {
+            dependencies: file.dependencies,
             disable: file.disable,
             tests: file.tests,
             look: file.look.checked()?,
@@ -585,7 +677,44 @@ impl Project {
                 }
                 read
             },
+            capabilities: crate::capability::checked(file.capabilities)?,
+            ignore: {
+                if let Some(empty) = file
+                    .ignore
+                    .iter()
+                    .find(|entry| entry.trim().trim_start_matches('!').trim().is_empty())
+                {
+                    return Err(format!(
+                        "ignore has an entry that names nothing (\"{empty}\")"
+                    ));
+                }
+                file.ignore
+            },
         })
+    }
+
+    /// Where the folder says its packages are installed, by language:
+    /// each a path from the folder to a folder of packages, or to a
+    /// virtualenv.
+    #[must_use]
+    pub fn dependencies(&self) -> &std::collections::BTreeMap<String, Vec<String>> {
+        &self.dependencies
+    }
+
+    /// What the folder leaves out of its ways, as it writes it: globs
+    /// from the folder, and those that start with `!`, which say a
+    /// path is its own ([`crate::Left`]).
+    #[must_use]
+    pub fn ignore(&self) -> &[String] {
+        &self.ignore
+    }
+
+    /// Its own capabilities, in the order it writes them: those that
+    /// change one drift ships, and those it adds
+    /// ([`crate::Capabilities::over`]).
+    #[must_use]
+    pub fn capabilities(&self) -> &[crate::capability::CapabilityEntry] {
+        &self.capabilities
     }
 
     /// What the folder requires of its paths, in the order it says.

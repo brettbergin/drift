@@ -25,10 +25,12 @@ mod document;
 mod estimate;
 mod flow;
 mod flow_accept;
+mod flow_capabilities;
 mod flow_census;
 mod flow_config;
 mod flow_effects;
 mod flow_origin;
+mod flow_packages;
 mod flow_servers;
 mod flow_store;
 mod flow_summary;
@@ -204,6 +206,12 @@ pub struct Engine {
     /// The effect summaries of folders that are under way or over and
     /// not let go of: one a folder.
     summaries: BTreeMap<u64, flow_summary::Summed>,
+    /// The reads of folders' packages that are under way or over and
+    /// not let go of: one a folder.
+    packages: BTreeMap<u64, flow_packages::Packaged>,
+    /// The censuses over folders' capabilities that are under way or
+    /// over and not yet forgotten, by their numbers.
+    capability_censuses: BTreeMap<u64, flow_capabilities::Counted>,
     /// Where what Flow finds in files is kept beyond this run, if it
     /// is (`flow.store`).
     flow_store: Option<Arc<flow_store::Store>>,
@@ -246,6 +254,8 @@ impl Engine {
             flow_origins: BTreeMap::new(),
             censuses: BTreeMap::new(),
             summaries: BTreeMap::new(),
+            packages: BTreeMap::new(),
+            capability_censuses: BTreeMap::new(),
             flow_store: None,
             config: None,
         };
@@ -257,8 +267,10 @@ impl Engine {
             .chain(flow_config::COMMANDS)
             .chain(flow_effects::COMMANDS)
             .chain(flow_accept::COMMANDS)
+            .chain(flow_capabilities::COMMANDS)
             .chain(flow_census::COMMANDS)
             .chain(flow_summary::COMMANDS)
+            .chain(flow_packages::COMMANDS)
             .chain(flow_store::COMMANDS)
             .chain(config_store::COMMANDS)
             .chain(arch::COMMANDS)

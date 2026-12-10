@@ -98,7 +98,7 @@ What the packs say:
 |-----------------------------------|--------------------------------|------------------|
 | Go                                | `*_test.go`                    | `testdata`       |
 | Python                            | `test_*.py`, `*_test.py`, `conftest.py` | `tests` |
-| JavaScript, TypeScript, TSX       | `*.test.*`, `*.spec.*`         | `__tests__`      |
+| JavaScript, TypeScript, TSX       | `*.test.*`, `*.spec.*`         | `__tests__`, `test`, `tests` |
 | Rust                              |                                | `tests`          |
 | C                                 |                                | `test`, `tests`  |
 | Swift                             |                                | `Tests`          |
@@ -106,6 +106,21 @@ What the packs say:
 
 Rust's tests written inside a file (`#[cfg(test)] mod tests`) are part
 of that file, and are read with it.
+
+## What Flow reads: flow.toml
+
+`flow.toml` is the pack's catalog for Flow: what a function and a call
+are in the language, and its sources, sinks and marks. docs/flow.md
+("Rules") says how each is read. Its queries are tree-sitter queries
+over the pack's grammar, each a key:
+
+| Key | What it finds |
+|---|---|
+| `functions` | A function, as `@function`, by its `@name`; `@local` too where the name is bound where it is written |
+| `calls` | A call, as `@call`, and what is called, as `@callee`; a macro's call as `@macro` too |
+| `imports` | What a file imports: the `@module`, the name it is known by as `@local`, the `@name` taken from it |
+| `spaces` | What functions are written in, each all of it as `@space`: by its `@name` and as `@module` (Rust's `mod name { }`, Ruby's `class` and `module`), as `@type` (Rust's `impl` and trait, a Go method), or as `@own` (Ruby's `class << self` and `def self.name`); and the package a file says it is of, as `@package` (Go). Optional. Calls between files in Go, Rust and Ruby are worked out from it: without it they are found by name alone |
+| `uses` | What may be a mention of a door whose mention is its effect (effects.toml, below) |
 
 ## Its runtime's doors: effects.toml
 
@@ -271,6 +286,43 @@ typed = true               # a method of a type: said, and never sure
   type) is left out and said as a problem
   (`python/effects.toml: ...`); the rest stand. A file that is not
   TOML, or has a word nobody knows, has no doors and is said.
+
+## The capabilities: capabilities.toml
+
+One file for every language, `packs/capabilities.toml`, beside the
+packs' folders: the kinds of work drift tells apart by effects alone
+(docs/capabilities.md; docs/flow.md, Capabilities). It is read with
+the packs, from the folder they are in. A folder of packs without it
+has no capabilities and nothing wrong.
+
+```toml
+[[capability]]
+name = "network"                 # what rules call it: lower-case, hyphens
+title = "Other network"          # what a person calls it
+does = "open a connection that is not HTTP"   # after "one way to"
+effects = ["net"]                # these, and every effect under them
+except = ["net.http"]            # but not these, or what is under them
+quiet = false                    # true: said after every other
+```
+
+- `name`, `title`, `does` and `effects` are required; `except` and
+  `quiet` are not. An effect is one of those `effects.toml` may name.
+- A place carries the capability if its effect is one of `effects` or
+  under one, and is not one of `except` or under one.
+- `quiet = true` is for what a program does everywhere by its nature
+  (reading a file, reading the clock, printing): the census counts it
+  as any other and says it last. It is a flag and not a rank: among
+  the quiet, and among the rest, the order is by what the folder does.
+- An entry that is wrong is left out and said (a name that is not
+  lower-case words with hyphens, an effect that is none, no effects,
+  something excepted that is under none of them, a second of one
+  name, a key that is not one of these); the rest stand.
+- The order of the file is the order capabilities are said in where
+  nothing else orders them.
+
+A folder's own `.drift/flow.toml` takes the same keys in its
+`[[capability]]` tables, with `sanctioned` and `functions`, over
+these (docs/flow.md, Capabilities).
 
 ## What macOS calls its files
 

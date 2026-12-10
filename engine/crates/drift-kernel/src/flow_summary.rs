@@ -26,15 +26,19 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use drift_flow::{Bounds, File, Known, Reached, Readers, Scope, Spot, Summaries, summaries};
+use drift_flow::{
+    Arrival, Bounds, File, Known, Lasting, Left, Origin, Packages, Reached, Readers, Scope, Spot,
+    Summaries, summaries,
+};
 use drift_syntax::{Languages, Packs};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::commands::parse;
 use crate::flow::{
-    KeptFiles, Progress, Shared, catalogs_for, look_wanted, read_folder, tests_wanted,
+    KeptFiles, Progress, Shared, catalogs_for, left_wanted, look_wanted, read_folder, tests_wanted,
 };
+use crate::flow_packages::{Reading, packages_of};
 use crate::{CommandError, CommandSpec, Engine};
 
 /// The most calls a chain may be asked to be kept with, the most
@@ -46,9 +50,15 @@ const MOST_PAGE: usize = 500;
 const USUAL_PAGE: usize = 50;
 
 /// What a summary came to: the summaries, and the files they are of.
-struct Taken {
-    all: Summaries,
-    files: Vec<File>,
+pub(crate) struct Taken {
+    pub(crate) all: Summaries,
+    pub(crate) files: Vec<File>,
+    /// The packages the folder uses: a call of a name of one is an
+    /// effect site among the files'.
+    pub(crate) packages: Packages,
+    /// What the folder leaves out of its ways: files that are read
+    /// and followed like any other, and listed and counted nowhere.
+    pub(crate) left: Left,
 }
 
 /// A summary under way or over, and the folder it is of.
@@ -56,6 +66,8 @@ pub(crate) struct Summed {
     pub(crate) workspace: u64,
     root: PathBuf,
     shared: Arc<Shared>,
+    /// How the read of the folder's packages is getting on.
+    reading: Arc<Mutex<Reading>>,
     taken: Arc<Mutex<Option<Arc<Taken>>>>,
 }
 
@@ -74,6 +86,63 @@ impl Summed {
     }
 }
 
+/// Reads the folder at `root` and sums it up: its files as a look
+/// reads them, the packages it uses (by its effects lock, or as they
+/// are installed) made effect sites among the files' own, and what
+/// each function then reaches. This is the one way a folder is read
+/// for its effects, whoever asks: a summary, and a census over
+/// capabilities that was handed none. None if `shared` was called
+/// off; otherwise what it came to, and what was wrong on the way.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sum_up(
+    root: &Path,
+    files: &[String],
+    packs: Packs,
+    bounds: &Bounds,
+    known: &[Known],
+    unsaved: &HashMap<String, String>,
+    kept: &KeptFiles,
+    lasting: Option<Arc<dyn Lasting>>,
+    shared: &Shared,
+    reading: &Mutex<Reading>,
+) -> Option<(Taken, Vec<String>)> {
+    let mut languages = Languages::new(packs);
+    let (catalogs, mut problems) = catalogs_for(root, languages.packs());
+    let mut readers = Readers::new(catalogs);
+    let mut read = read_folder(
+        root,
+        files,
+        tests_wanted(root),
+        &mut languages,
+        &mut readers,
+        unsaved,
+        kept,
+        shared,
+    )?;
+    // What the folder's packages reach, by its lock or as they are
+    // installed: a call of one's name is then a site, as a call of
+    // one of the runtime's doors is.
+    let mut packages = packages_of(root, &read, &mut languages, lasting, false, shared, reading);
+    if shared.cancelled.load(Ordering::Relaxed) {
+        return None;
+    }
+    packages.apply(&mut read);
+    shared.change(|progress| progress.counting = true);
+    let all = summaries(&read, known, bounds);
+    problems.extend(readers.take_problems());
+    problems.append(&mut packages.problems);
+    problems.extend(languages.take_problems());
+    Some((
+        Taken {
+            all,
+            files: read,
+            packages,
+            left: left_wanted(root),
+        },
+        problems,
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn take(
     root: &Path,
@@ -83,31 +152,18 @@ fn take(
     known: &[Known],
     unsaved: &HashMap<String, String>,
     kept: &KeptFiles,
+    lasting: Option<Arc<dyn Lasting>>,
     shared: &Shared,
+    reading: &Mutex<Reading>,
     taken: &Mutex<Option<Arc<Taken>>>,
 ) {
-    let mut languages = Languages::new(packs);
-    let (catalogs, mut problems) = catalogs_for(root, languages.packs());
-    let mut readers = Readers::new(catalogs);
-    let Some(read) = read_folder(
-        root,
-        files,
-        tests_wanted(root),
-        &mut languages,
-        &mut readers,
-        unsaved,
-        kept,
-        shared,
+    let Some((summed, problems)) = sum_up(
+        root, files, packs, bounds, known, unsaved, kept, lasting, shared, reading,
     ) else {
         shared.finish(|progress| progress.cancelled = true);
         return;
     };
-    shared.change(|progress| progress.counting = true);
-    let all = summaries(&read, known, bounds);
-    problems.extend(readers.take_problems());
-    problems.extend(languages.take_problems());
-    *taken.lock().unwrap_or_else(PoisonError::into_inner) =
-        Some(Arc::new(Taken { all, files: read }));
+    *taken.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(summed));
     shared.finish(|progress| progress.problems = problems);
 }
 
@@ -171,6 +227,39 @@ fn not_done(id: u64) -> CommandError {
     )
 }
 
+/// How many files a summary had to read, how many it read, and how
+/// many tests it left out.
+pub(crate) type ReadCounts = (usize, usize, usize);
+
+impl Engine {
+    /// What summary `id` came to, for a census of folder `workspace`
+    /// to count the ways of, with how many files it had to read, how
+    /// many it read, and how many tests it left out.
+    pub(crate) fn summary_taken(
+        &self,
+        id: u64,
+        workspace: u64,
+    ) -> Result<(Arc<Taken>, ReadCounts), CommandError> {
+        let summed = self.summaries.get(&id).ok_or_else(|| no_such_summary(id))?;
+        if summed.workspace != workspace {
+            return Err(CommandError::new(
+                "bad_arguments",
+                format!("summary {id} is of another folder"),
+            ));
+        }
+        let taken = summed.taken().ok_or_else(|| not_done(id))?;
+        let progress = summed
+            .shared
+            .progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Ok((
+            taken,
+            (progress.files, progress.read, progress.tests_left_out),
+        ))
+    }
+}
+
 /// Sets the summaries of a folder going. Whatever summary that folder
 /// had is called off.
 fn summary_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
@@ -215,16 +304,20 @@ fn summary_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError
         .collect();
     let packs = engine.languages.borrow().packs().clone();
     let kept = engine.kept_for(workspace);
+    let lasting = engine.lasting();
     let shared = Arc::new(Shared::new());
+    let reading = Arc::new(Mutex::new(Reading::default()));
     let taken = Arc::new(Mutex::new(None));
     let (running, from, into) = (shared.clone(), root.clone(), taken.clone());
+    let told = reading.clone();
     let spawned = thread::Builder::new()
         .name("drift-summary".to_owned())
         .spawn(move || {
             let shared = running.clone();
             shared.run("summary", || {
                 take(
-                    &from, &files, packs, &bounds, &known, &unsaved, &kept, &running, &into,
+                    &from, &files, packs, &bounds, &known, &unsaved, &kept, lasting, &running,
+                    &told, &into,
                 );
             });
         });
@@ -245,21 +338,25 @@ fn summary_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError
             workspace,
             root,
             shared,
+            reading,
             taken,
         },
     );
     Ok(json!({"summary": id, "listing": listing}))
 }
 
-/// What a summary is doing: `reading` the folder's files, `following`
-/// the calls once they are read, `done`, or `cancelled`.
-fn phase(progress: &Progress) -> &'static str {
+/// What a summary is doing: `reading` the folder's files, reading
+/// its `packages` once a package is being read, `following` the
+/// calls once all is read, `done`, or `cancelled`.
+fn phase(progress: &Progress, reading: &Reading) -> &'static str {
     if progress.cancelled {
         "cancelled"
     } else if progress.done {
         "done"
     } else if progress.counting {
         "following"
+    } else if !reading.package.is_empty() {
+        "packages"
     } else {
         "reading"
     }
@@ -289,11 +386,57 @@ fn names(wanted: &str, effect: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('.'))
 }
 
+/// A door as it is answered. One that is a name of a package says
+/// where it comes from (`origin`) and whether what the package does
+/// behind it is `certain`; one of a pack's table is as it always was.
+fn door_json(door: &Arrival) -> Value {
+    let mut answer = json!(door);
+    if door.origin != Origin::Table {
+        answer["origin"] = json!(door.origin);
+        answer["certain"] = json!(door.certain);
+    }
+    answer
+}
+
 /// An effect with its chain, as it is answered: with the lines to
 /// show.
-fn reached_json(reached: &Reached) -> Value {
+pub(crate) fn reached_json(reached: &Reached, packages: &Packages) -> Value {
     let mut answer = json!(reached);
-    answer["lines"] = json!(reached.lines());
+    if let Some(door) = &reached.door {
+        answer["door"] = door_json(door);
+    }
+    let mut lines = reached.lines();
+    // A door that is a name of a package: the package, and the calls
+    // from the name to the runtime's door, where it was read now.
+    if let Some(door) = &reached.door
+        && door.origin != Origin::Table
+        && let Some((package, name)) = packages.name(&format!("{}.{}", door.module, door.name))
+    {
+        let effect = name
+            .effects
+            .iter()
+            .find(|effect| effect.effect == door.effect);
+        answer["door"]["package"] = json!({
+            "name": package.name,
+            "version": package.version,
+            "how": package.how,
+            "via": effect.map(|effect| effect.via.as_str()),
+        });
+        if let Some(effect) = effect {
+            if effect.chain.is_empty() && !effect.via.is_empty() {
+                lines.push(format!(
+                    "{} {} reaches {}: {} ({})",
+                    package.name,
+                    package.version.as_deref().unwrap_or_default(),
+                    effect.via,
+                    effect.effect,
+                    package.how
+                ));
+            }
+            lines.extend(effect.chain.iter().cloned());
+        }
+    }
+    answer["lines"] = json!(lines);
     answer
 }
 
@@ -317,6 +460,11 @@ fn summary_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         offset.unwrap_or(0),
         limit.unwrap_or(USUAL_PAGE).min(MOST_PAGE),
     );
+    let reading = summed
+        .reading
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
     let mut answer = {
         let progress = summed
             .shared
@@ -326,7 +474,7 @@ fn summary_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         json!({
             "done": progress.done,
             "cancelled": progress.cancelled,
-            "phase": phase(&progress),
+            "phase": phase(&progress, &reading),
             "files": progress.files,
             "read": progress.read,
             "tests_left_out": progress.tests_left_out,
@@ -335,6 +483,7 @@ fn summary_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
             "unfinished": [],
             "places": 0,
             "counts": [],
+            "left_out": 0,
             "total": 0,
             "offset": offset,
             "functions": [],
@@ -344,6 +493,10 @@ fn summary_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         return Ok(answer);
     };
     let (all, files) = (&taken.all, &taken.files);
+    // What the folder leaves out is listed and counted nowhere here,
+    // unless it is the one file asked for.
+    let left = &taken.left;
+    let left_out = files.iter().filter(|file| left.out(&file.path)).count();
     let file = file.map(|path| from_root(&summed.root, &path));
     let wanted = |reach: &drift_flow::Reach| {
         effect
@@ -354,11 +507,10 @@ fn summary_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     let mut total = 0;
     let mut functions: Vec<Value> = Vec::new();
     for scope in all.scopes() {
-        if file
-            .as_deref()
-            .is_some_and(|path| files[scope.file].path != path)
-        {
-            continue;
+        match file.as_deref() {
+            Some(path) if files[scope.file].path != path => continue,
+            None if left_out > 0 && left.out(&files[scope.file].path) => continue,
+            _ => {}
         }
         let reached = all.reached(scope);
         if !reached.iter().any(wanted) {
@@ -375,7 +527,7 @@ fn summary_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
                 .iter()
                 .zip(&reached)
                 .filter(|(_, reach)| wanted(reach))
-                .map(|(reached, _)| reached_json(reached))
+                .map(|(reached, _)| reached_json(reached, &taken.packages))
                 .collect()
         } else {
             reached
@@ -399,9 +551,22 @@ fn summary_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     answer["truncated"] = json!(all.truncated);
     answer["unfinished"] = json!(all.unfinished);
     answer["places"] = json!(all.len());
-    answer["counts"] = json!(all.counts());
+    answer["counts"] = json!(if left_out == 0 {
+        all.counts()
+    } else {
+        all.counts_where(|scope| !left.out(&files[scope.file].path))
+    });
+    answer["left_out"] = json!(left_out);
     answer["total"] = json!(total);
     answer["functions"] = json!(functions);
+    answer["packages"] = json!({
+        "locked": taken.packages.locked,
+        "used": taken.packages.packages.iter().filter(|package| package.direct).count(),
+        "sites": taken.packages.sites(),
+        "unrecorded": taken.packages.unrecorded,
+        "unknown": taken.packages.unknown,
+        "stale": taken.packages.stale,
+    });
     Ok(answer)
 }
 
@@ -522,7 +687,7 @@ fn flow_why(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             .effects
             .iter()
             .filter(wanted)
-            .map(reached_json)
+            .map(|reached| reached_json(reached, &taken.packages))
             .collect();
         json!({
             "file": carried.file,
@@ -531,7 +696,7 @@ fn flow_why(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             "callee": carried.callee,
             "text": carried.text,
             "indent": carried.indent,
-            "door": carried.door,
+            "door": carried.door.as_ref().map(door_json),
             "effects": effects,
         })
     });
@@ -539,7 +704,7 @@ fn flow_why(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         .effects
         .iter()
         .filter(wanted)
-        .map(reached_json)
+        .map(|reached| reached_json(reached, &taken.packages))
         .collect();
     Ok(json!({
         "call": call,
@@ -594,13 +759,21 @@ mod tests {
     #[test]
     fn a_summary_says_what_it_is_doing() {
         let mut progress = Progress::default();
-        assert_eq!(phase(&progress), "reading");
+        let none = Reading::default();
+        assert_eq!(phase(&progress, &none), "reading");
+        let some = Reading {
+            package: "requests".to_string(),
+            read: 0,
+            wanted: 1,
+        };
+        assert_eq!(phase(&progress, &some), "packages");
         progress.counting = true;
-        assert_eq!(phase(&progress), "following");
+        assert_eq!(phase(&progress, &none), "following");
+        assert_eq!(phase(&progress, &some), "following");
         progress.done = true;
-        assert_eq!(phase(&progress), "done");
+        assert_eq!(phase(&progress, &none), "done");
         progress.cancelled = true;
-        assert_eq!(phase(&progress), "cancelled");
+        assert_eq!(phase(&progress, &none), "cancelled");
     }
 
     #[test]

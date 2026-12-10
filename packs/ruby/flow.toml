@@ -26,6 +26,17 @@ calls = '''
 (subshell) @call @callee
 '''
 
+# What methods are written in (docs/flow.md, how a call is worked
+# out): a class or a module, as @module and by its @name, and what
+# makes a method the class's own and not its values', as @own:
+# `class << self`, and `def self.name`. Each all of it as @space.
+spaces = '''
+(class name: (_) @name) @space @module
+(module name: (_) @name) @space @module
+(singleton_class value: (self)) @space @own
+(singleton_method object: (self)) @space @own
+'''
+
 # What may be a mention of one of the runtime's doors (effects.toml,
 # `uses = true`): a constant, and not one that is a name in another
 # (`Config::ENV`).

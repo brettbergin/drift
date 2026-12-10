@@ -29,6 +29,13 @@
 //!   how many calls there are of that function. [`propose`] says what
 //!   choosing one as the sanctioned way would write and would break.
 //!
+//! - [`Capabilities`] are the kinds of work a codebase wants done one
+//!   way, each told by effects (`packs/capabilities.toml`, and a
+//!   folder's own `[[capability]]`). [`capability_census`] says every
+//!   way a folder does each: the functions that cross the folder's
+//!   edge themselves, grouped by what they go through, ranked by
+//!   spread.
+//!
 //! - [`Effects`] is a pack's `effects.toml`: the runtime's doors
 //!   ([`Door`]), each with the effect it has. A call a file's imports
 //!   say is a call of one, or a mention of one that says a mention is
@@ -46,6 +53,7 @@
 
 pub mod accepted;
 mod ask;
+mod capability;
 mod catalog;
 mod catalogs;
 mod census;
@@ -56,16 +64,25 @@ mod every;
 mod export;
 mod facts;
 mod graph;
+mod held;
 pub mod lasting;
+mod layout;
+mod left;
 mod link;
+mod lock;
 mod only;
 mod own;
+mod packages;
 mod readers;
+mod resolve;
 mod review;
+mod rust_names;
 mod summary;
 mod value;
+mod ways;
 
 pub use ask::{Asked, AskedOf, ask, function_at, function_named};
+pub use capability::{CAPABILITIES_FILE, Capabilities, Capability, CapabilityEntry, USUAL_WEIGHT};
 pub use catalog::{By, Catalog, Defined, Project, Requirement, Rule, names, names_rule};
 pub use catalogs::Catalogs;
 pub use census::{
@@ -74,15 +91,31 @@ pub use census::{
 };
 pub use check::{Breaks, Broken, Checked, check};
 pub use config::{As, Bound, Edit, Look, RequirementEntry, RuleEntry, edit};
-pub use effects::{Door, EFFECTS, EffectHow, EffectSite, Effects, Use};
+pub use effects::{Door, EFFECTS, EffectHow, EffectSite, Effects, Origin, Use};
 pub use export::{markdown, sarif};
 pub use facts::{Call, Facts, Function, Import, Place, Reader, Scanned, Site, indent, shown};
 pub use graph::{
-    Bounds, Changed, End, File, Found, Hop, HopKind, Known, Path, Resolved, Spot, paths, paths_with,
+    Bounds, Changed, End, File, Found, Hop, HopKind, Known, MANIFEST, Path, Resolved, Spot,
+    manifest_of, paths, paths_with,
 };
+pub use held::{Carrying, Holding, SanctionedWay, check_capabilities};
 pub use lasting::Lasting;
+pub use layout::{Layout, Said, Space, SpaceKind};
+pub use left::{KEPT_FOR_OTHERS, Left};
+pub use lock::{LOCK, Lock, LockChanges, Locked, LockedEffect, LockedHow, LockedName};
+pub use packages::{
+    Asked as PackagesAsked, Binding, ClassOutline, ClassRead, Environment, Got, Held, Located,
+    Locator, ModuleRead, NameEffect, Outline, PackageBounds, PackageRead, Packages, PlaceRead,
+    Source, Sources, Stale, Step, StepHow, Typed, UnrecordedCall, Used, UsedName, ValueOutline,
+    locators, read as read_packages,
+};
 pub use readers::{Kept, Read, Readers};
 pub use review::{Review, Reviews, Verdict, shape};
 pub use summary::{
-    Arrival, Carried, Count, Crossing, Link, Reach, Reached, Scope, Summaries, Summary, summaries,
+    Arrival, Carried, Count, Crossing, Link, Reach, Reached, Scope, Summaries, Summary, Users,
+    summaries,
+};
+pub use ways::{
+    CapabilityCensus, CapabilityWay, CapabilityWays, ViaFrom, ViaGroup, WayPackage, WaySite,
+    WaysPage, capability_census, capability_census_of,
 };

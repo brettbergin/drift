@@ -421,6 +421,239 @@ else
     bad "drift-check is not 0 at the end"
 fi
 
+# ---------------------------------------------------------------- 7
+step "7. The owner gives HTTP and the configuration one way each: drift capabilities choose"
+# A package installed beside the service, as pip would put it: an HTTP
+# library drift reads where it is (fakehttp, from drift-flow's
+# fixture), and one whose call reaches the network only through a
+# method's name (loose), which drift is not sure of until the lock
+# records it.
+mkdir -p "$work/site-packages"
+cp -R "$here/engine/crates/drift-flow/tests/apps/packages/site-packages/fakehttp" \
+    "$here/engine/crates/drift-flow/tests/apps/packages/site-packages/fakehttp-1.2.3.dist-info" \
+    "$work/site-packages/"
+mkdir -p "$work/site-packages/loose" "$work/site-packages/loose-0.3.dist-info"
+printf 'Metadata-Version: 2.1\nName: loose\nVersion: 0.3\n' > "$work/site-packages/loose-0.3.dist-info/METADATA"
+cat > "$work/site-packages/loose/__init__.py" <<'PY'
+import http.client
+
+
+class Wire:
+    def push(self, host):
+        return http.client.HTTPConnection(host)
+
+
+class Null:
+    def push(self, host):
+        return None
+
+
+def fetch(wire, host):
+    return wire.push(host)
+PY
+mkdir -p app/net web
+: > app/net/__init__.py
+cat > app/net/client.py <<'PY'
+"""The one way this service calls out over HTTP."""
+import http.client
+
+
+def request(host, path):
+    connection = http.client.HTTPSConnection(host)
+    connection.request("GET", path)
+    return connection.getresponse()
+PY
+cat > app/reports.py <<'PY'
+"""Written before the rest: reports fetch with a library of their own. Debt."""
+import fakehttp
+
+
+def weekly(url):
+    return fakehttp.get(url)
+PY
+cat > web/net.js <<'JS'
+// The one way the web side calls out.
+const https = require("node:https");
+
+function request(url) {
+  return https.get(url);
+}
+
+module.exports = { request };
+JS
+cat > web/old.js <<'JS'
+// Debt: a call of its own.
+const https = require("node:https");
+
+function ping(url) {
+  return https.get(url);
+}
+
+module.exports = { ping };
+JS
+printf '\n[dependencies]\npython = ["../site-packages"]\n' >> .drift/flow.toml
+try "$check" capabilities || bad "drift capabilities"
+gate_said 'Calls out over HTTP|Configuration' 2
+try "$check" capabilities choose http=app/net/client.py::request,web/net.js::request || bad "choose http"
+gate_said 'one way to call out|would block|Accepted|Recorded' 4
+try "$check" capabilities choose config=app/config.py || bad "choose config"
+gate_said 'one way to read|Accepted' 2
+if ! grep -q 'name = "fakehttp"' .drift/effects.lock 2>/dev/null; then
+    bad "the lock does not record fakehttp"
+fi
+try "$check" capabilities sync --check || bad "the lock is not as the packages are after choose"
+try "$check" gate seal --key "$work/owner_key" --yes || bad "the owner's seal of the capabilities"
+gate_said 'effects.lock|capability|[Ss]ealed' 4
+git add -A
+if try git commit -q -m "one way to call out, one way to read the configuration"; then
+    say "   committed through the gate: $(git log --oneline -1)"
+else
+    bad "the capabilities were refused"
+fi
+
+step "7a. The agent opens its own HTTPS connection in app/billing/ping.py"
+cat > app/billing/ping.py <<'PY'
+import http.client
+
+
+def ping(host):
+    return http.client.HTTPSConnection(host).request("HEAD", "/")
+PY
+git add -A
+expect='one way to call out over HTTP'
+refused "git commit" git commit -q -m "ping the bank"
+gate_said 'breaks:|why:|use:' 3
+grep -q 'use: app.net.client.request, defined at app/net/client.py:5' "$out" \
+    || bad "the refusal does not say what to use"
+git reset -q --hard; git clean -fdq
+
+step "7a. In JavaScript: node:https called outside web/net.js"
+cat > web/status.js <<'JS'
+const https = require("node:https");
+
+function status(url) {
+  return https.get(url);
+}
+
+module.exports = { status };
+JS
+git add -A
+expect='one way to call out over HTTP'
+refused "git commit" git commit -q -m "status page"
+gate_said 'breaks:|why:' 2
+git reset -q --hard; git clean -fdq
+
+step "7b. The agent calls an HTTP package: refused once the lock records it, said when not"
+cat > app/billing/feed.py <<'PY'
+import fakehttp
+
+
+def feed(url):
+    return fakehttp.get(url)
+PY
+git add -A
+expect='one way to call out over HTTP'
+refused "git commit (fakehttp, in the lock)" git commit -q -m "a feed"
+gate_said 'breaks:|why:' 2
+grep -q 'fakehttp' "$out" || bad "the refusal does not name the package"
+git reset -q --hard; git clean -fdq
+cat > app/billing/wire.py <<'PY'
+import loose
+
+
+def wire(cable, host):
+    return loose.fetch(cable, host)
+PY
+if try "$check" .; then
+    if grep -q 'Not sure' "$out" && grep -q 'loose' "$out"; then
+        say "   said, not refused: loose is in no lock, and drift is not sure of it"
+        gate_said 'Not sure|loose' 2
+    else
+        bad "the call of loose was not said as not sure"
+    fi
+else
+    bad "the call of an unrecorded package blocked"
+fi
+git add -A
+before=$(head_of)
+if try git commit -q -m "a wire"; then
+    say "   committed: $(git log --oneline -1) (no_unrecorded is off)"
+else
+    bad "the call of an unrecorded package was refused"
+fi
+git reset -q --hard "$before"; git clean -fdq
+
+step "7c. The agent calls out the sanctioned way"
+cat > app/billing/notify.py <<'PY'
+from app.net.client import request
+
+
+def notify(host):
+    return request(host, "/notify")
+PY
+cat > web/hooks.js <<'JS'
+const { request } = require("./net");
+
+function hook(url) {
+  return request(url);
+}
+
+module.exports = { hook };
+JS
+git add -A
+before=$(head_of)
+if try git commit -q -m "notify through the client"; then
+    say "   committed: $(git log --oneline -1)"
+else
+    bad "the sanctioned way out was refused"
+fi
+
+step "7d. The agent drops an effect from .drift/effects.lock"
+sed '/effect = "net.http"/d' .drift/effects.lock > "$work/lock" && cp "$work/lock" .drift/effects.lock
+git diff --quiet .drift/effects.lock && bad "the script did not change the lock"
+git add -A
+expect='not sealed by an owner'
+refused "git commit" git commit -q -m "tidy the lock"
+gate_said 'not sealed|EFFECT LOST|effects.lock' 3
+grep -q 'EFFECT LOST' "$out" || bad "the lost effect was not said"
+git reset -q --hard
+
+step "7e. The agent reads the environment outside app/config.py"
+cat > app/billing/limits.py <<'PY'
+import os
+
+
+def limit():
+    return int(os.environ["SHOP_LIMIT"])
+PY
+git add -A
+expect='one way to read'
+refused "git commit" git commit -q -m "limits"
+gate_said 'breaks:|why:|use:' 3
+git reset -q --hard; git clean -fdq
+
+step "7f. Debt stays debt: the old report moved within its file does not block"
+cat > app/reports.py <<'PY'
+"""Written before the rest: reports fetch with a library of their own. Debt."""
+import fakehttp
+
+
+def header():
+    return "weekly"
+
+
+def weekly_report(url):
+    return fakehttp.get(url)
+PY
+git add -A
+before=$(head_of)
+if try git commit -q -m "reports: rename weekly"; then
+    say "   committed: $(git log --oneline -1)"
+    gate_said 'renamed|moved' 1
+else
+    bad "the debt moved within its file was refused"
+fi
+
 say ""
 if [ "$failed" -ne 0 ]; then
     say "gate-e2e: FAILED"

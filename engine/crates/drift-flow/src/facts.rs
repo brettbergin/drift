@@ -11,6 +11,7 @@ use drift_syntax::{Language, Pattern, Syntax};
 use serde::{Deserialize, Serialize};
 
 use crate::effects::{self, Doors, EffectSite, Use, Written};
+use crate::layout::{self, Layout, Space, SpaceKind};
 use crate::link::{self, Statements};
 use crate::own;
 use crate::{Catalog, Defined, Rule, names};
@@ -137,6 +138,11 @@ pub struct Facts {
     /// doors, or a mention of one (`crate::effects`).
     #[serde(default)]
     pub effects: Vec<EffectSite>,
+    /// Where its names are (`crate::Layout`): what a call into
+    /// another file is worked out from. Not written out, like the
+    /// text: it is kept with the scan.
+    #[serde(skip)]
+    pub layout: Arc<Layout>,
     /// The file's text, if it has a function or a call: what is
     /// handed on at each step of a path is read from it
     /// (`crate::link`). Empty where there is none, or it was not kept:
@@ -185,6 +191,17 @@ struct Imports {
     path: Option<usize>,
 }
 
+/// The query that finds what functions are written in, and which of
+/// its captures is all of one, its name, what it is, and the package
+/// a file says it is of.
+struct Spaces {
+    pattern: Pattern,
+    space: Option<usize>,
+    name: Option<usize>,
+    kinds: [(Option<usize>, SpaceKind); 3],
+    package: Option<usize>,
+}
+
 /// The query that finds what may be a mention of a door, and which of
 /// its captures is a mention and which what holds none.
 struct Uses {
@@ -231,6 +248,10 @@ pub struct Scanned {
     /// can be one (`crate::effects`).
     #[serde(default)]
     pub macros: Vec<Call>,
+    /// Where its names are: its spaces, its package, what it says of
+    /// its names and what its calls are sent to (`crate::Layout`).
+    #[serde(default)]
+    pub layout: Layout,
 }
 
 /// A file's text as it is judged: all of it, and as a rope, made only
@@ -256,6 +277,12 @@ pub struct Reader {
     calls: Option<Calls>,
     imports: Option<Imports>,
     uses: Option<Uses>,
+    spaces: Option<Spaces>,
+    /// Whether the language is Rust, whose files say what a path
+    /// starts with by their `use`s, and Ruby, whose modules say that
+    /// their functions are their own.
+    rust: bool,
+    ruby: bool,
     doors: Doors,
     builtins: Vec<String>,
     sources: Vec<Finder>,
@@ -450,6 +477,27 @@ impl Reader {
                 }
             }
         });
+        let spaces =
+            catalog
+                .spaces
+                .as_deref()
+                .and_then(|source| match pattern(language, source, &[]) {
+                    Ok((pattern, _)) => Some(Spaces {
+                        space: pattern.capture("space"),
+                        name: pattern.capture("name"),
+                        kinds: [
+                            (pattern.capture("module"), SpaceKind::Module),
+                            (pattern.capture("type"), SpaceKind::Type),
+                            (pattern.capture("own"), SpaceKind::Own),
+                        ],
+                        package: pattern.capture("package"),
+                        pattern,
+                    }),
+                    Err(why) => {
+                        problems.push(format!("spaces: {why}"));
+                        None
+                    }
+                });
         let doors = Doors::new(&catalog.effects, &catalog.globals).told_as(language.name());
         // Asked of a file only if a door is one by a mention.
         let uses = catalog
@@ -476,6 +524,9 @@ impl Reader {
                 calls,
                 imports,
                 uses,
+                spaces,
+                rust: language.name() == "rust",
+                ruby: language.name() == "ruby",
                 doors,
                 builtins: catalog.builtins.clone(),
                 sources,
@@ -531,6 +582,7 @@ impl Reader {
         }
         let imports = self.imports(syntax, text);
         let (calls, macros) = self.calls(syntax, text);
+        let layout = self.layout(syntax, text, &calls);
         Scanned {
             functions: self.functions(syntax, text),
             calls,
@@ -538,6 +590,7 @@ impl Reader {
             imports,
             matched,
             macros,
+            layout,
         }
     }
 
@@ -576,6 +629,7 @@ impl Reader {
             matched,
             uses,
             macros,
+            layout,
         } = scanned;
         let (functions, calls, imports) = (functions.clone(), calls.clone(), imports.clone());
         let kept = !functions.is_empty() || !calls.is_empty();
@@ -692,6 +746,7 @@ impl Reader {
                 functions: &functions,
                 imports: &imports,
                 text: text.whole,
+                said: layout.said.as_ref(),
             },
             &|bytes| place(text.rope(), bytes),
             &|line| {
@@ -709,6 +764,7 @@ impl Reader {
             sinks,
             marks,
             effects,
+            layout: Arc::new(layout.clone()),
             text: if kept { written.into() } else { Arc::from("") },
         }
     }
@@ -823,6 +879,63 @@ impl Reader {
         }
         found.sort_by_key(|(at, _)| *at);
         found.into_iter().map(|(_, import)| import).collect()
+    }
+
+    /// Where the names of `text` are.
+    fn layout(&self, syntax: &Syntax, text: &Rope, calls: &[Call]) -> Layout {
+        let mut layout = Layout::default();
+        if let Some(spaces) = &self.spaces {
+            for matched in syntax.find(&spaces.pattern, text) {
+                if let Some(package) = spaces.package.and_then(|package| matched.get(package)) {
+                    layout
+                        .package
+                        .get_or_insert_with(|| text.slice_to_string(package));
+                }
+                let Some(bytes) = spaces.space.and_then(|space| matched.get(space)) else {
+                    continue;
+                };
+                let kind = spaces
+                    .kinds
+                    .iter()
+                    .find(|(capture, _)| {
+                        capture.is_some_and(|capture| matched.get(capture).is_some())
+                    })
+                    .map_or(SpaceKind::Module, |(_, kind)| *kind);
+                let written = spaces
+                    .name
+                    .and_then(|name| matched.get(name))
+                    .map_or(String::new(), |name| text.slice_to_string(name));
+                let name = if kind == SpaceKind::Type {
+                    layout::type_name(&written)
+                } else {
+                    written.split_whitespace().collect()
+                };
+                let space = Space {
+                    kind,
+                    name,
+                    bytes,
+                    own: false,
+                };
+                if !layout.spaces.contains(&space) {
+                    layout.spaces.push(space);
+                }
+            }
+            layout
+                .spaces
+                .sort_by_key(|space| (space.bytes.start, Reverse(space.bytes.end)));
+        }
+        if !(self.rust || self.ruby) {
+            return layout;
+        }
+        let whole = text.slice_to_string(0..text.len_bytes());
+        if self.rust {
+            layout.said = Some(layout::Said::new(&whole));
+        }
+        if self.ruby {
+            layout.sent = layout::sent(&whole, calls);
+            layout::extended(&whole, &mut layout.spaces);
+        }
+        layout
     }
 
     /// The chains of names in `text` that may be mentions of a door.

@@ -247,6 +247,14 @@ fn owner(file: &File, site: &Site) -> Option<usize> {
 /// language whose imports are not read, by a bare name only one
 /// function has.
 pub(crate) fn sure(target: &Target, call: &Call, family: &str) -> bool {
+    if target.exact {
+        // Worked out by where the language says names are: sure where
+        // that says one function.
+        return matches!(
+            target.resolved,
+            Resolved::Name { candidates: 1, .. } | Resolved::Import { candidates: 1 }
+        );
+    }
     match target.resolved {
         Resolved::Written => true,
         Resolved::Import { candidates } | Resolved::Server { candidates } => candidates == 1,
@@ -254,7 +262,11 @@ pub(crate) fn sure(target: &Target, call: &Call, family: &str) -> bool {
             candidates,
             same_file,
         } => {
-            let bare = !call.callee.contains(['.', ':']);
+            // Bare, and sent to nothing: where what is called is kept
+            // as the method's name alone (Ruby), what it is sent to
+            // is written before it.
+            let sent = call.arguments.start.saturating_sub(call.callee.len()) > call.bytes.start;
+            let bare = !sent && !call.callee.contains(['.', ':']);
             candidates == 1 && (same_file || (bare && !imports_known(family)))
         }
     }
@@ -565,7 +577,7 @@ pub struct Proposal {
 
 /// A place of `only_in` as its file and, if it names one, its
 /// function.
-fn parts(place: &str) -> (&str, Option<&str>) {
+pub(crate) fn parts(place: &str) -> (&str, Option<&str>) {
     match place.split_once("::") {
         None => (place.trim(), None),
         Some((file, function)) => (file.trim(), Some(function.trim())),
@@ -574,7 +586,7 @@ fn parts(place: &str) -> (&str, Option<&str>) {
 
 /// How a message names the function of a place: as Python imports it
 /// (`app.security.crypto.seal`), or else with its file.
-fn said(file: &str, function: &str) -> String {
+pub(crate) fn said(file: &str, function: &str) -> String {
     match file.strip_suffix(".py") {
         Some(module) => {
             let module = module.strip_suffix("/__init__").unwrap_or(module);
@@ -586,7 +598,7 @@ fn said(file: &str, function: &str) -> String {
 
 /// The one function `place` names in `files`, if it names one and
 /// only one: where its name is.
-fn definition(files: &[File], place: &str) -> Option<(String, Defined)> {
+pub(crate) fn definition(files: &[File], place: &str) -> Option<(String, Defined)> {
     let (path, Some(function)) = parts(place) else {
         return None;
     };

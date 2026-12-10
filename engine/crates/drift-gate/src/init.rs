@@ -43,10 +43,19 @@ called only there into .drift/flow.toml, and accepts the calls that
 break it today in .drift/accepted.toml, so that only a new one blocks.
 At a terminal it asks; nothing is written without a choice.
 
+Beside the families it lists the capabilities the folder does (calling
+out over HTTP, reading its configuration, running programs), with how
+many ways each is done; drift capabilities lists the ways, and
+--capability makes one the only way.
+
   --choose KIND=PLACE   the sanctioned way of a family: a function as
                         listed (cipher=app/security/crypto.py::seal),
                         or a file or glob of files; several places with
                         commas between; may be given more than once
+  --capability CAP=PLACE
+                        the one way of a capability (http=app/net/client.py::request),
+                        as drift capabilities choose makes it; may be
+                        given more than once
   --dry-run             write nothing; show what would be written
   --all                 list every way (the first 10 of a family are)
   --json                the census, and what was chosen, as JSON
@@ -68,6 +77,8 @@ pub struct Options {
     pub path: Option<PathBuf>,
     /// `--choose`: a family, and the places its calls may be made.
     pub choose: Vec<(String, Vec<String>)>,
+    /// `--capability`: a capability, and its one way.
+    pub capabilities: Vec<(String, Vec<String>)>,
     /// `--dry-run`.
     pub dry_run: bool,
     /// `--all`.
@@ -103,6 +114,27 @@ impl Options {
                 "--packs" => options.resources.packs = Some(value("--packs")?.into()),
                 "--grammars" => options.resources.grammars = Some(value("--grammars")?.into()),
                 "--choose" => options.chosen(&value("--choose")?)?,
+                "--capability" => {
+                    let said = value("--capability")?;
+                    let (capability, places) = said
+                        .split_once('=')
+                        .map(|(capability, places)| {
+                            let places: Vec<String> = places
+                                .split(',')
+                                .map(|place| place.trim().to_string())
+                                .filter(|place| !place.is_empty())
+                                .collect();
+                            (capability.trim().to_string(), places)
+                        })
+                        .filter(|(capability, places)| !capability.is_empty() && !places.is_empty())
+                        .ok_or_else(|| {
+                            format!(
+                                "--capability is CAP=PLACE, as http=app/net/client.py::request, \
+                                 not {said:?}"
+                            )
+                        })?;
+                    options.capabilities.push((capability, places));
+                }
                 other if other.starts_with("--choose=") => {
                     options.chosen(&other["--choose=".len()..])?;
                 }
@@ -302,6 +334,35 @@ pub fn census_text(folder: &str, census: &Value, all: bool) -> String {
     out
 }
 
+/// The capabilities the folder does, a line each, the quiet ones left
+/// out: how many ways, and where to go on.
+#[must_use]
+pub fn capabilities_text(found: &Value) -> String {
+    let shown: Vec<&Value> = each(&found["capabilities"])
+        .iter()
+        .filter(|one| one["quiet"] != json!(true))
+        .collect();
+    if shown.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\nCapabilities (drift capabilities lists their ways):\n");
+    for one in shown {
+        let _ = writeln!(
+            out,
+            "  {} ({}): {}, in {}",
+            word(&one["title"]),
+            word(&one["name"]),
+            counted(one["ways_total"].as_u64().unwrap_or(0), "way", "ways"),
+            counted(one["files"].as_u64().unwrap_or(0), "file", "files"),
+        );
+    }
+    out.push_str(
+        "  To make one way the only way: drift gate init --capability CAP=PLACE, or drift \
+         capabilities choose CAP=PLACE\n",
+    );
+    out
+}
+
 /// Asks, for each family done more than one way, which is the
 /// sanctioned one: a number of the list, a number and `f` for that
 /// way's whole file, or nothing to skip.
@@ -393,7 +454,7 @@ fn rfc3339(seconds: u64) -> String {
 
 /// Who accepts: git's `user.name` in the folder, else who git is told
 /// the author is, else who is logged in.
-fn who(folder: &Path) -> String {
+pub(crate) fn who(folder: &Path) -> String {
     let named = drift_git::Git::find(&[])
         .and_then(|git| git.run(folder, &["config", "user.name"]).ok())
         .map(|printed| String::from_utf8_lossy(&printed).trim().to_string())
@@ -548,8 +609,27 @@ pub fn run_init(
         eprintln!("drift gate init: warning: {problem}");
     }
     let folder_said = folder.to_string_lossy().into_owned();
+    // The capabilities, beside the families.
+    let capable = run(
+        &mut engine,
+        "flow.capabilities_start",
+        json!({"workspace": workspace}),
+    )?["capabilities"]
+        .as_u64()
+        .ok_or("flow.capabilities_start gave no census")?;
+    run(
+        &mut engine,
+        "flow.capabilities_wait",
+        json!({"capabilities": capable}),
+    )?;
+    let capabilities = run(
+        &mut engine,
+        "flow.capabilities_poll",
+        json!({"capabilities": capable, "limit": 1}),
+    )?;
     if !options.json {
         write!(out, "{}", census_text(&folder_said, &census, options.all)).map_err(said)?;
+        write!(out, "{}", capabilities_text(&capabilities)).map_err(said)?;
     }
 
     let mut choose = options.choose.clone();
@@ -569,6 +649,45 @@ pub fn run_init(
             return Err(problem.to_string());
         }
         proposals.push(proposal);
+    }
+    let mut chosen_capabilities = Vec::new();
+    for (capability, places) in &options.capabilities {
+        let mut args =
+            json!({"capabilities": capable, "capability": capability, "sanctioned": places});
+        let answer = if options.dry_run {
+            run(&mut engine, "flow.capabilities_propose", args)
+        } else {
+            args["by"] = json!(who(&folder));
+            run(&mut engine, "flow.capabilities_promote", args)
+        }
+        .map_err(|why| format!("--capability {capability}: {why}"))?;
+        if !options.json {
+            write!(
+                out,
+                "\n{}: {} ({}) only in {}; {} today, {} drift is not sure of{}\n",
+                word(&answer["requirement"]["name"]),
+                word(&answer["title"]),
+                capability,
+                each(&answer["requirement"]["only_in"])
+                    .iter()
+                    .map(word)
+                    .collect::<Vec<_>>()
+                    .join(" and "),
+                counted(
+                    each(&answer["blocking"]).len() as u64,
+                    "call breaks it",
+                    "calls break it"
+                ),
+                each(&answer["not_sure"]).len(),
+                if options.dry_run {
+                    " (nothing written)"
+                } else {
+                    ": written, and accepted as debt"
+                }
+            )
+            .map_err(said)?;
+        }
+        chosen_capabilities.push(answer);
     }
     let mut write_it = !options.dry_run && !proposals.is_empty();
     if !options.json {
@@ -640,6 +759,18 @@ pub fn run_init(
             "tests_left_out": census["tests_left_out"],
             "families": census["families"],
             "proposals": proposals,
+            "capabilities": each(&capabilities["capabilities"])
+                .iter()
+                .map(|one| json!({
+                    "name": one["name"],
+                    "title": one["title"],
+                    "quiet": one["quiet"],
+                    "ways": one["ways_total"],
+                    "sure": one["ways_sure"],
+                    "files": one["files"],
+                }))
+                .collect::<Vec<_>>(),
+            "capabilities_chosen": chosen_capabilities,
             "accepted": debt,
             "dry_run": options.dry_run,
             "written": write_it,
@@ -649,7 +780,21 @@ pub fn run_init(
         writeln!(out, "{text}").map_err(said)?;
         return Ok(EXIT_CLEAN);
     }
-    let last = if proposals.is_empty() {
+    let last = if proposals.is_empty() && !chosen_capabilities.is_empty() {
+        if options.dry_run {
+            "Nothing was written (--dry-run).".to_string()
+        } else {
+            format!(
+                "drift gate init: wrote the one way of {} to {ASSERTIONS}, and accepted what \
+                 breaks it today. Only what is new blocks now; commit what was written in .drift.",
+                counted(
+                    chosen_capabilities.len() as u64,
+                    "capability",
+                    "capabilities"
+                )
+            )
+        }
+    } else if proposals.is_empty() {
         let example = each(&census["families"])
             .iter()
             .find(|family| each(&family["ways"]).len() > 1)

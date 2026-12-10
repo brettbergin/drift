@@ -31,7 +31,8 @@ use std::thread;
 
 use drift_flow::accepted::{ACCEPTED, AcceptedFile};
 use drift_flow::{
-    Bounds, Breaks, By, Path as FlowPath, Project, Readers, Requirement, check, shown,
+    Bounds, Breaks, By, Holding, Path as FlowPath, Project, Readers, Requirement, check,
+    check_capabilities, shown,
 };
 use drift_lsp::read::{Diagnostic, Severity, Span};
 use drift_syntax::{Languages, Packs};
@@ -70,6 +71,7 @@ fn check_folder(
     packs: Packs,
     unsaved: &HashMap<String, String>,
     kept: &KeptFiles,
+    lasting: Option<Arc<dyn drift_flow::Lasting>>,
     shared: &Shared,
 ) {
     let requirements: Vec<Requirement> = match fs::read_to_string(root.join(PROJECT)) {
@@ -98,7 +100,7 @@ fn check_folder(
     }
     let mut readers = Readers::new(catalogs.clone());
     let tests = tests_wanted(root);
-    let Some(read) = read_folder(
+    let Some(mut read) = read_folder(
         root,
         files,
         tests,
@@ -113,6 +115,57 @@ fn check_folder(
     };
     let bounds = look_wanted(root).over(Bounds::default());
     let mut checked = check(&read, &requirements, &bounds, &[]);
+    // Where a capability is done: by the folder's packages too, read
+    // as a summary reads them (by the lock, or where installed), and
+    // made sites of its files.
+    if requirements
+        .iter()
+        .any(|requirement| requirement.capability.is_some())
+    {
+        let reading = std::sync::Mutex::new(crate::flow_packages::Reading::default());
+        let mut packages = crate::flow_packages::packages_of(
+            root,
+            &read,
+            &mut languages,
+            lasting,
+            false,
+            shared,
+            &reading,
+        );
+        if shared.cancelled.load(Ordering::Relaxed) {
+            shared.finish(|progress| progress.cancelled = true);
+            return;
+        }
+        packages.apply(&mut read);
+        let (capabilities, wrong) =
+            crate::flow_capabilities::capabilities_for(root, languages.packs());
+        problems.extend(wrong);
+        problems.append(&mut packages.problems);
+        let left = crate::flow::left_wanted(root);
+        let held = check_capabilities(
+            &read,
+            &requirements,
+            &Holding {
+                capabilities: &capabilities,
+                packages: &packages,
+                left: &left,
+            },
+            &bounds,
+            &[],
+        );
+        // In the order the requirements are written.
+        let mut broken = std::mem::take(&mut checked.broken);
+        broken.extend(held.broken);
+        let order = |name: &str| {
+            requirements
+                .iter()
+                .position(|requirement| requirement.name == name)
+                .unwrap_or(usize::MAX)
+        };
+        broken.sort_by_key(|one| order(&one.requirement));
+        checked.broken = broken;
+        checked.problems.extend(held.problems);
+    }
     // The line of each hop, from the few files the paths go through.
     let mut texts: HashMap<String, Option<String>> = HashMap::new();
     for hop in checked
@@ -120,7 +173,7 @@ fn check_folder(
         .iter_mut()
         .filter_map(|broken| match &mut broken.breaks {
             Breaks::Path(path) => Some(&mut path.hops),
-            Breaks::Call { .. } => None,
+            Breaks::Call { .. } | Breaks::Capability(_) => None,
         })
         .flatten()
     {
@@ -159,6 +212,11 @@ fn check_folder(
                 "only_in": requirement.only_in,
                 "broken": of_it(false),
             });
+            // Said only of one about a capability.
+            if let Some(capability) = &requirement.capability {
+                said["capability"] = json!(capability);
+                said["no_unrecorded"] = json!(requirement.no_unrecorded);
+            }
             // Said only where they are not the usual.
             if requirement.by == By::Value {
                 said["by"] = json!(requirement.by);
@@ -214,6 +272,7 @@ fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     );
     let packs = engine.languages.borrow().packs().clone();
     let kept = engine.kept_for(workspace);
+    let lasting = engine.lasting();
     let shared = Arc::new(Shared::new());
     let (running, from) = (shared.clone(), root.clone());
     let spawned = thread::Builder::new()
@@ -221,7 +280,7 @@ fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         .spawn(move || {
             let shared = running.clone();
             shared.run("check", || {
-                check_folder(&from, &files, packs, &unsaved, &kept, &running);
+                check_folder(&from, &files, packs, &unsaved, &kept, lasting, &running);
             });
         });
     if spawned.is_err() {
@@ -358,6 +417,25 @@ fn found(
                     entry["callee"] = json!(callee);
                     entry["shown"] = json!(shown);
                     entry["only_in"] = json!(only_in);
+                }
+                Breaks::Capability(carrying) => {
+                    let alone = FlowPath {
+                        source: carrying.site.clone(),
+                        hops: Vec::new(),
+                        sink: carrying.site.clone(),
+                        confidence: 1.0,
+                        fingerprint: broken.fingerprint.clone(),
+                        review: None,
+                        changed: None,
+                    };
+                    entry["path"] = json!(alone);
+                    // As a call made where it may not be is said, for
+                    // what reads those, and all of it as `capability`.
+                    entry["calls"] = json!(carrying.capability);
+                    entry["callee"] = json!(carrying.callee);
+                    entry["shown"] = json!(carrying.shown);
+                    entry["only_in"] = json!(carrying.only_in);
+                    entry["capability"] = json!(carrying);
                 }
             }
             entry

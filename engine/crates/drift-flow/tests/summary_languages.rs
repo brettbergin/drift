@@ -90,7 +90,7 @@ fn a_wrapper_in_typescript_is_sure_by_an_import() {
 }
 
 #[test]
-fn a_wrapper_in_go_is_sure_in_its_file_and_by_name_from_another() {
+fn a_wrapper_in_go_is_sure_in_its_file_and_by_an_import_from_another() {
     let lines = summed(&[
         (
             "store/store.go",
@@ -106,13 +106,13 @@ fn a_wrapper_in_go_is_sure_in_its_file_and_by_name_from_another() {
         [
             "store/store.go::Load fs.read sure 0",
             "store/store.go::Settings fs.read sure 1 in this file",
-            "main.go::start fs.read unsure 1 by name",
+            "main.go::start fs.read sure 1 by import",
         ]
     );
 }
 
 #[test]
-fn a_wrapper_in_rust_is_sure_in_its_file_and_by_name_from_another_and_a_macro_is_a_door() {
+fn a_wrapper_in_rust_is_sure_in_its_file_and_by_import_from_another_and_a_macro_is_a_door() {
     let lines = summed(&[
         (
             "src/store.rs",
@@ -130,8 +130,8 @@ fn a_wrapper_in_rust_is_sure_in_its_file_and_by_name_from_another_and_a_macro_is
             "src/store.rs::settings fs.read sure 1 in this file",
             "src/store.rs::say stream sure 0",
             "src/store.rs::shout stream sure 1 in this file",
-            "src/main.rs::start fs.read unsure 1 by name",
-            "src/main.rs::other fs.read unsure 2 by name",
+            "src/main.rs::start fs.read sure 1 by import",
+            "src/main.rs::other fs.read sure 2 by import",
         ]
     );
 }

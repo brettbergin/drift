@@ -1,0 +1,2 @@
+[dependencies]
+rust = ["../cargo/registry/src/index.example-1"]

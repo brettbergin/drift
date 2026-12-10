@@ -1,0 +1,19 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+fakehttp = "1.2"
+wrap = "0.5"
+native-thing = "0.3"
+ffi = "0.1"
+dual = "1.0"
+renamed = { package = "upper-case", version = "1" }
+absent = "1"
+gitdep = { git = "https://git.example/gitdep" }
+local = { path = "../local" }
+helper = { path = "helper" }
+
+[target.'cfg(windows)'.dependencies]
+winonly = "1"

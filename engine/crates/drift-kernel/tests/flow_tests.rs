@@ -260,6 +260,62 @@ fn a_typescript_folders_tests_are_left_out_unless_asked_for() {
 }
 
 #[test]
+fn a_javascript_folders_test_and_tests_folders_are_left_out_too() {
+    let tree = Tree::new(&[
+        (
+            "lib/server.js",
+            "const { run } = require('./db');\n\nfunction search(req) {\n  run(req.query.q);\n}\n",
+        ),
+        (
+            "lib/db.js",
+            "function run(q) {\n  pool.query(q);\n}\nmodule.exports = { run };\n",
+        ),
+        (
+            "test/server.js",
+            "function handler(req) {\n  eval(req.body.code);\n}\n",
+        ),
+        (
+            "packages/api/tests/helpers.ts",
+            "function helper(req: any) {\n  eval(req.headers.code);\n}\n",
+        ),
+        (
+            "web/tests/view.tsx",
+            "function view(req: any) {\n  eval(req.params.code);\n}\n",
+        ),
+        // A file called `test.js` is not a folder of tests, nor is a
+        // folder whose name only starts so.
+        (
+            "lib/test.js",
+            "function probe(req) {\n  eval(req.query.code);\n}\n",
+        ),
+        (
+            "testing/tool.js",
+            "function tool(req) {\n  eval(req.query.tool);\n}\n",
+        ),
+    ]);
+    let (mut engine, workspace) = tree.open();
+    let found = looked(&mut engine, workspace, json!({}));
+    assert_eq!(
+        touched(&found),
+        [
+            "lib/db.js",
+            "lib/server.js",
+            "lib/test.js",
+            "testing/tool.js"
+        ],
+        "{found}"
+    );
+    assert_eq!(found["tests_left_out"], 3);
+    tree.write(".drift/flow.toml", "tests = true\n");
+    let with = looked(&mut engine, workspace, json!({}));
+    assert_eq!(with["tests_left_out"], 0);
+    assert!(
+        touched(&with).contains(&"test/server.js".to_string()),
+        "{with}"
+    );
+}
+
+#[test]
 fn a_test_files_unsaved_text_is_left_out_too() {
     let tree = go();
     let (mut engine, workspace) = tree.open();

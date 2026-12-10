@@ -34,3 +34,19 @@ global or a macro, so the line then has `::` before the name), and a
 
 `effects_graph` holds a small Python app whose functions reach those
 doors through each other, for `tests/summary.rs`: see its own README.
+
+`resolve` holds, for Go, Rust and Ruby, a small folder each in which
+calls go from one file to another in every way the language writes
+them (a package by its import and its `go.mod`, a path through
+modules and crates, a method sent to a constant), beside calls that
+must stay by name or not sure: for `tests/resolve_go.rs`,
+`tests/resolve_rust.rs` and `tests/resolve_ruby.rs`.
+
+`packages` holds a small Python app beside the packages it imports,
+laid out as a `site-packages` folder with nothing installed into it,
+and the effects lock they come to, for `tests/packages.rs`: see its
+own README.
+
+`capabilities` holds a small app in Python and JavaScript that does
+HTTP, configuration and a few other things several ways, with its own
+`.drift/flow.toml`, for `tests/capabilities.rs`: see its own README.

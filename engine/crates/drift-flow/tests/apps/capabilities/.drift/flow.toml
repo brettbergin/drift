@@ -1,0 +1,14 @@
+# This folder's own capabilities.
+
+# The shipped one, with this folder's word for it and its one way.
+[[capability]]
+name = "http"
+title = "Calls out over HTTP"
+sanctioned = ["app/net/client.py::request"]
+
+# Nothing at the runtime's edge tells this one: a person pointed.
+[[capability]]
+name = "money"
+title = "Money arithmetic"
+does = "do arithmetic on money"
+functions = ["app/money.py::add", "app/money.py::Money.round"]

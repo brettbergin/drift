@@ -159,6 +159,11 @@ pub(crate) fn handed(text: &str, function: &Range<usize>, name: &str) -> bool {
         head = &head[..close];
     } else if head.trim_end().ends_with('{') {
         head = &head[..head.rfind('{').unwrap_or(head.len())];
+    } else if let Some(close) = head.find(')')
+        && let Some(body) = head[close..].find('{')
+    {
+        // A body on the same line: `function go() { cp.exec(x); }`.
+        head = &head[..close + body];
     }
     // Past the function's own name: only what it is handed.
     if let Some(open) = head.find('(') {

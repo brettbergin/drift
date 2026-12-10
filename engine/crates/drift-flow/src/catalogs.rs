@@ -43,6 +43,7 @@ fn over(base: &Catalog, own: &Catalog) -> Catalog {
             builtins
         },
         uses: own.uses.clone().or_else(|| base.uses.clone()),
+        spaces: own.spaces.clone().or_else(|| base.spaces.clone()),
         globals: if own.globals.is_empty() {
             base.globals.clone()
         } else {

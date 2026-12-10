@@ -336,6 +336,39 @@ impl EffectHow {
     }
 }
 
+/// Where what says a place has its effect comes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    /// A pack's boundary table (`effects.toml`).
+    #[default]
+    Table,
+    /// A package read where it is installed, now (`crate::packages`).
+    Read,
+    /// The folder's `.drift/effects.lock`: what was read when it was
+    /// written.
+    Lock,
+    /// An entry of the lock that a person wrote.
+    Declared,
+}
+
+impl Origin {
+    /// How a report writes it.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Table => "table",
+            Self::Read => "read",
+            Self::Lock => "lock",
+            Self::Declared => "declared",
+        }
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
 /// A place in a file that has an effect: a call of a door, or a
 /// mention of one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -377,6 +410,38 @@ pub struct EffectSite {
     /// Whether the door is a package that cannot be read
     /// ([`Door::native`]).
     pub native: bool,
+    /// Where the door comes from: a pack's table, or what was read or
+    /// recorded of a package the file imports.
+    #[serde(default)]
+    pub origin: Origin,
+    /// Of a door that was read of a package: whether every call
+    /// between the name and the runtime's door was worked out by an
+    /// import or as the function's own, and none by a name alone.
+    /// True of a table's door.
+    #[serde(default = "yes")]
+    pub certain: bool,
+}
+
+impl EffectSite {
+    /// Whether the site counts as recorded: what may one day stop a
+    /// commit, and what the ways of a capability count as sure. It is
+    /// sure to be the door, and what the door does is either worked
+    /// out with no link by a name alone (`certain`: every door of a
+    /// pack's table is), or is in the folder's effects lock, read
+    /// when the lock was written or declared by a person.
+    ///
+    /// The lock is why the second holds. An effect drift derived of
+    /// a package's name through a link by name, and only read where
+    /// the package is installed now, is said and never blocks: it
+    /// may differ from one machine to the next. Once it is in
+    /// `.drift/effects.lock`, which a person seals with the other
+    /// `.drift` files, the lock is the record of what that name does
+    /// on every machine. Everything that asks whether a site counts
+    /// asks this, and nothing works it out again.
+    #[must_use]
+    pub fn holds(&self) -> bool {
+        self.sure && (self.certain || matches!(self.origin, Origin::Lock | Origin::Declared))
+    }
 }
 
 /// A chain of names written in a file that is not what a call calls,
@@ -719,6 +784,10 @@ pub(crate) struct Written<'a> {
     pub functions: &'a [Function],
     pub imports: &'a [Import],
     pub text: &'a str,
+    /// What the file says of its names, if it is Rust and that was
+    /// read with its tree (`crate::rust_names`): read from the text
+    /// where it was not.
+    pub said: Option<&'a crate::rust_names::Said>,
 }
 
 impl Written<'_> {
@@ -1263,6 +1332,8 @@ impl Doors {
                 how: hit.how,
                 call,
                 native: hit.door.native,
+                origin: Origin::Table,
+                certain: true,
             }
         };
         let mut found: Vec<EffectSite> = Vec::new();
@@ -1337,6 +1408,34 @@ impl Doors {
         found.sort_by_key(|site| (site.bytes.start, std::cmp::Reverse(site.bytes.end)));
         found
     }
+}
+
+/// What a call of `callee`, written at byte `at`, is a call of by
+/// what the file imports from outside the folder, written out from
+/// its module (`requests.get` for `get` after `from requests import
+/// get`): each thing it may be, and whether the file says only one.
+/// None where no import says: a name of the folder's own, one a
+/// function round the call is handed or declares, or what is no chain
+/// of names.
+pub(crate) fn imported_name(
+    callee: &str,
+    at: usize,
+    written: &Written<'_>,
+) -> Option<(Vec<String>, bool)> {
+    let chain = chain(callee)?;
+    let head = chain.split('.').next().unwrap_or(&chain);
+    if written.handed(head, at) || written.declared(head, at) {
+        return None;
+    }
+    let (all, sure) = whose(&chain, written.imports);
+    let full: Vec<String> = all
+        .into_iter()
+        .filter_map(|one| match one {
+            Whose::Imported { full, .. } => Some(full),
+            _ => None,
+        })
+        .collect();
+    (!full.is_empty()).then_some((full, sure))
 }
 
 // ---- What a call is handed ----

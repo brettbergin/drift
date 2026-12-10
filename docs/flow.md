@@ -198,6 +198,57 @@ ever a fixed string.
   resolved by name. A call through a module from outside the folder
   is the library's however far in it goes: `os.path.join` is as
   `os.getcwd` is.
+- **A call in Go goes to the package the import names.** A package
+  is a folder, and an import names one by a path. The `module` line
+  of a `go.mod` says what the paths under its folder start with (a
+  folder may hold several, each its own module); a path under none of
+  them is a copy kept under `vendor`, or is outside the folder and is
+  not followed (`fmt.Println`, `errors.New`). Under no `go.mod`, a
+  path that starts with a host's name is the one folder, beside the
+  importing file or above it, that ends as the path does: two that
+  do, or none, and the call is resolved by name. `store.Load(x)` is
+  then the function `Load` of that folder's files, by the name the
+  file gives the package (`st "example.com/shop/store"`) or the one
+  the package gives itself: no method, and nothing of its
+  `_test.go` files. A name of the package that is no function (a
+  type written as a call) reaches nothing. A bare `load(x)` is a
+  function of the calling file's own package: one in the calling
+  file is in this file, as before; one in another file of the
+  package is told by name among the package's (`resolved.how` is
+  `name`, `same_file` false) and trusted as an import is. Several
+  (one for each system, under build tags) are each a candidate. A
+  test's functions are only a test's to call. A package taken in
+  bare (`import . "..."`) gives its functions to bare names too. A
+  method of a value (`disk.Save()`) is resolved by name.
+- **A call sent to a constant in Ruby goes to that class's own
+  method.** `Billing::Invoice.create(x)` is to `create` as
+  `Billing::Invoice` has it of its own (`def self.create`, one
+  written in `class << self`, or any method of a module that says
+  `extend self` or a bare `module_function`), wherever in the folder
+  that class or module is opened; no file's path is gone by. The
+  constant is looked for as Ruby looks: from the classes and modules
+  the call is written in, outward (`Invoice.create` written inside
+  `module Billing` is `Billing::Invoice` if the folder opens one),
+  then from the top; `::Invoice` is the top's. One such method is by
+  import; the same method written where the class is opened twice is
+  one of two. A method the class does not write itself (one it
+  inherits, one a library gives it, `new`), a constant the folder
+  does not open, a call sent to a value and a call sent to nothing
+  are resolved by name, as before.
+- **A path in Rust goes to the function of the module it names.**
+  `crate::a::b::f()`, `self::`, `super::`, a module of the file
+  (`store::load()`), a name `use` brings in (`use db::notes_for;` and
+  then `notes_for(id)`), followed through what a module hands on with
+  `pub use` and through a glob, a function written in an `impl` of a
+  type (`Disk::open()`), and another crate of the folder by its
+  package's name (`kit_tools::wipe()`, from each `Cargo.toml`): each
+  is to the function in the file the module is (`src/a/b.rs`,
+  `src/a/b/mod.rs`, a `mod b { }`), and the hop says "imported". A
+  path that starts outside the folder (`std::fs::read`, a crate from
+  the registry) reaches nothing in it and is not followed. A method
+  of a value (`disk.save()`), `Self::`, what a macro writes, and a
+  file that is part of no crate are resolved by name, as below
+  (`drift-flow/src/resolve.rs`, `tests/resolve_rust.rs`).
 - **Any other call is resolved by name.** `self.db.run(q)` is a call to `run`.
   A function called `run` in the calling file is taken to be the one
   meant. Failing that, every function of that name in a language of
@@ -225,15 +276,23 @@ ever a fixed string.
   callers. By default a path goes back up once.
 - **The top of a file is not a function.** What is read there is not,
   for that, in reach of every function written under it.
-- **A call by a path is followed by its last name.** Rust's
-  `db::run(q)` is a call to `run`, as `store.run(q)` is; which `run`
-  is not worked out from the path.
+- **A call by a path that cannot be worked out is followed by its
+  last name.** Rust's `db::run(q)` is then a call to `run`, as
+  `store.run(q)` is.
 - **Languages of one family call each other.** JavaScript,
   TypeScript, and TSX are one family; Python, Go, Rust, and Bash are each
   their own.
 
+What Go's packages, Rust's modules and Ruby's constants say is read
+once for a look,
+from what each file's scan kept (its imports, its `package`, the
+classes, modules and methods a catalog's `spaces` query finds, what
+each call is sent to) and from each `go.mod` and `Cargo.toml` beside
+the files read or above them. No call looks at a file again.
+
 Trust is a number from 0 to 1: 0.9 for a call to a function by
-import, 0.8 for one to a function in the calling file by name, 0.6
+import (and for one to a function of the calling file's own package
+in Go), 0.8 for one to a function in the calling file by name, 0.6
 for one elsewhere, divided by the number of candidates; 0.95 for a
 call a server worked out, divided by the number of functions it
 named; 0.9 for a function written inside another; and a hop that
@@ -382,7 +441,7 @@ find a path of that fingerprint.
 A look reads a folder's program, not its tests. A file its language's
 pack calls a test (`[tests]` in the pack's `language.toml`,
 docs/packs.md: Go's `*_test.go`, Python's `test_*.py` and `tests/`,
-JavaScript's `*.test.js` and `__tests__/`, Rust's `tests/`, and so
+JavaScript's `*.test.js`, `__tests__/`, `test/` and `tests/`, Rust's `tests/`, and so
 on) is not read for sources, for hops, or for sinks, so a path that
 would go through one is not found. The panel says how many were left
 out: "2 paths, in 40 files, 3 test files left out". Rust's tests
@@ -524,10 +583,15 @@ symbols = ["*.execute", "sqlalchemy.text"]
 ```
 
 - `functions`, `calls`, and `imports` are tree-sitter queries over
-  the pack's grammar. Imports are understood for Python and the
-  JavaScript family; a catalog without `imports` resolves every call
-  by name. Go's are read for effects only (below): its calls are
-  still resolved by name. An import's module captured as `@path` too
+  the pack's grammar. Imports are understood for Python, the
+  JavaScript family and Go; a catalog without `imports` resolves
+  every call by name. `spaces` is a query for what functions are
+  written in: all of one as `@space`, its name as `@name`, and what
+  it is as `@module` (Rust's `mod name { }`, Ruby's `class` and
+  `module`), `@type` (Rust's `impl`, a Go method), or `@own` (Ruby's
+  `class << self` and `def self.name`); and the package a file says
+  it is of as `@package` (Go). Calls between files in Go, Rust and
+  Ruby are worked out from them (What a path is, above). An import's module captured as `@path` too
   is one the file knows by the last part of its path when it gives it
   no name: Go's `"net/http"` is `http`, `"math/rand/v2"` is `rand`. A function several patterns find is one function, with a
   name if any of them gives it one. A function captured as `@local`
@@ -586,7 +650,9 @@ docs/capabilities.md says what effects are for. This is the first
 part of that plan: a file's own sites, by the runtime's names, in
 Python, JavaScript, TypeScript, TSX, Go, Rust and Ruby. What a
 function reaches through the functions it calls is "Effect
-summaries", below; what a library reaches is not worked out yet.
+summaries", below; what a package the folder uses reaches is
+"Dependencies", below that, for Python, JavaScript, TypeScript, Go,
+Rust and Ruby.
 Python is shown first; Rust and Ruby say what is called in their own
 ways, below.
 
@@ -676,8 +742,11 @@ And nowhere else:
   http.client.HTTPSConnection(host)`, `conn.request(...)` is a call
   on a value whose type nobody said. The call that made the value is
   the site.
-- A library is no door: `requests.get(url)`, `axios.get(url)` have no
-  effect here.
+- A library is no door of a table's: `requests.get(url)`,
+  `axios.get(url)` have no effect in a file read alone
+  (`flow.effects`). In a folder a call of a package's name is a site
+  by what the package was read to reach (Dependencies, below), for
+  Python, JavaScript, TypeScript, Go, Rust and Ruby.
 - A name handed to the function it is used in is that function's
   (`def wait(time): time.sleep(1)`, `func wait(time clock)`), and so
   is one a function declares before it uses it (`http := client()`,
@@ -876,6 +945,14 @@ holds, and the function it is to has a name:
   its path in more than one name (`app.doors` for `src/app/doors.py`).
   A single name that only ends the file's path (`import yaml`, with a
   `tools/deep/yaml.py`) may be a library the folder does not hold;
+- in Go, the file's import names a package of the folder
+  (`store.Load(x)`) that has one function of the name, or a bare name
+  is of one function of the calling file's own package; and the name
+  the call starts with is nothing a function round the call is
+  handed and nothing the file puts a value in;
+- in Ruby, it is sent to a constant the folder opens
+  (`Billing::Invoice.create(x)`), and that class or module has one
+  method of the name of its own, in all the folder;
 - it is a bare name (`fetch(url)`), the calling file has one function
   of that name, which is no method, and the name is nothing a
   function round the call is handed and nothing the file puts a value
@@ -959,15 +1036,689 @@ and what runs because a module is imported. What can be sure and
 wrong: a method called on `self` that a class written elsewhere
 replaces, and a name bound some way a file's text does not show at
 its top or in what a function is handed (a loop's name, a `with`).
-In a language whose imports are not read for calls (Go, Rust, Ruby),
-a call from one file to another is by name, and so never sure: Go's
-imports and Rust's `use`s say which door a call is (Effects, above),
-and not yet which function of the folder's. In Ruby what is called
-is kept as the method's name alone, so a call is a sure link only
-where it is sent to nothing or to `self`: to a function written at
-the top of the file, or, from a method, to a method of the same
-class of the same kind (`def self.` to `def self.`). A call sent to
-anything else (`store.load`) is to a value.
+In Rust a call by a path the folder's modules say (What a path is,
+above) is a sure link, as a call by import is; a method of a value is
+by name, and so never sure. In Go a method of a value is by name. In Ruby what is called is kept as the method's name alone,
+so a call is a sure link only where it is sent to a constant the
+folder opens, as above, or to nothing or to `self`: to a function
+written at the top of the file, or, from a method, to a method of
+the same class of the same kind (`def self.` to `def self.`). A call
+sent to anything else (`store.load`) is to a value. What can be sure
+and wrong in Ruby: a method of a class's own that a module prepended
+to its own replaces.
+
+## Dependencies
+
+`requests.get(url)` is in no table, and it reaches the network. What a
+package reaches is worked out by reading it: the package's files are
+read with the reader that reads the folder, each function of it is
+summed up as a folder's functions are, and each name the folder calls
+is given the effects its function reaches. No interpreter is run and
+nothing is installed: a package is files. This stands for Python;
+JavaScript and TypeScript, Ruby (by the constant a call is sent to)
+and the other languages are below.
+
+**Where packages are.** In three places, in this order, and a package
+found in one is not looked for in the next:
+
+1. a virtualenv in the folder: any folder at its top that holds a
+   `pyvenv.cfg` (`.venv`, `venv`, `env`), and its
+   `lib/python*/site-packages` (`Lib/site-packages` on Windows);
+2. what the folder's `.drift/flow.toml` lists, each a virtualenv or a
+   folder of packages, from the folder:
+
+   ```toml
+   [dependencies]
+   python = ["../venv", "vendor/site-packages"]
+   ```
+
+3. `$VIRTUAL_ENV`, as drift was started with it.
+
+A package is found by the name it is imported by (`yaml`, not
+`PyYAML`): a folder `yaml/`, a file `yaml.py`, or a compiled module
+`yaml.*.so` there. Its version, and the name it was installed as, are
+read from the `*.dist-info` beside it. An import of the language's own
+modules (`os`, `json`) is no package, and neither is a module the
+folder holds itself at its top or under `src/`. Its `tests` folders
+are not read.
+
+**How a package is read.** Every `.py` file of it, by content: what a
+file came to is kept as a folder's files are, and what the package
+came to is kept under a digest of its files, so a package read once,
+by any folder, is not read through again (`flow.store`). Inside it:
+
+- A name is what the package's files export it as: `requests.get` is
+  `requests/api.py`'s `get`, through `from .api import get` in
+  `__init__.py`. Re-exports are followed through the package and into
+  the packages it imports.
+- A call is followed where it is written out: to a name the file
+  imports, to a function of the file, to a method of the function's
+  own class (`self.send`, `cls.build`, `super().send`), and to a
+  method of a value whose class is written beside it (`s =
+  Session()`, `with Session() as s`, `self.pool = Pool()`, a
+  class-level `ConnectionCls = HTTPConnection`). A call into another
+  package goes on in that package.
+- A call to a method of a value nobody typed (`conn.urlopen(...)`) is
+  followed **by the method's name** among the package's own classes,
+  and what is reached through it is not `certain`. The methods of one
+  name are grouped by the class at the top that first has it: where
+  the calling file has such a class, only those are taken; more than
+  three groups, or more than sixteen methods, and the call is
+  dropped (and counted, `dropped`). The language's own methods
+  (`append`, `items`), names a value of the language's own has that
+  a class often has too (`get`, `close`, `read`, `write`), and
+  dunders are never followed by name. Nothing is followed by name out of the package.
+- A call on the function's own (`self.run()`) is also, not
+  certainly, to what a class further down puts in the method's place.
+- A class the folder calls (`requests.Session()`) has the effects of
+  all its methods, inherited ones too: the value is used somewhere,
+  and which methods are called on it is not followed. A class made
+  inside a package is its `__init__` and no more.
+- A class that inherits one of the runtime's doors
+  (`class Server(http.server.HTTPServer)`) reaches that door's
+  effect.
+- A compiled module (`_speedups.cpython-313-x86_64-linux-gnu.so`)
+  cannot be read: a name that reaches one has `native`, with the
+  module's name as its door.
+
+Each name has, for each effect, the runtime's door it ends at (`via`),
+whether it is `certain`, and the calls from the name to the door, to
+be read by a person:
+
+```text
+main.py:28  relay reaches wrapper.fetch: net.http (read of its package)
+wrapper/__init__.py:6  fetch calls fakehttp.get
+fakehttp/api.py:10  get calls request
+fakehttp/api.py:6  request calls session.request
+fakehttp/sessions.py:24  Session.request calls self.send
+fakehttp/sessions.py:27  Session.send calls self.adapter.send
+fakehttp/adapters.py:9  Adapter.send calls self.connect
+fakehttp/adapters.py:14  Adapter.connect reaches http.client.HTTPConnection: net.http
+```
+
+A package has `reaches` too: every effect a sure site anywhere in it,
+or in a package it imports, has. None of its names can go beyond it.
+
+**In a folder.** Each call of a package's name that reaches an effect
+is an effect site of the file it is written in, as a call of one of
+the runtime's doors is, with two things more: `origin` (`read`: the
+package as installed; `lock` or `declared`: the lock, below; the
+table's own sites are `table`) and `certain`. A summary takes them up
+the calls with the rest (`flow.summary_start`, `flow.why`), and an
+effect reached only through a door that is not certain is not sure.
+Where a table's door and a package's name are the same call, the
+table's stands. A file read alone (`flow.effects`) has the table's
+sites only: a lone file has no folder to say where its packages are.
+
+**Whether a site holds.** One question is asked of a site wherever
+it is to count for more than being said, and it is asked in one place
+(`EffectSite::holds` in `engine/crates/drift-flow/src/effects.rs`):
+
+    holds = sure and (certain or origin is lock or declared)
+
+`sure` is that the call is of the name. `certain` is that what the
+package does behind the name was worked out with no link by a name
+alone; every door of a pack's table is certain. So:
+
+- an effect drift derived of a package's name through a link by name
+  (`certain` false), and only read where the package is installed now
+  (`origin` `read`), is said and never holds. It is one machine's
+  guess: another version installed, and it may be another answer;
+- once it is in `.drift/effects.lock` (`origin` `lock`), it holds. A
+  person seals the lock with the other `.drift` files, and the lock is
+  then the record of what that name does on every machine: the same
+  answer wherever the folder is checked, and one a person has read,
+  can change, and can declare otherwise;
+- an entry a person declared (`origin` `declared`) holds, as theirs.
+
+The ways of a capability count by this (The census over capabilities,
+below), and what will block is to ask it too (docs/capabilities.md,
+"What blocks, exactly"). A chain inside the folder does not: a
+summary's `sure` (Effect summaries, "A sure site") stays the stricter
+thing, `sure` and `certain` whatever the lock says, because a chain is
+what drift worked out and the lock is what a person recorded.
+
+Nothing of a file's own facts changes, so nothing kept of a file is
+read through again because a package was read, and no path changes:
+a path is worked out as it was.
+
+**What is missed.** What a package does only when a value says so:
+`boto3.client("s3")` builds its client from data, and no network is
+found; `sqlalchemy.create_engine(url)` picks its driver by the URL,
+and no `db` is found; `click.echo` writes through a value of
+`sys.stdout`. What can be wrong the other way: a link by name is a
+guess, and a class's union is every method, so `redis.Redis()` is
+said to reach what any of its commands may. Every effect of the
+network in `requests`, `httpx`, `urllib3` and `redis` is by name
+somewhere on its way, and so not certain: read live it does not hold,
+and it holds once the lock records it (Whether a site holds, above). An import written inside a
+function is read as one at the top of its file. A person who knows
+better says so in the lock.
+
+**Bounds.** At most 200 packages, 4000 files and 64 MiB of a package,
+calls followed 12 deep through re-exports; what is left out is said
+(`cut`, `truncated`).
+
+**JavaScript and TypeScript.** The same, with Node's rules for where
+a package is and what of it is imported (`packages_javascript.rs`).
+Nothing is run: not node, not npm, and no install script.
+
+- *Where.* A bare import (`axios`, `@scope/pkg`, `pkg/sub/path`) is
+  looked for in `node_modules` from the folder up to the root, the
+  nearest first, then in what `[dependencies]` lists, each a folder
+  that holds `node_modules` or is one:
+
+  ```toml
+  [dependencies]
+  javascript = ["../vendor"]
+  ```
+
+  and in the `node_modules` of a workspace's packages, three deep. A
+  package that is a link (pnpm's `node_modules/.pnpm`) is read where
+  the link leads, and kept by its content as any package is. Its
+  version is `version` of its `package.json`; one installed inside
+  another (`a/node_modules/b`) is found from `a`, is named
+  `a/node_modules/b`, and is `indirect`. Node's own modules (`fs`,
+  `node:fs`, `http`) are the runtime's and no package; a relative
+  import is the folder's own.
+- *What of it is read.* Its entries: `exports` (a string, conditions,
+  subpaths and `*` patterns; of conditions `import`, `module`, `node`,
+  `default`, `require` are taken, in that order), else `module`, else
+  `main`, else `index.js`; then every file they lead to by a relative
+  import. A package with no `exports` is read whole, its `.js`,
+  `.mjs` and `.cjs` (its `.ts` and `.tsx` when it ships no
+  JavaScript), but for a minified file nothing of it leads to (a
+  build for browsers kept beside the code). `.d.ts` files are not
+  read.
+- *Minified.* A file with a line of more than 32 KiB, or more than 4
+  KiB with 400 bytes a line on average, is minified: it is read for
+  what it reaches, up to 1 MiB, and its names are not followed. The
+  package is then `cut`, and a name of it that reaches nothing is
+  given, not certainly, everything the package reaches (`via` the
+  package). A bigger one is not read, and says so.
+- *Native.* A package with `.node` files, a `binding.gyp`, `gypfile`,
+  or a dependency on a loader of them (`bindings`, `node-gyp-build`,
+  `@mapbox/node-pre-gyp`, `@neon-rs/load`) is native where it loads
+  one; a name that reaches the load, or a
+  package whose entry is compiled, has `native`.
+- *Names.* What a file exports, in each form: `module.exports = x`,
+  `= function`, `= class`, `= { a, b: c, ...require("./d") }`,
+  `= new X()`; `exports.a =`, `module.exports.a =`,
+  `Object.defineProperty(exports, "a", { get })`, `__exportStar`,
+  `Object.assign`; `export function`, `export class`,
+  `export const`, `export const { a, b: c } = x`, `export { a as b }`,
+  `export { a } from`, `export * from`, `export * as ns from`, and
+  `export default`. What `module.exports =` or `export default` is
+  bound to is the name `default`, and a package called itself
+  (`axios(url)`, `express()`) is `default`. A class is an ES `class`
+  (with `extends`), or a function with `X.prototype.m =` methods
+  (`util.inherits`, `Object.setPrototypeOf`, `X.prototype =
+  Object.create(Y.prototype)` give its base), or an object written out
+  (`const app = {}`, `app.listen = function`). `this.m()` is a
+  method of the class it is written in; `new X()` is the class's
+  `constructor` and the class's union as in Python. `require` and
+  `import` of every form, and TypeScript's compiled
+  `__importDefault`, `__importStar`, come to the same package.
+- *Missed.* What a package builds at run time: `axios.get` is put on
+  an instance by a loop over method names, `express()` returns an app
+  whose `listen` is a mixin, `pg.Pool` and `@redis/client` make their
+  clients by a factory; `lodash` and other UMD wrappers
+  (`(function () { ... }.call(this))`) bind nothing at the top. A
+  name of one reaches what is found and no more, and a person says
+  the rest in the lock. Which package a name is is worked out for the
+  folder, not for each file: a package installed at two places
+  under one folder is the one nearest its top.
+
+**Ruby.** A gem is read where it is installed, as a Python package
+is, and what is looked up is the constant a call is sent to: Ruby
+has no import that says which gem `Faraday` is (`require` loads a
+file), so `Faraday.get(url)` is `faraday`'s because `faraday` is the
+gem that opens `Faraday`. No `ruby`, `bundle` or `gem` is run.
+
+- **Which gems.** The folder's `Gemfile.lock`: each gem of its `GEM`,
+  `GIT` and `PATH` sections at its version (`pg (1.7.1)` and its
+  platform builds are one gem). A `PATH` gem inside the folder is the
+  folder's own code. Ruby's own gems (`json`, `net-http`, `uri`,
+  `logger`, ...) are the runtime's whatever the lock says. With no
+  `Gemfile.lock`, a gem is what the folders `[dependencies] ruby`
+  lists hold, at its highest version, and that is said (`problems`).
+- **Where.** `<name>-<version>` in a folder of gems, the first that
+  has it: the folder's `vendor/bundle/ruby/*/gems` (and what
+  `.bundle/config` or `$BUNDLE_PATH` sets), what `[dependencies]
+  ruby` lists, `$GEM_HOME`, each of `$GEM_PATH`, `~/.gem/ruby/*`,
+  `~/.local/share/gem/ruby/*`, rbenv's, rvm's and asdf's, then the
+  system's (`/usr/lib/ruby/gems/*`, `/usr/local/lib/ruby/gems/*`,
+  `/var/lib/gems/*`). A gem from git is under `bundler/gems/<name>-
+  <revision>`. The variables and the home folder are what whoever asks
+  says (`Environment`); nothing is read from the process here.
+- **Which gem a constant is of.** A call sent to a constant path
+  (`Faraday::Connection.new`) whose first name the folder does not
+  open itself (a `class` or `module` of its own files, as Ruby looks
+  it up from where the call is) is looked for among the gems. A cheap
+  pass over each installed gem's `lib` (line by line, kept by its
+  files' names and sizes) says which classes and modules it opens,
+  and over its C extension (`rb_define_module("Oj")`) which constants
+  that defines. One gem opens the path's first name: it is that
+  gem's, sure. Several (`Faraday` is opened by `faraday` and by
+  `faraday-net_http`): the longest part of the path one of them
+  defines decides, where defining is having the file of its name
+  (`Faraday` and `lib/faraday.rb`, `Net::HTTP::Persistent` and
+  `lib/net/http/persistent.rb`), or failing that opening it. Still
+  several, and the call is each one's and not sure. A path the pack's
+  table names (`Net::HTTP`, `PG`, `BCrypt::Password`) or whose first
+  name is Ruby's own (`File`, `JSON`, `Net`, `String`) is never a
+  gem's, unless a longer part of it is defined by one
+  (`Net::HTTP::Persistent`). Only the gems that own a constant the
+  folder calls are read through, and the gems their calls go to.
+- **Inside a gem**, as in a Python package, a link is certain where
+  the text says what is called: a call sent to a constant of the gem
+  (`Request.get`: its own method, `def self.`, `class << self`,
+  `extend self`, `module_function`, by what it is made from, the
+  modules it extends, and what a module it takes in extends in its
+  `self.included`); a class made (`Client.new`: its `initialize`); a
+  call sent to nothing or to `self`, to a method of the same class
+  of the same kind, written with brackets or not (`current = http`);
+  `super`; and a method of what the class makes (`new.get(*args)`,
+  `Client.new(..).get`). By a name alone, and not certain: a method of
+  a value (`conn.request`), first among the classes the value is
+  named for (`connection_adapter.call` is `ConnectionAdapter`'s), then
+  among the gem's methods of that name, the calling file's first,
+  with the safeguards Python has (at most 3 families, 16 methods,
+  never a method Ruby's values have, never out of the gem); what a
+  class hands on (`def_delegators :session, :fetch`, `def_delegator`,
+  `delegate :get, to: :client`); and a name a constant does not
+  have where the class has `method_missing`. A class's own `new` that
+  makes another (`Faraday.new`) takes hold of what it makes, not
+  certainly. A call of another gem's constant goes on in that gem;
+  one of a class the gem's class is made from outside it
+  (`class Client < ::RedisClient`) too.
+- **A name the folder calls.** `Const::Path.method` is that method;
+  `Const::Path.new` is every method of the class and of what it is
+  made from, as a Python class is. A name of a gem with a C extension
+  (`ext/*/extconf.rb`, a `.so` or `.bundle` in `lib`) that is not
+  written in Ruby (`Oj.dump`) is `native`: certain where only the C
+  defines its constant, not certain where Ruby opens the constant and
+  the method may be made some other way. The lock writes a name as
+  Ruby does (`Faraday.get`, under the package `faraday`).
+- **Not installed.** A constant no installed gem opens is `unknown`,
+  said by the gem of the lock whose name spells it (`rest-client` of
+  `RestClient`, `net-http-persistent` of `Net::HTTP::Persistent`), or
+  by the constant where none does. Nothing is guessed of its effects.
+  A first name the folder opens or sets anywhere, at any depth
+  (`ALL = [...]` in a class), is taken as the folder's and not said,
+  as Ruby would most likely find it there.
+
+What is missed, read by hand on faraday, httparty, rest-client, redis,
+jwt, dotenv, sidekiq, rack and oj: what a gem decides by data. Faraday
+picks its adapter from a registry another gem fills, and builds its
+verbs with `class_eval` strings, so `Faraday.get` reaches nothing and
+`Faraday.new` only its environment; `Sequel.connect` loads its adapter
+by the URL's scheme; redis reaches the network through a driver
+`redis-client` picks from its configuration. A call inside a class
+that took a module in (`include HTTParty`, then `get "/x"`) is not
+looked for; nor is a method made by `define_method`,
+`class_eval`, `attr_*`, or a refinement; nor a `Struct.new` block's
+methods. A call with no brackets is told from a local name by the
+method's text, roughly. Rails is read like any gem: `Rails.logger`
+is `railties`'s, and what it reaches is what falls out.
+
+**Other languages.** A language is given packages by a locator
+(`Locator` in `engine/crates/drift-flow/src/packages.rs`,
+`packages_python.rs` for Python, `packages_javascript.rs` for
+JavaScript and TypeScript, `packages_go.rs` for Go, `packages_rust.rs`
+for Rust): where its packages are, which import is
+which package, which files of one are read, and either the outline of
+a file (Python's classes and their bases, what is bound at its top) or
+a reading of its own (Go, Rust). A locator may know the folder it is
+for (`for_folder`: Go's `go.mod`, Rust's `Cargo.toml` and
+`Cargo.lock`), say what a file imports and what a call is of in its
+own way (`imports`, `called`: each name said, and as the package's
+read has it), read a package itself (`read`), and say how its modules
+call themselves and their own (`itself`, `selves`, `makers`), which
+pack reads a file (`pack`), what a file hands on (`taken`), and what
+beyond its files a read is kept under (`keyed`); each has a default,
+which is Python's way. A language whose files do not say by an import
+which package a name is of reads its folder its own way
+(`read_folder`: Ruby, `packages_ruby.rs`, above), and may say how a
+lock writes its names (`name_of`).
+
+### Go
+
+A Go program's modules are read where Go put them, by the same rules
+of what holds and of the lock as Python's packages. The lock names a
+module by its path, with the version `go.mod` requires (`language =
+"go"`, `name = "github.com/go-resty/resty/v2"`, `version =
+"v2.17.2"`), and a name the folder calls by its import path and its
+name: `github.com/go-resty/resty/v2.New`,
+`golang.org/x/crypto/bcrypt.GenerateFromPassword`.
+
+**Which module.** An import whose first part has a dot and that is
+not under one of the folder's own modules (each `go.mod` in it, a few
+folders deep) is a package of a module: the longest `require` or
+`replace` of the folder's `go.mod` files the path starts with, or,
+with none, the module its host lays out (`github.com/a/b`, and a
+`/vN` after it). Anything else is the standard library's.
+
+**Where it is.** In this order:
+
+1. a `replace` with a folder: that folder (one inside the folder is
+   the folder's own code, and not read as a module); a `replace`
+   with a version is that module at that version, below;
+2. `vendor/<module>` of the folder, with its version from
+   `vendor/modules.txt`;
+3. what `[dependencies] go = [...]` of `.drift/flow.toml` lists, each
+   laid out as `vendor/` or as the module cache;
+4. the module cache: `$GOMODCACHE`, else `$GOPATH/pkg/mod`, else
+   `~/go/pkg/mod`, as drift was started (read once where it starts,
+   never deeper). A module is `<path>@<version>` there, each capital
+   of either written `!` and the small letter
+   (`github.com/!sirupsen/logrus@v1.9.3`).
+
+The version is the one the folder's `go.mod` requires (since Go 1.17
+it lists every module it builds with), else one a module found so far
+requires, else the highest in the cache. Two versions of one module
+in one folder are one: the folder's.
+
+**What is read.** Only the packages (folders) of a module that are
+imported, by the folder or by a module read, and those of the module
+they import, found from each file's imports; all of it where nothing
+says which. Of each, its `.go` files but its tests (`_test.go`), and
+not `testdata`, `vendor`, `examples`, folders that start with `.` or
+`_`, or a module inside the module. A file built only for another
+system is left out, by its name (`_windows.go`, `_js_wasm.go`) or its
+`//go:build` line: what is kept is what is built for Linux or a Mac on
+a 64-bit machine with cgo (`linux`, `darwin`, `unix`, `amd64`,
+`arm64`, `cgo`, any `go1.N`); every other tag is false, so `!purego`
+holds and `appengine` does not. Files for Linux and for a Mac are
+both read, and a function written in each is one name with both
+bodies.
+
+**How it is read.** A module is one package of the lock, and each of
+its folders one module of what it comes to, by import path. A
+function is a place (`Get`), a method is `Type.Method`, and a named
+type is a class with its methods and what it embeds. Go says the type
+of nearly every value, so a call is followed by it, certainly: the
+receiver (`func (c *Client)`), what a function is handed, `x :=
+&T{..}`, `x := T{..}`, `new(T)`, `var x T`, `x := pkg.NewT()` and `a,
+b := f()` by what the function is written to give back, a field of a
+struct (and of what it embeds), and a method's result in a chain
+(`c.R().Get`). A method of one of the standard library's types is the
+table's door when the table names it (`http.Client.Do` on a field
+written `*http.Client`): what is `typed = true` in the table, and
+never sure in a folder's own file, is certain here, since the type is
+written. A call into another package of the module is followed by its
+import; into another module, it goes on in that module, as Python's
+packages do. Then:
+
+- A call on a value whose type is not written anywhere it is read
+  from, or is an interface (`Sender.Send`), is followed by the
+  method's name among the module's types, with Python's safeguards:
+  those of the calling package first, at most three types and sixteen
+  methods, and never a name every value tends to have (`Close`,
+  `Read`, `Write`, `String`, `Get`, ...). What it reaches is not
+  certain.
+- A value at a package's top that a function names (`std.Info(..)`,
+  `NewRandomFromReader(rander)` after `var rander = rand.Reader`) brings in what
+  was done to make it, not certainly.
+- A door handed on and not called (`DialFunc:
+  dialer.DialContext`, `Reader: rand.Reader` where the table names
+  it) is reached by the function that hands it, not certainly: it is
+  called later, by whatever it is handed to.
+- cgo (`import "C"`): every call of `C.name` is `native`, by the
+  table, and so is what reaches it; the module is `native`.
+
+**Constructors.** A function the folder calls that gives back one of
+its module's types (`func New() *Client`, `func Default() *Engine`,
+`func Connect(..) (*Conn, error)`) has the effects of that type too:
+all of its methods and of what it embeds in the module, certain as
+each is, as a class the folder calls has in Python. Go code calls
+methods on values (`c := resty.New(); c.R().Get(url)`), which are no
+sites in the folder; the call of `resty.New` is the one there is, and
+it carries what the client can do. The chain says so:
+
+```text
+fake.example/fakehttp@v1.2.0/client.go:15  New calls Client.send (of the Client it gives back)
+fake.example/fakehttp@v1.2.0/client.go:26  Client.send reaches net/http.Client.Do: net.http
+```
+
+A function that gives back an interface, or a type of another module,
+has its own effects alone. Inside its module, a constructor called is
+the function and no more.
+
+**What is missed.** What is called through a function in a field or a
+variable (`cfg.DialFunc(ctx, ..)`, a handler registered and called
+later), unless the door is handed on where it is read (above); what
+an interface with more than three implementations in the module does
+(`afero.Fs.Open`: `viper.ReadInConfig` reaches no `fs.read`;
+`jwt.SigningMethod.Sign`: `Token.SignedString` no `crypto.sign`);
+methods a type gets from a type of another module it embeds; type
+parameters; what a method value or a closure passed in does; anything
+done by reflection or by `go:linkname`. What can be wrong the other
+way: a constructor's type is all of its methods (`gin.Default` is
+every method of `Engine`, `RunQUIC` and its ciphers too), and a value
+of the module's own with a door's method name is taken by name.
+
+### Rust
+
+A Rust program's crates are read where cargo put them, by the same
+rules of what holds and of the lock as Python's packages. The lock
+names a crate by the name its code writes (`serde_json`, a dash as
+`_`, a renamed dependency by its new name), with the version
+`Cargo.lock` has (`language = "rust"`, `name = "reqwest"`, `version =
+"0.12.28"`), and a name the folder calls by its path with dots:
+`reqwest.blocking.get`, `postgres.Client.connect`. No `cargo` is run.
+
+**Which crate.** A path the folder calls whose first name is a crate
+it depends on, by any of its `Cargo.toml` files (`[dependencies]`,
+`[workspace.dependencies]`, and `[target.'cfg(..)'.dependencies]`
+whose `cfg` holds, below) or its `Cargo.lock`. A package of the
+folder's own (each `Cargo.toml` a workspace lists) and a path
+dependency inside the folder are its own code; `std`, `core` and
+`alloc` are the table's; a type (`String::new`) is no crate.
+
+**Where it is.** In this order:
+
+1. a path dependency outside the folder: that folder;
+2. `vendor/<package>` of the folder (`cargo vendor`), or
+   `vendor/<package>-<version>`;
+3. what `[dependencies] rust = [...]` of `.drift/flow.toml` lists,
+   each laid out as the registry;
+4. the registry: each `$CARGO_HOME/registry/src/*/`, else
+   `~/.cargo/registry/src/*/`, as drift was started, a crate as
+   `<package>-<version>` there.
+
+A git dependency is not looked for: it is unknown, as a crate in no
+registry is. The version is the one `Cargo.lock` says the folder's
+own packages use, else one a crate found so far uses, else the
+highest in the lock or the registry. Two versions of one crate in
+one folder are one: the folder's (`wrap` built with `dual` 1.1 is
+read with the folder's `dual` 1.0).
+
+**What is read.** The crate's library: its root (`[lib] path`, else
+`src/lib.rs`) and the `.rs` files in the folder of it, each a module
+by its path (`src/blocking/mod.rs` is `reqwest.blocking`), and a
+`mod name { }` in one a module too. Not read: `main.rs`, `build.rs`,
+`bin`, `tests`, `examples`, `benches`, a module declared under a
+`cfg` that does not hold (`#[cfg(test)] mod tests;`), a file a
+`#[cfg_attr(windows, path = "..")]` names, and modules called
+`wasm`, `wasi`, `windows` or `win32`, which are most often declared
+behind a macro that says so (`if_wasm! { mod wasm; }`). A file a
+`#[path]` that holds names is the module it declares. Inside a file,
+an item, an `impl` or a module under a `cfg` that does not hold, or
+`#[test]`, is left out. What holds is what is built for Linux or a
+Mac on a 64-bit machine, every feature on: `unix`, `target_os =
+"linux"` or `"macos"`, `target_arch = "x86_64"` or `"aarch64"`, any
+`feature`; `test`, `windows`, `doc` and `miri` do not. A `-sys`
+crate, and one whose `Cargo.toml` says `links`, is not read: it is
+`native`, and so is every name of it the folder calls.
+
+**How it is read.** A crate is one package of the lock. A function
+is a place (`get`), a method `Type::method`, and a `struct`, `enum`
+or `trait` a class with the methods each `impl` of it writes. A
+`pub use` hands a name on (`pub use self::async_impl::Client`), a
+`pub use x::*` every name of `x`, and a `type` names another; a
+`use` and a `pub use` written inside braces a macro is handed at a
+module's top (`if_hyper! { .. }`, a branch of `cfg_if!` that holds)
+count as the module's. A path a function calls is written out from
+its crate by the file's `use`s (and `crate::`, `self::`, `super::`,
+`Self::`), and followed where it is: a function of the crate, a
+door of the table (std, `libc`, `ring`, ...: the file's own sites),
+or a name of another crate, read on demand as Python's packages are.
+A method is followed by the type of what it is called on, as far as
+the crate writes it, certainly: `self` and its fields, what a
+function is handed, `let x: T`, `let x = T::new()?` by what the
+function is written to give back (through `Result` and any `..Result`,
+`Option`, `Box`, `Arc`, `Rc`, `Mutex`, `Pin` and their like),
+`T { .. }`, `s.parse::<T>()`, and a chain of those
+(`ClientBuilder::new().build()`). A method of another crate's type is
+that crate's name (`tokio_postgres.Config.connect`). Then:
+
+- A call on a value whose type is not written anywhere it is read
+  from (a trait object, a generic `T: Read`, a closure's), and a
+  trait's method, is followed by the method's name among the crate's
+  types, with Python's safeguards: those of the calling module first,
+  at most three types and sixteen methods, and never a name every
+  value tends to have (`new`, `clone`, `read`, `write`, `get`,
+  `send`, `poll`, ...). What it reaches is not certain.
+- A function declared in an `extern "C"` block is `native` where it
+  is called.
+- A macro of the crate's own that calls a path with the name it is
+  handed (`macro_rules! syscall { ($fn: ident ..) => { libc::$fn(..)
+  } }`, as mio, socket2 and their like write) is that path where it
+  is called: `syscall!(socket(..))` is `libc::socket`, the table's
+  door.
+
+**Constructors.** As in Go: a function the folder calls that gives
+back a type of its crate (`fn new() -> Self`, `fn open(..) ->
+RedisResult<Client>`, `fn get(url) -> Request`) has the effects of
+every method of the type's own `impl`s (not of the traits it
+implements), certain as each is. The chain says so:
+
+```text
+fakehttp-1.2.0/src/client.rs:19  Client::new calls Client::connect (of the Client it gives back)
+fakehttp-1.2.0/src/client.rs:36  Client::connect reaches std::net::TcpStream::connect: net.raw
+```
+
+So `reqwest::Client::new()` reaches `net.raw` through its connector:
+reqwest, hyper-util, socket2, then `libc::bind` in socket2's
+`syscall!`.
+
+**What is missed.** Whatever a macro writes, calls or wraps, but the
+`syscall!` above: an item written inside a macro's braces is not
+read at all (tokio writes most of `tokio::net` inside `cfg_net! {
+}`, so `tokio::net::TcpStream::connect` is not found and a chain
+through it ends there), nor is a `thread_local!` or a `lazy_static!`
+(`rand::thread_rng` reaches nothing), nor what `println!`-like macros
+of a crate's own do. What goes through a trait (`tower::Service`,
+`AsyncRead`, `RngCore`) beyond the by-name rule; what goes through a
+closure, a channel or another thread (`reqwest::blocking` hands each
+request to a thread of its own: `reqwest::blocking::get` reaches no
+`net`); a trait's default method; a derive; generic code
+(`impl<T: Read> ..`); a `cfg` written on a statement or an
+expression; a crate's `build.rs` and what it compiles (a crate whose
+`build.rs` uses `cc` or `cmake` is `native`, by that alone). Crypto
+written in Rust itself (`sha2`, `aes-gcm`, rustls's own) reaches no
+door, by the table's design: `sha2::Sha256::digest` is nothing.
+What can be wrong the other way: every feature is on, so a crate
+built with only one TLS stack is read with each (rustls and
+native-tls); files for a Mac are read with those for Linux; and a
+constructor's type is all of its methods.
+
+## The effects lock
+
+What a package reaches is one machine's answer until it is written
+down. `.drift/effects.lock` is that: the packages a folder uses, what
+each was when it was read, and what each name the folder calls
+reaches. It is committed, and with it the same commit has the same
+answer on a laptop with everything installed and on a machine with
+nothing. `flow.lock_write` writes it from a read of the folder's
+packages; `flow.lock_read` answers with it.
+
+```toml
+version = 1
+
+[[package]]
+language = "python"
+name = "fakehttp"
+version = "1.2.3"
+digest = "b67f4a35d9e83a3e93f84259d883e43e"
+how = "read"
+reaches = ["env", "net.http"]
+
+[[package.name_used]]
+name = "fakehttp.get"
+effects = [
+    { effect = "env", certain = true, via = "os.environ" },
+    { effect = "net.http", certain = true, via = "http.client.HTTPConnection" },
+]
+
+[[package.name_used]]
+name = "fakehttp.helpers.quote"
+effects = []
+```
+
+It is written one way: packages by language and name, names in order,
+effects in order, one effect a line, and nothing of when or where it
+was written, so the same packages give the same bytes and a change to
+it reads as what changed. The `digest` is of the files that were read
+(their paths in the package and their content) and the names of its
+compiled modules. A name the folder calls that reaches nothing is
+written with no effects: that it was read and found quiet is known,
+too. A name that was not found in the package says `unresolved =
+true`.
+
+**What a person says.** An entry with `how = "declared"` is a
+person's, for a package drift cannot read or reads wrong:
+
+```toml
+[[package]]
+language = "python"
+name = "boto3"
+how = "declared"
+effects = ["net.http"]          # every name of it not listed below
+
+[[package.name_used]]
+name = "boto3.session.Session"
+effects = [{ effect = "env" }]
+```
+
+It stands over what is installed, always, and is kept when the lock
+is written again (its comments are not: the file is written whole).
+
+**How it is used.** For each package the folder's files import:
+
+- the lock names it: what the lock says is the answer, whether or
+  not it is installed, and a site from it has `origin` `lock` (or
+  `declared`). If what is installed is another version, or the same
+  with another digest, the package is `stale`: said, and the lock is
+  used all the same. A name the folder calls that the entry lacks is
+  read where the package is installed, and is said
+  (`unrecorded_names`);
+- the lock does not name it and it is installed: it is read, `origin`
+  `read`, and where there is a lock it is `unrecorded`;
+- neither: it is `unknown`, and nothing is said of what it reaches. A
+  person can declare it.
+
+`flow.packages_start` with `live` reads every installed package
+whatever the lock says, for writing the lock again; a person's
+entries stand, and so does the entry of a package that is not
+installed where it is written. `flow.lock_write` answers with what
+changed in words, a line each:
+
+```text
+requests was 2.31.0 and is 2.32.3
+requests.post is added: net.http
+requests.get gains fs.read
+single.stamp loses clock
+```
+
+A lock with something wrong in it is used as far as it can be read,
+says what is wrong, and is not written over.
+
+The gate reads a folder's packages the same way when the folder has a
+lock (`drive::check` in `engine/crates/drift-gate/src/drive.rs`), and
+refuses nothing for them yet: a requirement over capabilities is to
+come (docs/capabilities.md).
 
 ## A folder's own rules: .drift/flow.toml
 
@@ -998,6 +1749,38 @@ called `run (marked at store/db.py:12)`: a call of the name is its
 place only where the look works out that the call is to that function
 (by a server, by import, or by name). The mark of the name alone, and
 marks at other definitions, are rules of their own.
+
+`[dependencies]` says where the folder's packages are installed, by
+language, each a path from the folder (Dependencies, above).
+
+`ignore` says what is in the folder and is not its own code:
+
+```toml
+ignore = ["thirdparty/**", "lib/generated", "!app/vendor/**"]
+```
+
+Each entry is a glob from the folder, as `only_in` writes one; one
+that starts with `!` says a path is the folder's own. A path is left
+out, asked in this order: never, if a `!` entry names it; if an entry
+names it; if it is under a directory called `node_modules`, `vendor`,
+`third_party` or `thirdparty`, at any depth. drift takes a directory
+of one of those four names to hold someone else's code unless the
+folder says it is its own, and that holds with no `ignore` written and
+with no `.drift/flow.toml` at all.
+
+What is left out is left out of three things and no more: the census
+over capabilities (such a file is no way, and is counted in no
+capability), the functions an effect summary lists and counts
+(`flow.summary_poll`, which says how many files as `left_out`; a
+`file` asked for by name is answered all the same), and the finding
+of the packages a folder imports (what only a vendored copy imports
+is not read, and is in no lock). It is still read. A look follows
+data into it and out of it as before, a call into it is a call and
+counts among a way's callers, and a requirement is checked in it as
+anywhere: the gate does not go by `ignore`, and what a requirement
+leaves alone it says itself (`only_in`). `flow.config` says the list.
+A drift from before this refuses a `.drift/flow.toml` that has
+`ignore`, as it does any key it does not know.
 
 The editor changes the file in two more ways, as text, and likewise
 leaves the rest as it is written, comments and all (`FlowRules` in
@@ -1184,7 +1967,8 @@ message = "encrypt with app.security.crypto.encrypt"   # optional
   function name them, and a Go method's receiver does. A call in a
   function written inside the one named is inside it.
 - **`from`, `to`, `through`, and `by`** do not go with `calls`: the file is
-  refused if they are there, and so is `only_in` without `calls`.
+  refused if they are there, and so is `only_in` without `calls` or
+  `capability` (below).
 - **What is said** at a call outside is the requirement's `message`,
   or what is called and where it may be: "One way to encrypt: Fernet is
   called here, outside app/security/crypto.py".
@@ -1194,6 +1978,58 @@ moving do not change: of a path, the requirement and the path's
 fingerprint; of a call, the requirement, the mark, the file, the
 functions the call is in, and what is called (a second such call in one
 function is known by its turn).
+
+**Over a capability.** `capability` in place of `calls` holds what
+carries a capability (Capabilities, below) to its places: every call
+the folder makes across its edge that carries it, by a door of the
+runtime or by a name of a package, is to be made inside `only_in`.
+
+```toml
+[[require]]
+name = "one way to call out over HTTP"
+capability = "http"
+only_in = ["app/net/client.py::request"]
+message = "Call out over HTTP with app.net.client.request"   # optional
+no_unrecorded = true   # optional: a package the lock does not name breaks it too
+```
+
+- It goes alone: `calls`, `from`, `to`, `through`, and `by` are
+  refused beside it, and `only_in` is required. `no_unrecorded`
+  without `capability` is refused.
+- Each call breaks it once, where it is, whatever effects of the
+  capability it has. What is said is the message, or "one way to call
+  out over HTTP: http.client.HTTPSConnection is http here, outside
+  app/net/client.py::request"; `arch.poll` gives the break a
+  `capability` with the door or package, how drift knows (`why`), and
+  the sanctioned ways to `use`, each with where it is defined.
+- A call breaks it surely only where it holds (Whether a site holds,
+  above): sure, and a door of a table, or a package's name whose
+  effect was worked out with no call by a name alone or is recorded in
+  `.drift/effects.lock`. Every other call that carries the capability
+  is a break that is not sure (`uncertain`), said and never counted.
+- With `no_unrecorded = true`, each call outside the places of a
+  package the folder imports that the lock does not name breaks it
+  too: "unrecorded package loose: run drift capabilities sync", not
+  sure where the call is not.
+- A file the folder leaves out (`ignore`, `node_modules`, ...) is not
+  the folder's edge, and breaks nothing.
+- Its fingerprint is of the requirement, the capability, the file,
+  the functions the call is in, and what is called, with its turn for
+  a second such call in one function: lines moving do not change it,
+  and the gate pairs a call whose function was renamed as it does for
+  `calls`.
+
+`flow.capabilities_propose` says what choosing ways as a capability's
+one way would write and break, writing nothing; `flow.capabilities_promote`
+writes it (the capability's `sanctioned` and `packages`, the
+requirement, the lock where calls of a package carry the capability
+and were only read, and, unless `accept` is false, what breaks it
+today in `.drift/accepted.toml`, those not sure of too, `why` "there
+when http was given one way"); a second promote of the capability adds
+its places to the one requirement. `flow.capabilities_demote` takes the
+requirement out and keeps the capability, and says the accepted
+entries it leaves behind (orphaned). `drift capabilities choose` is the
+same at the command line (docs/gate.md).
 
 **Families** are marks the packs ship, of kinds a person need not
 write: `cipher`, `password-hash`, `hash`, `token`, `random`,
@@ -1257,7 +2093,8 @@ four ways" is four entries to read, and one to choose.
   A call written in a closure is its function's: the outermost
   function with a name.
 - **Callers are worked out as a look works out calls**: by what the
-  file imports, then by name. A function of the same name that another
+  file imports (in Go by its packages, in Ruby by the constant a
+  call is sent to), then by name. A function of the same name that another
   file imports from somewhere else is not a caller, nor is a call
   written as a call of another module the file imports (`json.loads`
   is not `signing.py`'s `loads`) or of another type (`HeaderMap::new()`
@@ -1297,6 +2134,234 @@ what is new blocks.
 A place that makes no call of the family is refused: every call would
 break it. A mark of kind `sanctioned` is the answer, not a family, and
 the census leaves it out.
+
+## Capabilities
+
+A capability is a kind of work a codebase wants done one way (calling
+out over HTTP, reading configuration, running another program), told
+by the effects a place has (Effects, above) and not by a list of
+libraries. docs/capabilities.md says what they are for. drift ships a
+short list, the same for every language, in `packs/capabilities.toml`
+(docs/packs.md):
+
+| Name | Title | Effects |
+|---|---|---|
+| `http` | HTTP calls | `net.http` |
+| `network` | Other network | `net`, except `net.http` |
+| `database` | Database access | `db` |
+| `config` | Configuration and secrets | `env`, except `env.write` |
+| `subprocess` | Subprocesses | `proc` |
+| `random` | Randomness | `random` |
+| `encryption` | Encryption | `crypto.cipher` |
+| `hashing` | Hashing | `crypto.digest`, `crypto.kdf` |
+| `signing` | Signing | `crypto.sign` |
+| `files-write` | File storage | `fs.write` |
+| `clock` | Clock (quiet) | `clock`, except `clock.sleep` |
+| `logging` | Logging and output (quiet) | `stream` |
+| `files-read` | Files read (quiet) | `fs.read` |
+
+A place **carries** a capability if its effect is one the capability
+lists or is under one (`net.raw` and `net.smtp` are under `net`), and
+is not one it excepts or under one of those: "other network" is `net`
+less `net.http`. A **quiet** capability is one a program does
+everywhere by its nature; it is counted like any other and said after
+all the others, for a window to fold away.
+
+A folder changes these, and adds its own, in `.drift/flow.toml`:
+
+```toml
+# One drift ships, by its name: the keys written here take the place
+# of drift's, and the rest stay as drift ships them.
+[[capability]]
+name = "http"
+title = "Calls out over HTTP"
+sanctioned = ["app/net/client.py::request"]
+
+# One of the folder's own, told by effects.
+[[capability]]
+name = "feature-flags"
+title = "Feature flags"
+does = "check a feature flag"      # after "one way to"
+effects = ["env"]
+quiet = false
+
+# One no effect tells: a person points at the functions that are it.
+[[capability]]
+name = "money"
+title = "Money arithmetic"
+functions = ["app/money.py::add", "app/money.py::Money.round"]
+```
+
+- **`name`** is lower-case words with hyphens between. Of a name drift
+  ships, `title`, `does`, `effects`, `except` and `quiet` each take
+  the place of drift's where they are written, and the capability
+  keeps its place in the list. A new name adds a capability after
+  drift's: called by its name where it gives no `title`, and left out
+  and said (`problems`) if it has neither `effects` nor `functions`.
+- **`sanctioned`** are the ways the folder has chosen, each
+  `file::function` as `only_in` writes one, or a file for its top. It
+  marks those ways in the census, and is what a requirement over the
+  capability says to `use`; it holds nothing alone: a requirement
+  (`capability =`, Only here, above) does.
+- **`weight`** decides which capability a call of a package's name
+  carries when its effects fit several: only the heaviest (shipped:
+  `http` 100, `network` 90, `database` 100, `subprocess` 80,
+  `encryption`, `hashing` and `signing` 70, `files-write` 60, `config`
+  50, `random` 40, `files-read` 30, `clock` 20, `logging` 10; 50 where
+  none is said). `requests.get` reads the environment and opens a
+  socket on its way to HTTP: it is `http` alone. A call of a door of
+  the runtime carries every capability it fits.
+- **`packages`** are packages, by the name they are imported by
+  (`httpx`, `@scope/pkg`, Go's whole path `github.com/go-resty/resty/v2`),
+  whose calls are this capability and no other of what it **`claims`**
+  (effects; left out, the roots of its effects: `net` for `http`): a
+  call of `httpx` with an effect under `net` is `http` and not
+  `network`, whatever weights say. `claims` without `packages` is
+  refused. The census and a requirement decide this one way
+  (`Capabilities::carried`).
+- **`functions`** are the functions a person pointed at, each
+  `file::function`. They are ways of the capability whatever they do.
+  What a function looks like (a fingerprint) is not read yet and will
+  be a key of its own.
+- A capability that is wrong refuses the file, as any entry does: a
+  name that is not such a name, two of one name, an effect that is
+  none, something excepted that is under none of the effects, an empty
+  place, a key that is not one of these.
+- **A drift from before capabilities refuses a file that has a
+  `[[capability]]` table**: it reads `.drift/flow.toml` strictly, and
+  a table it does not know is an error for the whole file ("unknown
+  field `capability`"). Its `drift check` then cannot say (exit 2),
+  so every drift that checks a folder (each person's, and CI's) has to
+  be this one or later before a folder writes one.
+
+`flow.config` says the capabilities as they stand (`capabilities`,
+each with `folder` where the folder wrote or changed it), and
+`flow.config_edit` writes them as it writes the rest, leaving every
+other line as it is: `capability` puts one (the table then says what
+the entry says, and a key the entry leaves out is taken out), under
+the last one, or changes the one called `was`; `uncapability` takes
+one out; `sanction` sets the sanctioned ways of one and leaves the
+rest of it, making a table with only the name for a capability drift
+ships that the folder has said nothing of, and taking the line out
+(and such a table with it) when handed no places.
+
+## The census over capabilities
+
+`flow.capabilities_start` says every way a folder does each capability
+today. It is the census (above) taken over capabilities instead of
+families, and what choosing a sanctioned way will start from; the
+family census and its commands are as they were.
+
+- **A way** is a function of the folder's, or the top of a file, with
+  a site of its own that carries the capability: its own call of a
+  door, not one it reaches through the functions it calls. It is where
+  the folder's code crosses its edge for that kind of work. Its
+  `place` is as `sanctioned` writes it.
+- **What it goes through** (`via`) is the package its doors are of:
+  `urllib` for `urllib.request.urlopen`, `http` for
+  `http.client.HTTPSConnection`, and nothing for the language's own
+  names (`open`, `fetch`, `ENV`). With it go the language (by its
+  family: `javascript` for TypeScript too) and where the door comes
+  from: `own` (one of the language's own names), `runtime` (its
+  runtime or standard library), `native` (a compiled package the
+  boundary table names, such as `psycopg2`), or `pointed` (a function
+  a person pointed at). Ways are grouped by these three. A function
+  that crosses through two packages is two ways, one in each group.
+- **Through a package.** A call of a name of a package the folder
+  imports (`requests.get`), read where it is installed or recorded in
+  the effects lock (Dependencies, above), is a site as a call of the
+  runtime's door is. Its way goes through that package: `via` is the
+  name it is imported by, `from` is `package`, and `version` is the
+  package's where one is known. Each such site says its `origin`
+  (`read`, `lock`, `declared`), whether it is `certain`, whether it
+  `holds`, and its `package` (`{name, version, how}`); a door of a
+  pack's table says none of these, and is as it was. This is so for
+  Python, the one language with a locator. `flow.capabilities_start`
+  reads the folder's packages as `flow.summary_start` does (there is
+  one way a folder is read for its effects), and handed a summary it
+  uses that summary's.
+- **Who calls it.** `callers` is how many calls elsewhere in the
+  folder are worked out to be to the function, `unsure_callers` how
+  many of those are not sure, and `caller_files` how many files they
+  are in, as Effect summaries count them. One with callers is a
+  `wrapper`, and the rest are `direct`. That says the function is
+  called, not what for: a function that reads the clock in passing and
+  is called everywhere is a wrapper of the clock by this count.
+- **Who reaches it.** `users` is how many functions (and tops of
+  files) reach the way through any number of calls: its callers, their
+  callers, and so on. `unsure_users` of them reach it only through a
+  call that is not sure, and `user_files` is how many files they are
+  in. It is how far a way has spread, and what would have to change if
+  another way were chosen. Where many calls are matched by name alone
+  the number that is not sure is large, and is to be read as such.
+- **Sure.** A way's `sure_sites` are its sites that hold
+  (Dependencies, "Whether a site holds"): sure to be the door, and
+  what the door does either worked out with no link by a name alone
+  or in the effects lock. `sure` is whether all are. For a door of a
+  pack's table that is a sure site as Effect summaries say one ("A
+  sure site"). For a name of a package it is the difference a lock
+  makes: `requests.get` reaches the network by a method's name
+  somewhere inside `requests`, so read live its way has no sure site
+  and is ranked with those that have none; with `.drift/effects.lock`
+  written, the lock is the record, the site holds, and the way counts.
+  A site whose door's package is a file of the folder's own (`import
+  random` beside a `random.py`) never does. A function pointed at has
+  no sites and is what a person said.
+- **The order of capabilities** is by spread: the ways with a sure
+  site (and those pointed at), most first; then how many things they
+  go through; then how many files; then every way; then the order of
+  `packs/capabilities.toml`. The quiet ones come after all the others,
+  in the same order among themselves.
+- **The order of ways** in one capability: the sanctioned ones; then
+  the ways with a sure site, by how many files have a sure call of
+  each, then by how many sure calls there are of each, then by all
+  calls, by users, and by sites; and last the ways none of whose sites
+  is sure, however many call them. Files come before calls because a
+  way called from many files is the folder's habit, and one called
+  many times from one file is that file's.
+- **Pages.** A folder can have hundreds of ways of one capability, so
+  each capability comes with at most `limit` of them (10 unless
+  asked, at most 200), grouped, with how many `more` there are;
+  `capability` with `offset` asks for the rest of one. A group says
+  how many ways go through it in all (`total`), on the page or not. A
+  way's chains (`flow.why`'s, one for each effect of its sites) come
+  only with `chains`.
+- **What is read.** Tests are left out unless the folder says
+  `tests = true`, and text open and not saved is read as it is, as a
+  look reads. Handed a `summary` that is done, the census reads
+  nothing and sums nothing up again: it counts the ways in what that
+  summary read.
+- **What is left out.** A file that is not the folder's own code
+  (`ignore`, and a directory called `node_modules`, `vendor`,
+  `third_party` or `thirdparty`: A folder's own rules, above) is no
+  way and is counted in no capability. It is read, and a call from it
+  to a way is one of the way's callers.
+- **`phase`** is `reading`, then `packages` while a package is read,
+  then `counting` (the effects summed up, then the ways), then `done`,
+  or `cancelled`.
+
+It is a query over what summaries hold. On a GitLab checkout (8,464
+files read) the folder is read and summed up in 19 s from nothing, and
+the census over that takes 0.02 s; on sqlmap (597 files) 0.025 s.
+
+What it gets wrong, read by hand on flask, sqlmap, juice-shop and
+that checkout:
+
+- **Libraries are seen for Python only.** GitLab's HTTP is three ways
+  through `Net::HTTP`; what goes through a gem is not there, and nor
+  is what goes through an npm package or a Go module, until each has
+  a locator (Dependencies, "Other languages"). sqlmap reaches
+  `urllib` through a module of its own (`thirdparty.six.moves`), so
+  its HTTP is four ways, none sure.
+- **Code that is not the program's.** `scripts/` and `examples/` are
+  counted as the program is. Vendored code under a directory of one
+  of the four names is left out, and so are JavaScript's `test/` and
+  `tests/` folders, which the pack now calls tests; a copy kept under
+  another name needs an `ignore`.
+- **A wrapper is a function with callers.** See "Who calls it".
+- **Configuration is everywhere.** The environment is read in many
+  functions that are each called once; the count is true, and the
+  ways worth reading are the first few.
 
 ## The configuration as one thing
 
@@ -1469,14 +2534,27 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.review`  | `workspace`, `fingerprint`, `verdict?` (`fine` or `fix`; left out takes it back), `note?`, `title?` | `{path, changed}` |
 | `flow.catalog` | `workspace`                                       | `{languages, disabled, requirements, problems}`: for each language, its family and the rules in force, its `marks` among them; each rule the folder switches off, as `{name, language, kind, framework, as}`; and what the folder requires |
 | `flow.effects` | `doc`, or `path` and `text?` (left out: the file is read) | `{language, effects, problems}`: each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native}` (Effects, above) |
+| `flow.packages_start` | `workspace`, `live?`                       | `{packages, listing}`: a number for a read of the folder's packages (Dependencies, above). `live`: read what is installed whatever the lock says. A folder has one at a time |
+| `flow.packages_poll` | `packages`, `chains?`                       | `{done, cancelled, phase, files, read, package, packages_read, packages_wanted, problems, lock}`, and once done `{locked, live, roots, packages, unrecorded, unrecorded_names, unknown, stale, parsed, sites, truncated}`: each package as `{language, name, direct, version, distribution, found, how, digest, reaches, names, native, imports, not_found, files, parsed, cached, millis, cut, dropped}`, each name as `{name, effects, origin, calls, unresolved, recorded}`, each effect `{effect, certain, via}` and its `chain` if asked |
+| `flow.packages_cancel` | `packages`                                | Calls it off and forgets it |
+| `flow.packages_wait` | `packages`                                  | For tests: does not answer until the read is done |
+| `flow.lock_write` | `workspace`, `packages`, `dry_run?`            | `{path, written, differs, packages, bytes, changes, unknown, live}`: writes `.drift/effects.lock` from a read that is done (The effects lock, above), or with `dry_run` writes nothing and says whether it `differs`; `changes` has `lines`, what differs in words |
+| `flow.lock_read` | `workspace`                                     | `{path, exists, packages, problems}`: the lock as it is |
 | `flow.summary_start` | `workspace`, `depth?`, `calls?`             | `{summary, listing}`: a number for the folder's effect summaries (Effect summaries, above). A folder has one at a time |
 | `flow.summary_poll` | `summary`, and any of `file`, `effect`, `sure`, `chains`, `offset`, `limit` | `{done, cancelled, phase, files, read, tests_left_out, problems, truncated, unfinished, places, counts, total, offset, functions}`: `phase` is `reading`, `following`, `done`, or `cancelled`; each function as `{file, function, place, at, effects, crossings, wrapper, callers, unsure_callers}`, each effect `{effect, sure, depth, cut}`, with `chain`, `door` and `lines` if `chains` |
 | `flow.why`     | `summary`, `file`, `line`, `column`, `effect?`    | `{call, function, truncated, unfinished}`: what the call written there reaches, and the function round it, each effect with its `chain`, `door` and `lines` |
 | `flow.summary_cancel` | `summary`                                  | Calls it off and forgets it |
 | `flow.summary_wait` | `summary`                                    | For tests: does not answer until the summaries are done |
 | `flow.config`  | `workspace`                                       | Everything that sets what is looked for, as one thing (above) |
-| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire` |
+| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire`, `capability`, `uncapability`, `sanction` |
 | `flow.config_try` | `workspace`, `as`, `language`, `query?`, `symbols?` | `{places, truncated, problem}`: where the rule would find its places, nothing written |
+| `flow.capabilities_start` | `workspace`, `summary?`, `depth?`      | `{capabilities, listing}`: a number for the census over capabilities (above). A folder has one at a time |
+| `flow.capabilities_poll` | `capabilities`, and any of `capability`, `offset`, `limit`, `chains` | `{done, cancelled, phase, files, read, tests_left_out, problems, truncated, unfinished, total, capabilities}`: each capability as `{name, title, does, effects, except, quiet, folder, ways_total, ways_sure, vias, files, sanctioned, sanctioned_missing, offset, more, groups}`, each group `{via, language, from, total, ways}` |
+| `flow.capabilities_cancel` | `capabilities`                        | Calls it off and forgets it |
+| `flow.capabilities_propose` | `capabilities`, `capability`, `sanctioned`, `packages?`, `no_unrecorded?` | `{capability, title, entry, requirement, edits, written, path, allowed, blocking, not_sure, files, lock, lock_changes, already, problems}`: what making the places the capability's one way would write and break (Only here, above), nothing written |
+| `flow.capabilities_promote` | as propose, and `accept?`, `by?`      | What propose says, and `{wrote, accepted, waits_for_seal}`: writes the rules, the lock where needed, and what breaks it today as accepted |
+| `flow.capabilities_demote` | `workspace`, `capability`             | `{capability, removed, edits, orphaned, path, waits_for_seal}`: takes the requirement over the capability out, keeps the capability, says its accepted entries orphaned |
+| `flow.capabilities_wait` | `capabilities`                          | For tests: does not answer until the census is over |
 | `flow.census_start` | `workspace`, `kinds?`                        | `{census, listing}`: a number for the census. A folder has one at a time |
 | `flow.census_poll` | `census`                                      | `{done, cancelled, phase, files, read, tests_left_out, families, problems}`: `phase` is what it is doing (`reading`, `counting`, `done`, `cancelled`); each family as `{kind, title, calls, uses, ways, libraries, callees}`, and each way as `{kind, function, file, place, at, calls, direct, callers, unsure, caller_sites}` (The census, above) |
 | `flow.census_propose` | `census`, `kind`, `places`                 | `{kind, requirement, mark, edits, written, allowed, breaks, already, path, problem}`: what choosing would write and would break, nothing written |
@@ -1490,7 +2568,7 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.origin_cancel` | `origin`                                    | Calls it off and forgets it |
 | `flow.origin_wait` | `origin`                                      | For tests: does not answer until it is over |
 | `arch.start`   | `workspace`                                       | `{check, listing}`: a number for the check of the folder's requirements. A folder has one at a time |
-| `arch.poll`    | `check`                                           | `{done, cancelled, files, read, requirements, broken, truncated, problems}`: each requirement as `{name, from, to, through, calls, only_in, broken}` (with `by: "value"` if it is by value, and `uncertain`, how many drift could not tell of, if any), and each break as `{requirement, through, by, uncertain, said, file, at, fingerprint, path}`, `file` and `at` being the path's sink or the call, and `uncertain` whether drift could not tell (said as information, and not counted in `broken`). A call made outside where it may be has `calls`, `callee`, and `only_in` too, and its `path` is the call alone, at both ends. Answered done for the first time, what is broken is marked in what is open |
+| `arch.poll`    | `check`                                           | `{done, cancelled, files, read, requirements, broken, truncated, problems}`: each requirement as `{name, from, to, through, calls, only_in, broken}` (with `by: "value"` if it is by value, and `uncertain`, how many drift could not tell of, if any), and each break as `{requirement, through, by, uncertain, said, file, at, fingerprint, path}`, `file` and `at` being the path's sink or the call, and `uncertain` whether drift could not tell (said as information, and not counted in `broken`). A call made outside where it may be has `calls`, `callee`, and `only_in` too, and its `path` is the call alone, at both ends; one that carries a capability has `capability` too (the door or package, `why`, `use`), and its requirement `capability` and `no_unrecorded`. Answered done for the first time, what is broken is marked in what is open |
 | `arch.cancel`  | `check`                                           | Calls it off and forgets it |
 | `arch.wait`    | `check`                                           | For tests: does not answer until the check is over |
 
@@ -1579,7 +2657,8 @@ functions the server named).
 - It does not ask a language server who calls whom itself: it takes
   what it is handed (`calls`).
 - It does not follow `export ... from`, a class that is imported and
-  then called on (`User.create()`), or a module found through a path
+  then called on in Python or JavaScript (`User.create()`), a method
+  a Ruby class inherits, a `replace` line of a `go.mod`, or a module found through a path
   the program sets up as it runs (`sys.path`, a bundler's aliases):
   those calls are matched by name.
 - It does not follow data through a variable at the top of a file, a

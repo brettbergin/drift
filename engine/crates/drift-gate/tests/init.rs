@@ -431,3 +431,51 @@ fn where_the_assertions_are_sealed_what_init_writes_waits_for_a_seal_and_the_hoo
         ["fingerprint", "requirement", "by", "at", "why", "where"]
     );
 }
+
+#[test]
+fn the_capabilities_are_offered_beside_the_families_and_one_can_be_chosen() {
+    let repo = app();
+    let ran = repo.check(&["gate", "init"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(
+        ran.out
+            .contains("\nCapabilities (drift capabilities lists their ways):\n"),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.out.contains("drift gate init --capability CAP=PLACE"),
+        "{}",
+        ran.out
+    );
+    let report: Value =
+        serde_json::from_str(&repo.check(&["gate", "init", "--json"]).out).expect("JSON");
+    let capabilities = report["capabilities"].as_array().expect("capabilities");
+    assert!(!capabilities.is_empty(), "{report}");
+    let first = capabilities
+        .iter()
+        .find(|one| one["quiet"] != json!(true))
+        .expect("one that is not quiet");
+    let name = first["name"].as_str().unwrap().to_string();
+    // The census's first way of it, chosen.
+    let listed = repo.check(&["capabilities", "--capability", &name, "--json"]);
+    let listed: Value = serde_json::from_str(&listed.out).expect("JSON");
+    let place = listed["capabilities"][0]["groups"][0]["ways"][0]["place"]
+        .as_str()
+        .expect("a way")
+        .to_string();
+    let ran = repo.check(&["gate", "init", "--capability", &format!("{name}={place}")]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(
+        ran.out.contains("written, and accepted as debt"),
+        "{}",
+        ran.out
+    );
+    let rules = repo.read(".drift/flow.toml");
+    assert!(
+        rules.contains(&format!("capability = \"{name}\"")),
+        "{rules}"
+    );
+    // What was there is accepted: the folder passes.
+    assert_eq!(repo.check(&["check"]).code, 0);
+}

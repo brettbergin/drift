@@ -1,0 +1,537 @@
+//! Only Here over a capability: a requirement that says
+//! `capability = "http"` and `only_in` holds every call that carries
+//! the capability across the folder's edge to those places
+//! (docs/capabilities.md, "Definition" and "Enforcement").
+//!
+//! A site carries a capability as the census says it does
+//! ([`Capabilities::carried`]: a door of the runtime's table by its
+//! effect, a call of a package's name by the heaviest capability its
+//! effects fit, or by the capability that claims its package). Each
+//! call that carries it outside every place `only_in` lists breaks the
+//! requirement, at the call: one break a call, however many of its
+//! effects carry it. What a folder leaves out of its ways (`ignore`,
+//! code kept for others: [`Left`]) is not its own code crossing its
+//! edge, and is left out here too.
+//!
+//! **What blocks** is what holds ([`crate::EffectSite::holds`]): the
+//! call is sure to be of the door, and what the door does is the
+//! table's, worked out with no link by a name alone, or recorded in
+//! the folder's effects lock. A call that carries the capability and
+//! does not hold is said as not sure (`uncertain`), as a path drift
+//! cannot tell of is, and never blocks. A site whose door's package is
+//! a file of the folder's own (`import random` beside a `random.py`)
+//! is no door, and is not sure.
+//!
+//! With `no_unrecorded`, a call of a name of a package the folder's
+//! lock does not name, where it has a lock, breaks it whatever the
+//! package does: blocking where the call is sure to be of the name.
+//!
+//! A break is known by the requirement, the capability, the file, the
+//! functions it is in, and what is called as it is written, with its
+//! turn among such calls in one function: as Only Here knows a call
+//! (`crate::only`), so that lines moving leave it the same, and the
+//! gate pairs a call whose function was renamed with the one that was
+//! there by its requirement, file, and callee.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ops::Range;
+
+use serde::Serialize;
+
+use crate::capability::Capabilities;
+use crate::census::{definition, parts, said};
+use crate::check::{Breaks, Broken, Checked};
+use crate::graph::{Bounds, End, File, Known, Map};
+use crate::left::Left;
+use crate::only::{callee, enclosing, inside, shown};
+use crate::packages::Packages;
+use crate::summary::{folders_door, folders_packages, package};
+use crate::ways::WayPackage;
+use crate::{By, EffectSite, Origin, Place, Requirement, Site};
+
+/// What a requirement over a capability is checked with, beside the
+/// folder's files: the capabilities as the folder has them, its
+/// packages (already made sites of the files: [`Packages::apply`]),
+/// and what it leaves out of its ways.
+#[derive(Clone, Copy)]
+pub struct Holding<'a> {
+    /// The capabilities: drift's, with the folder's own over them.
+    pub capabilities: &'a Capabilities,
+    /// The folder's packages.
+    pub packages: &'a Packages,
+    /// What the folder leaves out of its ways.
+    pub left: &'a Left,
+}
+
+/// A way a capability is to be done, as a break says it: a place as
+/// `sanctioned` writes it, what to call, and where it is defined.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SanctionedWay {
+    /// The place, as written: `app/net/client.py::request`.
+    pub place: String,
+    /// What to use, in words: `app.net.client.request`, or the place
+    /// itself where it names files.
+    pub said: String,
+    /// The file the function is defined in, where the place is one
+    /// function found in the folder.
+    pub file: Option<String>,
+    /// The line its name is on, from 1.
+    pub line: Option<u32>,
+}
+
+/// A call that carries a capability outside every place it may be
+/// done.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Carrying {
+    /// Where the call is, as the end of a path says a place.
+    pub site: End,
+    /// The capability, by its name: `http`.
+    pub capability: String,
+    /// What a person calls it: "HTTP calls".
+    pub title: String,
+    /// What is called, as it is written: `requests.get`, `urlopen`.
+    pub callee: String,
+    /// What is called with what it is sent to, to show.
+    pub shown: String,
+    /// The places it may be done, as the requirement lists them.
+    pub only_in: Vec<String>,
+    /// The effects of the call that carry the capability.
+    pub effects: Vec<String>,
+    /// The door called, written out from its module:
+    /// `http.client.HTTPSConnection`, `fakehttp.get`, `open`.
+    pub door: String,
+    /// Where what the door does is known from: the runtime's table, a
+    /// read of its package now, the lock, or a person's entry in it.
+    pub origin: Origin,
+    /// Of a package's name: the package.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package: Option<WayPackage>,
+    /// Of a package's name: the runtime's doors it reaches, for those
+    /// effects, where they are known.
+    pub via: Vec<String>,
+    /// Whether the call is sure to be of the door.
+    pub sure: bool,
+    /// Whether what the door does was worked out with no link by a
+    /// name alone.
+    pub certain: bool,
+    /// Whether it holds, and so may block: sure, and certain or
+    /// recorded.
+    pub holds: bool,
+    /// Why it carries the capability, in words.
+    pub why: String,
+    /// The ways to use instead: the capability's `sanctioned`, or the
+    /// requirement's `only_in` where it has none.
+    #[serde(rename = "use")]
+    pub sanctioned: Vec<SanctionedWay>,
+    /// Of a call of a package the lock does not name, with
+    /// `no_unrecorded`: that package.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unrecorded_package: Option<String>,
+}
+
+impl Carrying {
+    /// The package the lock does not name, if that is what breaks.
+    #[must_use]
+    pub fn unrecorded(&self) -> Option<&str> {
+        self.unrecorded_package.as_deref()
+    }
+}
+
+/// The ways `capability`'s requirement sends a person to: the
+/// capability's `sanctioned` where it says any, else the places the
+/// requirement lists.
+fn sanctioned_ways(files: &[File], places: &[String]) -> Vec<SanctionedWay> {
+    places
+        .iter()
+        .map(|place| {
+            let place = place.trim();
+            let (file, function) = parts(place);
+            let found = definition(files, place);
+            SanctionedWay {
+                place: place.to_string(),
+                said: function.map_or_else(|| place.to_string(), |function| said(file, function)),
+                file: found.as_ref().map(|(_, defined)| defined.file.clone()),
+                line: found.as_ref().map(|(_, defined)| defined.line + 1),
+            }
+        })
+        .collect()
+}
+
+/// The sites of one call, as `facts.effects` holds them.
+struct OneCall<'a> {
+    bytes: Range<usize>,
+    sites: Vec<&'a EffectSite>,
+}
+
+/// What a requirement over a capability is broken by in `files`, and
+/// what was wrong: a capability that is none.
+#[must_use]
+pub fn check_capabilities(
+    files: &[File],
+    requirements: &[Requirement],
+    holding: &Holding<'_>,
+    bounds: &Bounds,
+    known: &[Known],
+) -> Checked {
+    let mut checked = Checked::default();
+    // Which files' imports are files of the folder's, worked out only
+    // where a door's package could be one.
+    let mut map: Option<Map<'_>> = None;
+    let names: HashSet<&str> = files
+        .iter()
+        .flat_map(|file| {
+            file.path
+                .split('/')
+                .map(|part| part.split_once('.').map_or(part, |(stem, _)| stem))
+        })
+        .collect();
+    let mut carried: BTreeMap<usize, Vec<Vec<usize>>> = BTreeMap::new();
+    for requirement in requirements {
+        let Some(name) = &requirement.capability else {
+            continue;
+        };
+        let Some(wanted) = holding
+            .capabilities
+            .all()
+            .iter()
+            .position(|capability| capability.name == *name)
+        else {
+            checked.problems.push(format!(
+                "the requirement \"{}\" is about the capability \"{name}\", which is none: the \
+                 capabilities are {}",
+                requirement.name,
+                holding
+                    .capabilities
+                    .all()
+                    .iter()
+                    .map(|capability| capability.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+            continue;
+        };
+        let capability = &holding.capabilities.all()[wanted];
+        let ways = if capability.sanctioned.is_empty() {
+            sanctioned_ways(files, &requirement.only_in)
+        } else {
+            sanctioned_ways(files, &capability.sanctioned)
+        };
+        for (index, file) in files.iter().enumerate() {
+            if holding.left.out(&file.path) {
+                continue;
+            }
+            let outside = |bytes: &Range<usize>, at: Place| {
+                let site = Site {
+                    bytes: bytes.clone(),
+                    at,
+                    ..Site::default()
+                };
+                !requirement
+                    .only_in
+                    .iter()
+                    .any(|place| inside(file, &site, place))
+            };
+            // The calls of packages the lock does not name.
+            let mut unrecorded: Vec<(Range<usize>, &str, &str, Place, bool)> = Vec::new();
+            if requirement.no_unrecorded {
+                for call in holding
+                    .packages
+                    .unrecorded_calls
+                    .iter()
+                    .filter(|call| call.file == index)
+                {
+                    if outside(&call.bytes, call.at) {
+                        unrecorded.push((
+                            call.bytes.clone(),
+                            call.package.as_str(),
+                            call.name.as_str(),
+                            call.at,
+                            call.sure,
+                        ));
+                    }
+                }
+            }
+            // The calls that carry the capability, each with its sites.
+            let effects = &file.facts.effects;
+            let mut calls: Vec<OneCall<'_>> = Vec::new();
+            if !effects.is_empty() {
+                let of_file = carried
+                    .entry(index)
+                    .or_insert_with(|| holding.capabilities.carried(effects));
+                for (at, site) in effects.iter().enumerate() {
+                    if !of_file[at].contains(&wanted) || !outside(&site.bytes, site.at) {
+                        continue;
+                    }
+                    if unrecorded.iter().any(|(bytes, ..)| *bytes == site.bytes) {
+                        continue;
+                    }
+                    match calls.iter_mut().find(|call| call.bytes == site.bytes) {
+                        Some(call) => call.sites.push(site),
+                        None => calls.push(OneCall {
+                            bytes: site.bytes.clone(),
+                            sites: vec![site],
+                        }),
+                    }
+                }
+            }
+            if calls.is_empty() && unrecorded.is_empty() {
+                continue;
+            }
+            // Whether a door's package is a file of the folder's.
+            let shadowed: HashSet<&str> = {
+                let maybe = calls.iter().flat_map(|call| &call.sites).any(|site| {
+                    site.how == crate::EffectHow::Import && names.contains(package(&site.module))
+                });
+                if maybe {
+                    let map = map.get_or_insert_with(|| Map::new(files, bounds, known));
+                    folders_packages(map, index, file)
+                } else {
+                    HashSet::new()
+                }
+            };
+            let mut found: Vec<(usize, Broken)> = Vec::new();
+            for (bytes, package_name, written, at, sure) in &unrecorded {
+                let site = Site {
+                    rule: capability.name.clone(),
+                    kind: "capability".to_string(),
+                    bytes: bytes.clone(),
+                    at: *at,
+                    ..Site::default()
+                };
+                let used = holding.packages.package(package_name);
+                let carrying = Carrying {
+                    site: end(file, &site, capability.name.as_str()),
+                    capability: capability.name.clone(),
+                    title: capability.title.clone(),
+                    callee: callee(file, &site),
+                    shown: shown(file, &site),
+                    only_in: requirement.only_in.clone(),
+                    effects: Vec::new(),
+                    door: (*written).to_string(),
+                    origin: Origin::Read,
+                    package: used.map(|used| WayPackage {
+                        name: used.name.clone(),
+                        version: used.version.clone(),
+                        how: used.how.clone(),
+                    }),
+                    via: Vec::new(),
+                    sure: *sure,
+                    certain: false,
+                    holds: *sure,
+                    why: format!(
+                        "{written} is of {package_name}, which .drift/effects.lock does not name{}",
+                        if *sure {
+                            ""
+                        } else {
+                            "; the call is matched by its name alone"
+                        }
+                    ),
+                    sanctioned: ways.clone(),
+                    unrecorded_package: Some((*package_name).to_string()),
+                };
+                found.push((bytes.start, broken(requirement, file, &site, carrying)));
+            }
+            for call in calls {
+                let first = call.sites[0];
+                let own = call.sites.iter().any(|site| folders_door(&shadowed, site));
+                let sure = call.sites.iter().any(|site| site.sure) && !own;
+                let holds = call.sites.iter().any(|site| site.holds()) && !own;
+                let certain = call.sites.iter().all(|site| site.certain);
+                let effects: Vec<String> = call
+                    .sites
+                    .iter()
+                    .map(|site| site.effect.clone())
+                    .collect::<BTreeSet<String>>()
+                    .into_iter()
+                    .collect();
+                let door = if first.module.is_empty() {
+                    first.name.clone()
+                } else {
+                    format!("{}.{}", first.module, first.name)
+                };
+                let (used, via) = if first.origin == Origin::Table {
+                    (None, Vec::new())
+                } else {
+                    // Of a package read, the one its module is of, whose
+                    // name may be a path (Go's); else by its first name.
+                    let used = holding
+                        .packages
+                        .owner(&first.module)
+                        .or_else(|| holding.packages.package(package(&first.module)));
+                    let via: Vec<String> = holding
+                        .packages
+                        .name(&door)
+                        .map(|(_, name)| {
+                            name.effects
+                                .iter()
+                                .filter(|effect| effects.contains(&effect.effect))
+                                .map(|effect| effect.via.clone())
+                                .filter(|via| !via.is_empty())
+                                .collect::<BTreeSet<String>>()
+                                .into_iter()
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    (used, via)
+                };
+                let site = Site {
+                    rule: capability.name.clone(),
+                    kind: "capability".to_string(),
+                    bytes: call.bytes.clone(),
+                    at: first.at,
+                    text: first.text.clone(),
+                    indent: first.indent,
+                    ..Site::default()
+                };
+                let why = why(&door, &effects, first, used, &via, sure, certain, own);
+                let carrying = Carrying {
+                    site: end(file, &site, capability.name.as_str()),
+                    capability: capability.name.clone(),
+                    title: capability.title.clone(),
+                    callee: callee(file, &site),
+                    shown: shown(file, &site),
+                    only_in: requirement.only_in.clone(),
+                    effects,
+                    door,
+                    origin: first.origin,
+                    package: used.map(|used| WayPackage {
+                        name: used.name.clone(),
+                        version: used.version.clone(),
+                        how: used.how.clone(),
+                    }),
+                    via,
+                    sure,
+                    certain,
+                    holds,
+                    why,
+                    sanctioned: ways.clone(),
+                    unrecorded_package: None,
+                };
+                found.push((call.bytes.start, broken(requirement, file, &site, carrying)));
+            }
+            found.sort_by_key(|(start, _)| *start);
+            // Two such calls in one function are two breaks, each known
+            // by its turn.
+            let mut seen: Vec<String> = Vec::new();
+            for (_, mut one) in found {
+                let said = one.fingerprint.clone();
+                let turn = seen.iter().filter(|had| **had == said).count();
+                seen.push(said.clone());
+                let said = if turn == 0 {
+                    said
+                } else {
+                    format!("{said}\n#{turn}")
+                };
+                one.fingerprint = format!("{:016x}", crate::review::fnv(&said));
+                checked.broken.push(one);
+            }
+        }
+    }
+    checked
+}
+
+/// Where `site` of `file` is, as the end of a path says a place.
+fn end(file: &File, site: &Site, capability: &str) -> End {
+    let within = enclosing(file, site);
+    let innermost = within.last().copied();
+    let (text, indent) = if site.text.is_empty() {
+        let line = file
+            .facts
+            .text
+            .split('\n')
+            .nth(site.at.line as usize)
+            .unwrap_or_default();
+        (crate::shown(line), crate::indent(line))
+    } else {
+        (site.text.clone(), site.indent)
+    };
+    End {
+        rule: capability.to_string(),
+        kind: "capability".to_string(),
+        file: file.path.clone(),
+        function: innermost.map(|function| function.name.clone()),
+        function_at: innermost.map(|function| function.at),
+        at: site.at,
+        text,
+        indent,
+    }
+}
+
+/// The break of `requirement` that `carrying` is, at `site` of `file`,
+/// known by what it is and not where (its turn is added after).
+fn broken(requirement: &Requirement, file: &File, site: &Site, carrying: Carrying) -> Broken {
+    let names: Vec<&str> = enclosing(file, site)
+        .iter()
+        .map(|function| function.name.as_str())
+        .collect();
+    let known_by = format!(
+        "capability\n{}\n{}\n{}\n{}\n{}",
+        requirement.name,
+        carrying.capability,
+        file.path,
+        names.join("/"),
+        carrying.callee
+    );
+    Broken {
+        requirement: requirement.name.clone(),
+        through: None,
+        message: requirement.message.clone(),
+        // The text it is made of: made a number once its turn is known.
+        fingerprint: known_by,
+        by: By::Call,
+        uncertain: !carrying.holds,
+        breaks: Breaks::Capability(Box::new(carrying)),
+    }
+}
+
+/// Why a call carries a capability, in words: the door and the
+/// effects, and how what the door does is known.
+#[allow(clippy::too_many_arguments)]
+fn why(
+    door: &str,
+    effects: &[String],
+    site: &EffectSite,
+    used: Option<&crate::Used>,
+    via: &[String],
+    sure: bool,
+    certain: bool,
+    own: bool,
+) -> String {
+    let mut said = format!("{door} reaches {}", effects.join(", "));
+    let from = match site.origin {
+        Origin::Table if site.module.is_empty() => "one of the language's own doors".to_string(),
+        Origin::Table => "a door of the runtime".to_string(),
+        origin => {
+            let mut from = String::new();
+            if let Some(used) = used {
+                from.push_str(&used.name);
+                if let Some(version) = &used.version {
+                    from.push(' ');
+                    from.push_str(version);
+                }
+                from.push_str(", ");
+            }
+            from.push_str(origin.word());
+            if !via.is_empty() {
+                from.push_str("; through ");
+                from.push_str(&via.join(", "));
+            }
+            from
+        }
+    };
+    said.push_str(&format!(" ({from})"));
+    if own {
+        said.push_str(&format!(
+            "; but {} is a file of this folder's, not the door",
+            package(&site.module)
+        ));
+    } else if !sure {
+        said.push_str("; the call is not sure to be of it");
+    } else if !certain && !matches!(site.origin, Origin::Lock | Origin::Declared) {
+        said.push_str(
+            "; by a method's name inside the package, and read only where it is installed: \
+             not sure until .drift/effects.lock records it (drift capabilities sync)",
+        );
+    }
+    said
+}

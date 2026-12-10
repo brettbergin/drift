@@ -22,6 +22,7 @@ use std::rc::Rc;
 use serde::Serialize;
 
 use crate::link::{self, Statements};
+use crate::resolve::Folder;
 use crate::review::fingerprint;
 use crate::{Call, Facts, Function, Place, Review, Site, indent, shown};
 
@@ -35,6 +36,39 @@ pub struct File {
     pub family: String,
     /// What was found in it.
     pub facts: Facts,
+}
+
+/// The family of a file that is no code but says where a folder's
+/// packages are: a `go.mod`, a `Cargo.toml` ([`File::manifest`]).
+pub const MANIFEST: &str = "manifest";
+
+/// The name of the file that says where the packages of `family`'s
+/// languages are, if one does.
+#[must_use]
+pub fn manifest_of(family: &str) -> Option<&'static str> {
+    match family {
+        "go" => Some("go.mod"),
+        "rust" => Some("Cargo.toml"),
+        _ => None,
+    }
+}
+
+impl File {
+    /// A `go.mod` or a `Cargo.toml` at `path`, whose text is `text`,
+    /// as a file among those read: it has no functions and no calls,
+    /// and what a call into another file of its language is to is
+    /// worked out with it (`crate::resolve`).
+    #[must_use]
+    pub fn manifest(path: &str, text: &str) -> Self {
+        Self {
+            path: path.to_string(),
+            family: MANIFEST.to_string(),
+            facts: Facts {
+                text: text.into(),
+                ..Facts::default()
+            },
+        }
+    }
 }
 
 /// How far to look.
@@ -297,6 +331,10 @@ pub(crate) struct Target {
     pub(crate) node: Node,
     pub(crate) resolved: Resolved,
     pub(crate) confidence: f32,
+    /// Whether it was worked out by where its language says names are
+    /// (`crate::resolve`): nothing more of the import that led to it
+    /// needs asking.
+    pub(crate) exact: bool,
 }
 
 /// The name a callee ends in, if it ends in one: `run` of
@@ -346,11 +384,12 @@ fn joined(folder: &str, relative: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// Whether the imports of `family`'s languages are read ([`modules`]):
-/// where they are not, a call from another file can only be told by
-/// its name.
+/// Whether the imports of `family`'s languages are read ([`modules`],
+/// `crate::resolve`): where they are not, a call from another file
+/// can only be told by its name. Ruby's are not: a constant says
+/// whose a call sent to it is, and nothing says whose a bare name is.
 pub(crate) fn imports_known(family: &str) -> bool {
-    matches!(family, "python" | "javascript")
+    matches!(family, "python" | "javascript" | "go" | "rust")
 }
 
 /// The files of `paths` that `module`, imported in the file at `from`,
@@ -438,6 +477,8 @@ pub(crate) struct Map<'a> {
     /// For each file, where each name it imports is from, where that
     /// can be told.
     bound: Vec<HashMap<&'a str, Bound<'a>>>,
+    /// The files laid out by where Go, Rust and Ruby say names are.
+    folder: Option<Folder<'a>>,
     /// For each node, the calls written in it and in no function
     /// inside it; and its sinks, the same.
     calls: HashMap<Node, Vec<usize>>,
@@ -511,6 +552,7 @@ impl<'a> Map<'a> {
             outer: Vec::new(),
             named: HashMap::new(),
             bound: Vec::new(),
+            folder: None,
             calls: HashMap::new(),
             sinks: HashMap::new(),
             marks: HashMap::new(),
@@ -562,6 +604,7 @@ impl<'a> Map<'a> {
                     .push(index);
             }
         }
+        map.folder = Some(Folder::new(files, &map.outer));
         let paths: HashMap<&str, usize> = files
             .iter()
             .enumerate()
@@ -687,8 +730,17 @@ impl<'a> Map<'a> {
                     node,
                     resolved,
                     confidence,
+                    exact: false,
                 })
                 .collect();
+        }
+        if let Some(reached) = self
+            .folder
+            .as_ref()
+            .and_then(|folder| folder.reached(file, call))
+            && !self.hidden(file, call)
+        {
+            return Self::told(file, &reached.nodes, reached.beside, bounds);
         }
         let Some(name) = last_name(&call.callee) else {
             return Vec::new();
@@ -734,6 +786,69 @@ impl<'a> Map<'a> {
                 node,
                 resolved,
                 confidence,
+                exact: false,
+            })
+            .collect()
+    }
+
+    /// Whether what `call`, written in file `file`, is called on is
+    /// a value and no package, though the file imports a package of
+    /// its name: in Go, something a function round the call is handed
+    /// (`func wait(time clock) { time.Now() }`).
+    fn hidden(&self, file: usize, call: &Call) -> bool {
+        let read = &self.files[file];
+        let Some((head, _)) = call.callee.split_once('.') else {
+            return false;
+        };
+        if read.family != "go" {
+            return false;
+        }
+        let functions = &read.facts.functions;
+        let mut function = innermost(functions, &call.bytes, None);
+        while let Some(index) = function {
+            let handed = read
+                .facts
+                .text
+                .get(functions[index].bytes.clone())
+                .is_some_and(|written| crate::resolve::handed_in_go(written, head.trim()));
+            if handed {
+                return true;
+            }
+            function = self.outer[file][index];
+        }
+        false
+    }
+
+    /// The functions `reached`, which a call in file `file` was worked
+    /// out to be to by where its language says names are: by import;
+    /// or as names of the calling file if they are all in it; or, if
+    /// `beside`, as names of the files of its own package, which is
+    /// by name and trusted as an import is. None of them if there are
+    /// too many for that to say anything.
+    fn told(file: usize, reached: &[Node], beside: bool, bounds: &Bounds) -> Vec<Target> {
+        if reached.is_empty() || reached.len() > bounds.ambiguity {
+            return Vec::new();
+        }
+        let candidates = reached.len();
+        let same_file = reached.iter().all(|node| node.file == file);
+        let (resolved, trust) = if same_file || beside {
+            (
+                Resolved::Name {
+                    candidates,
+                    same_file,
+                },
+                if same_file { IN_THE_FILE } else { IMPORTED },
+            )
+        } else {
+            (Resolved::Import { candidates }, IMPORTED)
+        };
+        reached
+            .iter()
+            .map(|&node| Target {
+                node,
+                resolved,
+                confidence: trust / candidates as f32,
+                exact: true,
             })
             .collect()
     }
@@ -824,6 +939,7 @@ impl<'a> Map<'a> {
                     node,
                     resolved,
                     confidence,
+                    exact: false,
                 })
                 .collect(),
         )
@@ -1400,6 +1516,7 @@ fn search(
                         node: to,
                         resolved: Resolved::Written,
                         confidence: WRITTEN_INSIDE,
+                        exact: false,
                     };
                     let hop = hop(
                         HopKind::Encloses,

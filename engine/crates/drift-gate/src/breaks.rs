@@ -98,6 +98,116 @@ impl OnlyHere {
     }
 }
 
+/// A way to do a capability its requirement sanctions.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Use {
+    /// The place, as `only_in` writes it: `app/net/client.py::request`.
+    pub place: String,
+    /// What to call, as code writes it: `app.net.client.request`.
+    pub said: String,
+    /// Where it is defined, from the checked folder, when it is found.
+    pub file: Option<String>,
+    /// Its line, from 1.
+    pub line: Option<u64>,
+}
+
+impl Use {
+    /// What to call, and where it is defined if that is known.
+    #[must_use]
+    pub fn line(&self) -> String {
+        match (&self.file, self.line) {
+            (Some(file), Some(line)) => format!("{}, defined at {file}:{line}", self.said),
+            _ => self.said.clone(),
+        }
+    }
+}
+
+/// A call that carries a capability outside the places its requirement
+/// lets it be (`capability =`, docs/capabilities.md).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CapabilityBreak {
+    /// The capability, by its name: `http`.
+    pub capability: String,
+    /// Its title: `Calls out over HTTP`.
+    pub title: String,
+    /// The door of the runtime, or the package, it goes out by.
+    pub door: String,
+    /// How drift knows the call carries it.
+    pub why: String,
+    /// How the effect is known: `table`, `read`, `lock`, `declared`.
+    pub origin: String,
+    /// The package it is a call of, as `name@version` where the version
+    /// is known.
+    pub package: Option<String>,
+    /// Whether drift holds the call to the requirement: sure of it, and
+    /// of the package's effect (it blocks); otherwise it is not sure.
+    pub holds: bool,
+    /// The sanctioned ways to do it instead.
+    #[serde(rename = "use")]
+    pub uses: Vec<Use>,
+    /// For a call of a package `.drift/effects.lock` does not name, where
+    /// the requirement says `no_unrecorded`: the package.
+    pub unrecorded_package: Option<String>,
+}
+
+impl CapabilityBreak {
+    fn read(said: &Value) -> Option<Self> {
+        let capability = said["capability"].as_str()?.to_string();
+        let package = said["package"]["name"]
+            .as_str()
+            .map(|name| match said["package"]["version"].as_str() {
+                Some(version) => format!("{name}@{version}"),
+                None => name.to_string(),
+            });
+        Some(Self {
+            capability,
+            title: word(&said["title"]).to_string(),
+            door: word(&said["door"]).to_string(),
+            why: word(&said["why"]).to_string(),
+            origin: word(&said["origin"]).to_string(),
+            package,
+            holds: said["holds"].as_bool().unwrap_or(false),
+            uses: said["use"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|way| Use {
+                    place: word(&way["place"]).to_string(),
+                    said: word(&way["said"]).to_string(),
+                    file: optional(&way["file"]),
+                    line: way["line"].as_u64(),
+                })
+                .collect(),
+            unrecorded_package: optional(&said["unrecorded_package"]),
+        })
+    }
+
+    /// The line that says what it breaks: the capability, what is
+    /// called, and where it may be.
+    #[must_use]
+    pub fn breaks(&self, shown: &str, places: &str) -> String {
+        match &self.unrecorded_package {
+            Some(package) => format!(
+                "unrecorded package {package}: .drift/effects.lock does not say what it does"
+            ),
+            None => format!(
+                "{} ({}): {shown} is called here, outside {places}",
+                self.capability, self.title
+            ),
+        }
+    }
+
+    /// The line that says what to do instead.
+    #[must_use]
+    pub fn uses_line(&self) -> String {
+        if self.unrecorded_package.is_some() {
+            return "run drift capabilities sync, and seal what it writes".to_string();
+        }
+        let ways: Vec<String> = self.uses.iter().map(Use::line).collect();
+        ways.join("; or ")
+    }
+}
+
 /// What breaks a requirement.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Break {
@@ -119,6 +229,10 @@ pub struct Break {
     /// For a call made where it may not be: what is called, of which
     /// marks, and where it may be. None for a path.
     pub only_here: Option<OnlyHere>,
+    /// For a call that carries a capability where it may not be: the
+    /// capability, why, and the ways to use. None otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capability: Option<CapabilityBreak>,
     /// Where it breaks: a path's sink, or the place itself.
     pub file: String,
     /// The line, from 1.
@@ -326,6 +440,7 @@ impl Break {
             uncertain,
             by: broken["by"].as_str().unwrap_or("call").to_string(),
             only_here,
+            capability: CapabilityBreak::read(&broken["capability"]),
             file: word(&broken["file"]).to_string(),
             line: at(place, "line") + 1,
             column: at(place, "column") + 1,

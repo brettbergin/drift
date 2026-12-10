@@ -48,6 +48,14 @@
 //! door's package is worked out to be a file of the folder's (`import
 //! random` beside a `random.py`): which of the two a program gets is
 //! decided where it is started, so the site is said and is not sure.
+//! A site that is a call of a package's name
+//! ([`crate::EffectSite::origin`]) is not sure either where a call
+//! inside the package was worked out by a name alone
+//! ([`crate::EffectSite::certain`]). That holds here
+//! whatever the folder's effects lock records: a chain inside the
+//! folder is sure only by what was worked out, and what a lock makes
+//! of a site ([`crate::EffectSite::holds`]) is for the ways of a
+//! capability to count (`crate::ways`), not for a chain.
 //!
 //! Where there is no sure chain the shortest chain is kept, and the
 //! effect is not sure. The chain kept is the shortest of its kind,
@@ -77,7 +85,7 @@ use crate::census;
 use crate::graph::{Bounds, File, Known, Map, Node, Resolved, Target, innermost};
 use crate::only::written_in;
 use crate::own;
-use crate::{Call, EffectHow, Place, indent, shown};
+use crate::{Call, EffectHow, EffectSite, Origin, Place, indent, shown};
 
 /// How many calls are looked at for each of [`Bounds::steps`]: a
 /// look's steps each weigh what is handed on, and these do not.
@@ -173,6 +181,16 @@ pub struct Arrival {
     /// Whether it is sure to be the door: as its file said, and the
     /// folder has no file the door's package could be instead.
     pub sure: bool,
+    /// Where the door comes from: a pack's table, or what was read or
+    /// recorded of a package ([`crate::Origin`]). Not written out
+    /// with the rest: a door of a pack's table is as it was before a
+    /// package could be one, and who answers says it of the others.
+    #[serde(skip)]
+    pub origin: Origin,
+    /// Of a door read of a package: whether no call between the name
+    /// and the runtime's door was worked out by a name alone.
+    #[serde(skip)]
+    pub certain: bool,
 }
 
 /// One effect a place reaches, without its chain.
@@ -246,8 +264,15 @@ impl Reached {
                 } else {
                     format!("{}.{}", door.module, door.name)
                 };
+                // What says so, where it is no pack's table.
+                let from = match door.origin {
+                    Origin::Table => "",
+                    Origin::Read => " (read of its package)",
+                    Origin::Lock => " (by the effects lock)",
+                    Origin::Declared => " (declared in the effects lock)",
+                };
                 lines.push(format!(
-                    "{}:{}  {} reaches {named}: {}{}",
+                    "{}:{}  {} reaches {named}: {}{}{from}",
                     door.file,
                     door.at.line + 1,
                     within(&door.function),
@@ -385,6 +410,10 @@ pub struct Summaries {
     /// For each place, the effect sites it has itself: which of its
     /// file's, and whether sure here.
     own: Vec<Vec<(u32, bool)>>,
+    /// The effect sites whose door's package is worked out to be a
+    /// file of the folder's, and so are not sure whatever else is
+    /// known of them: by file, and which of its sites.
+    shadowed: HashSet<(usize, u32)>,
     /// The calls, by the file they are written in, then by which of
     /// its calls, then by where they go.
     edges: Vec<Edge>,
@@ -393,16 +422,46 @@ pub struct Summaries {
     /// For each place, how many calls are to it from outside it, and
     /// how many of those are not sure.
     callers: Vec<(u32, u32)>,
+    /// The calls into each place: where each place's start among
+    /// them, and which of `edges` each is.
+    into: (Vec<u32>, Vec<u32>),
 }
 
 /// The first name of `module`: the package a door is of.
-fn package(module: &str) -> &str {
+pub(crate) fn package(module: &str) -> &str {
+    // A package of a scope is named by both (`@aws-sdk/client-s3`).
+    if module.starts_with('@')
+        && let Some((scope, rest)) = module.split_once('/')
+    {
+        let name = rest.split(['.', '/']).next().unwrap_or("");
+        return &module[..scope.len() + 1 + name.len()];
+    }
     module
         .strip_prefix("node:")
         .unwrap_or(module)
         .split(['.', ':', '/'])
         .find(|part| !part.is_empty())
         .unwrap_or("")
+}
+
+/// The packages file `file` (`read`) imports that are worked out to
+/// be files of the folder's (`import random` beside a `random.py`).
+pub(crate) fn folders_packages<'a>(map: &Map<'_>, file: usize, read: &'a File) -> HashSet<&'a str> {
+    read.facts
+        .imports
+        .iter()
+        .filter(|import| {
+            !import.module.starts_with('.') && map.imported_from_folder(file, &import.local)
+        })
+        .map(|import| package(&import.module))
+        .collect()
+}
+
+/// Whether `site` is of a door whose package is one of `folders`
+/// ([`folders_packages`]): then it is not the door, and nothing
+/// recorded of a package of that name makes it count.
+pub(crate) fn folders_door(folders: &HashSet<&str>, site: &EffectSite) -> bool {
+    site.how == EffectHow::Import && folders.contains(package(&site.module))
 }
 
 /// What is called, without space and with one way of writing a dot.
@@ -605,6 +664,22 @@ impl Judge<'_> {
         let callee = chain_of(&call.callee);
         let parts: Vec<&str> = callee.split('.').collect();
         let head = parts[0];
+        // Worked out by where the language says names are
+        // (`crate::resolve`): it is what was written, unless the name
+        // it starts with is one the function is handed, or one the
+        // file puts a value in. No value hides a constant, nor what a
+        // path in Rust starts with (`store::load`), which is a module
+        // or a type.
+        if target.exact {
+            let named_apart = sent_to(&read.facts.text, call).is_some()
+                || (parts.len() > 1 && call.callee.contains("::"));
+            // What hides a package in Go was looked for where the
+            // call was worked out (`Map::targets`), by the names a
+            // function is handed and not the types after them.
+            let package = read.family == "go" && parts.len() > 1;
+            return named_apart
+                || ((package || !self.handed(from, head)) && !self.put(from.file, head));
+        }
         // What the function is handed under a name is not the folder's
         // function of that name; its own (`self`) is what it is.
         // Where what is called is kept as the method's name alone
@@ -761,31 +836,25 @@ pub fn summaries(files: &[File], known: &[Known], bounds: &Bounds) -> Summaries 
     // What each place does itself.
     let mut names: BTreeSet<&str> = BTreeSet::new();
     let mut own: Vec<Vec<(u32, bool)>> = vec![Vec::new(); count];
+    let mut shadowed: HashSet<(usize, u32)> = HashSet::new();
     // For each file, where its calls of doors start.
     let mut doors: Vec<Vec<usize>> = vec![Vec::new(); files.len()];
     for (file, read) in files.iter().enumerate() {
         if read.facts.effects.is_empty() {
             continue;
         }
-        // The packages this file imports that are worked out to be
-        // files of the folder's.
-        let folders: HashSet<&str> = read
-            .facts
-            .imports
-            .iter()
-            .filter(|import| {
-                !import.module.starts_with('.') && map.imported_from_folder(file, &import.local)
-            })
-            .map(|import| package(&import.module))
-            .collect();
+        let folders = folders_packages(&map, file, read);
         for (index, site) in read.facts.effects.iter().enumerate() {
             names.insert(site.effect.as_str());
             let place = match innermost(&read.facts.functions, &site.bytes, None) {
                 Some(function) => owner[file][function],
                 None => top[file],
             };
-            let sure = site.sure
-                && !(site.how == EffectHow::Import && folders.contains(package(&site.module)));
+            let folders_own = folders_door(&folders, site);
+            if folders_own {
+                shadowed.insert((file, index as u32));
+            }
+            let sure = site.sure && site.certain && !folders_own;
             own[place as usize].push((index as u32, sure));
             if site.call {
                 doors[file].push(site.bytes.start);
@@ -958,9 +1027,11 @@ pub fn summaries(files: &[File], known: &[Known], bounds: &Bounds) -> Summaries 
         top,
         owner,
         own,
+        shadowed,
         edges,
         got,
         callers,
+        into,
     };
     all.truncated |= all.got.iter().flatten().any(|got| all.said(got).cut);
     all
@@ -1065,6 +1136,12 @@ impl Summaries {
     /// reach it surely and how many not.
     #[must_use]
     pub fn counts(&self) -> Vec<Count> {
+        self.counts_where(|_| true)
+    }
+
+    /// As [`Summaries::counts`], of the places `keep` says alone.
+    #[must_use]
+    pub fn counts_where(&self, keep: impl Fn(Scope) -> bool) -> Vec<Count> {
         let mut counts: Vec<Count> = self
             .effects
             .iter()
@@ -1074,12 +1151,17 @@ impl Summaries {
                 unsure: 0,
             })
             .collect();
-        for got in self.got.iter().flatten() {
-            let count = &mut counts[got.effect as usize];
-            if self.said(got).sure {
-                count.sure += 1;
-            } else {
-                count.unsure += 1;
+        for (place, gots) in self.got.iter().enumerate() {
+            if !keep(self.scopes[place]) {
+                continue;
+            }
+            for got in gots {
+                let count = &mut counts[got.effect as usize];
+                if self.said(got).sure {
+                    count.sure += 1;
+                } else {
+                    count.unsure += 1;
+                }
             }
         }
         counts
@@ -1135,6 +1217,8 @@ impl Summaries {
             call: site.call,
             native: site.native,
             sure,
+            origin: site.origin,
+            certain: site.certain,
         }
     }
 
@@ -1316,20 +1400,26 @@ impl Summaries {
                 site.call && site.bytes == written.bytes
             })
             .map(|(site, sure)| self.arrival(files, place, *site, *sure));
-        if let Some(door) = &door
-            && let Some(effect) = self.effects.iter().position(|name| *name == door.effect)
-        {
-            effects.insert(
-                effect as u16,
-                Reached {
+        // Each effect it has as one: a call of a name of a package
+        // that was read has every effect the name reaches.
+        let doors = self.own[place]
+            .iter()
+            .filter(|(site, _)| {
+                let site = &read.facts.effects[*site as usize];
+                site.call && site.bytes == written.bytes
+            })
+            .map(|(site, sure)| self.arrival(files, place, *site, *sure));
+        for door in doors {
+            if let Some(effect) = self.effects.iter().position(|name| *name == door.effect) {
+                effects.entry(effect as u16).or_insert(Reached {
                     effect: door.effect.clone(),
                     sure: door.sure,
                     depth: 0,
                     cut: false,
                     chain: Vec::new(),
-                    door: Some(door.clone()),
-                },
-            );
+                    door: Some(door),
+                });
+            }
         }
         // What it calls.
         let key = |edge: &Edge| (self.scopes[edge.from as usize].file, edge.call as usize);
@@ -1381,6 +1471,100 @@ impl Summaries {
             indent,
             door,
             effects: effects.into_values().collect(),
+        }
+    }
+}
+
+/// How many places reach one place by the calls worked out
+/// ([`Summaries::users`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Users {
+    /// How many places reach it, through any number of calls: the
+    /// functions that call it, those that call them, and so on.
+    pub users: usize,
+    /// How many of those reach it only through a call that is not
+    /// sure.
+    pub unsure: usize,
+    /// How many files those places are in.
+    pub files: usize,
+}
+
+/// What a way of doing a capability needs of the summaries
+/// (`crate::ways`).
+impl Summaries {
+    /// The effect sites `scope` has itself: which of its file's
+    /// ([`crate::Facts::effects`]), and whether each is sure here.
+    #[must_use]
+    pub fn sites(&self, scope: Scope) -> &[(u32, bool)] {
+        self.id(scope).map_or(&[], |place| &self.own[place])
+    }
+
+    /// Whether site `site` of file `file` is of a door whose package
+    /// is worked out to be a file of the folder's (`import random`
+    /// beside a `random.py`): it is then not sure, and nothing
+    /// recorded of a package of that name makes it count.
+    #[must_use]
+    pub fn folders_own(&self, file: usize, site: u32) -> bool {
+        self.shadowed.contains(&(file, site))
+    }
+
+    /// How many files the calls worked out to be to `scope` from
+    /// another place are written in, and how many of those files
+    /// have such a call that is sure.
+    #[must_use]
+    pub fn caller_files(&self, scope: Scope) -> (usize, usize) {
+        let Some(place) = self.id(scope) else {
+            return (0, 0);
+        };
+        let (start, calls) = &self.into;
+        let (mut files, mut sure): (BTreeSet<usize>, BTreeSet<usize>) = Default::default();
+        for index in &calls[start[place] as usize..start[place + 1] as usize] {
+            let edge = &self.edges[*index as usize];
+            let file = self.scopes[edge.from as usize].file;
+            files.insert(file);
+            if edge.sure {
+                sure.insert(file);
+            }
+        }
+        (files.len(), sure.len())
+    }
+
+    /// The places that reach `scope` through the calls worked out,
+    /// however many calls away: what would have to change if what
+    /// `scope` does were done another way. A place counts once; it is
+    /// sure where every call of some chain from it is.
+    #[must_use]
+    pub fn users(&self, scope: Scope) -> Users {
+        let Some(seed) = self.id(scope) else {
+            return Users::default();
+        };
+        let (start, calls) = &self.into;
+        // 1: reached by any calls; 2: by sure calls alone.
+        let mut seen: HashMap<u32, u8> = HashMap::new();
+        for only_sure in [true, false] {
+            let mark = if only_sure { 2 } else { 1 };
+            let mut queue: VecDeque<u32> = VecDeque::from([seed as u32]);
+            let mut been: HashSet<u32> = HashSet::from([seed as u32]);
+            while let Some(at) = queue.pop_front() {
+                let range = start[at as usize] as usize..start[at as usize + 1] as usize;
+                for &index in &calls[range] {
+                    let edge = &self.edges[index as usize];
+                    if (only_sure && !edge.sure) || !been.insert(edge.from) {
+                        continue;
+                    }
+                    seen.entry(edge.from).or_insert(mark);
+                    queue.push_back(edge.from);
+                }
+            }
+        }
+        let files: BTreeSet<usize> = seen
+            .keys()
+            .map(|place| self.scopes[*place as usize].file)
+            .collect();
+        Users {
+            users: seen.len(),
+            unsure: seen.values().filter(|mark| **mark == 1).count(),
+            files: files.len(),
         }
     }
 }
