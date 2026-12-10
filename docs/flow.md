@@ -2607,7 +2607,7 @@ wrong) says why.
 
 Flow > Flow Console (Cmd+Opt+Shift+F) opens this as a tab of the
 folder's, one per folder: Overview, Sources & Sinks, Assertions,
-Reviews, and Look, each
+Capabilities, Reviews, and Look, each
 with a count at the side. What it shows comes
 only from `flow.config`, read again when the folder's files change and
 when a look or a check ends; every change goes through
@@ -2729,8 +2729,8 @@ new assertion through that mark for you to finish: none is guessed.
 
 #### Capabilities
 
-On Linux the console has a sixth section, Capabilities (the Mac's
-comes with C8 of docs/capabilities.md). Flow > Capabilities
+The console has a sixth section, Capabilities, the same on the Mac
+and on Linux (C7 and C8 of docs/capabilities.md). Flow > Capabilities
 (`flow.capabilities`) opens the console there; the count at the side
 is how many capabilities the folder holds. It runs the census over
 capabilities (The census over capabilities, above) when opened, and
