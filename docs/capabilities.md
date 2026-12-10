@@ -252,11 +252,11 @@ touches Swift or what Swift tests read from the engine.
 
 ## Status
 
-Nothing is built yet. This table is kept as each lands.
+C1 stands for Python. This table is kept as each lands.
 
 | | Stands |
 |---|---|
-| C1 | not started |
+| C1 | done for Python (`packs/python/effects.toml`, `flow.effects`; docs/flow.md "Effects"); other languages' tables in progress |
 | C2 | not started |
 | C3 | not started |
 | C4 | not started |

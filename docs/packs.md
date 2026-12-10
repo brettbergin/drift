@@ -14,6 +14,7 @@ packs/python/
     folds.scm          what folds where indentation does not say (optional)
     locals.scm         where names are declared and used (optional)
   flow.toml            its sources and sinks, for flow (optional; flow.md)
+  effects.toml         its runtime's doors (optional; below, and flow.md)
   tests/
     sample.py          a sample, named as such a file would be
     expect.txt         what a person would say its pieces are
@@ -105,6 +106,73 @@ What the packs say:
 
 Rust's tests written inside a file (`#[cfg(test)] mod tests`) are part
 of that file, and are read with it.
+
+## Its runtime's doors: effects.toml
+
+`effects.toml` is the pack's boundary table: the names of the
+language's own runtime and standard library through which a program
+touches the world outside itself, each with the one effect it has
+(docs/capabilities.md, docs/flow.md "Effects"). It is read with the
+pack's `flow.toml`, and only a pack that has a `flow.toml` is read at
+all.
+
+```toml
+# One [[door]] for each group of names of one module with one effect.
+[[door]]
+effect = "net.http"        # which effect (the list is below)
+module = "http.client"     # the module, as a file imports it
+names = ["HTTPConnection", "HTTPSConnection"]
+
+[[door]]
+effect = "env"
+module = "os"
+names = ["environ"]
+uses = true                # a mention is the effect, not only a call
+
+[[door]]
+effect = "stream"
+module = ""                # the language's own names: nothing imports them
+names = ["print"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "cryptography.fernet"
+names = ["*"]              # every name of the module, and of what is in it
+native = true              # a compiled package that is itself the door
+```
+
+- `effect` is one of `net`, `net.http`, `net.smtp`, `net.dns`,
+  `net.raw`, `fs.read`, `fs.write`, `env`, `env.write`, `proc`,
+  `clock`, `clock.sleep`, `random`, `random.secure`, `crypto.cipher`,
+  `crypto.digest`, `crypto.sign`, `crypto.kdf`, `db`, `stream`,
+  `native`.
+- `module` is the module as an import names it (`http.client`,
+  `node:fs` or `fs`, `net/http`, `std::fs`). Empty is the language's
+  own names, which no file imports: `open`, `print`, `fetch`,
+  `process.env`, `console.log`.
+- `names` are names in the module. A dotted name is a member of one
+  (`environ.get`, `datetime.now`, `Client.Do`). `*` alone is every
+  name of the module and of the modules in it; a name written out
+  wins over `*`, and the longer module over the shorter. `*` cannot
+  be a name of the language's own (`module = ""`).
+- `uses = true` makes any mention of the name the effect
+  (`os.environ["HOME"]`, `"CI" in os.environ`, `process.env.HOME`),
+  not only a call of it. It needs the pack's `flow.toml` to say what
+  a mention is: `uses`, a query that captures a name or a chain of
+  names as `@use`, and what holds names that are no mention (an
+  import) as `@skip`.
+- `native = true` is for a third-party package that is compiled code,
+  which drift cannot read, and is itself the door. Only a door of
+  `crypto.*` or `db` may be one.
+- Only the runtime is named. A library that reaches a door
+  (`requests`, `axios`, `reqwest`) is in no table: what it does is
+  told by reading it where it is installed.
+- A catalog that inherits (`inherits = "javascript"`) has the other
+  pack's doors and then its own.
+- A door that is wrong (an effect that is none, no names, `native`
+  with another effect) is left out and said as a problem
+  (`python/effects.toml: ...`); the rest stand. A file that is not
+  TOML, or has a word nobody knows, has no doors and is said.
 
 ## What macOS calls its files
 

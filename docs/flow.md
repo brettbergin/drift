@@ -492,6 +492,16 @@ imports = '''
 # Optional. The methods the language's own values have.
 builtins = ["join", "items", "split", "read_text"]
 
+# Optional. What may be a mention of one of the runtime's doors
+# (Effects, below): a name or a chain of names as @use, and what
+# holds names that are no mention as @skip.
+uses = '''
+(attribute) @use
+(identifier) @use
+(import_statement) @skip
+(import_from_statement) @skip
+'''
+
 [[source]]
 name = "Flask request data"   # what a report calls it
 kind = "request"              # the sort of thing, in a word
@@ -554,6 +564,79 @@ The kinds the packs use: sources `request`, `environment`, `argv`,
 `token`, `random`, `sql-connect`, `http-client`, `subprocess`,
 `deserialize`.
 Ruby's catalog has only families yet: a look finds no path in Ruby.
+
+## Effects
+
+An effect site is a place in a file that touches the world outside
+the program through one of its runtime's doors: a socket, a file, the
+environment, another program, the clock, randomness, a cipher or a
+digest, a database, standard output, native code. Each pack names its
+language's doors in `effects.toml` (docs/packs.md), and
+docs/capabilities.md says what effects are for. This is the first
+part of that plan: only a file's own sites, by the runtime's names.
+What a function reaches through the functions it calls, and what a
+library reaches, are not worked out yet.
+
+```python
+import os
+import urllib.request as request
+from subprocess import run
+
+def sync(url):
+    token = os.environ["TOKEN"]        # env        os.environ (a mention)
+    page = request.urlopen(url)        # net.http   urllib.request.urlopen
+    run(["logger", "synced"])          # proc       subprocess.run
+    print(page.status)                 # stream     print (the language's own)
+```
+
+A site is found only where the file itself says what is called:
+
+- **By its imports.** What is called is written out by what the file
+  imports: `import a.b`, `import a.b as c`, `from a import b`,
+  `from a import b as c`, and a chain from any of them
+  (`urllib.request.urlopen`, `os.path.exists`). It is a site if
+  what that comes to, module and name, is a door.
+- **As the language's own name.** `open`, `print`: a door with no
+  module. It is a site unless the file makes that name its own: a
+  function it defines, a name it imports, something a function is
+  handed, or a name a value is put in. A method of a class does not
+  hide it (`def open(self)` beside a bare `open(path)`).
+- **By a mention**, for a door that says so (`uses = true`):
+  `os.environ["HOME"]`, `os.environ.get("HOME")`,
+  `"CI" in os.environ`, `sys.stderr`. The site is as much of what is
+  written as names the door.
+
+And nowhere else:
+
+- A name imported from a file of the folder's (`from .storage import
+  open`), or from a module that is not the door's (`from helpers
+  import urlopen`), is not the door, whatever it is called.
+- A method of a value is no site: after `conn =
+  http.client.HTTPSConnection(host)`, `conn.request(...)` is a call
+  on a value whose type nobody said. The call that made the value is
+  the site.
+- A library is no door: `requests.get(url)` has no effect here.
+- A name handed to the function it is used in is that function's
+  (`def wait(time): time.sleep(1)`).
+
+Every site says how it was worked out (`how`: `import` or `global`)
+and whether it is `sure`. Nothing here goes by a name alone, so a
+site is sure, with one exception: a name the file imports from two
+places, of which a door is one (`try: from Crypto.Cipher.DES import
+new as des`, then `except ImportError: from pydes import des`). Which
+the file got is decided as it runs, so the site is said and is not
+sure. What is not looked at, and so can be wrong: the mode
+`open` is handed (it is `fs.read` whatever it is), whether a mention
+of `os.environ` reads or sets, a module of the folder's own that has
+a door's name and is imported as the door is (`import random` beside
+a `random.py`), a value put in the name a module was imported as,
+and what `from x import *` brings in.
+
+Sites are among what is kept of a file (`effects`, beside its
+sources and sinks), and are judged from what the file's tree said as
+marks are: a table changed reads no file through again, unless what
+changed is which doors are doors by a mention. `flow.effects` answers
+with one file's.
 
 ## A folder's own rules: .drift/flow.toml
 
@@ -1054,6 +1137,7 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.mark`    | `workspace`, `name`, `as` (`source`, `sink`, or `mark`), `kind?` (for a mark: what it is for), `defined?` (`{file, line}`) | `{path, changed, defined}` |
 | `flow.review`  | `workspace`, `fingerprint`, `verdict?` (`fine` or `fix`; left out takes it back), `note?`, `title?` | `{path, changed}` |
 | `flow.catalog` | `workspace`                                       | `{languages, disabled, requirements, problems}`: for each language, its family and the rules in force, its `marks` among them; each rule the folder switches off, as `{name, language, kind, framework, as}`; and what the folder requires |
+| `flow.effects` | `doc`, or `path` and `text?` (left out: the file is read) | `{language, effects, problems}`: each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native}` (Effects, above) |
 | `flow.config`  | `workspace`                                       | Everything that sets what is looked for, as one thing (above) |
 | `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire` |
 | `flow.config_try` | `workspace`, `as`, `language`, `query?`, `symbols?` | `{places, truncated, problem}`: where the rule would find its places, nothing written |
