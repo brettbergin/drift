@@ -1089,6 +1089,46 @@ pub(super) fn blank(text: &str, rust: bool) -> String {
             let end = end.min(bytes.len());
             space(&mut out, at, end);
             at = end;
+        } else if rust
+            && byte == b'r'
+            && (at == 0
+                || !is_word(bytes[at - 1])
+                || (bytes[at - 1] == b'b' && (at < 2 || !is_word(bytes[at - 2]))))
+            && matches!(next, Some(b'"' | b'#'))
+        {
+            // A raw string: `r"..."`, `r#"..."#`.
+            let hashes = bytes[at + 1..]
+                .iter()
+                .take_while(|byte| **byte == b'#')
+                .count();
+            if bytes.get(at + 1 + hashes) != Some(&b'"') {
+                at += 1;
+                continue;
+            }
+            let close = format!("\"{}", "#".repeat(hashes));
+            let from = at + 2 + hashes;
+            let end = text[from..]
+                .find(&close)
+                .map_or(bytes.len(), |end| from + end);
+            space(&mut out, from, end);
+            at = (end + close.len()).min(bytes.len());
+        } else if rust && byte == b'\'' {
+            // A character (`'"'`, `'\''`), or a lifetime (`'a`).
+            let width = text[at + 1..].chars().next().map_or(1, char::len_utf8);
+            let end = if next == Some(b'\\') {
+                text.get(at + 3..)
+                    .and_then(|rest| rest.find('\''))
+                    .map(|end| at + 3 + end)
+            } else {
+                (bytes.get(at + 1 + width) == Some(&b'\'')).then_some(at + 1 + width)
+            };
+            match end {
+                Some(end) if end - at <= 12 => {
+                    space(&mut out, at + 1, end);
+                    at = end + 1;
+                }
+                _ => at += 1,
+            }
         } else if byte == b'"' {
             let mut end = at + 1;
             while end < bytes.len() && bytes[end] != b'"' {

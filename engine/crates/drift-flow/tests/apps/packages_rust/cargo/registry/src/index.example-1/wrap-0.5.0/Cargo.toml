@@ -1,0 +1,8 @@
+[package]
+name = "wrap"
+version = "0.5.0"
+edition = "2021"
+
+[dependencies]
+fakehttp = "1.2"
+dual = "1.1"

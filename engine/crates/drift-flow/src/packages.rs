@@ -59,6 +59,8 @@ use crate::{EffectHow, EffectSite, File, Kept, Lasting, Origin, Readers, indent,
 mod go;
 #[path = "packages_python.rs"]
 mod python;
+#[path = "packages_rust.rs"]
+mod rust;
 
 /// What changes what [`PackageRead`] holds: kept ones of another
 /// number are read again.
@@ -308,6 +310,7 @@ pub fn locators() -> Vec<Box<dyn Locator>> {
     vec![
         Box::new(python::Python::default()),
         Box::new(go::Go::default()),
+        Box::new(rust::Rust::default()),
     ]
 }
 

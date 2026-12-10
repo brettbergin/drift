@@ -1,0 +1,66 @@
+version = 3
+
+[[package]]
+name = "absent"
+version = "1.0.0"
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+ "absent",
+ "dual 1.0.0",
+ "fakehttp",
+ "ffi",
+ "gitdep",
+ "helper",
+ "local",
+ "native-thing",
+ "upper-case",
+ "wrap",
+]
+
+[[package]]
+name = "dual"
+version = "1.0.0"
+
+[[package]]
+name = "dual"
+version = "1.1.0"
+
+[[package]]
+name = "fakehttp"
+version = "1.2.0"
+
+[[package]]
+name = "ffi"
+version = "0.1.0"
+
+[[package]]
+name = "gitdep"
+version = "0.1.0"
+source = "git+https://git.example/gitdep#0000000"
+
+[[package]]
+name = "helper"
+version = "0.1.0"
+
+[[package]]
+name = "local"
+version = "0.1.0"
+
+[[package]]
+name = "native-thing"
+version = "0.3.0"
+
+[[package]]
+name = "upper-case"
+version = "1.0.0"
+
+[[package]]
+name = "wrap"
+version = "0.5.0"
+dependencies = [
+ "dual 1.1.0",
+ "fakehttp",
+]
