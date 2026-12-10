@@ -409,7 +409,11 @@ pub(crate) fn found_at(
         .filter(|path| {
             path.strip_prefix(prefix).is_some_and(|inside| {
                 let name = inside.rsplit('/').next().unwrap_or(inside);
-                !name.contains('.') || readers.language_of(languages, inside, || None).is_some()
+                // A go.mod or a Cargo.toml says where the packages of
+                // the files beside it are: it is read with them.
+                !name.contains('.')
+                    || matches!(name, "go.mod" | "Cargo.toml")
+                    || readers.language_of(languages, inside, || None).is_some()
             })
         })
         .collect();
