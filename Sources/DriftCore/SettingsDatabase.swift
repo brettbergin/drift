@@ -167,6 +167,18 @@ public enum KeptSettings {
         }
     }
 
+    /// What the commands of `defaults` come with, as `config.seed`
+    /// takes it for kind `key`: each command's default key as keys.toml
+    /// writes a key, and "" for one with none.
+    public static func keyEntries(_ defaults: [Keymap.Default]) -> [String: JSONValue] {
+        var entries: [String: JSONValue] = [:]
+        for entry in defaults {
+            let key = entry.key.map { KeyChord($0)?.description ?? $0 } ?? ""
+            entries[entry.command] = .string(key)
+        }
+        return entries
+    }
+
     /// Whether a file drift read before there was a database, or a
     /// theme's file, is in `folder`, waiting to be taken in.
     public static func filesWaiting(in folder: URL) -> Bool {
@@ -280,6 +292,19 @@ public final class EngineSettingsDatabase: SettingsDatabase, @unchecked Sendable
 
     public func reset(_ kind: String, _ name: String) throws {
         let _: JSONValue = try session.run(.configReset, Named(kind: kind, name: name))
+    }
+
+    private struct Seed: Encodable {
+        var kind: String
+        var entries: [String: JSONValue]
+    }
+
+    /// Keeps what the commands of `defaults` come with beside the
+    /// person's keys, as drift's (`config.seed`): a key the person sets
+    /// to its command's default is then drift's again, and not kept as
+    /// theirs. Reading keys is unchanged: only the person's are read.
+    public func seedKeys(_ defaults: [Keymap.Default]) throws {
+        let _: JSONValue = try session.run(.configSeed, Seed(kind: "key", entries: KeptSettings.keyEntries(defaults)))
     }
 
     /// A file that could not be taken in, and why.
