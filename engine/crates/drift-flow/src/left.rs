@@ -145,6 +145,46 @@ impl Left {
     pub fn any(&self) -> bool {
         self.usual || !self.ignore.is_empty()
     }
+
+    /// What of the file at `path`, whose text is `text`, is left out:
+    /// all of it ([`Left::out`]), or what it writes for its tests
+    /// ([`Left::tests_in`]). The one answer the census over
+    /// capabilities and a requirement over a capability both ask, so
+    /// that what is no way is never a break either.
+    #[must_use]
+    pub fn in_file(&self, path: &str, text: &str) -> LeftIn {
+        if self.out(path) {
+            return LeftIn {
+                all: true,
+                tests: Vec::new(),
+            };
+        }
+        LeftIn {
+            all: false,
+            tests: self.tests_in(path, text),
+        }
+    }
+}
+
+/// What of one file is left out ([`Left::in_file`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LeftIn {
+    all: bool,
+    tests: Vec<std::ops::Range<usize>>,
+}
+
+impl LeftIn {
+    /// Whether all of the file is.
+    #[must_use]
+    pub fn all(&self) -> bool {
+        self.all
+    }
+
+    /// Whether the byte `at` of the file is.
+    #[must_use]
+    pub fn at(&self, at: usize) -> bool {
+        self.all || self.tests.iter().any(|range| range.contains(&at))
+    }
 }
 
 /// Where the item that starts at `start` of `text` ends: past its

@@ -555,6 +555,60 @@ fn what_the_folder_leaves_out_is_not_its_own_code_crossing_its_edge() {
     );
 }
 
+#[test]
+fn what_a_rust_file_writes_for_its_tests_breaks_nothing_as_the_census_leaves_it_out() {
+    // The census leaves out a Rust file's `#[cfg(test)]` items and its
+    // `mod tests` (Left::tests_in); a requirement leaves out the same.
+    let walk = "\
+use std::fs;
+
+pub fn save(path: &str) {
+    fs::write(path, b\"x\").unwrap();
+}
+
+#[cfg(test)]
+fn scratch(path: &str) {
+    fs::write(path, b\"t\").unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    fn helper(path: &str) {
+        fs::write(path, b\"t\").unwrap();
+    }
+}
+";
+    let files = real(&[("src/walk.rs", walk)]);
+    let requirement = Requirement {
+        name: "one way to write a file".to_string(),
+        capability: Some("files-write".to_string()),
+        only_in: vec!["src/store.rs".to_string()],
+        ..Requirement::default()
+    };
+    let left = Left::of(None);
+    let found = broken_in(
+        &files,
+        &requirement,
+        &shipped(),
+        &Packages::default(),
+        &left,
+    );
+    assert_eq!(
+        found
+            .iter()
+            .map(|broken| broken.place().function.clone().unwrap_or_default())
+            .collect::<Vec<_>>(),
+        ["save"],
+        "{:?}",
+        said(&found)
+    );
+    // A folder that leaves nothing out has them all.
+    let found = broken(&files, &requirement);
+    assert_eq!(found.len(), 3, "{:?}", said(&found));
+}
+
 // ---- as a file writes it ----
 
 #[test]

@@ -11,7 +11,9 @@
 //! requirement, at the call: one break a call, however many of its
 //! effects carry it. What a folder leaves out of its ways (`ignore`,
 //! code kept for others: [`Left`]) is not its own code crossing its
-//! edge, and is left out here too.
+//! edge, and is left out here too, as the census leaves it out
+//! ([`Left::in_file`]: a file, or what a Rust file writes for its
+//! tests).
 //!
 //! **What blocks** is what holds ([`crate::EffectSite::holds`]): the
 //! call is sure to be of the door, and what the door does is the
@@ -269,10 +271,16 @@ pub fn check_capabilities(
             sanctioned_ways(files, &capability.sanctioned)
         };
         for (index, file) in files.iter().enumerate() {
-            if holding.left.out(&file.path) {
+            // What the census leaves out: a file, or what a Rust file
+            // writes for its tests.
+            let left_in = holding.left.in_file(&file.path, &file.facts.text);
+            if left_in.all() {
                 continue;
             }
             let outside = |bytes: &Range<usize>, at: Place| {
+                if left_in.at(bytes.start) {
+                    return false;
+                }
                 let site = Site {
                     bytes: bytes.clone(),
                     at,

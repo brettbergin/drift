@@ -1829,16 +1829,17 @@ written for its tests inside it: an item marked `#[cfg(test)]` and a
 `mod tests` (or `mod test`) block, whole. A `!` entry that names the
 file keeps them.
 
-What is left out is left out of three things and no more: the census
+What is left out is left out of four things and no more: the census
 over capabilities (such a file is no way, and is counted in no
-capability), the functions an effect summary lists and counts
+capability), a requirement over a capability (the same places: a call
+there breaks nothing), the functions an effect summary lists and counts
 (`flow.summary_poll`, which says how many files as `left_out`; a
 `file` asked for by name is answered all the same), and the finding
 of the packages a folder imports (what only a vendored copy imports
 is not read, and is in no lock). It is still read. A look follows
 data into it and out of it as before, a call into it is a call and
-counts among a way's callers, and a requirement is checked in it as
-anywhere: the gate does not go by `ignore`, and what a requirement
+counts among a way's callers, and any other requirement is checked in
+it as anywhere: the gate does not go by `ignore`, and what a requirement
 leaves alone it says itself (`only_in`). `flow.config` says the list.
 A drift from before this refuses a `.drift/flow.toml` that has
 `ignore`, as it does any key it does not know.
@@ -2083,8 +2084,11 @@ no_unrecorded = true   # optional: a package the lock does not name breaks it to
   (`app/billing/**`), so naming only the sanctioned function there
   would leave every call of it outside. A look-alike that was not
   confirmed is none of its functions and never breaks it.
-- A file the folder leaves out (`ignore`, `node_modules`, ...) is not
-  the folder's edge, and breaks nothing.
+- A file the folder leaves out (`ignore`, `node_modules`, ...), and
+  what a Rust file writes for its tests (`#[cfg(test)]`, `mod tests`),
+  is not the folder's edge, and breaks nothing: a requirement over a
+  capability leaves out what the census leaves out, asked in one
+  place (`Left::in_file`).
 - Its fingerprint is of the requirement, the capability, the file,
   the functions the call is in, and what is called, with its turn for
   a second such call in one function: lines moving do not change it,

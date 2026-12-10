@@ -108,7 +108,7 @@ pub use graph::{
 pub use held::{Carrying, Holding, SanctionedWay, check_capabilities};
 pub use lasting::Lasting;
 pub use layout::{Layout, Said, Space, SpaceKind};
-pub use left::{KEPT_FOR_OTHERS, Left};
+pub use left::{KEPT_FOR_OTHERS, Left, LeftIn};
 pub use lock::{LOCK, Lock, LockChanges, Locked, LockedEffect, LockedHow, LockedName};
 pub use lookalike::{
     BANDS, BODY_WEIGHT, CALLEES_WEIGHT, CapabilityLookalikes, EFFECTS_WEIGHT, HASHES,
