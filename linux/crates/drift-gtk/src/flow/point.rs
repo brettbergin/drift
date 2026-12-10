@@ -246,7 +246,7 @@ fn offer(window: &Window, pointed: &Pointed) {
             };
             define(
                 &this,
-                &pointed.define_args(workspace, &name, &title, words.trim(), true),
+                &pointed.define_args(workspace, &name, &title, "", true),
             );
         }
         _ => {}

@@ -1006,15 +1006,13 @@ impl Console {
         root: Option<&std::path::Path>,
     ) -> adw::PreferencesRow {
         let evidence = alike.evidence_said();
-        let mark = gtk::Image::from_icon_name("dialog-question-symbolic");
-        mark.set_tooltip_text(Some("A suggestion: not a way, never counted"));
-        mark.add_css_class("dim-label");
         let row = lines_row(
             &format!("{}  (looks like)", alike.name()),
             &[&alike.detail(), &evidence],
-            Some(mark.upcast_ref()),
+            None,
             None,
         );
+        row.set_tooltip_text(Some("A suggestion: not a way, never counted"));
         if let Some(column) = row
             .child()
             .and_then(|across| across.last_child())
