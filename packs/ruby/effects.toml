@@ -678,3 +678,75 @@ effect = "db"
 module = "SQLite3::Database"
 names = ["new", "open"]
 native = true
+
+# needs-format-extensions
+#
+# What follows waits for keys this table's reader does not have yet,
+# and is commented out until it does: take the `#` off each line, and
+# take out of the doors above what each one here says it stands for.
+#
+# `mode`: `File.open`, `File.new` and a bare `open` write where the
+# mode they are handed second says so ("w", "a", "r+", "wb"), and read
+# otherwise; a mode that is not written out is unsure. These stand for
+# `open` and `new` in File's fs.read door, and for the fs.read doors
+# of a bare `open` and of `Kernel.open`.
+#
+# [[door]]
+# effect = "fs.read"
+# module = "File"
+# names = ["open", "new"]
+# mode = { arg = 1, write = "[wax+]" }
+#
+# [[door]]
+# effect = "fs.read"
+# module = ""
+# names = ["open"]
+# mode = { arg = 1, write = "[wax+]" }
+#
+# [[door]]
+# effect = "fs.read"
+# module = "Kernel"
+# names = ["open"]
+# mode = { arg = 1, write = "[wax+]" }
+#
+# `writes`: `ENV["X"] = "y"` sets a variable. It is a mention of ENV
+# that something is put in, which is a read above.
+#
+# [[door]]
+# effect = "env.write"
+# module = ""
+# names = ["ENV"]
+# uses = true
+# writes = true
+#
+# A module wildcard: every class straight under `Digest`,
+# `OpenSSL::Digest` and `OpenSSL::Cipher` is a digest or a cipher of
+# its own (`Digest::SHA3`, `OpenSSL::Cipher::AES128`). These stand for
+# the doors above that name each class: `Digest::MD5` to
+# `Digest::RMD160` (and not `Digest::SHA2`, whose `new` alone is
+# there), `OpenSSL::Digest::MD5` to `OpenSSL::Digest::SHA512`, and
+# `OpenSSL::Cipher::AES` to `OpenSSL::Cipher::DES`.
+#
+# [[door]]
+# effect = "crypto.digest"
+# module = "Digest::*"
+# names = ["new", "digest", "hexdigest", "base64digest", "file"]
+#
+# [[door]]
+# effect = "crypto.digest"
+# module = "OpenSSL::Digest::*"
+# names = ["new", "digest", "hexdigest", "base64digest"]
+#
+# [[door]]
+# effect = "crypto.cipher"
+# module = "OpenSSL::Cipher::*"
+# names = ["new"]
+#
+# `native = true` for random.secure: rbnacl's randomness is
+# libsodium's.
+#
+# [[door]]
+# effect = "random.secure"
+# module = "RbNaCl::Random"
+# names = ["random_bytes"]
+# native = true
