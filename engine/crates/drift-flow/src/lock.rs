@@ -222,10 +222,13 @@ fn checked(package: PackageFile) -> Result<Locked, String> {
     let mut names: Vec<LockedName> = Vec::new();
     for entry in package.names {
         let written = entry.name.trim().to_string();
+        // A name of a module further in the package is written from
+        // the package too, where the language writes that with a
+        // slash (`lodash/fp.merge`).
         let inside = written == name
             || written
                 .strip_prefix(name.as_str())
-                .is_some_and(|rest| rest.starts_with('.'));
+                .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('/'));
         if !inside {
             return Err(format!(
                 "{of} has the name \"{written}\", which is not one of its own: a name is written \

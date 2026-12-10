@@ -429,6 +429,13 @@ pub struct Summaries {
 
 /// The first name of `module`: the package a door is of.
 pub(crate) fn package(module: &str) -> &str {
+    // A package of a scope is named by both (`@aws-sdk/client-s3`).
+    if module.starts_with('@')
+        && let Some((scope, rest)) = module.split_once('/')
+    {
+        let name = rest.split(['.', '/']).next().unwrap_or("");
+        return &module[..scope.len() + 1 + name.len()];
+    }
     module
         .strip_prefix("node:")
         .unwrap_or(module)
