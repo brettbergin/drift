@@ -98,7 +98,7 @@ What the packs say:
 |-----------------------------------|--------------------------------|------------------|
 | Go                                | `*_test.go`                    | `testdata`       |
 | Python                            | `test_*.py`, `*_test.py`, `conftest.py` | `tests` |
-| JavaScript, TypeScript, TSX       | `*.test.*`, `*.spec.*`         | `__tests__`      |
+| JavaScript, TypeScript, TSX       | `*.test.*`, `*.spec.*`         | `__tests__`, `test`, `tests` |
 | Rust                              |                                | `tests`          |
 | C                                 |                                | `test`, `tests`  |
 | Swift                             |                                | `Tests`          |

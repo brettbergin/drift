@@ -46,4 +46,4 @@ path = "typescript"
 # (docs/packs.md).
 [tests]
 files = ["*.test.*", "*.spec.*"]
-folders = ["__tests__"]
+folders = ["__tests__", "test", "tests"]

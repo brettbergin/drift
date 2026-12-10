@@ -39,4 +39,4 @@ rev = "44c892e0be055ac465d5eeddae6d3e194424e7de"
 # (docs/packs.md).
 [tests]
 files = ["*.test.*", "*.spec.*"]
-folders = ["__tests__"]
+folders = ["__tests__", "test", "tests"]
