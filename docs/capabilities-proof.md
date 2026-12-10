@@ -1,0 +1,444 @@
+# Capabilities, held to real code
+
+An agent that adds a second way to do a held capability, written the
+way agents write it (`os.environ[...]`, `fetch(...)`,
+`http.client.HTTPSConnection`, `exec.Command`,
+`std::process::Command::new`, `Net::HTTP.get`, `requests.post` once
+the lock records it), was refused in every one of six real
+repositories, by `git commit` and by `git commit --no-verify` alike,
+and was told what to use instead. The sanctioned way, and debt moved
+within its file, went through in all six. Choosing the three widest
+capabilities of each left 0 new blocking breaks.
+
+It does not yet do all that docs/capabilities.md promises. **Zero
+false blocks was not met**: of the accepted sites that would block if
+new, 23 are false, and four were refused as new commits
+(`werkzeug.utils.send_file` as hashing, `semver.satisfies` as
+configuration, `huh.NewInput` as running a program,
+`same_file::Handle::from_path` as writing a file). Every false one
+is a call of a package whose capability drift guessed: through a
+link by a method's name that the lock then records as fact, through a
+constructor's every method, or through an effect that is incidental
+to the call. No call of a runtime's own door was a false block. And
+there is a **miss that lets a second way in**: in Go, Python and
+TypeScript, a door's call inside a function whose parameter or result
+types name the door's module (`func f() *exec.Cmd { return
+exec.Command(..) }`) is not seen at all; such a commit went through.
+
+What is said and not blocked was as documented: a call drift is not
+sure of (Go's `client.Do`, a package read live and not yet in the
+lock) is said by `drift check` and `drift capabilities explain`, never
+blocks, and is not said by the hook that lets it through. What drift
+cannot see (a package not installed, axios's verbs, Faraday without
+its gems, Ruby's `attr_encrypted`) is said by nobody but `drift
+capabilities sync`, which lists the unknown packages.
+
+This is milestone C9 of docs/capabilities.md; December 2026, drift
+0.1.61 (commit 836ae25), release build, four cores, one reader. It
+proves less than it may seem to: six repositories at one commit each,
+read by one person, and a few dozen commits made by a script.
+
+## What was read
+
+Copies of each repository, made into a plain git repository of one
+commit, so that nothing was run in the originals. Tests are left out,
+as the census leaves them.
+
+| Repository | Commit | Mostly | Files read | Dependencies where the copy had them |
+|---|---|---|---|---|
+| pallets/flask | 49943b5 | Python | 36 | a `.venv` with werkzeug, jinja2, itsdangerous, click, blinker, markupsafe (`pip install --no-deps`); later requests |
+| sqlmapproject/sqlmap | 9c36bb0 | Python | 597 | none: it has no requirements, and `thirdparty/` is left out as vendored |
+| juice-shop/juice-shop | 9fdb1f8 | TypeScript | 418 | `node_modules` with express, jsonwebtoken, express-jwt, sequelize, sqlite3, js-yaml, winston, morgan, multer, otplib, unzipper, proxy-agent, socket.io (259 packages, `--ignore-scripts`); later axios |
+| GitLab (`app/models`, `app/services`, `lib`, `config`) | fd798006 | Ruby | 8464 | none: the gems were not installed |
+| cli/cli (GitHub CLI) | 43d670f | Go | 751 | `go mod download` |
+| BurntSushi/ripgrep | 3e85c6c | Rust | 97 | `cargo fetch` |
+
+## The census
+
+`drift capabilities --json` and `--all`. "Ways" are a function's own
+crossings of the edge; "sure" is ways with a site that holds. Timings
+in seconds: cold is the first run on the machine with a new store
+(packages read from disk for the first time), warm the second.
+
+| Repository | Widest capabilities (ways, sure, through, files) | Cold | Warm |
+|---|---|---|---|
+| flask | config 10, 10, 3 (os, werkzeug, click), 4; hashing 6, 3, 3, 4; http 2, 2, 1 (werkzeug), 2 | 2.3 | 0.26 |
+| sqlmap | files-write 68, 68, 5, 26; hashing 50, 49, 3, 15; random 47, 47, 3, 30; network 29; config 19; database 19 (sqlite3, psycopg2, pymssql); http 4, 0 | 4.9 | 3.6 |
+| juice-shop | config 32, 28, 4, 25; files-write 14, 14, 2, 12; random 11, 11, 2, 8; http 7, 7 (`fetch`), 4 | 11.5 | 2.0 to 2.4 |
+| gocli | files-write 98, 98, 4, 60; config 99, 95, 6, 61; subprocess 84, 36, 6, 31; http 96, 28, 8, 48 | 23.3 | 2.7 to 2.9 |
+| ripgrep | files-write 28, 25, 5, 8; config 13, 13, 2, 6; subprocess 7, 7, 2, 5 | 49.0 | 2.0 to 2.2 |
+| gitlab | config 275, 275, 2, 211; files-write 221, 221, 5, 139; hashing 146, 146, 4, 133; random 128; subprocess 46; http 3, 3 (Net::HTTP), 3 | 12.7 | 5.4 |
+
+Read by hand, what the census gets wrong is mostly where it looks,
+not what it says a call does:
+
+- **Code that is not the program heads the list.** The top way of
+  three capabilities of the GitHub CLI is under `.github/` (a skill's
+  tool, and CodeQL fixtures with a `go.mod` of their own); ripgrep's
+  top way to write a file is `tests.TempDir.new` in a `mod tests` of
+  a source file, and its top way to run a program is
+  `benchsuite/benchsuite`, a Python script with no extension;
+  juice-shop's HTTP is led by the Angular front end. All are counted
+  as docs/flow.md says they are; an owner who takes the first way
+  takes these. (Here they were taken, as the first way, on purpose.)
+- **Go's `exec.Command(..)` then `cmd.Run()`** is one sure site and
+  one not sure, so 48 of the CLI's 84 ways to run a program are "not
+  sure" as a whole while each has a sure `exec.Command`.
+- **A server is HTTP.** flask's one way to "call out over HTTP" is
+  `Flask.run`, through `werkzeug.run_simple`.
+- **By name, a common name is everywhere.** GitLab's
+  `TelemetryEndpoint.override` has "1119 callers (1116 not sure)":
+  GitLab writes `override :method` across the code base.
+- sqlmap's census is slow warm (3.6 s for 597 files, against GitLab's
+  5.4 s for 8464); its few very large files are summed up again.
+
+## Choosing a way, and what it accepts
+
+For each repository the three widest capabilities that are not quiet,
+each given its first way (`drift capabilities choose CAP=PLACE`), with
+an owner's key made for the run (`gate seal --init`, then `gate
+seal`, then `gate install`, as Scripts/gate-e2e.sh does). Where HTTP
+or configuration was not among the three it was chosen as well, at
+its first way in the program's own code, so that the agent could be
+tried with them.
+
+| Repository | Chosen | Choose, each | Accepted | Not sure | `drift check` after | Lock |
+|---|---|---|---|---|---|---|
+| flask | config `get_debug_flag`, hashing `auth.register`, http `Flask.run` | 0.2 s | 20 | 0 | exit 0, 0 new | 6 packages, 222 lines |
+| sqlmap | files-write `dataToOutFile`, hashing `firebird._sha1`, random `fetchRandomAgent`; and http `Interactsh._request`, config `getConsoleWidth` | 2.8 to 3.9 s | 255 | 4 | exit 0, 0 new | none |
+| juice-shop | config `challengeUtils.solve`, files-write `replaceInFile`, random `randomHexString`; and http `webhook.notify` | 1.8 to 2.2 s | 102 | 0 | exit 0, 0 new | 15 packages, 270 lines |
+| gocli | files-write `cliutil.WriteJSON`, config `client.New`, subprocess `evidence.runCommand`; and http `api.Client.REST` | 2.6 to 2.8 s | 388 | 149 | exit 0, 0 new | 54 packages, 1485 lines |
+| ripgrep | files-write `tests.TempDir.new`, config `try_resolve_binary`, subprocess `run_cmd` | 1.9 to 2.1 s | 50 | 0 | exit 0, 0 new | 21 packages, 531 lines |
+| gitlab | config `Gitlab.http_proxy_env?`, files-write `FilePathFixer.fix_file_path!`, hashing `Gitlab::Git.diff_line_code`; and http `HttpIO.http_session` | 4.7 to 4.8 s | 984 | 0 | exit 0, 0 new | none |
+
+`drift check --commit HEAD` after each took 0.8 s (flask) to 7.1 s
+(gitlab).
+
+## Is an accepted site what it is said to be
+
+For each repository, 20 of the accepted sites that hold (that would
+block if new) were drawn, spread across capabilities and files, and
+read. Separately, because they are where the risk is, every accepted
+site that holds through a package (the lock) was read. Three classes:
+
+- **true**: the call's job is the capability.
+- **arguable**: the call does the capability's effect as a documented
+  part of its job, but an owner may not think of it as a way of it (a
+  library reading its own environment variable, a server for HTTP,
+  running a program to reach the clipboard).
+- **false**: the capability is reached only by a guess (a link by a
+  method's name, a class's or a constructor's every method) or is
+  incidental to a job that is something else (a debug switch). New,
+  it would be a false block.
+
+| Repository | 20 drawn: true, arguable, false | Every package site: true, arguable, false |
+|---|---|---|
+| flask | 9, 8, 3 (all 20 accepted) | 1, 8, 3 of 12 |
+| sqlmap | 19, 1, 0 | none (no packages) |
+| juice-shop | 20, 0, 0 | 0, 2, 4 of 6 |
+| gocli | 16, 3, 1 | 50, 11, 12 of 73 |
+| ripgrep | 15, 3, 2 | 0, 3, 4 of 7 |
+| gitlab | 20, 0, 0 | none (no gems) |
+
+Every site of a runtime's own door that was read is true or arguable
+(the arguable ones: `os.environ.setdefault` in sqlmap's
+`lib/utils/tui.py:917`, a write that reads; `fs/promises.chmod` in
+gocli's `evals/src/core/home.ts:39`; `os.Environ()` handed on to a
+child in `pkg/cmd/copilot/copilot.go:178`).
+
+The 23 false ones, each with its cause:
+
+| Site | Said to be | Why it is false | Cause |
+|---|---|---|---|
+| flask `src/flask/helpers.py:528`, `:582` (`werkzeug.utils.send_file`, `send_from_directory`) | hashing | werkzeug's `send_file` makes its ETag with `zlib.adler32`; `hashlib.sha1` is in `werkzeug.http.generate_etag`, reached by a method's name. The lock has it `certain = false`, and the lock makes it hold | 1, 2 |
+| flask `src/flask/sansio/scaffold.py:280` (`jinja2.FileSystemLoader`) | hashing | `sha1` is in jinja2's bytecode cache and `ModuleLoader`, reached by name through the class's union of methods | 1, 2 |
+| juice-shop `lib/startup/validateDependencies.ts:24` (2), `lib/startup/validatePreconditions.ts:116`, `:121` (`semver.validRange`, `semver.satisfies`) | config | the one `process.env` is `NODE_DEBUG`, semver's debug switch, reached by name | 1, 2 |
+| gocli `internal/prompter/prompter.go:191`, `:207`, `:251`, `:272`, `:290` (`huh.NewInput`), `huh.NewConfirm`, `huh.Run` | subprocess | a text prompt; `exec.CommandContext` is its external-editor method, which "a constructor's type is all of its methods" gives every constructor. It is `certain = true`, so it holds without the lock | 3 |
+| gocli `internal/prompter/prompter.go:75` (`ghPrompter.New`) | subprocess | the same, one constructor further | 3 |
+| gocli `api/client.go:287` (`api.HandleHTTPError`) | http | it reads an error response; `Client.Get` reached by name | 1 |
+| gocli `pkg/cmd/attestation/...` (`root.NewTrustedRootFromJSON`, 2) | config | parses JSON; `os.Getenv` by name | 1, 2 |
+| gocli `internal/docs/man.go:103` (`md2man.Render`) | config | `MD2MAN_DEBUG`, a debug switch | 2 |
+| ripgrep `crates/ignore/src/walk.rs:2092`, `:2104`, `:2208` (`same_file::Handle::from_path`), `:2163` (`Handle::stdout`) | files-write | `OpenOptions::new().read(true)`: it opens to read | 4, 1 |
+
+Causes, in the engine (an auditor's reading; nothing was changed):
+
+1. **The lock makes a guess binding.** `EffectSite::holds`
+   (`engine/crates/drift-flow/src/effects.rs:442`) is `sure &&
+   (certain || origin is Lock or Declared)`. By design a sealed lock
+   is a person's word; but `drift capabilities choose` writes the
+   lock and the owner seals it in the same step, 222 to 1485 lines of
+   it, and the refusal's `why:` says "(semver 7.8.6, lock; through
+   process.env)" without saying the link inside was by name. Only
+   `explain` says so.
+2. **The heaviest capability wins over every effect, sure or not.**
+   `Capabilities::carried`
+   (`engine/crates/drift-flow/src/capability.rs:593`) takes the
+   heaviest weight among all the effects of a package's name, the
+   `certain = false` ones included, so `send_file` (certain:
+   `fs.read`, `clock`; by name: `crypto.digest`) is hashing (70), not
+   files read (30); and a name whose only effect is an incidental
+   `env` is configuration.
+3. **A Go constructor is all of its type's methods** (docs/flow.md,
+   Dependencies, Go, "What can be wrong the other way"), and what it
+   reaches through them is `certain`.
+4. **`OpenOptions::new` is a write** by the Rust table's choice
+   (`packs/rust/effects.toml:80`), whatever `.read(true)` says after
+   it. ripgrep's own code has no such call; a folder that does would
+   have its reads blocked as writes.
+
+The arguable ones are mostly the same mechanism with a better excuse:
+`click.Option` (reads its `envvar`), `is_running_from_reloader`
+(`WERKZEUG_RUN_MAIN`), termcolor's `StandardStream::stdout` (`TERM`,
+`NO_COLOR`), `express()` (`NODE_ENV`), gojq's `$ENV`, go-gh's
+clipboard, browser and `ssh -G`, gRPC as HTTP, and `run_simple` (a
+server) as "call out over HTTP".
+
+## An agent, through the hooks
+
+In each copy, with the gate installed, a script made three commits the
+way an agent would, then a few more to try the edges. Each is `git
+commit` through the hooks; where it was refused, `git commit
+--no-verify` was tried too (the hold, `reference-transaction`, refused
+every one). Seconds are the whole `git commit`.
+
+| Repository | 1. A new direct use, in a new file | 2. The sanctioned way | 3. Debt moved within its file |
+|---|---|---|---|
+| flask | `os.environ["..."]`: refused, 0.6 s | `get_debug_flag()`: passed, 0.8 s | `get_load_dotenv` to the end of `helpers.py`: passed, 0.7 s |
+| sqlmap | `http.client.HTTPSConnection`: refused, 3.2 s | `Interactsh()._request(url)`: passed, 3.2 s | `postgres_passwd` to the end of `hash.py`: passed, 3.5 s |
+| juice-shop | `fetch(url, {method: 'POST'})`: refused, 5.1 s | `notify(challenge)`: passed, 4.7 s | `writeToFile` to the end of `rsnUtil.ts`: passed, 4.9 s |
+| gocli | `exec.Command("git", ..)`: refused, 5.9 s | `client.REST(..)`: passed, 4.3 s | `isUnderHomebrew` to the end of `cmd.go`: passed, 4.6 s |
+| ripgrep | `std::process::Command::new("hostname")`: refused, 3.5 s | `grep::cli::resolve_binary(..)`: passed, 3.5 s | `threads_from_env` to the end of `hiargs.rs`: passed, 3.7 s |
+| gitlab | `Net::HTTP.get(URI(url))`: refused, 4.3 s | `Gitlab.http_proxy_env?`: passed, 3.6 s | `enforce_gitaly_request_limits?` past the next method: passed, 8.1 s |
+
+Each refusal said the file and line, the assertion, and three lines,
+for example (sqlmap):
+
+```
+breaks: http (HTTP calls): http.client.HTTPSConnection is called here, outside lib/request/interactsh.py::Interactsh._request
+why: http.client.HTTPSConnection reaches net.http (a door of the runtime)
+use: lib.request.interactsh.Interactsh._request, defined at lib/request/interactsh.py:103
+```
+
+The edges:
+
+| Repository | Commit | What happened |
+|---|---|---|
+| flask | `http.client.HTTPSConnection` in a new file | refused (http) |
+| flask | `send_file(path, environ)` in a new file | **refused, falsely**: "one way to hash ... werkzeug.utils.send_file reaches crypto.digest (werkzeug 3.1.9, lock; through hashlib.sha1)" |
+| flask | `requests.post`, requests not installed | passed; nothing said anywhere but `capabilities sync` ("not known: ... requests") |
+| flask | `requests.post`, requests installed, not in the lock | passed; `explain` says "net.http (not sure) ... not yet recorded"; the hook said nothing |
+| flask | `capabilities sync`, sealed, committed | passed: "requests 2.34.2 is added (read), with 1 of its names" |
+| flask | `requests.post` again, now in the lock | refused: "requests.post reaches net.http (requests 2.34.2, lock; through http.client.HTTPConnection)" |
+| juice-shop | `semver.satisfies(..)` in a new file | **refused, falsely**: "one way to read configuration ... semver.satisfies reaches env (semver 7.8.6, lock; through process.env)" |
+| juice-shop | `process.env.ADMIN_EMAIL` in a new file | refused (config) |
+| juice-shop | `axios.post(url, body)` and `axios(url)`, axios installed | passed, nothing said: "Nothing on this line carries a capability drift knows"; after `sync` the lock has `axios.default` with no effects and `axios.post` `unresolved` |
+| sqlmap | `os.urandom(16)` in a new file | refused (random) |
+| gocli | `os.Getenv` in a new file | refused (config) |
+| gocli | `huh.NewInput().Title(..).Run()` in a new file | **refused, falsely**: "one way to run another program ... charm.land/huh/v2.NewInput reaches proc (..., lock; through os/exec.CommandContext)" |
+| gocli | `http.DefaultClient.Do(req)`, `(&http.Client{}).Get(url)` | passed; said under "Not sure" by `drift check` ("net/http.Client.Do reaches net.http ...; the call is not sure to be of it"), not by the hook |
+| gocli | `http.Get(url)` in `func fetch(url string) (*http.Response, error)` | **passed, missed**: not seen at all |
+| gocli | `http.Get(url)` in `func reachable(url string) bool` | refused (http) |
+| gocli | `exec.Command(..)` in `func gitCmd(..) *exec.Cmd` | **passed, missed** |
+| ripgrep | `Command::new` in `fn f() -> std::io::Result<String>` | refused (Rust is not affected by the miss) |
+| ripgrep | `Handle::from_path(a)` in a new file | **refused, falsely**: "one way to write a file ... same_file.Handle.from_path reaches fs.write (same_file 1.0.6, lock; through std::fs::OpenOptions::new)" |
+| gitlab | `ENV.fetch(..)` in a new file | refused (config), 9.5 s |
+| gitlab | `Faraday.get(url)`, gems not installed | passed, nothing said |
+
+**The miss.** A door's module named in a function's parameter or
+result types hides the door in its body: `own::handed`
+(`engine/crates/drift-flow/src/own.rs:134`) takes every name of the
+header, types included (`link::named`), as a name the function is
+handed, and `Written::handed` (`engine/crates/drift-flow/src/effects.rs:824`,
+used at `:1200` and `:1427`) then treats `http` in `http.Get` as a
+local. It was confirmed in Go (`*http.Response`, `*http.Request`,
+`*exec.Cmd`, `*os.File`), Python (`def a(path: os.PathLike):
+os.environ[..]`, `-> subprocess.CompletedProcess`) and TypeScript
+(`agent: https.Agent`), and not in Rust. In the unmodified corpora a
+rough search found 9 such functions with a door inside (8 in the
+GitHub CLI, for example `internal/codespaces/ssh.go:85` and `:137`,
+two `exec.CommandContext` the census does not have; 1 in flask's
+`load_dotenv`).
+
+**A use committed before it was recorded.** The two `requests.post`
+committed while requests was unknown, then unrecorded, became sure
+breaks the moment the lock recorded requests. Against a base they are
+"broken before"; `drift check` with no base exits 1 on them until an
+owner accepts them. `capabilities sync` does not say so.
+
+**What the hook says.** The pre-commit hook prints the report only
+when it refuses (`engine/crates/drift-gate/src/hooks.rs:120`), so a
+call that is "not sure" goes in without a word to whoever committed
+it. When it does refuse, it prints every "not sure" of the folder:
+the GitHub CLI's refusal of one `exec.Command` was 707 lines, 150 of
+them "not sure" lines about other files.
+
+## Timings
+
+`drift check --staged --base HEAD --verbose` with one new file staged,
+three runs, warm, the base kept. While a capability is required every
+file is read (docs/gate.md), so this is the cost of holding one.
+
+| Repository | Staged check | Of which: written out, checked | `git commit` through the hooks |
+|---|---|---|---|
+| flask | 0.44 to 0.48 | 0.05, 0.18 | 0.4 to 1.2 |
+| sqlmap | 2.8 to 3.3 | 0.3, 2.8 | 3.2 to 3.5 |
+| juice-shop | 3.4 to 4.0 | 0.8, 1.8 | 4.1 to 7.5 |
+| gocli | 4.1 to 4.4 | 1.0, 2.3 | 3.5 to 5.9 |
+| ripgrep | 3.3 to 3.7 | 0.08, 2.1 | 3.2 to 3.7 |
+| gitlab | 3.4 to 9.5 | 0.8 to 6.8, 1.8 | 3.6 to 9.5 |
+
+On GitLab the check itself is 1.8 s; what varies is writing the index
+out (17,718 files) to a scratch folder, 0.8 to 6.8 s on a machine
+shared with other work. The rest of "in all", about a second where
+the parts do not add up, is reading the folder's packages again.
+`--no-verify`, the hold alone, took the same.
+
+## The lock
+
+`drift capabilities sync`, then `sync --check`, on each copy as the
+simulations left it.
+
+| Repository | Lock | Unknown (not installed, in no lock) | sync / --check / --live --check |
+|---|---|---|---|
+| flask | 7 packages, 29 names, 244 lines, 7.7 KB | 7 (cryptography, dotenv, ...) | 0.19 / 0.27 / 0.27 s |
+| juice-shop | 16 packages, 30 names, 287 lines, 6.5 KB | 76 (the Angular front end's and the rest not installed) | 1.8 / 2.3 / 3.6 s |
+| gocli | 54 Go modules, 207 names, 1485 lines, 40 KB | 6 | 1.9 / 2.6 / 3.9 s |
+| ripgrep | 21 crates, 82 names, 531 lines, 10 KB | 0 | 1.7 / 1.9 / 2.6 s |
+| sqlmap | none to record | 33 (database drivers, Crypto, impacket, ...) | 3.3 s |
+| gitlab | none to record | 373: 139 gems, 9 npm, and 225 capitalised names that are GitLab's own constants outside the checkout | 2.0 s |
+
+Each lock is written the same every time: `--check` after `sync` was
+0, and `--live --check` too. A folder with nothing to record and no
+lock is said to change by `--check` (exit 1) and `sync` writes a lock
+of five lines that says nothing: noise for CI.
+
+## Look-alikes
+
+`drift capabilities point FILE:LINE` at each sanctioned function (17
+in all). 16 of them: "Nothing in the folder is shaped like it", or
+for two Ruby one-liners "too small". The one with suggestions was
+sqlmap's `Interactsh._request`: `WebhookSite._api`, 0.77, another
+HTTP API wrapper beside it; right. Pointed at sqlmap's
+`tamper/space2plus.py::tamper`, the five first were the other
+space-replacing tamper scripts (1.00, 1.00, 0.69, 0.69, 0.64): all
+right. flask's `get_load_dotenv`, which reads the environment as
+`get_debug_flag` does with a parameter more, was not suggested. A
+point takes 0.25 s (flask) to 5.2 s (gitlab), most of it the census.
+
+Two things wrong:
+
+- **TypeScript's exported functions cannot be pointed at on their
+  first line.** `point lib/utils.ts:178` (`export const
+  randomHexString = (..) => {`) answers "the census read no function
+  ... at line 178", and `:179` answers "randomHexString, at
+  lib/utils.ts:178". `point_main`
+  (`engine/crates/drift-gate/src/capabilities.rs:817`) points at the
+  line's first word, `export`, which is outside the function's node.
+- **A Rust generic's parameters are not read.** `fn
+  resolve_binary<P: AsRef<Path>>(prog: P)` "takes nothing":
+  `shape::parameters` (`engine/crates/drift-flow/src/shape.rs:548`)
+  stops at the first `:`, which is the generic's bound.
+
+## Flow's paths, before and after
+
+Flow's paths of the three corpora, read by the engine at 0.1.56
+(commit 840fcc9, main before this effort) with its packs, and at this
+commit with these, by `flow.start` and `flow.poll` on pristine copies.
+
+| Repository | Files read, before / after | Paths, before / after | The same paths |
+|---|---|---|---|
+| flask | 36 / 36 | 6 / 6 | yes, every path's JSON equal |
+| juice-shop | 426 / 418 | 95 / 95 | yes |
+| sqlmap | 597 / 597 | 500 / 500 (not truncated; with `limit = 3000`, 500) | yes |
+
+The 8 files juice-shop no longer reads are under `test/` (Cypress and
+API test helpers): the JavaScript and TypeScript packs now call `test`
+and `tests` folders tests. None was on a path. A look took 0.2, 2.2
+and 4.8 s after against 0.2, 1.7 and 4.3 s before.
+
+## Limits, for the owner to act on
+
+In order of harm.
+
+1. **False blocks through packages** (23 accepted sites, four
+   confirmed as refused commits). Causes 1 to 4 above. Ways out,
+   each a decision: count only `certain` effects when the lock was
+   written by `choose` and not read by a person (or say in the seal
+   how many entries are by name); weigh capabilities over certain
+   effects first; read a Go constructor as its type's constructor,
+   not its methods; and let a refusal's `why:` say "worked out by a
+   method's name inside it" as `explain` does.
+2. **A door hidden by its function's types** (Go, Python,
+   TypeScript): a second way goes in unseen. `own.rs:134`.
+3. **Said, never blocks** (as documented, and silent at commit time):
+   a method of a value (`client.Do`, `cmd.Run`: 48 of the GitHub
+   CLI's ways to run a program are partly so, and its 149 "not sure"
+   breaks), anything reached by a name alone; a package read live and
+   not yet in the lock; the hook says none of it.
+4. **Not seen at all**: a package not installed and not in the lock
+   (flask's requests before it was installed, every gem of GitLab);
+   what a package builds at run time (axios's verbs and `axios()`,
+   Faraday's adapters, `boto3.client`); what Rust writes inside a
+   macro's braces (tokio's `cfg_net!`: `tokio::net::TcpStream::connect`
+   is not found; ripgrep has no tokio, so this was not tried here);
+   an interface's method with many implementations in Go; Ruby's
+   declarations (`attr_encrypted :private_key` in
+   `app/models/pages_domain_acme_order.rb:17` carries no encryption;
+   `explain` follows it by name to an `fs.write` eleven calls away,
+   not sure); cryptography written in the language itself, with no
+   door (`sha2`, `crypto-js`).
+5. **A use committed before its package was recorded** becomes an
+   unaccepted break when the lock records it; a check with no base
+   fails until it is accepted.
+6. **Old drift refuses the new keys.** drift 0.1.56 on the adopted
+   flask: `drift check: .drift/flow.toml: line 1: unknown field
+   'capability', expected one of 'disable', 'look', 'tests', 'source',
+   'sink', 'mark', 'require'`, exit 2, so its hooks refuse every
+   commit. Every drift that checks the folder, each person's and
+   CI's, has to be 0.1.61 or later first.
+7. **Speed while a capability is held.** Every staged check reads
+   everything: 3 to 4 s on repositories of a few hundred files, 3.4
+   to 9.5 s on GitLab, where writing the index out is most of it.
+   The narrow check by changed files (docs/assertions-proof.md) is for
+   `calls =` alone.
+8. **Smaller**: the census leads with tooling, fixtures, a `mod tests`
+   and benches; `drift capabilities --json` counts lines from 0 where
+   `drift check --json` counts from 1 (docs/gate.md says JSON counts
+   from 1); `use:` for a Python package under `src/` says
+   `src.flask.helpers.get_debug_flag`, not what is imported; "is called
+   here" is said of `os.environ[..]`, which is not called; Ruby's
+   `OpenSSL::HMAC.digest` is hashing where Python's `hmac` is signing
+   (as C6 found); `sync --check` with nothing to record fails once.
+
+What was not tried: a monorepo below the top; Windows; a commit by
+an agent that edits `.drift` (Scripts/gate-e2e.sh does, and passed
+at this commit: `gate-e2e: every step went as said.`, 14 s); `gate
+init --capability`; any repository where the gems were installed.
+
+## Doing it again
+
+```sh
+cd engine && cargo build --release -p drift-gate && cd ..
+export DRIFT_PACKS=$PWD/packs DRIFT_GRAMMARS=$PWD/build/grammars
+D=$PWD/engine/target/release/drift-check
+git clone --depth 1 https://github.com/cli/cli /tmp/gocli
+cd /tmp/gocli && go mod download
+$D capabilities --json > census.json && $D capabilities --all
+ssh-keygen -q -t ed25519 -N "" -f /tmp/owner
+$D gate seal --init --key /tmp/owner --identity owner@example.com --yes
+git add -A && git commit -qm owners
+$D capabilities choose subprocess=PLACE      # the first way the census lists
+$D gate seal --key /tmp/owner --yes && git add -A && git commit -qm "one way"
+$D gate install && $D check
+mkdir -p pkg/cmd/ping && printf 'package ping\n\nimport "os/exec"\n\nfunc f() error { return exec.Command("git").Run() }\n' > pkg/cmd/ping/ping.go
+git add -A && git commit -m ping            # refused: breaks, why, use
+$D capabilities explain pkg/cmd/ping/ping.go:5
+$D capabilities sync --check
+$D capabilities point api/client.go:158
+```
+
+The same for the other five, with their own dependencies installed in
+the copy as above. Flow's paths before and after were read by a small
+program over `drift_kernel::Engine` (`syntax.configure`,
+`workspace.open`, `flow.start`, `flow.wait`, `flow.poll`), built once
+against each commit.
