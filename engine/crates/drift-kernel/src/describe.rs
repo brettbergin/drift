@@ -1634,7 +1634,7 @@ const ALL: &[Described] = &[
                 "Whether each way comes with `chains`: for each effect of its sites, how it reaches the door, as `flow.why` says an effect. Left out, it does not.",
             ),
         ],
-        result: "Whether it is `done` or `cancelled`, what it is doing as `phase` (`reading` the files, reading the `packages` they import, `counting` once all is read, `done`, or `cancelled`), how many `files` there are and how many are `read`, how many `tests_left_out`, and `problems` (with the rules, the packs, the packages, or a capability that names a function the folder does not have). Once done: `truncated` and `unfinished` as `flow.summary_poll` says them, `total` (how many capabilities are answered), and `capabilities`, each `{name, title, does, effects, except, quiet, folder, ways_total, ways_sure, vias, files, sanctioned, sanctioned_missing, offset, more, groups}`: what rules call it, what a person calls it, what it is to do after \"one way to\", the effects that tell it and those under them that do not, whether it is one a program does everywhere (`quiet`: said last, for a window to fold away), whether the folder wrote or changed it, how many ways there are and how many have a sure site, how many things they go through and how many files they are in, the ways the folder says are sanctioned and those of them that are no way today, and a page of the ways: from `offset`, with `more` after it. `groups` is the page by what the ways go through, `{via, language, from, total, ways}`, and `version` where it is a package whose version is known: the package (empty for the language's own names and for functions pointed at), the language by its family, where it comes from (`own`: one of the language's own names; `runtime`: its runtime or standard library; `native`: a compiled package the boundary table names; `package`: a package the folder imports, by what was read of it or by the effects lock; `pointed`: a person pointed at the function), and how many ways go through it in all, on the page or not. A way is `{kind, function, file, place, at, via, language, from, effects, sites, sure_sites, sure, shown, callers, unsure_callers, caller_files, users, unsure_users, user_files, sanctioned, pointed}`: `wrapper` if calls elsewhere are worked out to be to it and `direct` if not, its function (null for the top of a file), its `place` as `sanctioned` and `only_in` write it, how many sites of the capability it has itself and how many count as sure, the first five as `{effect, module, name, at, text, indent, call, native, sure}` (a site that is a name of a package has also `origin` (`read`, `lock` or `declared`), `certain` (whether what the package does behind the name was worked out with no link by a name alone), `holds` (whether it counts: `sure`, and `certain` or by the lock) and `package`, `{name, version, how}`; a way through a package has its `version` where known), how many calls there are of it, how many of those are not sure and how many files they are in, and how many functions reach it through any number of calls (`users`), how many of those only through a call that is not sure, and how many files they are in. With `chains`, a way has `chains` too, each as `flow.why` says an effect.",
+        result: "Whether it is `done` or `cancelled`, what it is doing as `phase` (`reading` the files, reading the `packages` they import, `counting` once all is read, `done`, or `cancelled`), how many `files` there are and how many are `read`, how many `tests_left_out`, and `problems` (with the rules, the packs, the packages, or a capability that names a function the folder does not have). Once done: `truncated` and `unfinished` as `flow.summary_poll` says them, `total` (how many capabilities are answered), and `capabilities`, each `{name, title, does, effects, except, quiet, folder, ways_total, ways_sure, vias, files, sanctioned, sanctioned_missing, offset, more, groups}`: what rules call it, what a person calls it, what it is to do after \"one way to\", the effects that tell it and those under them that do not, whether it is one a program does everywhere (`quiet`: said last, for a window to fold away), whether the folder wrote or changed it, how many ways there are and how many have a sure site, how many things they go through and how many files they are in, the ways the folder says are sanctioned and those of them that are no way today, and a page of the ways: from `offset`, with `more` after it. `groups` is the page by what the ways go through, `{via, language, from, total, ways}`, and `version` where it is a package whose version is known: the package (empty for the language's own names and for functions pointed at), the language by its family, where it comes from (`own`: one of the language's own names; `runtime`: its runtime or standard library; `native`: a compiled package the boundary table names; `package`: a package the folder imports, by what was read of it or by the effects lock; `pointed`: a person pointed at the function), and how many ways go through it in all, on the page or not. A way is `{kind, function, file, place, at, via, language, from, effects, sites, sure_sites, sure, shown, callers, unsure_callers, caller_files, users, unsure_users, user_files, sanctioned, pointed}`: `wrapper` if calls elsewhere are worked out to be to it and `direct` if not, its function (null for the top of a file), its `place` as `sanctioned` and `only_in` write it, how many sites of the capability it has itself and how many count as sure, the first five as `{effect, module, name, at, text, indent, call, native, sure}` (a site that is a name of a package has also `origin` (`read`, `lock` or `declared`), `certain` (whether what the package does behind the name was worked out with no link by a name alone), `holds` (whether it counts: `sure`, and `certain` or by the lock) and `package`, `{name, version, how}`; a way through a package has its `version` where known), how many calls there are of it, how many of those are not sure and how many files they are in, and how many functions reach it through any number of calls (`users`), how many of those only through a call that is not sure, and how many files they are in. With `chains`, a way has `chains` too, each as `flow.why` says an effect. A capability whose `functions` or `sanctioned` name functions of the folder that have look-alikes has also `lookalikes` and `lookalikes_more` (left out where there are none): the first five functions shaped like those, as `flow.capability_point` says them (but those it names, those it has `dismissed`, and their callers), and how many more; suggestions, counted in none of the numbers above and never breaking anything; and, where the folder keeps its `fingerprint`, `fingerprint` as `{stored, now, changed}`: whether the function pointed at changed shape since.",
     },
     Described {
         name: "flow.capabilities_promote",
@@ -1747,6 +1747,107 @@ const ALL: &[Described] = &[
         result: "Nothing: `null`.",
     },
     Described {
+        name: "flow.capability_define",
+        about: "Makes the function a person points at the sanctioned way (docs/capabilities.md, Definition: choosing the way). Where its effects fit a capability that is not a quiet one (the sure ones first, then the heaviest), it is added to that capability's `sanctioned`, as `flow.config_edit`'s `sanction` would. Otherwise, or with `new`, the folder's `[[capability]]` called `name` is written (made, or changed where the folder has one) with the function among its `functions` and its `sanctioned` and its fingerprint kept as `fingerprint` (`f1-` and twelve hexadecimal digits: the number of its normalised body and shape, so that a later census can say it changed). Written into `.drift/flow.toml` by the writer `flow.config_edit` uses; it holds nothing alone, and waits for a seal where the folder's assertions are sealed. It answers from a census that is done and reads nothing again.",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            opt(
+                "capabilities",
+                NUMBER,
+                "A census of it that is done, by the number `flow.capabilities_start` gave it. Left out, the folder's latest.",
+            ),
+            req(
+                "name",
+                STRING,
+                "What to call a capability of the folder's own: lower-case words with hyphens between.",
+            ),
+            opt("title", STRING, "What a person calls it."),
+            opt("does", STRING, "What it is to do, after \"one way to\"."),
+            req(
+                "file",
+                STRING,
+                "The file, by its whole path or its path from the folder's root.",
+            ),
+            req(
+                "function",
+                STRING,
+                "The function in it, with what it is written in where that is needed (`Money.round`).",
+            ),
+            opt(
+                "new",
+                BOOLEAN,
+                "A capability of its own, whatever its effects fit. False if left out.",
+            ),
+        ],
+        result: "`{did, capability, place, fingerprint, edits, path, written, waits_for_seal}`: `sanctioned` (added to the `sanctioned` of a capability its effects fit), `defined` (a new capability) or `pointed` (the folder's capability of that name, changed); the capability's name; the function as `file::function`; its fingerprint; the edits as `flow.config_edit` takes them; the rules file; whether it changed; and whether what was written waits for an owner's seal. Refused as `not_done` without a census that is done, as `no_such_function` when the place is not one function of the folder's own code, as `bad_rules` when the rules cannot be read, and as `bad_choice` when what it would write is refused.",
+    },
+    Described {
+        name: "flow.capability_lookalikes",
+        about: "A page of the look-alikes of a function (docs/flow.md, Fingerprints and look-alikes): the functions of the folder's own code shaped like it, best first, from what a census that is done read. A look-alike is a suggestion: never a way, never counted, never a break.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "capabilities",
+                NUMBER,
+                "A census that is done, by the number `flow.capabilities_start` gave it.",
+            ),
+            req(
+                "place",
+                STRING,
+                "The function, `file::function`.",
+            ),
+            opt("offset", NUMBER, "How many to pass over first. Left out, none."),
+            opt(
+                "limit",
+                NUMBER,
+                "The most answered: 10 if left out, at most 200.",
+            ),
+        ],
+        result: "`{place, offset, lookalikes, more}`: each look-alike as `flow.capability_point` says one, and how many come after. Refused as `no_such_function` when the place is not one function of the folder's own code, and as `not_done` when the census is not done.",
+    },
+    Described {
+        name: "flow.capability_point",
+        about: "What the function at a place looks like, and what is like it (docs/flow.md, Fingerprints and look-alikes): its fingerprint (the effects it reaches, sure and not; its shape: its parameters' names in lower-case words, whether it hands a value back, whether it is async; the functions its calls are worked out to be to and the names it calls, with their packages; its normalised body), the capabilities its effects fit with their ways, and its look-alikes. It answers from a census that is done: handed `workspace` instead of `capabilities`, it uses the folder's latest that is done, or sets one going (or names the one going) and answers with its number and `done` false, to point again when it is.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "capabilities",
+                NUMBER,
+                "A census that is done, by the number `flow.capabilities_start` gave it.",
+            ),
+            opt(
+                "workspace",
+                NUMBER,
+                "Or the open folder, whose census is used or set going.",
+            ),
+            req(
+                "file",
+                STRING,
+                "The file, by its whole path or its path from the folder's root.",
+            ),
+            req("line", NUMBER, "A line in the function, from 0."),
+            req(
+                "column",
+                NUMBER,
+                "A column on it, in UTF-16 units, as an editor counts.",
+            ),
+            opt(
+                "limit",
+                NUMBER,
+                "The most look-alikes answered: 10 if left out, at most 200.",
+            ),
+        ],
+        result: "Not yet done: `{capabilities, done: false, started}`, the census to wait for. Done: `{capabilities, done, function, fingerprint, trivial, fits, named_by, lookalikes, more}`: the function as `{file, function, place, at}`; its fingerprint as `{file, function, place, at, effects_sure, effects_unsure, shape, resolved, calls, tokens, loops, catches, id, body}` (`shape` `{parameters, returns, async}`, `calls` each `{name, package?}`, `body` the first 60 tokens of its normalised body, `id` the number `flow.capability_define` keeps); whether it is too small to compare (`trivial`, under 24 tokens: it has no look-alikes); each capability its effects fit, `{name, title, weight, quiet, sure, ways_total, ways}`, not quiet ones first, then those it reaches surely, then the heaviest, with the first five ways as `{place, kind, via, from, sanctioned}`; the capabilities whose `functions` or `sanctioned` name it already; and its look-alikes, best first, each `{file, function, place, at, score, body, evidence, suggested, like}` (`score` from 0 to 1, at least 0.6; `body` how alike the bodies alone are, at least 0.3; `evidence` what they share in words; `suggested` always true), with how many `more` there are. Refused as `no_such_function` where the place is in no function of the folder's own code, as `not_done` when the census named is not done.",
+    },
+    Described {
         name: "flow.census_cancel",
         about: "Calls a census off and forgets it.",
         access: "read",
@@ -1849,7 +1950,7 @@ const ALL: &[Described] = &[
             req(
                 "edits",
                 ARRAY,
-                "The changes, in order, each an object with an `op`: `disable` or `enable` with a `name`; `tests` with a boolean `value`; `look` with a `bound` (`depth`, `returns`, `each`, `limit`) and a `value`, null for the usual; `servers` with a boolean `on`; `put` with `as` (`source`, `sink`, `mark`), a `rule` (`{name, kind, framework?, language?, query?, symbols?, defined?, argument?, builds?}`, the last two a sink's only), and `was`, the name of the one it changes if another; `remove` with `as` and `name`; `require` with a `requirement` (`{name, from?, to, through?, message?, by?}`: `from` empty or left out for every call of the sink; `by` `call` (not written) or `value`, left out to leave it as it is; or `{name, calls, only_in, message?}` for one about where calls are made) and `was`; `unrequire` with a `name`; `capability` with a `capability` (`{name, title?, does?, effects?, except?, quiet?, functions?, sanctioned?}`: the table is made to say what it says, and of a name drift ships a key left out is as drift ships it) and `was`; `uncapability` with a `name`; `sanction` with a `capability` (its name) and `places` (the sanctioned ways, each `file::function` or a file; none takes the line out), which leaves the rest of what the folder says of it.",
+                "The changes, in order, each an object with an `op`: `disable` or `enable` with a `name`; `tests` with a boolean `value`; `look` with a `bound` (`depth`, `returns`, `each`, `limit`) and a `value`, null for the usual; `servers` with a boolean `on`; `put` with `as` (`source`, `sink`, `mark`), a `rule` (`{name, kind, framework?, language?, query?, symbols?, defined?, argument?, builds?}`, the last two a sink's only), and `was`, the name of the one it changes if another; `remove` with `as` and `name`; `require` with a `requirement` (`{name, from?, to, through?, message?, by?}`: `from` empty or left out for every call of the sink; `by` `call` (not written) or `value`, left out to leave it as it is; or `{name, calls, only_in, message?}` for one about where calls are made) and `was`; `unrequire` with a `name`; `capability` with a `capability` (`{name, title?, does?, effects?, except?, quiet?, functions?, sanctioned?, weight?, packages?, claims?, fingerprint?, dismissed?}`: the table is made to say what it says, and of a name drift ships a key left out is as drift ships it) and `was`; `uncapability` with a `name`; `sanction` with a `capability` (its name) and `places` (the sanctioned ways, each `file::function` or a file; none takes the line out), which leaves the rest of what the folder says of it; `confirm` with a `capability` and a `place` (`file::function`), which puts a look-alike among its `functions`, once, and out of its `dismissed`; `dismiss` with a `capability` and a `place`, which puts it among its `dismissed`, once, so that it is not suggested again.",
             )
             .items(OBJECT),
             opt(

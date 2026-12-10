@@ -185,7 +185,7 @@ struct CallArgs {
 
 /// `path`, by its whole path or its path from `root`, as it is from
 /// `root`.
-fn from_root(root: &Path, path: &str) -> String {
+pub(crate) fn from_root(root: &Path, path: &str) -> String {
     Path::new(path).strip_prefix(root).map_or_else(
         |_| path.to_string(),
         |from| from.to_string_lossy().into_owned(),
@@ -617,7 +617,7 @@ struct WhyArgs {
 /// The byte of `text` that column `column` of its line `line` is at,
 /// the column in UTF-16 units. Past the line's end is its end; None
 /// past the text's.
-fn byte_at(text: &str, line: u32, column: u32) -> Option<usize> {
+pub(crate) fn byte_at(text: &str, line: u32, column: u32) -> Option<usize> {
     let mut start = 0;
     for _ in 0..line {
         start += text[start..].find('\n')? + 1;

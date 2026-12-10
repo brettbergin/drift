@@ -1568,3 +1568,45 @@ impl Summaries {
         }
     }
 }
+
+/// What a fingerprint (`crate::shape`) and a requirement over the
+/// functions a person pointed at (`crate::held`) need of the
+/// summaries: the calls worked out, by where they are from and to.
+impl Summaries {
+    /// Each call worked out to be to a function of the folder: the
+    /// place it is written in, which of that file's calls it is
+    /// ([`crate::Facts::calls`]), the place it is to, and whether it
+    /// is sure.
+    pub fn calls_worked_out(&self) -> impl Iterator<Item = (Scope, usize, Scope, bool)> + '_ {
+        self.edges.iter().map(|edge| {
+            (
+                self.scopes[edge.from as usize],
+                edge.call as usize,
+                self.scopes[edge.to as usize],
+                edge.sure,
+            )
+        })
+    }
+
+    /// The calls worked out to be to `scope` from another place: where
+    /// each is written, which of that file's calls it is, and whether
+    /// it is sure.
+    #[must_use]
+    pub fn calls_into(&self, scope: Scope) -> Vec<(Scope, usize, bool)> {
+        let Some(place) = self.id(scope) else {
+            return Vec::new();
+        };
+        let (start, calls) = &self.into;
+        calls[start[place] as usize..start[place + 1] as usize]
+            .iter()
+            .map(|index| {
+                let edge = &self.edges[*index as usize];
+                (
+                    self.scopes[edge.from as usize],
+                    edge.call as usize,
+                    edge.sure,
+                )
+            })
+            .collect()
+    }
+}

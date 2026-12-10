@@ -285,6 +285,8 @@ fn a_folders_capability_of_a_shipped_name_changes_what_it_writes_and_keeps_the_r
             weight: 100,
             packages: Vec::new(),
             claims: Vec::new(),
+            fingerprint: None,
+            dismissed: Vec::new(),
         }
     );
     // It keeps its place among the shipped, and the folder's new one

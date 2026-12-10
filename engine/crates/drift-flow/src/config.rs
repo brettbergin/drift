@@ -316,6 +316,24 @@ pub enum Edit {
         /// The ways, each `file::function` or a file.
         places: Vec<String>,
     },
+    /// Confirms a look-alike as a way of a capability: puts it among
+    /// its `functions` (once), and out of its `dismissed`. A capability
+    /// the folder says nothing of yet is given a table with its name.
+    Confirm {
+        /// The capability's name.
+        capability: String,
+        /// The function, `file::function`.
+        place: String,
+    },
+    /// Dismisses a look-alike of a capability for good: puts it among
+    /// its `dismissed` (once), by place, so that it is not suggested
+    /// again wherever its lines move.
+    Dismiss {
+        /// The capability's name.
+        capability: String,
+        /// The function, `file::function`.
+        place: String,
+    },
 }
 
 /// `text`, a `.drift/flow.toml`, with `edits` made to it in order.
@@ -388,6 +406,8 @@ fn apply(document: &mut DocumentMut, change: &Edit) -> Result<(), String> {
         Edit::Capability { capability, was } => capable(document, capability, was.as_deref())?,
         Edit::Uncapability { name } => uncapable(document, name)?,
         Edit::Sanction { capability, places } => sanction(document, capability, places)?,
+        Edit::Confirm { capability, place } => listed(document, capability, place, true)?,
+        Edit::Dismiss { capability, place } => listed(document, capability, place, false)?,
     }
     Ok(())
 }
@@ -776,6 +796,69 @@ fn capable(
         "claims",
         entry.claims.as_ref().map(|claims| words(claims)),
     );
+    set_or_remove(table, "fingerprint", text(entry.fingerprint.as_ref()));
+    set_or_remove(
+        table,
+        "dismissed",
+        (!entry.dismissed.is_empty()).then(|| words(&entry.dismissed)),
+    );
+    Ok(())
+}
+
+/// Puts `place` among the `functions` of the capability called `name`
+/// (`confirm`) and out of its `dismissed`, or among its `dismissed`
+/// and out of nothing else.
+fn listed(
+    document: &mut DocumentMut,
+    name: &str,
+    place: &str,
+    confirm: bool,
+) -> Result<(), String> {
+    let place = place.trim();
+    if place.is_empty() || !place.contains("::") {
+        return Err(format!(
+            "\"{place}\" is not a function: a look-alike is written file::function"
+        ));
+    }
+    let tables = tables_made(document, CAPABILITY)?;
+    let table = match find(tables, name) {
+        Some(table) => table,
+        None => {
+            tables.push(Table::new());
+            let table = tables.iter_mut().last().expect("just pushed");
+            set(table, "name", Value::from(name));
+            table
+        }
+    };
+    let read = |table: &Table, key: &str| -> Vec<String> {
+        table
+            .get(key)
+            .and_then(Item::as_array)
+            .map(|array| {
+                array
+                    .iter()
+                    .filter_map(|value| value.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let key = if confirm { "functions" } else { "dismissed" };
+    let mut list = read(table, key);
+    if !list.iter().any(|had| had.trim() == place) {
+        list.push(place.to_string());
+    }
+    set(table, key, words(&list));
+    if confirm {
+        let dismissed: Vec<String> = read(table, "dismissed")
+            .into_iter()
+            .filter(|had| had.trim() != place)
+            .collect();
+        set_or_remove(
+            table,
+            "dismissed",
+            (!dismissed.is_empty()).then(|| words(&dismissed)),
+        );
+    }
     Ok(())
 }
 

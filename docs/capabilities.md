@@ -95,8 +95,7 @@ only where the folder asserts `no_unrecorded = true`.
 
 **Capabilities.** A capability is a name for a kind of work, defined
 by a **fingerprint**: the effects a function has, and its shape (what
-it takes, what it hands back, and whether what it is handed is what
-reaches the effect, by the names Flow already follows). drift ships a
+it takes, what it hands back, whether it is async). drift ships a
 short, language-neutral list of capabilities that effects alone tell
 apart (`packs/capabilities.toml`):
 
@@ -142,8 +141,9 @@ before "the clock is read in one place". It is a query over what the
 Flow cache already holds for each file (functions, calls, imports),
 with effect summaries kept the same way: nothing is parsed again.
 
-**Look-alikes.** For a capability a person pointed at, and for
-functions with no effect at all, drift also lists functions shaped
+**Look-alikes.** For a capability a person pointed at or sanctioned
+a function of (docs/flow.md, "Fingerprints and look-alikes"), drift
+also lists functions shaped
 like the sanctioned one (the same normalized body or nearly, the same
 callees, the same parameters). They are suggestions: shown with what
 matched, never counted as ways, never blocking, and a person can turn
@@ -349,7 +349,7 @@ and Ruby.
 | C2 | done (`flow.summary_start`, `flow.summary_poll`, `flow.why`; docs/flow.md "Effect summaries"), for every language with a table. A link between files is sure only where Flow's calls are resolved by imports (Python, the JavaScript family), by Go's packages, by Rust's paths and `use`s, by the constant a call is sent to in Ruby, or by a language server; a method of a value is by name in each, so what it reaches is said and not sure |
 | C3 | done for Python, JavaScript, TypeScript, Go, Rust and Ruby (see docs/flow.md "Dependencies" for what each misses; `flow.packages_start`, `flow.packages_poll`, `flow.lock_write`, `flow.lock_read`; docs/flow.md "Dependencies" and "The effects lock"): packages found where each language installs them (a virtualenv or `$VIRTUAL_ENV`, `node_modules`, Go's module cache, cargo's registry, installed gems) or in `[dependencies]` of `.drift/flow.toml`, read as files and kept by content; each name a folder calls is an effect site with `origin` and `certain`; `.drift/effects.lock` written the same every time, read first, with a person's `declared` entries kept; compiled modules are `native`. Every effect of the network in the real HTTP libraries is by a method's name somewhere and so not `certain`: read live it is said and does not count, and it counts once the lock records it ("What blocks, exactly", above). What a package does by data is missed (`boto3.client`, `sqlalchemy.create_engine`). |
 | C4 | done (engine: `packs/capabilities.toml`, `[[capability]]` in `.drift/flow.toml`, `flow.capabilities_start`, `flow.capabilities_poll`; docs/flow.md "Capabilities" and "The census over capabilities"; commands only, no window yet): ways are a function's own sites through the runtime's doors and through the packages C3 reads (`via` the package, `from` `package`, counted as sure where the site holds); what is not the folder's own code is left out (`ignore`, `node_modules`, `vendor`, `third_party`, `thirdparty`); a drift from before this refuses a `.drift/flow.toml` that has a `[[capability]]` |
-| C5 | not started |
+| C5 | done (`flow.capability_point`, `flow.capability_lookalikes`, `flow.capability_define`; `confirm` and `dismiss` of `flow.config_edit`; a capability's `fingerprint` and `dismissed`; look-alikes in `flow.capabilities_poll` and `drift capabilities`, `drift capabilities point FILE:LINE`; `capability =` over a capability with no effects holds the calls of its `functions`; docs/flow.md "Fingerprints and look-alikes"). Read by hand at 0.6 and over on flask, sqlmap, juice-shop and a gitlab checkout: of 50, 37 are other ways and 13 near enough to show, none noise; the index takes 2 s on the gitlab checkout (51,543 functions) and a look 0.3 ms |
 | C6 | done (`capability =` requirements in drift-flow, checked by `arch.*` with the others; `flow.capabilities_propose`, `flow.capabilities_promote`, `flow.capabilities_demote`; `drift check` saying `breaks:`, `why:` and `use:`; `drift capabilities` with `explain`, `sync` and `choose`; `drift gate init --capability`; the seal over `.drift/effects.lock`; `no_unrecorded`; `weight` and a folder's `packages` and `claims`). On flask, sqlmap, juice-shop and a gitlab checkout, the three widest capabilities each promoted to their most called way: no new break blocks, and 82 accepted sites that block read by hand (all of flask's 7, 25 of each other) carried what they were said to; the one to argue with is Ruby's `OpenSSL::HMAC.digest`, which the Ruby table makes a digest (hashing) where Python's makes `hmac` a signature. A check of what is staged reads every file while a capability is required (the narrow check by changed files is for `calls =` alone): about 9 s on the gitlab checkout (8,464 files, three requirements, 982 accepted) |
 | C7 | not started |
 | C8 | not started |

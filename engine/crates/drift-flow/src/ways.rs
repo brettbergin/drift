@@ -361,7 +361,7 @@ struct Counted {
 }
 
 /// The one function `place` (`file::function`) names in `files`.
-fn pointed_at(files: &[File], all: &Summaries, place: &str) -> Option<Scope> {
+pub(crate) fn pointed_at(files: &[File], all: &Summaries, place: &str) -> Option<Scope> {
     let (path, function) = place.split_once("::")?;
     let index = files.iter().position(|file| file.path == path.trim())?;
     let file = &files[index];

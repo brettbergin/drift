@@ -24,7 +24,7 @@
 //! Nothing here blocks anything, and the family census
 //! (`flow.census_*`) is as it was.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -33,9 +33,9 @@ use std::thread;
 
 use drift_flow::accepted::{ACCEPTED, Accepted, AcceptedFile, append, now};
 use drift_flow::{
-    Bounds, Capabilities, CapabilityCensus, CapabilityEntry, CapabilityWay, CapabilityWays, Edit,
-    Holding, LOCK, Lasting, Origin, Project, Requirement, RequirementEntry, capability_census_of,
-    check_capabilities,
+    Bounds, Capabilities, CapabilityCensus, CapabilityEntry, CapabilityLookalikes, CapabilityWay,
+    CapabilityWays, Edit, Holding, LOCK, Lasting, LookalikeIndex, Origin, Project, Requirement,
+    RequirementEntry, capability_census_of, capability_lookalikes, check_capabilities,
 };
 use drift_syntax::Packs;
 use serde::Deserialize;
@@ -52,12 +52,20 @@ use crate::{CommandError, CommandSpec, Engine};
 const MOST_DEPTH: usize = 32;
 const USUAL_WAYS: usize = 10;
 const MOST_WAYS: usize = 200;
+/// How many look-alikes a capability is answered with in the census.
+const CENSUS_LOOKALIKES: usize = 5;
 
 /// What a census came to: the capabilities with their ways, and the
-/// summaries and files they were worked out from.
-struct Found {
-    census: CapabilityCensus,
-    taken: Arc<Taken>,
+/// summaries and files they were worked out from; the fingerprints of
+/// the folder's functions, and the look-alikes of each capability a
+/// person pointed at or chose a way of (`crate::flow_lookalikes`).
+pub(crate) struct Found {
+    pub(crate) census: CapabilityCensus,
+    pub(crate) taken: Arc<Taken>,
+    /// The capabilities as the folder had them.
+    pub(crate) capabilities: Capabilities,
+    pub(crate) index: LookalikeIndex,
+    pub(crate) lookalikes: BTreeMap<String, CapabilityLookalikes>,
 }
 
 /// A census over capabilities under way or over, and the folder it is
@@ -67,7 +75,7 @@ pub(crate) struct Counted {
     shared: Arc<Shared>,
     /// How the read of the folder's packages is getting on.
     reading: Arc<Mutex<Reading>>,
-    found: Arc<Mutex<Option<Arc<Found>>>>,
+    pub(crate) found: Arc<Mutex<Option<Arc<Found>>>>,
 }
 
 impl Drop for Counted {
@@ -112,7 +120,17 @@ fn count(
         &taken.left,
     );
     problems.extend(census.problems.iter().cloned());
-    *found.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(Found { census, taken }));
+    // Every function's fingerprint, once: what pointing and the
+    // look-alikes are asked of.
+    let index = LookalikeIndex::build(&taken.files, &taken.all, &taken.left);
+    let lookalikes = capability_lookalikes(&index, &taken.files, &taken.all, &capabilities);
+    *found.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(Found {
+        census,
+        taken,
+        capabilities,
+        index,
+        lookalikes,
+    }));
     shared.finish(|progress| progress.problems = problems);
 }
 
@@ -260,6 +278,13 @@ fn capabilities_start(engine: &mut Engine, args: Value) -> Result<Value, Command
     Ok(json!({"capabilities": id, "listing": listing}))
 }
 
+/// Sets a census of `workspace` going, as `flow.capabilities_start`
+/// with nothing more said, and says its number.
+pub(crate) fn start(engine: &mut Engine, workspace: u64) -> Result<u64, CommandError> {
+    let answer = capabilities_start(engine, json!({"workspace": workspace}))?;
+    Ok(answer["capabilities"].as_u64().unwrap_or_default())
+}
+
 /// What a census is doing: `reading` the folder's files, reading its
 /// `packages` once a package is being read, `counting` (summing up
 /// what each function reaches, then the ways) once all is read,
@@ -344,6 +369,36 @@ fn capability_json(
     answer["offset"] = json!(offset);
     answer["more"] = json!(page.more);
     answer["groups"] = json!(groups);
+    // The functions shaped like one pointed at or chosen: suggestions,
+    // counted in nothing above.
+    // Said only where there are some, so that a capability without
+    // reads as it did before there were any.
+    let lookalikes = found.lookalikes.get(&ways.name);
+    let all = lookalikes.map_or(&[][..], |found| found.lookalikes.as_slice());
+    if !all.is_empty() {
+        answer["lookalikes"] = json!(all.iter().take(CENSUS_LOOKALIKES).collect::<Vec<_>>());
+        answer["lookalikes_more"] = json!(all.len().saturating_sub(CENSUS_LOOKALIKES));
+    }
+    // Whether the function pointed at has changed shape since.
+    if let Some(capability) = found.capabilities.get(&ways.name)
+        && let Some(stored) = &capability.fingerprint
+    {
+        let now = capability
+            .sanctioned
+            .iter()
+            .chain(&capability.functions)
+            .find_map(|place| {
+                found
+                    .index
+                    .named(&found.taken.files, &found.taken.all, place)
+            })
+            .map(|print| print.id.clone());
+        answer["fingerprint"] = json!({
+            "stored": stored,
+            "now": now,
+            "changed": now.as_ref().is_some_and(|now| now != stored),
+        });
+    }
     answer
 }
 
