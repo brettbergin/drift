@@ -142,6 +142,14 @@ pub struct Requirement {
     /// How a mark is to be passed: by a call above (the usual), or by
     /// the value a sink is handed being what the mark made.
     pub by: By,
+    /// The capability whose sites it is about, if it is about where a
+    /// capability is done (`http`): each call that carries it across
+    /// the folder's edge is made only inside `only_in`.
+    pub capability: Option<String>,
+    /// Of one about a capability: whether a call of a package the
+    /// folder's effects lock does not name breaks it too, whatever
+    /// the package does.
+    pub no_unrecorded: bool,
 }
 
 /// How a requirement's mark is to be passed.
@@ -192,6 +200,10 @@ impl Requirement {
             }) || word == "*"
         };
         let mut said = Vec::new();
+        if self.capability.is_some() {
+            // What capabilities there are is not the catalogs' to say.
+            return said;
+        }
         if let Some(calls) = &self.calls {
             if !any(calls, &|catalog| &catalog.marks) {
                 said.push(format!(
@@ -290,6 +302,8 @@ struct RequirementFile {
     by: Option<String>,
     calls: Option<String>,
     only_in: Option<Vec<String>>,
+    capability: Option<String>,
+    no_unrecorded: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -451,6 +465,57 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
     }
     let word = |text: String| text.trim().to_string();
     let message = file.message.map(word).filter(|message| !message.is_empty());
+    if file.no_unrecorded.is_some() && file.capability.is_none() {
+        return Err(format!(
+            "the requirement \"{name}\" says no_unrecorded and no capability: it is about the \
+             packages a capability's calls go through"
+        ));
+    }
+    if let Some(capability) = file.capability.map(word) {
+        if file.calls.is_some() {
+            return Err(format!(
+                "the requirement \"{name}\" says capability and calls: it is about one or the \
+                 other, the calls that carry a capability or the calls of a mark"
+            ));
+        }
+        if file.from.is_some() || file.to.is_some() || file.through.is_some() || file.by.is_some() {
+            return Err(format!(
+                "the requirement \"{name}\" says capability and from, to, through, or by: \
+                 capability is about where a capability is done, not about paths, so it goes alone"
+            ));
+        }
+        if capability.is_empty() {
+            return Err(format!(
+                "the requirement \"{name}\" says an empty capability"
+            ));
+        }
+        let only_in: Vec<String> = file
+            .only_in
+            .unwrap_or_default()
+            .into_iter()
+            .map(word)
+            .collect();
+        if only_in.is_empty() {
+            return Err(format!(
+                "the requirement \"{name}\" is about the capability \"{capability}\" and says no \
+                 only_in: the places it may be done"
+            ));
+        }
+        if let Some(wrong) = only_in.iter().find(|place| !place_is_right(place)) {
+            return Err(format!(
+                "the requirement \"{name}\" has \"{wrong}\" in only_in, which names no place: \
+                 a glob of files, or file::function"
+            ));
+        }
+        return Ok(Requirement {
+            name,
+            message,
+            only_in,
+            capability: Some(capability),
+            no_unrecorded: file.no_unrecorded.unwrap_or(false),
+            ..Requirement::default()
+        });
+    }
     if let Some(calls) = file.calls.map(word) {
         if file.from.is_some() || file.to.is_some() || file.through.is_some() || file.by.is_some() {
             return Err(format!(
@@ -491,8 +556,8 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
     }
     if file.only_in.is_some() {
         return Err(format!(
-            "the requirement \"{name}\" says only_in and no calls: only_in says where the calls \
-             of a mark may be made"
+            "the requirement \"{name}\" says only_in and no calls or capability: only_in says \
+             where the calls of a mark, or a capability, may be made"
         ));
     }
     // No `from` at all is every call of the sink; one written empty is
@@ -532,8 +597,7 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
         through,
         message,
         by,
-        calls: None,
-        only_in: Vec::new(),
+        ..Requirement::default()
     })
 }
 

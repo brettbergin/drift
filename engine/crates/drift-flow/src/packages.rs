@@ -2004,6 +2004,28 @@ pub struct Packages {
     /// The effect sites this makes, each with which file it is in.
     #[serde(skip)]
     sites: Vec<(usize, EffectSite)>,
+    /// Where the folder's own files call a name of a package its lock
+    /// does not name, where it has a lock: what a requirement that
+    /// says `no_unrecorded` is about.
+    #[serde(skip)]
+    pub unrecorded_calls: Vec<UnrecordedCall>,
+}
+
+/// A call of a name of a package the folder's lock does not name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnrecordedCall {
+    /// Which of the files read it is in.
+    pub file: usize,
+    /// The package, by the name it is imported by.
+    pub package: String,
+    /// The name, written out from its package: `requests.get`.
+    pub name: String,
+    /// All of the call, as bytes of its file.
+    pub bytes: std::ops::Range<usize>,
+    /// Where it is.
+    pub at: crate::Place,
+    /// Whether the call is sure to be of the name.
+    pub sure: bool,
 }
 
 /// What a folder's packages are read by.
@@ -2319,6 +2341,30 @@ fn read_language(
             }
         }
         located.insert(package.clone(), found);
+    }
+    // Where a package the lock does not name is called, where there
+    // is a lock.
+    if asked.lock.is_some() {
+        for package in &imported {
+            if from_lock.contains_key(package)
+                || !(all.unrecorded.contains(package) || all.unknown.contains(package))
+            {
+                continue;
+            }
+            for (name, of) in calls.get(package).into_iter().flatten() {
+                for call in of {
+                    let written = &files[call.file].facts.calls[call.call];
+                    all.unrecorded_calls.push(UnrecordedCall {
+                        file: call.file,
+                        package: package.clone(),
+                        name: name.clone(),
+                        bytes: written.bytes.clone(),
+                        at: written.at,
+                        sure: call.sure,
+                    });
+                }
+            }
+        }
     }
     // Read them, and what they import.
     let mut live: BTreeMap<String, Live> = BTreeMap::new();

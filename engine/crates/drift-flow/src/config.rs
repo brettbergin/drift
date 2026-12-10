@@ -163,6 +163,14 @@ pub struct RequirementEntry {
     /// does not know of it does not take it away.
     #[serde(default)]
     pub by: Option<By>,
+    /// The capability it is about (Only Here over what carries it);
+    /// none, it is about paths or the calls of a mark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability: Option<String>,
+    /// Of one about a capability: whether a call of a package the
+    /// effects lock does not name breaks it too. Left out, false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_unrecorded: Option<bool>,
 }
 
 /// Which of a folder's tables of rules an edit is about.
@@ -623,15 +631,28 @@ fn require(
         }
     };
     set(table, "name", Value::from(requirement.name.as_str()));
-    if requirement.calls.is_some() {
+    if requirement.capability.is_some() {
+        // About where a capability is done: not about paths, nor the
+        // calls of a mark.
+        for key in ["from", "to", "through", "by", "calls"] {
+            table.remove(key);
+        }
+        set_or_remove(table, "capability", text(requirement.capability.as_ref()));
+        set(table, "only_in", words(&requirement.only_in));
+        set_or_remove(
+            table,
+            "no_unrecorded",
+            (requirement.no_unrecorded == Some(true)).then(|| Value::from(true)),
+        );
+    } else if requirement.calls.is_some() {
         // About where calls are: not about paths.
-        for key in ["from", "to", "through", "by"] {
+        for key in ["from", "to", "through", "by", "capability", "no_unrecorded"] {
             table.remove(key);
         }
         set_or_remove(table, "calls", text(requirement.calls.as_ref()));
         set(table, "only_in", words(&requirement.only_in));
     } else {
-        for key in ["calls", "only_in"] {
+        for key in ["calls", "only_in", "capability", "no_unrecorded"] {
             table.remove(key);
         }
         set_or_remove(
@@ -645,6 +666,7 @@ fn require(
     set_or_remove(table, "message", text(requirement.message.as_ref()));
     if let Some(by) = requirement.by
         && requirement.calls.is_none()
+        && requirement.capability.is_none()
     {
         set_or_remove(
             table,

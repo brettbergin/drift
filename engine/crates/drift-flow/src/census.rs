@@ -577,7 +577,7 @@ pub struct Proposal {
 
 /// A place of `only_in` as its file and, if it names one, its
 /// function.
-fn parts(place: &str) -> (&str, Option<&str>) {
+pub(crate) fn parts(place: &str) -> (&str, Option<&str>) {
     match place.split_once("::") {
         None => (place.trim(), None),
         Some((file, function)) => (file.trim(), Some(function.trim())),
@@ -586,7 +586,7 @@ fn parts(place: &str) -> (&str, Option<&str>) {
 
 /// How a message names the function of a place: as Python imports it
 /// (`app.security.crypto.seal`), or else with its file.
-fn said(file: &str, function: &str) -> String {
+pub(crate) fn said(file: &str, function: &str) -> String {
     match file.strip_suffix(".py") {
         Some(module) => {
             let module = module.strip_suffix("/__init__").unwrap_or(module);
@@ -598,7 +598,7 @@ fn said(file: &str, function: &str) -> String {
 
 /// The one function `place` names in `files`, if it names one and
 /// only one: where its name is.
-fn definition(files: &[File], place: &str) -> Option<(String, Defined)> {
+pub(crate) fn definition(files: &[File], place: &str) -> Option<(String, Defined)> {
     let (path, Some(function)) = parts(place) else {
         return None;
     };
