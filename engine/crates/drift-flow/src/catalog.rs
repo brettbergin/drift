@@ -309,6 +309,10 @@ struct ProjectFile {
     marks: Vec<ProjectRuleFile>,
     #[serde(default, rename = "require")]
     requirements: Vec<RequirementFile>,
+    // Where the folder's packages are installed, by language
+    // (`crate::packages`).
+    #[serde(default)]
+    dependencies: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// What is wrong with `text` as TOML, in one line: the line it is on,
@@ -425,6 +429,9 @@ pub struct Project {
     sinks: Vec<ProjectRule>,
     marks: Vec<ProjectRule>,
     requirements: Vec<Requirement>,
+    /// Where its packages are installed, by language: paths from the
+    /// folder (`[dependencies] python = ["../shared/site-packages"]`).
+    dependencies: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// `file` as a requirement, if it can mean something.
@@ -572,6 +579,7 @@ impl Project {
             Ok(read)
         };
         Ok(Self {
+            dependencies: file.dependencies,
             disable: file.disable,
             tests: file.tests,
             look: file.look.checked()?,
@@ -597,6 +605,14 @@ impl Project {
                 read
             },
         })
+    }
+
+    /// Where the folder says its packages are installed, by language:
+    /// each a path from the folder to a folder of packages, or to a
+    /// virtualenv.
+    #[must_use]
+    pub fn dependencies(&self) -> &std::collections::BTreeMap<String, Vec<String>> {
+        &self.dependencies
     }
 
     /// What the folder requires of its paths, in the order it says.

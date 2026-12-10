@@ -41,3 +41,8 @@ them (a package by its import and its `go.mod`, a path through
 modules and crates, a method sent to a constant), beside calls that
 must stay by name or not sure: for `tests/resolve_go.rs`,
 `tests/resolve_rust.rs` and `tests/resolve_ruby.rs`.
+
+`packages` holds a small Python app beside the packages it imports,
+laid out as a `site-packages` folder with nothing installed into it,
+and the effects lock they come to, for `tests/packages.rs`: see its
+own README.

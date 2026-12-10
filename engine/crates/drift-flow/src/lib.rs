@@ -59,8 +59,10 @@ mod graph;
 pub mod lasting;
 mod layout;
 mod link;
+mod lock;
 mod only;
 mod own;
+mod packages;
 mod readers;
 mod resolve;
 mod review;
@@ -77,7 +79,7 @@ pub use census::{
 };
 pub use check::{Breaks, Broken, Checked, check};
 pub use config::{As, Bound, Edit, Look, RequirementEntry, RuleEntry, edit};
-pub use effects::{Door, EFFECTS, EffectHow, EffectSite, Effects, Use};
+pub use effects::{Door, EFFECTS, EffectHow, EffectSite, Effects, Origin, Use};
 pub use export::{markdown, sarif};
 pub use facts::{Call, Facts, Function, Import, Place, Reader, Scanned, Site, indent, shown};
 pub use graph::{
@@ -86,6 +88,13 @@ pub use graph::{
 };
 pub use lasting::Lasting;
 pub use layout::{Layout, Said, Space, SpaceKind};
+pub use lock::{LOCK, Lock, LockChanges, Locked, LockedEffect, LockedHow, LockedName};
+pub use packages::{
+    Asked as PackagesAsked, Binding, ClassOutline, ClassRead, Environment, Got, Held, Located,
+    Locator, ModuleRead, NameEffect, Outline, PackageBounds, PackageRead, Packages, PlaceRead,
+    Source, Sources, Stale, Step, StepHow, Typed, Used, UsedName, ValueOutline, locators,
+    read as read_packages,
+};
 pub use readers::{Kept, Read, Readers};
 pub use resolve::resolve_rust;
 pub use review::{Review, Reviews, Verdict, shape};

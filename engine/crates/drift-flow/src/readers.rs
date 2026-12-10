@@ -588,6 +588,27 @@ impl Readers {
             .is_some_and(|pack| self.catalogs.get(&pack.name).is_some())
     }
 
+    /// The doors of the pack `pack`, as its catalog has them.
+    pub(crate) fn doors(&self, pack: &str) -> &[crate::Door] {
+        self.catalogs
+            .get(pack)
+            .map_or(&[], |catalog| catalog.effects.as_slice())
+    }
+
+    /// The catalog of the pack `pack` and this drift, as a number
+    /// that another catalog or another drift would not have, the same
+    /// in every run: what is worked out of a whole package is kept by
+    /// it (`crate::packages`).
+    pub(crate) fn tag(&self, pack: &str) -> String {
+        let with = format!(
+            "{}\0{pack}\0{:?}\0{:?}",
+            crate::lasting::BUILD,
+            self.catalogs.get(pack),
+            self.catalogs.family(pack)
+        );
+        format!("{:016x}", crate::lasting::stable(&with).0)
+    }
+
     /// What has been wrong with the catalogs' queries since this was
     /// last asked.
     pub fn take_problems(&mut self) -> Vec<String> {

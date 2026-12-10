@@ -48,6 +48,10 @@
 //! door's package is worked out to be a file of the folder's (`import
 //! random` beside a `random.py`): which of the two a program gets is
 //! decided where it is started, so the site is said and is not sure.
+//! A site that is a call of a package's name
+//! ([`crate::EffectSite::origin`]) is not sure either where a call
+//! inside the package was worked out by a name alone
+//! ([`crate::EffectSite::certain`]).
 //!
 //! Where there is no sure chain the shortest chain is kept, and the
 //! effect is not sure. The chain kept is the shortest of its kind,
@@ -77,7 +81,7 @@ use crate::census;
 use crate::graph::{Bounds, File, Known, Map, Node, Resolved, Target, innermost};
 use crate::only::written_in;
 use crate::own;
-use crate::{Call, EffectHow, Place, indent, shown};
+use crate::{Call, EffectHow, Origin, Place, indent, shown};
 
 /// How many calls are looked at for each of [`Bounds::steps`]: a
 /// look's steps each weigh what is handed on, and these do not.
@@ -173,6 +177,16 @@ pub struct Arrival {
     /// Whether it is sure to be the door: as its file said, and the
     /// folder has no file the door's package could be instead.
     pub sure: bool,
+    /// Where the door comes from: a pack's table, or what was read or
+    /// recorded of a package ([`crate::Origin`]). Not written out
+    /// with the rest: a door of a pack's table is as it was before a
+    /// package could be one, and who answers says it of the others.
+    #[serde(skip)]
+    pub origin: Origin,
+    /// Of a door read of a package: whether no call between the name
+    /// and the runtime's door was worked out by a name alone.
+    #[serde(skip)]
+    pub certain: bool,
 }
 
 /// One effect a place reaches, without its chain.
@@ -246,8 +260,15 @@ impl Reached {
                 } else {
                     format!("{}.{}", door.module, door.name)
                 };
+                // What says so, where it is no pack's table.
+                let from = match door.origin {
+                    Origin::Table => "",
+                    Origin::Read => " (read of its package)",
+                    Origin::Lock => " (by the effects lock)",
+                    Origin::Declared => " (declared in the effects lock)",
+                };
                 lines.push(format!(
-                    "{}:{}  {} reaches {named}: {}{}",
+                    "{}:{}  {} reaches {named}: {}{}{from}",
                     door.file,
                     door.at.line + 1,
                     within(&door.function),
@@ -801,6 +822,7 @@ pub fn summaries(files: &[File], known: &[Known], bounds: &Bounds) -> Summaries 
                 None => top[file],
             };
             let sure = site.sure
+                && site.certain
                 && !(site.how == EffectHow::Import && folders.contains(package(&site.module)));
             own[place as usize].push((index as u32, sure));
             if site.call {
@@ -1151,6 +1173,8 @@ impl Summaries {
             call: site.call,
             native: site.native,
             sure,
+            origin: site.origin,
+            certain: site.certain,
         }
     }
 
@@ -1332,20 +1356,26 @@ impl Summaries {
                 site.call && site.bytes == written.bytes
             })
             .map(|(site, sure)| self.arrival(files, place, *site, *sure));
-        if let Some(door) = &door
-            && let Some(effect) = self.effects.iter().position(|name| *name == door.effect)
-        {
-            effects.insert(
-                effect as u16,
-                Reached {
+        // Each effect it has as one: a call of a name of a package
+        // that was read has every effect the name reaches.
+        let doors = self.own[place]
+            .iter()
+            .filter(|(site, _)| {
+                let site = &read.facts.effects[*site as usize];
+                site.call && site.bytes == written.bytes
+            })
+            .map(|(site, sure)| self.arrival(files, place, *site, *sure));
+        for door in doors {
+            if let Some(effect) = self.effects.iter().position(|name| *name == door.effect) {
+                effects.entry(effect as u16).or_insert(Reached {
                     effect: door.effect.clone(),
                     sure: door.sure,
                     depth: 0,
                     cut: false,
                     chain: Vec::new(),
-                    door: Some(door.clone()),
-                },
-            );
+                    door: Some(door),
+                });
+            }
         }
         // What it calls.
         let key = |edge: &Edge| (self.scopes[edge.from as usize].file, edge.call as usize);

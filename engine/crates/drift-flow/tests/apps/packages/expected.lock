@@ -1,0 +1,126 @@
+# What drift read of this folder's dependencies (docs/flow.md, "The effects
+# lock"). An entry that says how = "read" is drift's: write it again
+# (flow.lock_write), do not edit it. One that says how = "declared" is a
+# person's, and is kept as it is said.
+version = 1
+
+[[package]]
+language = "python"
+name = "crowd"
+version = "0.1"
+digest = "d3bd26010bfa721184e23c300e8e0dad"
+how = "read"
+reaches = ["proc"]
+
+[[package.name_used]]
+name = "crowd.calm"
+effects = []
+
+[[package.name_used]]
+name = "crowd.pair"
+effects = [
+    { effect = "proc", certain = false, via = "subprocess.run" },
+]
+
+[[package.name_used]]
+name = "crowd.start"
+effects = []
+
+[[package]]
+language = "python"
+name = "fakehttp"
+version = "1.2.3"
+digest = "b67f4a35d9e83a3e93f84259d883e43e"
+how = "read"
+reaches = ["env", "net.http"]
+
+[[package.name_used]]
+name = "fakehttp.Session"
+effects = [
+    { effect = "env", certain = true, via = "os.environ" },
+    { effect = "net.http", certain = true, via = "http.client.HTTPConnection" },
+]
+
+[[package.name_used]]
+name = "fakehttp.get"
+effects = [
+    { effect = "env", certain = true, via = "os.environ" },
+    { effect = "net.http", certain = true, via = "http.client.HTTPConnection" },
+]
+
+[[package.name_used]]
+name = "fakehttp.helpers.CaseDict"
+effects = []
+
+[[package.name_used]]
+name = "fakehttp.helpers.quote"
+effects = []
+
+[[package]]
+language = "python"
+name = "mixed"
+version = "1.0"
+digest = "6b3e5567437a2af0d2e5e32e040c092c"
+how = "read"
+reaches = ["native"]
+
+[[package.name_used]]
+name = "mixed.fast"
+effects = [
+    { effect = "native", certain = true, via = "mixed._core.fast" },
+]
+
+[[package.name_used]]
+name = "mixed.slow"
+effects = []
+
+[[package]]
+language = "python"
+name = "single"
+version = "2.0"
+digest = "fa2dec72d1317ea338bdbd99f2d56c95"
+how = "read"
+reaches = ["clock"]
+
+[[package.name_used]]
+name = "single.double"
+effects = []
+
+[[package.name_used]]
+name = "single.stamp"
+effects = [
+    { effect = "clock", certain = true, via = "time.time" },
+]
+
+[[package]]
+language = "python"
+name = "speedy"
+version = "3.1"
+digest = "9faea8be8863b04068f95f307c026d63"
+how = "read"
+reaches = ["native"]
+
+[[package.name_used]]
+name = "speedy.go"
+effects = [
+    { effect = "native", certain = true, via = "speedy.go" },
+]
+
+[[package]]
+language = "python"
+name = "wrapper"
+version = "0.5"
+digest = "3ad775589501ca68e07e1dba7705136c"
+how = "read"
+reaches = ["env", "net.http"]
+
+[[package.name_used]]
+name = "wrapper.fetch"
+effects = [
+    { effect = "env", certain = true, via = "os.environ" },
+    { effect = "net.http", certain = true, via = "http.client.HTTPConnection" },
+]
+
+[[package.name_used]]
+name = "wrapper.label"
+effects = []

@@ -1,0 +1,3 @@
+# Where this folder's packages are installed.
+[dependencies]
+python = ["../site-packages"]
