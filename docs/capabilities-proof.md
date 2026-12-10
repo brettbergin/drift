@@ -1,5 +1,80 @@
 # Capabilities, held to real code
 
+## After the second fixes
+
+**The last false block is gone: 0 of the 23 false sites now block.**
+`md2man.Render` (gocli `internal/docs/man.go:103`) is said, as "used
+inside, not handed out", and never holds. The other items still open
+after the first fixes are closed too, except the two named at the end
+of this section.
+
+December 2026, drift 0.1.61 with the commits after 9ff66e4, a debug
+build. The six copies were not made again. The md2man call was read
+in a folder of its own that calls `md2man.Render` as gocli does,
+against go-md2man v2.0.7 from the module cache, and semver's in one
+that calls `semver.satisfies`, against semver 7.8.5 (juice-shop has
+7.8.6; `internal/debug.js` is the same):
+
+```
+internal/docs/man.go:11:9: one way to read configuration: ...
+  why: github.com/cpuguy83/go-md2man/v2/md2man.Render reaches env
+  (github.com/cpuguy83/go-md2man/v2 v2.0.7, lock; through os.Getenv);
+  used inside, not handed out: the package reads it for itself (a
+  switch of its own) and does not hand it out of the name, so it is
+  not configuration and never holds
+```
+
+The lock `capabilities sync` wrote records it as `{ effect = "env",
+certain = false, via = "os.Getenv", inside = true }`. The folder's own
+`os.Getenv` beside it still carries configuration and holds.
+`semver.satisfies` was already not sure (it reaches `debug` through a
+method's name and a value); it still is, and says so by the guess.
+
+What changed, each with its test:
+
+- **An environment read inside a package is configuration only where
+  the package hands it out** of the name the folder calls: in what a
+  function returns, in a member of what it was handed or calls its
+  own, or in a value written out that it returns, at the door and at
+  each call on the way (docs/flow.md, "Handed out"). Otherwise the
+  effect is `certain = false`, `inside = true`, never holds, and in
+  weighing a call's capability is weighed only where nothing else
+  fits. Tests: drift-flow `tests/env_handed.rs`, packages in Python,
+  Go and JavaScript (a debug switch, a getter, a settings object), a
+  requirement read live and from the lock, and `capabilities
+  explain`. Two expectations of the Rust fixture changed with it:
+  `let _ = std::env::var("LANG")` and a proxy used inside a function
+  that hands back a status are no longer configuration.
+- **A requirement over a capability leaves out what the census leaves
+  out**, a Rust file's `#[cfg(test)]` items and `mod tests` with the
+  rest, asked in one place (`Left::in_file`). The 12 of ripgrep's
+  accepted sites that were test helpers are no longer checked.
+  Families' `calls =` and Flow's paths never asked it, and are
+  unchanged.
+- **A second not-sure use in one function is new.** The collision
+  was in a requirement with no `from` (every write of a sink): two
+  writes drift cannot tell of in one function had one fingerprint.
+  Each after the first now has its turn, as Only Here's calls and a
+  capability's breaks have; every blocking fingerprint is as it was,
+  and accepted debt still matches (drift-gate `tests/families.rs`,
+  `make gate-e2e`). A capability's not-sure breaks already had their
+  turn.
+- **Tooling folders are listed last.** A way under `script/`,
+  `scripts/`, `tools/` or `hack/` at the top of the folder ranks
+  after the program's own ways in the census. It is still a way and
+  still breaks a requirement. gocli's `script/ghmock` and ripgrep's
+  `scripts/copy-examples` no longer lead.
+
+Still open:
+
+- A package read only live is not seen by the hook, since the staged
+  files are checked where its install is not. Record it with `sync`.
+- Python, JavaScript and Ruby constructors still reach all of their
+  class's methods as certain. Only Go's and Rust's were made a guess.
+- Handed out is by names, roughly: a function that returns an error
+  it got from a call that read the environment is taken to hand the
+  read out (Go's `_, err := f(); return err`).
+
 ## After the fixes
 
 **The six repositories were run again after the fixes, and 22 of the
