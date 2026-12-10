@@ -512,14 +512,24 @@ impl Capabilities {
     /// (`requests.get` reads the environment and the clock on its way
     /// to the network), so it carries only the heaviest of the
     /// capabilities its effects fit, all of them where they weigh the
-    /// same: one call is one kind of work. A capability that names the
+    /// same: one call is one kind of work. Where any of its effects
+    /// that fits a capability is `certain`, only those decide and
+    /// carry: an effect reached through a link by a method's name
+    /// beside them is a guess, not the call's work (`send_file` reads
+    /// a file; that an ETag might be a digest is a guess). A call
+    /// whose every effect is a guess carries the heaviest of them,
+    /// and never holds ([`crate::EffectSite::holds`]): it is said. A
+    /// certain effect with a heavier guess beside it carries its own
+    /// capability and does not hold either ([`CarriedBy::outweighed`]):
+    /// which of the two is the call's work cannot be told. A
+    /// capability that names the
     /// package among its `packages` claims a call of it whose effects
     /// include one it `claims` (`net`, for `http`): the call then
     /// carries that capability and no other, whatever weighs more.
     /// This is the one place that is decided; the census and a
     /// requirement over a capability both ask it.
     #[must_use]
-    pub fn carried(&self, sites: &[crate::EffectSite]) -> Vec<Vec<usize>> {
+    pub fn carried(&self, sites: &[crate::EffectSite]) -> CarriedBy {
         let fits = |effect: &str| -> Vec<usize> {
             self.all
                 .iter()
@@ -529,6 +539,7 @@ impl Capabilities {
                 .collect()
         };
         let mut carried: Vec<Vec<usize>> = vec![Vec::new(); sites.len()];
+        let mut outweighed: Vec<bool> = vec![false; sites.len()];
         // The sites of one call of a package's name, together.
         let mut calls: std::collections::BTreeMap<(usize, usize, &str, &str), Vec<usize>> =
             std::collections::BTreeMap::new();
@@ -590,19 +601,78 @@ impl Capabilities {
                 .iter()
                 .map(|index| fits(&sites[*index].effect))
                 .collect();
-            let heaviest = fitting
+            // What the call certainly does decides, where it certainly
+            // does something a capability is: a guess beside it is
+            // not the call's work.
+            let certain = indices
                 .iter()
-                .flatten()
+                .zip(&fitting)
+                .any(|(index, fit)| sites[*index].certain && !fit.is_empty());
+            let heaviest = indices
+                .iter()
+                .zip(&fitting)
+                .filter(|(index, _)| !certain || sites[**index].certain)
+                .flat_map(|(_, fit)| fit)
+                .map(|at| self.all[*at].weight)
+                .max()
+                .unwrap_or(0);
+            // A guess heavier than what is certain may be the call's
+            // work, and what is certain incidental to it.
+            let guessed = indices
+                .iter()
+                .zip(&fitting)
+                .filter(|(index, _)| !sites[**index].certain)
+                .flat_map(|(_, fit)| fit)
                 .map(|at| self.all[*at].weight)
                 .max()
                 .unwrap_or(0);
             for (index, fit) in indices.iter().zip(fitting) {
+                if certain && !sites[*index].certain {
+                    continue;
+                }
                 carried[*index] = fit
                     .into_iter()
                     .filter(|at| self.all[*at].weight == heaviest)
                     .collect();
+                outweighed[*index] = certain && guessed > heaviest;
             }
         }
-        carried
+        CarriedBy {
+            by: carried,
+            outweighed,
+        }
+    }
+}
+
+/// Which capabilities each site of a file carries
+/// ([`Capabilities::carried`]), by its place in the file's sites.
+#[derive(Clone, Debug, Default)]
+pub struct CarriedBy {
+    /// For each site, the capabilities it carries, by their place in
+    /// [`Capabilities::all`].
+    pub by: Vec<Vec<usize>>,
+    /// For each site, whether a heavier effect reached only by a guess
+    /// sits beside it on the same call: what the site certainly does
+    /// may then be incidental to the call's work (`requests.get`
+    /// reads `HTTP_PROXY` on its way to the network, which it reaches
+    /// by a method's name), and it does not hold whatever it is.
+    pub outweighed: Vec<bool>,
+}
+
+impl CarriedBy {
+    /// Whether the site at `index` of `sites` holds as what it
+    /// carries: it holds ([`crate::EffectSite::holds`]) and is not
+    /// outweighed by a guess.
+    #[must_use]
+    pub fn holds(&self, sites: &[crate::EffectSite], index: usize) -> bool {
+        sites[index].holds() && !self.outweighed.get(index).copied().unwrap_or(false)
+    }
+}
+
+impl std::ops::Index<usize> for CarriedBy {
+    type Output = Vec<usize>;
+
+    fn index(&self, index: usize) -> &Vec<usize> {
+        &self.by[index]
     }
 }

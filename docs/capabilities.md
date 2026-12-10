@@ -217,10 +217,20 @@ no effect tells writes its own mark, as ever.
 **Which capability a package's call carries.** A call of a name of a
 package carries only the heaviest capabilities whose effects it has
 (`weight` in `packs/capabilities.toml`: HTTP 100, other network 90,
-database 100, config 50, ...), so `requests.get`, which reads the
-environment and opens a socket on its way to HTTP, is HTTP and not
-also configuration and other network. A folder can say outright that
-a package does a capability and nothing else it claims:
+database 100, config 50, ...), so a call that reads the environment
+and opens a socket on its way to HTTP, all of it worked out by
+imports, is HTTP and not also configuration and other network. What a call does certainly
+decides before a guess: where any of its effects that fits a
+capability was read with every link by an import, only those are
+weighed, so werkzeug's `send_file`, which reads a file and reaches a
+digest only through a method's name, reads files and is no way to
+hash. A call whose every effect is a guess carries the heaviest of
+them and never blocks. And a certain effect with a heavier guess
+beside it (`requests.get` reads `HTTP_PROXY` for certain and reaches
+the network by a method's name) carries its own capability and does
+not block either: which of the two is the call's work cannot be told.
+A folder can say outright that a package does a capability and
+nothing else it claims:
 
 ```toml
 [[capability]]

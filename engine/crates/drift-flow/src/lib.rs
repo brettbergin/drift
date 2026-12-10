@@ -85,7 +85,9 @@ mod value;
 mod ways;
 
 pub use ask::{Asked, AskedOf, ask, function_at, function_named};
-pub use capability::{CAPABILITIES_FILE, Capabilities, Capability, CapabilityEntry, USUAL_WEIGHT};
+pub use capability::{
+    CAPABILITIES_FILE, Capabilities, Capability, CapabilityEntry, CarriedBy, USUAL_WEIGHT,
+};
 pub use catalog::{By, Catalog, Defined, Project, Requirement, Rule, names, names_rule};
 pub use catalogs::Catalogs;
 pub use census::{

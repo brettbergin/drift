@@ -180,6 +180,11 @@ struct PointedCall {
 struct OneCall<'a> {
     bytes: Range<usize>,
     sites: Vec<&'a EffectSite>,
+    /// Whether a site of it holds as what it carries.
+    holding: bool,
+    /// Whether a heavier guess sits beside what it certainly does
+    /// ([`crate::CarriedBy::outweighed`]).
+    outweighed: bool,
 }
 
 /// What a requirement over a capability is broken by in `files`, and
@@ -204,7 +209,7 @@ pub fn check_capabilities(
                 .map(|part| part.split_once('.').map_or(part, |(stem, _)| stem))
         })
         .collect();
-    let mut carried: BTreeMap<usize, Vec<Vec<usize>>> = BTreeMap::new();
+    let mut carried: BTreeMap<usize, crate::CarriedBy> = BTreeMap::new();
     // The summaries, worked out only where a capability no effect
     // tells is required.
     let mut summed: Option<Summaries> = None;
@@ -312,11 +317,19 @@ pub fn check_capabilities(
                     if unrecorded.iter().any(|(bytes, ..)| *bytes == site.bytes) {
                         continue;
                     }
+                    let holding = of_file.holds(effects, at);
+                    let outweighed = of_file.outweighed[at];
                     match calls.iter_mut().find(|call| call.bytes == site.bytes) {
-                        Some(call) => call.sites.push(site),
+                        Some(call) => {
+                            call.sites.push(site);
+                            call.holding |= holding;
+                            call.outweighed |= outweighed;
+                        }
                         None => calls.push(OneCall {
                             bytes: site.bytes.clone(),
                             sites: vec![site],
+                            holding,
+                            outweighed,
                         }),
                     }
                 }
@@ -391,7 +404,7 @@ pub fn check_capabilities(
                 let first = call.sites[0];
                 let own = call.sites.iter().any(|site| folders_door(&shadowed, site));
                 let sure = call.sites.iter().any(|site| site.sure) && !own;
-                let holds = call.sites.iter().any(|site| site.holds()) && !own;
+                let holds = call.holding && !own;
                 let certain = call.sites.iter().all(|site| site.certain);
                 let effects: Vec<String> = call
                     .sites
@@ -439,7 +452,13 @@ pub fn check_capabilities(
                     indent: first.indent,
                     ..Site::default()
                 };
-                let why = why(&door, &effects, first, used, &via, sure, certain, own);
+                let mut why = why(&door, &effects, first, used, &via, sure, certain, own);
+                if call.outweighed && sure && !own {
+                    why.push_str(
+                        "; and it reaches more by a method's name, which may be its work and this \
+                         incidental to it: not sure",
+                    );
+                }
                 let carrying = Carrying {
                     site: end(file, &site, capability.name.as_str()),
                     capability: capability.name.clone(),

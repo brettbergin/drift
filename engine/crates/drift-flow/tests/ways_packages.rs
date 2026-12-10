@@ -615,6 +615,69 @@ fn a_call_of_a_packages_name_carries_only_the_heaviest_capability_it_fits() {
     assert!(ways_of(&census, "main.py::elsewhere").contains(&"config".to_string()));
 }
 
+/// A package's name that reads a file certainly and reaches a digest
+/// only through a method's name (werkzeug's `send_file`, whose ETag
+/// is by `generate_etag` reached by name) carries the capability of
+/// what it certainly does: it reads files, and is no way to hash. A
+/// name that reaches only guesses carries the heaviest of them, and
+/// never holds. And a certain effect lighter than a guess beside it
+/// (`requests.get` reads `HTTP_PROXY` for certain, and reaches the
+/// network by a method's name) may be incidental to the guess: it
+/// carries its capability, and does not hold.
+#[test]
+fn a_package_call_carries_a_capability_through_its_certain_effects_first() {
+    let tree = Tree::packages("certain-first");
+    tree.write(
+        "site-packages/sender-1.0.dist-info/METADATA",
+        "Metadata-Version: 2.1\nName: sender\nVersion: 1.0\n",
+    );
+    tree.write(
+        "site-packages/sender/__init__.py",
+        "import hashlib\nimport http.client\nimport os\n\n\nclass Etagger:\n    def stamp(self, data):\n        return hashlib.sha1(data).hexdigest()\n\n\nclass Plain:\n    def stamp(self, data):\n        return None\n\n\nclass Wire:\n    def push(self, host):\n        return http.client.HTTPConnection(host)\n\n\nclass Null:\n    def push(self, host):\n        return None\n\n\ndef send_file(path, maker):\n    with open(path) as handle:\n        data = handle.read()\n    return maker.stamp(data)\n\n\ndef tag(data, maker):\n    return maker.stamp(data)\n\n\ndef get(wire, host):\n    proxy = os.environ.get(\"HTTP_PROXY\")\n    return wire.push(proxy or host)\n",
+    );
+    tree.write(
+        "app/serve.py",
+        "import sender\n\n\ndef serve(path, maker):\n    return sender.send_file(path, maker)\n\n\ndef label(data, maker):\n    return sender.tag(data, maker)\n\n\ndef fetch(wire, host):\n    return sender.get(wire, host)\n",
+    );
+    for lock in [false, true] {
+        let live = take(&tree.app(), None);
+        let taken = if lock {
+            let lock = live.packages.lock(None);
+            take(&tree.app(), Some(&lock))
+        } else {
+            live
+        };
+        let serve = taken
+            .files
+            .iter()
+            .find(|file| file.path == "serve.py")
+            .expect("serve.py");
+        let mut reached: Vec<(&str, bool)> = serve
+            .facts
+            .effects
+            .iter()
+            .filter(|site| site.name == "send_file")
+            .map(|site| (site.effect.as_str(), site.certain))
+            .collect();
+        reached.sort_unstable();
+        assert_eq!(reached, [("crypto.digest", false), ("fs.read", true)]);
+        let census = census(&taken);
+        assert_eq!(ways_of(&census, "serve.py::serve"), ["files-read"]);
+        // It is certain, and a heavier guess sits beside it: which is
+        // the call's work cannot be told, so it is said and not sure.
+        let read = way(found(&census, "files-read"), "serve.py::serve");
+        assert_eq!((read.sites, read.sure_sites), (1, 0));
+        // Only a guess: the heaviest of the guesses, said and not sure.
+        assert_eq!(ways_of(&census, "serve.py::label"), ["hashing"]);
+        let label = way(found(&census, "hashing"), "serve.py::label");
+        assert_eq!((label.sites, label.sure_sites), (1, 0));
+        // Certain, and outweighed by a guess: said, not sure.
+        assert_eq!(ways_of(&census, "serve.py::fetch"), ["config"]);
+        let fetch = way(found(&census, "config"), "serve.py::fetch");
+        assert_eq!((fetch.sites, fetch.sure_sites), (1, 0));
+    }
+}
+
 #[test]
 fn a_folder_says_a_package_is_http_and_its_calls_are_http_and_no_other_network() {
     let tree = heavy_and_wirey("claims");

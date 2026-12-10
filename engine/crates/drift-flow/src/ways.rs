@@ -490,7 +490,7 @@ pub fn capability_census_of(
     // Which capabilities each site of a file carries, worked out once
     // for each file ([`Capabilities::carried`]: a call of a package's
     // name carries only the heaviest it fits).
-    let mut carried: HashMap<usize, Vec<Vec<usize>>> = HashMap::new();
+    let mut carried: HashMap<usize, crate::CarriedBy> = HashMap::new();
     for scope in all.scopes() {
         let own = all.sites(scope);
         if own.is_empty() || left.out(&files[scope.file].path) {
@@ -523,7 +523,7 @@ pub fn capability_census_of(
             // where the folder has a file of the package's name.
             let folders_own = all.folders_own(scope.file, *index);
             let sure = site.sure && !folders_own;
-            let holds = site.holds() && !folders_own;
+            let holds = of_file.holds(effects, *index as usize) && !folders_own;
             let from = if site.origin != Origin::Table {
                 ViaFrom::Package
             } else if site.native {

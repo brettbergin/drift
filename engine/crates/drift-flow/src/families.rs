@@ -508,7 +508,7 @@ pub fn marks_of(file: &File, capabilities: &Capabilities) -> Vec<Site> {
                 indent: first.indent,
                 derived: Some(Derived {
                     capability: family.capability.to_string(),
-                    holds: of.iter().any(|index| sites[*index].holds()),
+                    holds: of.iter().any(|index| carried.holds(sites, *index)),
                     also,
                 }),
                 ..Site::default()

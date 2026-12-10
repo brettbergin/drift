@@ -2277,9 +2277,15 @@ functions = ["app/money.py::add", "app/money.py::Money.round"]
   `http` 100, `network` 90, `database` 100, `subprocess` 80,
   `encryption`, `hashing` and `signing` 70, `files-write` 60, `config`
   50, `random` 40, `files-read` 30, `clock` 20, `logging` 10; 50 where
-  none is said). `requests.get` reads the environment and opens a
-  socket on its way to HTTP: it is `http` alone. A call of a door of
-  the runtime carries every capability it fits.
+  none is said). A call that reads the environment and opens a socket
+  on its way to HTTP, all of it certain, is `http` alone. What a call does
+  certainly is weighed before a guess: where any of its effects that
+  fits a capability is `certain`, only those are weighed and carry,
+  and a certain one with a heavier guess beside it does not hold
+  (`CarriedBy::outweighed`: which is the call's work cannot be told);
+  a call whose every effect is a guess carries the heaviest of them,
+  and never holds. A call of a door of the runtime carries every
+  capability it fits.
 - **`packages`** are packages, by the name they are imported by
   (`httpx`, `@scope/pkg`, Go's whole path `github.com/go-resty/resty/v2`),
   whose calls are this capability and no other of what it **`claims`**
