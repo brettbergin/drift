@@ -30,6 +30,18 @@ imports = '''
   name: (aliased_import name: (dotted_name) @name alias: (identifier) @local))
 '''
 
+# What may be a mention of one of the runtime's doors (effects.toml)
+# that is a door by being mentioned, not only called (`os.environ`): a
+# name or a chain of names as @use, and what holds names that are no
+# mention, an import, as @skip.
+uses = '''
+(attribute) @use
+(identifier) @use
+(import_statement) @skip
+(import_from_statement) @skip
+(future_import_statement) @skip
+'''
+
 # The methods the language's own values have. A call of one on
 # something (`parts.join(",")`) is taken to be the language's, and is
 # not followed by its name to a function of the folder's in another

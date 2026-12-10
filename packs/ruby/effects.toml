@@ -1,0 +1,637 @@
+# Ruby's boundary table: the doors of Ruby's own runtime (the core
+# classes and the standard library), by the effect a call of each has.
+# docs/capabilities.md says what an effect is and how this table is
+# read.
+#
+# What it is: the places where Ruby itself reaches the world outside
+# the program (a socket, a file, the environment, another program, the
+# clock, randomness, OpenSSL, standard output), and the few gems that
+# are compiled (a C extension, or FFI to a C library) and are
+# themselves the door for crypto and for a database (`native = true`).
+#
+# What it is not: a list of gems. Rails, Faraday, HTTParty,
+# RestClient, Sequel, ActiveRecord, Devise, JWT are not here and must
+# never be: drift reads a gem where it is installed and finds which of
+# these doors it reaches. `Time.current` is Rails', and is found that
+# way.
+#
+# How a door is written. Ruby has no import that says where a name
+# comes from: `require "net/http"` only loads a file, and
+# `Net::HTTP.get` is then a constant anyone can write. So `module` is
+# what a call is sent to, as it is written, without a leading `::`
+# (`Net::HTTP`, `File`, `$stderr`), and `names` are the methods sent to
+# it. `module = ""` is a call sent to nothing (`system("ls")`,
+# `puts x`): Kernel's, unless the file or the class it is written in
+# defines a method of that name. Kernel's method named "`" is what
+# backticks and `%x(..)` call.
+#
+# A method of a value (`socket.write`, `file.read`, `path.read` on a
+# Pathname, `key.sign`) is not a door: the door is where the value was
+# made, where that is a call this table can name (`TCPSocket.new`,
+# `File.open`, `OpenSSL::PKey::RSA.new`).
+#
+# `File.open`, `File.new` and a bare `open` read or write by the mode
+# they are handed second (`"w"`, `"a"`, `"r+"`, `mode: "wb"`), and
+# read when handed none. A mode that is not a string written out, or
+# a call written without brackets, leaves the site a read that is not
+# sure. A bare `open` was also a subprocess (`open("|ls")`) and, with
+# open-uri before Ruby 3.0, a request; it is neither here. `URI.open`
+# is a request for a URL and opens a file for anything else: it is
+# taken as the request.
+#
+# Left out on purpose: `exit`, `abort`, `at_exit`, `trap`; `gets` and
+# `$stdin` (read, not written); `require`, `load`, `eval`; `Time.new`
+# (the time now only when handed nothing); `Net::HTTP::Get.new` and
+# its like (a request not yet sent); DBM, SDBM and GDBM (no longer
+# part of Ruby); the `ffi` gem (not Ruby's own; `Fiddle` is).
+
+# --- net ---------------------------------------------------------------
+
+[[door]]
+effect = "net.http"
+module = "Net::HTTP"
+names = ["get", "get_response", "get_print", "post", "post_form", "start", "new"]
+
+# open-uri. `URI.open("notes.txt")` opens a file; a URL is what it is
+# for.
+[[door]]
+effect = "net.http"
+module = "URI"
+names = ["open"]
+
+[[door]]
+effect = "net.http"
+module = "OpenURI"
+names = ["open_uri"]
+
+[[door]]
+effect = "net.smtp"
+module = "Net::SMTP"
+names = ["start", "new"]
+
+# Protocols Ruby has a client for and drift has no effect of their
+# own for: a socket.
+[[door]]
+effect = "net.raw"
+module = "Net::FTP"
+names = ["open", "new"]
+
+[[door]]
+effect = "net.raw"
+module = "Net::IMAP"
+names = ["new"]
+
+[[door]]
+effect = "net.raw"
+module = "Net::POP3"
+names = ["start", "new"]
+
+[[door]]
+effect = "net.raw"
+module = "Socket"
+names = [
+  "new", "tcp", "tcp_server_loop", "tcp_server_sockets", "udp_server_loop",
+  "udp_server_sockets", "unix", "unix_server_loop", "unix_server_socket",
+  "pair", "socketpair",
+]
+
+[[door]]
+effect = "net.raw"
+module = "TCPSocket"
+names = ["new", "open"]
+
+[[door]]
+effect = "net.raw"
+module = "TCPServer"
+names = ["new", "open"]
+
+[[door]]
+effect = "net.raw"
+module = "UDPSocket"
+names = ["new", "open"]
+
+[[door]]
+effect = "net.raw"
+module = "UNIXSocket"
+names = ["new", "open", "pair", "socketpair"]
+
+[[door]]
+effect = "net.raw"
+module = "UNIXServer"
+names = ["new", "open"]
+
+[[door]]
+effect = "net.dns"
+module = "Resolv"
+names = [
+  "getaddress", "getaddresses", "getname", "getnames", "each_address",
+  "each_name", "new",
+]
+
+[[door]]
+effect = "net.dns"
+module = "Resolv::DNS"
+names = ["new", "open"]
+
+[[door]]
+effect = "net.dns"
+module = "Addrinfo"
+names = ["getaddrinfo"]
+
+[[door]]
+effect = "net.dns"
+module = "Socket"
+names = ["getaddrinfo", "getnameinfo"]
+
+[[door]]
+effect = "net.dns"
+module = "IPSocket"
+names = ["getaddress"]
+
+# --- fs ----------------------------------------------------------------
+
+# `open` and `new`, and a bare `open`, are told apart by the mode they
+# are handed: see the top of this file.
+[[door]]
+effect = "fs.read"
+module = ""
+names = ["open"]
+mode = { arg = 1, name = "mode", write = "[wax+]" }
+
+[[door]]
+effect = "fs.read"
+module = "Kernel"
+names = ["open"]
+mode = { arg = 1, name = "mode", write = "[wax+]" }
+
+[[door]]
+effect = "fs.read"
+module = "File"
+names = ["open", "new"]
+mode = { arg = 1, name = "mode", write = "[wax+]" }
+
+[[door]]
+effect = "fs.read"
+module = "File"
+names = [
+  "read", "binread", "readlines", "foreach", "stat", "lstat", "exist?",
+  "file?", "directory?", "size", "mtime", "readlink",
+]
+
+[[door]]
+effect = "fs.write"
+module = "File"
+names = [
+  "write", "binwrite", "delete", "unlink", "rename", "chmod", "chown",
+  "symlink", "link", "truncate", "utime", "mkfifo",
+]
+
+# `IO.read(path)` and its like are File's, inherited.
+[[door]]
+effect = "fs.read"
+module = "IO"
+names = ["read", "binread", "readlines", "foreach"]
+
+[[door]]
+effect = "fs.write"
+module = "IO"
+names = ["write", "binwrite"]
+
+[[door]]
+effect = "fs.read"
+module = "Dir"
+names = [
+  "glob", "entries", "children", "each_child", "foreach", "exist?", "empty?",
+  "new", "open",
+]
+
+# `mktmpdir` is tmpdir's.
+[[door]]
+effect = "fs.write"
+module = "Dir"
+names = ["mkdir", "rmdir", "delete", "unlink", "mktmpdir"]
+
+[[door]]
+effect = "fs.read"
+module = "FileUtils"
+names = ["compare_file", "identical?", "cmp", "uptodate?"]
+
+[[door]]
+effect = "fs.write"
+module = "FileUtils"
+names = [
+  "mkdir", "mkdir_p", "makedirs", "mkpath", "rmdir", "rm", "rm_r", "rm_f",
+  "rm_rf", "remove", "rmtree", "remove_dir", "remove_file", "remove_entry",
+  "remove_entry_secure", "cp", "cp_r", "copy", "copy_file", "copy_entry",
+  "mv", "move", "ln", "ln_s", "ln_sf", "link", "symlink", "touch", "chmod",
+  "chmod_R", "chown", "chown_R", "install",
+]
+
+# A Pathname reads and writes by methods of the value
+# (`Pathname.new(x).read`), which are not doors. This is the one call
+# on the class that touches the disk.
+[[door]]
+effect = "fs.read"
+module = "Pathname"
+names = ["glob"]
+
+[[door]]
+effect = "fs.write"
+module = "Tempfile"
+names = ["new", "create", "open"]
+
+# A store of Ruby objects in one file, written by Ruby itself with
+# Marshal or YAML: a file, not a database driver.
+[[door]]
+effect = "fs.write"
+module = "PStore"
+names = ["new"]
+
+[[door]]
+effect = "fs.write"
+module = "YAML::Store"
+names = ["new"]
+
+# --- env ---------------------------------------------------------------
+
+# Any mention of `ENV` reads the environment: `ENV["HOME"]`,
+# `ENV.fetch("PORT")`, `ENV.to_h`, `ENV` handed to something.
+[[door]]
+effect = "env"
+module = ""
+names = ["ENV"]
+uses = true
+
+# A mention a value is put in sets a variable: `ENV["X"] = "y"`,
+# `ENV["PATH"] += extra`.
+[[door]]
+effect = "env.write"
+module = ""
+names = ["ENV"]
+uses = true
+writes = true
+
+# Setting or removing a variable by a method.
+[[door]]
+effect = "env.write"
+module = "ENV"
+names = ["store", "delete", "update", "merge!", "replace", "clear"]
+
+# --- proc --------------------------------------------------------------
+
+# "`" is Kernel's method behind backticks and `%x(..)`.
+[[door]]
+effect = "proc"
+module = ""
+names = ["system", "exec", "spawn", "fork", "`"]
+
+[[door]]
+effect = "proc"
+module = "Kernel"
+names = ["system", "exec", "spawn", "fork", "`"]
+
+[[door]]
+effect = "proc"
+module = "Process"
+names = ["spawn", "exec", "fork", "daemon"]
+
+[[door]]
+effect = "proc"
+module = "IO"
+names = ["popen"]
+
+# Everything Open3 has starts a program.
+[[door]]
+effect = "proc"
+module = "Open3"
+names = ["*"]
+
+[[door]]
+effect = "proc"
+module = "PTY"
+names = ["spawn", "getpty"]
+
+# --- clock -------------------------------------------------------------
+
+[[door]]
+effect = "clock"
+module = "Time"
+names = ["now"]
+
+[[door]]
+effect = "clock"
+module = "Date"
+names = ["today"]
+
+[[door]]
+effect = "clock"
+module = "DateTime"
+names = ["now"]
+
+[[door]]
+effect = "clock"
+module = "Process"
+names = ["clock_gettime"]
+
+[[door]]
+effect = "clock.sleep"
+module = ""
+names = ["sleep"]
+
+[[door]]
+effect = "clock.sleep"
+module = "Kernel"
+names = ["sleep"]
+
+# --- random ------------------------------------------------------------
+
+[[door]]
+effect = "random"
+module = ""
+names = ["rand", "srand"]
+
+[[door]]
+effect = "random"
+module = "Kernel"
+names = ["rand", "srand"]
+
+[[door]]
+effect = "random"
+module = "Random"
+names = ["rand", "new", "bytes", "new_seed", "srand"]
+
+# From the operating system's own source.
+[[door]]
+effect = "random.secure"
+module = "Random"
+names = ["urandom"]
+
+[[door]]
+effect = "random.secure"
+module = "SecureRandom"
+names = ["*"]
+
+[[door]]
+effect = "random.secure"
+module = "OpenSSL::Random"
+names = ["random_bytes"]
+
+# rbnacl's randomness is libsodium's: compiled, and itself the door.
+[[door]]
+effect = "random.secure"
+module = "RbNaCl::Random"
+names = ["random_bytes"]
+native = true
+
+# --- crypto ------------------------------------------------------------
+
+# OpenSSL and Digest are part of Ruby (compiled, and Ruby's own: not
+# `native = true`). A call is matched by what it is sent to as
+# written, so every class straight under `OpenSSL::Cipher`,
+# `OpenSSL::Digest` and `Digest` is a door by a module that ends in
+# `::*` (`OpenSSL::Cipher::AES256`, `Digest::SHA3`).
+
+[[door]]
+effect = "crypto.cipher"
+module = "OpenSSL::Cipher"
+names = ["new"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "OpenSSL::Cipher::*"
+names = ["new"]
+
+[[door]]
+effect = "crypto.digest"
+module = "OpenSSL::Digest"
+names = ["new", "digest", "hexdigest", "base64digest"]
+
+[[door]]
+effect = "crypto.digest"
+module = "OpenSSL::Digest::*"
+names = ["new", "digest", "hexdigest", "base64digest"]
+
+[[door]]
+effect = "crypto.digest"
+module = "Digest::*"
+names = ["new", "digest", "hexdigest", "base64digest", "file"]
+
+# A keyed digest (HMAC) is a digest here, as a plain one is.
+[[door]]
+effect = "crypto.digest"
+module = "OpenSSL::HMAC"
+names = ["new", "digest", "hexdigest", "base64digest"]
+
+# `Digest::SHA2.new(256)`.
+[[door]]
+effect = "crypto.digest"
+module = "Digest::SHA2"
+names = ["new"]
+
+# A key that signs and checks. Signing itself is a method of the key
+# (`key.sign(..)`): the door is where the key is made or read.
+[[door]]
+effect = "crypto.sign"
+module = "OpenSSL::PKey"
+names = ["read", "generate_key"]
+
+[[door]]
+effect = "crypto.sign"
+module = "OpenSSL::PKey::RSA"
+names = ["new", "generate"]
+
+[[door]]
+effect = "crypto.sign"
+module = "OpenSSL::PKey::EC"
+names = ["new", "generate"]
+
+[[door]]
+effect = "crypto.sign"
+module = "OpenSSL::PKey::DSA"
+names = ["new", "generate"]
+
+[[door]]
+effect = "crypto.kdf"
+module = "OpenSSL::KDF"
+names = ["pbkdf2_hmac", "scrypt", "hkdf"]
+
+[[door]]
+effect = "crypto.kdf"
+module = "OpenSSL::PKCS5"
+names = ["pbkdf2_hmac", "pbkdf2_hmac_sha1"]
+
+# --- stream ------------------------------------------------------------
+
+[[door]]
+effect = "stream"
+module = ""
+names = ["puts", "print", "p", "pp", "warn", "printf", "putc"]
+
+[[door]]
+effect = "stream"
+module = "Kernel"
+names = ["puts", "print", "p", "warn", "printf", "putc"]
+
+[[door]]
+effect = "stream"
+module = "$stdout"
+names = ["puts", "print", "write", "printf", "putc", "syswrite"]
+
+[[door]]
+effect = "stream"
+module = "$stderr"
+names = ["puts", "print", "write", "printf", "putc", "syswrite"]
+
+[[door]]
+effect = "stream"
+module = "STDOUT"
+names = ["puts", "print", "write", "printf", "putc", "syswrite"]
+
+[[door]]
+effect = "stream"
+module = "STDERR"
+names = ["puts", "print", "write", "printf", "putc", "syswrite"]
+
+# Ruby's own logger. It writes where it is told (a stream, or a file
+# by its path); it is the runtime's way to log, and is taken as that.
+[[door]]
+effect = "stream"
+module = "Logger"
+names = ["new"]
+
+# --- native ------------------------------------------------------------
+
+# Ruby's own way into a C library: what is called through it cannot be
+# read.
+[[door]]
+effect = "native"
+module = "Fiddle"
+names = ["dlopen"]
+
+[[door]]
+effect = "native"
+module = "Fiddle::Handle"
+names = ["new"]
+
+[[door]]
+effect = "native"
+module = "Fiddle::Function"
+names = ["new"]
+
+# --- crypto and db: compiled gems that are the door --------------------
+
+# bcrypt: a C extension. `Password.new(hash)` is here because what it
+# makes is compared with a password, which hashes it.
+[[door]]
+effect = "crypto.kdf"
+module = "BCrypt::Password"
+names = ["create", "new"]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "BCrypt::Engine"
+names = ["hash_secret"]
+native = true
+
+# argon2: FFI to the reference C library.
+[[door]]
+effect = "crypto.kdf"
+module = "Argon2::Password"
+names = ["create", "verify_password"]
+native = true
+
+# rbnacl: FFI to libsodium.
+[[door]]
+effect = "crypto.cipher"
+module = "RbNaCl::SecretBox"
+names = ["new"]
+native = true
+
+[[door]]
+effect = "crypto.cipher"
+module = "RbNaCl::Box"
+names = ["new"]
+native = true
+
+[[door]]
+effect = "crypto.cipher"
+module = "RbNaCl::SimpleBox"
+names = ["from_secret_key", "from_keypair"]
+native = true
+
+[[door]]
+effect = "crypto.cipher"
+module = "RbNaCl::AEAD::ChaCha20Poly1305IETF"
+names = ["new"]
+native = true
+
+[[door]]
+effect = "crypto.cipher"
+module = "RbNaCl::AEAD::XChaCha20Poly1305IETF"
+names = ["new"]
+native = true
+
+[[door]]
+effect = "crypto.digest"
+module = "RbNaCl::Hash"
+names = ["sha256", "sha512", "blake2b"]
+native = true
+
+[[door]]
+effect = "crypto.digest"
+module = "RbNaCl::HMAC::SHA256"
+names = ["new", "auth", "verify"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "RbNaCl::SigningKey"
+names = ["new", "generate"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "RbNaCl::VerifyKey"
+names = ["new"]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "RbNaCl::PasswordHash"
+names = ["scrypt", "argon2"]
+native = true
+
+# pg: a C extension over libpq. A statement is a method of the
+# connection (`conn.exec(..)`): the door is where it is opened.
+[[door]]
+effect = "db"
+module = "PG"
+names = ["connect"]
+native = true
+
+[[door]]
+effect = "db"
+module = "PG::Connection"
+names = ["new", "open", "connect"]
+native = true
+
+# mysql2 and trilogy: C extensions.
+[[door]]
+effect = "db"
+module = "Mysql2::Client"
+names = ["new"]
+native = true
+
+[[door]]
+effect = "db"
+module = "Trilogy"
+names = ["new"]
+native = true
+
+# sqlite3: a C extension over SQLite.
+[[door]]
+effect = "db"
+module = "SQLite3::Database"
+names = ["new", "open"]
+native = true

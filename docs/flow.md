@@ -476,7 +476,10 @@ functions = '''
 (lambda) @function
 '''
 
-# What a call is: all of one as @call, what is called as @callee.
+# What a call is: all of one as @call, what is called as @callee. A
+# call captured as @macro too (Rust's `println!(..)`) is kept apart
+# from the calls, its name written with its `!`: no path goes through
+# one and no rule names one; only a door can (Effects, below).
 calls = '''
 (call function: (_) @callee) @call
 '''
@@ -491,6 +494,16 @@ imports = '''
 
 # Optional. The methods the language's own values have.
 builtins = ["join", "items", "split", "read_text"]
+
+# Optional. What may be a mention of one of the runtime's doors
+# (Effects, below): a name or a chain of names as @use, and what
+# holds names that are no mention as @skip.
+uses = '''
+(attribute) @use
+(identifier) @use
+(import_statement) @skip
+(import_from_statement) @skip
+'''
 
 [[source]]
 name = "Flask request data"   # what a report calls it
@@ -513,7 +526,10 @@ symbols = ["*.execute", "sqlalchemy.text"]
 - `functions`, `calls`, and `imports` are tree-sitter queries over
   the pack's grammar. Imports are understood for Python and the
   JavaScript family; a catalog without `imports` resolves every call
-  by name. A function several patterns find is one function, with a
+  by name. Go's are read for effects only (below): its calls are
+  still resolved by name. An import's module captured as `@path` too
+  is one the file knows by the last part of its path when it gives it
+  no name: Go's `"net/http"` is `http`, `"math/rand/v2"` is `rand`. A function several patterns find is one function, with a
   name if any of them gives it one. A function captured as `@local`
   too is one whose name is bound where it is written (`def`,
   `function f()`, `const f = ...`): written inside another function,
@@ -540,6 +556,10 @@ symbols = ["*.execute", "sqlalchemy.text"]
 - A sink's `builds = true` says what its calls make is handed more by
   the calls that follow (`Command::new("ping").arg(host)`): one
   handed only what is written out is a sink all the same.
+- `globals` names the object every global name is a member of too
+  (JavaScript's `globalThis`, `window`, `self`): `window.fetch` is
+  then the door `fetch` is (Effects, below), whatever the file calls
+  `fetch`, unless the file makes `window` itself.
 - `inherits = "javascript"` makes a catalog another pack's, with its
   own rules added. A rule of the same name takes the other's place.
   Packs that inherit are of one family.
@@ -554,6 +574,400 @@ The kinds the packs use: sources `request`, `environment`, `argv`,
 `token`, `random`, `sql-connect`, `http-client`, `subprocess`,
 `deserialize`.
 Ruby's catalog has only families yet: a look finds no path in Ruby.
+
+## Effects
+
+An effect site is a place in a file that touches the world outside
+the program through one of its runtime's doors: a socket, a file, the
+environment, another program, the clock, randomness, a cipher or a
+digest, a database, standard output, native code. Each pack names its
+language's doors in `effects.toml` (docs/packs.md), and
+docs/capabilities.md says what effects are for. This is the first
+part of that plan: a file's own sites, by the runtime's names, in
+Python, JavaScript, TypeScript, TSX, Go, Rust and Ruby. What a
+function reaches through the functions it calls is "Effect
+summaries", below; what a library reaches is not worked out yet.
+Python is shown first; Rust and Ruby say what is called in their own
+ways, below.
+
+```python
+import os
+import urllib.request as request
+from subprocess import run
+
+def sync(url):
+    token = os.environ["TOKEN"]        # env        os.environ (a mention)
+    os.environ["SEEN"] = "1"           # env.write  os.environ (a value put in)
+    page = request.urlopen(url)        # net.http   urllib.request.urlopen
+    run(["logger", "synced"])          # proc       subprocess.run
+    print(page.status)                 # stream     print (the language's own)
+    with open("seen", "w") as out:     # fs.write   open (the mode says)
+        out.write(url)
+```
+
+A site is found only where the file itself says what is called:
+
+- **By its imports.** What is called is written out by what the file
+  imports, and it is a site if what that comes to, module and name,
+  is a door:
+  - Python: `import a.b`, `import a.b as c`, `from a import b`,
+    `from a import b as c`, and a chain from any of them
+    (`urllib.request.urlopen`, `os.path.exists`).
+  - JavaScript, TypeScript, TSX: `const x = require("m")`,
+    `const { a, b: c } = require("m")`, `import x from "m"`,
+    `import { a, b as c } from "m"`, `import * as x from "m"`, and
+    `require("m").a(...)` written in place. A built-in asked for as
+    `node:fs` is the door `fs` is, and the site says `fs`; a module
+    that exists only as `node:sqlite` is a door only written so.
+  - Go: `import "net/http"` (known as `http`, the last part of the
+    path), `import web "net/http"`, `import . "os"` (its names bare:
+    `Getenv("HOME")`), `import "C"`. `import _ "x"` names nothing.
+- **As the language's own name.** `open`, `print`, `fetch`,
+  `console.log`, `println`: a door with no module. It is a site
+  unless the file makes that name its own: a function it defines, a
+  name it imports, something a function is handed, or a name a value
+  is put in. A method of a class does not hide it (`def open(self)`,
+  `func (s *store) Open()` beside a bare `open(path)`). In
+  JavaScript a global named through the global object is the global
+  (`globalThis.fetch`, `window.fetch`, `self.crypto.randomUUID`).
+- **By a mention**, for a door that says so (`uses = true`):
+  `os.environ["HOME"]`, `os.environ.get("HOME")`,
+  `"CI" in os.environ`, `process.env.PORT`, `os.Stdout`. The site is
+  as much of what is written as names the door. A mention a value is
+  put in, or that is deleted, is the site of the door that says
+  `writes = true` (`os.environ["X"] = v`, `process.env.X = "1"`,
+  `delete process.env.X`: `env.write`), and not a read.
+
+What a door says beyond its names decides the rest
+(docs/packs.md):
+
+- **How many things it is handed** (`args`): `new Date()` and
+  `Date()` read the clock, `new Date(0)` and `new Date(text)` do
+  not.
+- **The module itself** (`default`): `new Database(path)` after
+  `const Database = require("better-sqlite3")` or `import Database
+  from "better-sqlite3"`.
+- **What one thing it is handed says** (`mode`): `open(path)` and
+  `open(path, "rb")` are `fs.read`, `open(path, "w")` and
+  `open(path, mode="a")` are `fs.write`. Where the mode is not a
+  string written out (`open(path, mode)`), the site has the door's
+  own effect and is not sure.
+- **A method of a type** (`typed`, Go): `client.Do(req)` may be
+  `http.Client`'s, and nothing here knows a value's type. In a file
+  that imports the type's module, a call of the method on anything
+  is said as a site that is not sure (`how`: `name`); in any other
+  file it is nothing.
+
+Where two doors could be meant: a name written out in a table wins
+over `*`, the longer module over the shorter (`os.path` `exists`
+over `os` `path.exists`), and a call that is a door is the one site
+of its place, in place of a mention the same place starts with
+(`os.environ.setdefault(...)` with a door of its own is that door's
+site, and not also `os.environ`'s).
+
+And nowhere else:
+
+- A name imported from a file of the folder's (`from .storage import
+  open`, `require("./http")`), or from a module that is not the
+  door's (`from helpers import urlopen`, `import fetch from
+  "node-fetch"`, Go's `"example.com/app/http"`), is not the door,
+  whatever it is called.
+- A method of a value is no site: after `conn =
+  http.client.HTTPSConnection(host)`, `conn.request(...)` is a call
+  on a value whose type nobody said. The call that made the value is
+  the site.
+- A library is no door: `requests.get(url)`, `axios.get(url)` have no
+  effect here.
+- A name handed to the function it is used in is that function's
+  (`def wait(time): time.sleep(1)`, `func wait(time clock)`), and so
+  is one a function declares before it uses it (`http := client()`,
+  `const fs = fake()`); `const fs = require("fs")` in a function is
+  the module still.
+- A door named and not called is no site, unless its mention is the
+  effect: `const read = fs.readFileSync`, `kind = hashes.SHA256`.
+
+Every site says how it was worked out (`how`: `import`, `global`, or
+`name`) and whether it is `sure`. A site is sure except: a name the
+file imports from two places, of which a door is one (`try: from
+Crypto.Cipher.DES import new as des`, then `except ImportError: from
+pydes import des`); an `open` whose mode is not written out; and a
+method of a type, by its name. What is not looked at, and so can be
+wrong: a module of the folder's own that has a door's name and is
+imported as the door is (`import random` beside a `random.py`), a
+value put in the name a module was imported as outside the function
+that uses it, what `from x import *` and `export * from` bring in,
+`await import("fs")`, a Go package whose name is not the last part of
+its path, a file of a Go package that declares a name another file
+of it calls bare beside a dot import, and flags that are not a
+string (`os.open(path, os.O_WRONLY)`, Go's `os.OpenFile`: `fs.read`
+and `fs.write` as their tables say, whatever they are handed).
+
+### Rust
+
+What is called in Rust is a path, and a file says what a path starts
+with by its `use`s, so that is what is read (from the file's text,
+roughly, and for effects alone: Flow's own following of calls does
+not go by it).
+
+```rust
+use std::fs::{self, File};
+use std::process::*;
+use std::thread::sleep as pause;
+
+fn sync(path: &str) {
+    let text = fs::read_to_string(path);   // fs.read     std::fs read_to_string
+    let out = File::create("out");         // fs.write    std::fs File::create
+    let home = std::env::var("HOME");      // env         std::env var
+    Command::new("git").status();          // proc        std::process Command::new
+    pause(Duration::from_secs(1));         // clock.sleep std::thread sleep
+    println!("done");                      // stream      println!
+}
+```
+
+- A path is written out from its crate by what `use` brings in: a
+  name, `as`, `{self, a, b::{c}}`, a `use` of a name another `use`
+  brought in, and `extern crate a as b`. A path nothing brings in
+  starts at a crate (`std::env::var`, `::std::env::var`,
+  `libc::getenv`). It is a site if the longest door module it starts
+  with, and the rest as the name, is a door.
+- A `use` holds where it is written: in the braces it is in (a
+  function's, a block's) and those inside them, and no further out
+  than its module (the file, or a `mod name { }` written in it).
+- A glob (`use std::process::*`) may be what has a name only where
+  no item of the file's and no `use` of the name itself does: those
+  come first.
+- The program's own is no door: a path that starts at `crate`,
+  `self`, `super` or `Self`; at an item the file makes (`mod`,
+  `struct`, `enum`, `union`, `trait`, `type`, `const`, `static`,
+  `fn`); at a name `use` brings in from one of those or from a crate
+  that is no door (`use tokio::fs;`); and one bare name that the
+  function it is called in is handed or makes.
+- A macro is a door by its name with its `!`, as the language's own
+  (`println!`) or by its path (`std::println!`), unless the file
+  makes a macro of that name (`macro_rules!`) or brings one in
+  (`use defmt::println;`). A macro's call is kept apart from the
+  file's calls: no path goes through one.
+- A method of a value is no site (`command.spawn()`,
+  `"host:80".to_socket_addrs()`), nor a path through a type
+  (`<T as Read>::read`).
+
+A site is not sure where the file brings the name in from two places
+of which a door is one (under two `cfg`s), and where a glob nearer
+the call than what brought the name in could have it too.
+
+What is not looked at, and so can be wrong: a call written inside a
+macro's brackets (`assert!(fs::read(p).is_ok())`), which the tree
+does not read as a call, so it is missed; a macro a crate makes for
+all of its files under a name std has (`println!` in a program built
+without std), which is taken for std's; an item a macro writes; and
+functions declared in an `extern "C"` block, which are native code
+called by a name the file gives them: no door names them, and
+nothing says `native` of them yet.
+
+### Ruby
+
+Ruby has no import that says where a name comes from (`require` only
+loads a file, and is not looked at), and what is called is kept as
+the method's name alone. So a call is a door by what it is sent to,
+as it is written.
+
+```ruby
+def sync(url)
+  token = ENV["TOKEN"]              # env       ENV (a mention)
+  body = Net::HTTP.get(URI(url))    # net.http  Net::HTTP get
+  File.write("out", body)           # fs.write  File write
+  $stderr.puts "synced"             # stream    $stderr puts
+  system("logger", "synced")        # proc      system (Kernel's)
+  rev = `git rev-parse HEAD`        # proc      ` (Kernel's)
+end
+```
+
+- **Sent to a constant.** What is written before the method's name,
+  without a `::` it starts with, is a door's module letter for
+  letter, and the method one of its names: `Net::HTTP.get`,
+  `::File.read`, `File&.read`, `Kernel.system`. `Net::HTTP::Get.new`
+  is not `Net::HTTP`'s `new`.
+- **Sent to a stream by its name.** `$stdout`, `$stderr`, `STDOUT`
+  and `STDERR` are doors' modules as they are written.
+- **Sent to nothing.** `system("ls")`, `puts line`, `sleep 1` are
+  Kernel's, a door with no module, unless the file defines a method
+  of that name anywhere: then the call may be to the file's own, and
+  is no site. What is run in backticks, or `%x(..)`, is a call of
+  Kernel's method named with one backtick.
+- **By a mention.** `ENV` wherever it is written as a constant
+  (`ENV["HOME"]`, `ENV.fetch("PORT")`, `ENV` handed on), and not
+  `Config::ENV`, a string or a symbol. A call that is a door of its
+  own (`ENV.delete("X")`, `env.write`) is the one site.
+
+And nowhere else: a call sent to a variable, to `self`, or to what
+another call gave back (`shell.system("ls")`, `File.new(path).read`,
+`socket.write(..)`) is none. A constant the file itself defines
+(`class Random`, `module Logger`, `Random = ...`), wherever in the
+file, is taken to be what the file means by the name: `Random.rand`
+is then no door, and `::Random.rand` still is.
+
+Every site in Ruby is `global`, and sure. What is not looked at, and
+so can be wrong: a class or module of a door's name that another
+file of the program defines in a namespace the call is written in
+(`Gitlab::Logger` beside a `Logger.new` inside `module Gitlab`), and
+a method of Kernel's name that the class comes by from another file
+(a class it is made from, a module it takes in: `warn(..)` in a
+class whose parent defines `warn`): one file cannot see either, and
+both are for what follows calls through the folder to settle. Nor
+the mode `File.open`, `File.new` and `open` are handed (they are
+`fs.read` whatever it is), whether `ENV[...]` is read or set, and a
+call sent to nothing, handed nothing and written without brackets
+(`fork`), which the tree does not read as a call, so it is missed.
+
+### What is kept
+
+Sites are among what is kept of a file (`effects`, beside its
+sources and sinks), and are judged from what the file's tree said as
+marks are: a table changed reads no file through again, unless what
+changed is which doors are doors by a mention. `flow.effects` answers
+with one file's.
+
+## Effect summaries
+
+A function has the effects of what it calls. `flow.summary_start`
+takes every effect site up the calls a look follows (imports, a
+language server's answers, then names) and says, for each function of
+the folder, each effect it reaches: how many calls away the door is,
+the chain of calls that gets there, and whether every link of the
+chain is **sure**. It says; nothing blocks on it. What is sure here is
+what a requirement over capabilities will hold a folder to
+(docs/capabilities.md), and what is not sure is counted and never a
+reason to stop a commit.
+
+```python
+# app/doors.py
+def fetch(url):
+    return urllib.request.urlopen(url)   # net.http, here: depth 0
+
+# app/client.py
+from app.doors import fetch
+def get(url):
+    return fetch(url)                    # net.http, sure, depth 1
+
+# app/jobs.py
+def nightly(worker):
+    return worker.fetch("/nightly")      # net.http, not sure: by name
+```
+
+**Places.** Effects are summed up for each function that has a name,
+and for the top of each file (what is written in no function). A call
+or a site belongs to the innermost function with a name that it is
+written in: what a lambda or a closure does, the function it is
+written in does. A function with a name written inside another is a
+place of its own, and the outer one reaches what it does only by
+calling it.
+
+**A sure call.** A call is a sure link of a chain when one of these
+holds, and the function it is to has a name:
+
+- a language server said what it reaches (`calls`, as `flow.start`
+  takes them), and that is one function;
+- the file's imports say (`from app.doors import fetch`, or
+  `client.get(...)` of a module it imports), the name is imported from
+  one place, and the file it names has one function of that name,
+  which is no method. The import has to name the file by a path: one
+  written from the importing file (`.doors`), the file's path from the
+  top of the folder or from beside the importing file, or the end of
+  its path in more than one name (`app.doors` for `src/app/doors.py`).
+  A single name that only ends the file's path (`import yaml`, with a
+  `tools/deep/yaml.py`) may be a library the folder does not hold;
+- it is a bare name (`fetch(url)`), the calling file has one function
+  of that name, which is no method, and the name is nothing a
+  function round the call is handed and nothing the file puts a value
+  in;
+- it is a call on the function's own (`self.run()`, `this.run()`,
+  `cls.run()`, `Self::run()`), and the calling file has one function
+  of that name: a method, written in the class the caller is written
+  in.
+
+Every other call a look would follow is followed and is not sure: a
+name matched in another file with no import to say so, a name several
+functions have, a method of a value (`worker.fetch()`), a bare name
+that could only be a method. A name alone is not followed at all
+where the file says it is something else: the call is itself a door
+(`open(path)` beside a class with an `open` method), or is written as
+a call of another module or type (`json.loads` is not the folder's
+`loads`), as the census leaves those out.
+
+**A sure site.** A site is sure as its file said (Effects, above),
+unless the file's import of the door's package is worked out to be a
+file of the folder's: `import random` beside a `random.py`, or
+anywhere a `random.py` could be the module meant. Which of the two a
+program gets is decided where it is started, so the site is said and
+is not sure in a summary.
+
+**The chain.** An effect is sure for a function when there is a chain
+from it to a door in which every call is sure and the site is; the
+chain kept is then the shortest such. Where there is none, the
+shortest chain of any calls is kept and the effect is not sure. A
+sure chain is kept before a shorter one that is not. Chains are found
+nearest the door first, so a function that calls itself, or one that
+calls it back, ends like any other. Each step of a chain says its
+file, its function, where the call is and its line, what is called,
+the function that was worked out to be, how (`import`, `server`,
+`name`), and whether it is sure; the chain ends at the site: the
+door's module and name, where it is, and its line.
+
+**Bounds.** A chain is kept with at most `depth` calls (8, or the
+folder's `[look] depth`, or what `flow.summary_start` is asked). An
+effect further away than that is still said, with the start of its
+chain and no door (`cut`), and is not sure. The work is at most two
+passes over the folder's calls for each effect, and is bounded (51
+million calls looked at, which no folder drift has read comes near);
+where it runs out, the effects not yet followed are named
+(`unfinished`) and a function has of them only what it does itself.
+Either way `truncated` says a bound was met. An effect is never left
+out without that being said.
+
+**Crossings and wrappers.** A function's own sites, grouped by the
+package the door is of (`urllib` of `urllib.request`; empty for the
+language's own names) and by effect, are where the folder's code
+crosses its edge there (`crossings`). `callers` is how many calls
+elsewhere in the folder are worked out to be to the function, and
+`unsure_callers` how many of those are not sure; one with callers is
+a `wrapper`.
+
+`flow.summary_poll` answers a page at a time (50 functions unless
+asked, at most 500), narrowed by `file`, by `effect` (`net` is every
+effect under it), and by `sure`; `counts` says for each effect how
+many places reach it surely and how many not, over the whole folder.
+`flow.why` answers for one place: of a call, what it reaches, and of
+the function round it, each effect with its chain, as steps and as
+lines to show:
+
+```
+app/api.py:6  profile calls client.get
+app/client.py:6  get calls fetch
+app/doors.py:9  fetch reaches urllib.request.urlopen: net.http
+```
+
+Summaries are worked out from what is kept of each file (its
+functions, calls, imports and sites): nothing is parsed again that a
+look or a census has read. On sqlmap (584 files, 5,000 functions,
+36,000 calls) they take 0.15 s once the files are read, and on a
+GitLab checkout (8,300 files, 56,000 functions, 255,000 calls) 0.6 s.
+
+What is not followed, and so is missed: a function handed on and
+never called by name (`map(fetch, urls)`), a class made (`Client()`
+runs its `__init__`), a call through a value whose type nobody said,
+and what runs because a module is imported. What can be sure and
+wrong: a method called on `self` that a class written elsewhere
+replaces, and a name bound some way a file's text does not show at
+its top or in what a function is handed (a loop's name, a `with`).
+In a language whose imports are not read for calls (Go, Rust, Ruby),
+a call from one file to another is by name, and so never sure: Go's
+imports and Rust's `use`s say which door a call is (Effects, above),
+and not yet which function of the folder's. In Ruby what is called
+is kept as the method's name alone, so a call is a sure link only
+where it is sent to nothing or to `self`: to a function written at
+the top of the file, or, from a method, to a method of the same
+class of the same kind (`def self.` to `def self.`). A call sent to
+anything else (`store.load`) is to a value.
 
 ## A folder's own rules: .drift/flow.toml
 
@@ -1054,6 +1468,12 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.mark`    | `workspace`, `name`, `as` (`source`, `sink`, or `mark`), `kind?` (for a mark: what it is for), `defined?` (`{file, line}`) | `{path, changed, defined}` |
 | `flow.review`  | `workspace`, `fingerprint`, `verdict?` (`fine` or `fix`; left out takes it back), `note?`, `title?` | `{path, changed}` |
 | `flow.catalog` | `workspace`                                       | `{languages, disabled, requirements, problems}`: for each language, its family and the rules in force, its `marks` among them; each rule the folder switches off, as `{name, language, kind, framework, as}`; and what the folder requires |
+| `flow.effects` | `doc`, or `path` and `text?` (left out: the file is read) | `{language, effects, problems}`: each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native}` (Effects, above) |
+| `flow.summary_start` | `workspace`, `depth?`, `calls?`             | `{summary, listing}`: a number for the folder's effect summaries (Effect summaries, above). A folder has one at a time |
+| `flow.summary_poll` | `summary`, and any of `file`, `effect`, `sure`, `chains`, `offset`, `limit` | `{done, cancelled, phase, files, read, tests_left_out, problems, truncated, unfinished, places, counts, total, offset, functions}`: `phase` is `reading`, `following`, `done`, or `cancelled`; each function as `{file, function, place, at, effects, crossings, wrapper, callers, unsure_callers}`, each effect `{effect, sure, depth, cut}`, with `chain`, `door` and `lines` if `chains` |
+| `flow.why`     | `summary`, `file`, `line`, `column`, `effect?`    | `{call, function, truncated, unfinished}`: what the call written there reaches, and the function round it, each effect with its `chain`, `door` and `lines` |
+| `flow.summary_cancel` | `summary`                                  | Calls it off and forgets it |
+| `flow.summary_wait` | `summary`                                    | For tests: does not answer until the summaries are done |
 | `flow.config`  | `workspace`                                       | Everything that sets what is looked for, as one thing (above) |
 | `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire` |
 | `flow.config_try` | `workspace`, `as`, `language`, `query?`, `symbols?` | `{places, truncated, problem}`: where the rule would find its places, nothing written |

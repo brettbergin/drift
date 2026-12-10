@@ -10,6 +10,7 @@ use drift_rope::Rope;
 use drift_syntax::{Language, Pattern, Syntax};
 use serde::{Deserialize, Serialize};
 
+use crate::effects::{self, Doors, EffectSite, Use, Written};
 use crate::link::{self, Statements};
 use crate::own;
 use crate::{Catalog, Defined, Rule, names};
@@ -132,6 +133,10 @@ pub struct Facts {
     /// The places marked as being for something: a check, a
     /// sanitizer. What a folder's requirements say a path is to pass.
     pub marks: Vec<Site>,
+    /// The places that have an effect: a call of one of the runtime's
+    /// doors, or a mention of one (`crate::effects`).
+    #[serde(default)]
+    pub effects: Vec<EffectSite>,
     /// The file's text, if it has a function or a call: what is
     /// handed on at each step of a path is read from it
     /// (`crate::link`). Empty where there is none, or it was not kept:
@@ -158,11 +163,14 @@ struct Functions {
 }
 
 /// The query that finds calls, and which of its captures is all of a
-/// call and which what is called.
+/// call and which what is called. A call captured as `@macro` too is
+/// a macro's: it is kept apart from the calls ([`Scanned::macros`]),
+/// with the `!` that follows what is called (`println!`).
 struct Calls {
     pattern: Pattern,
     call: usize,
     callee: usize,
+    mark: Option<usize>,
 }
 
 /// The query that finds imports, and which of its captures is the
@@ -172,6 +180,17 @@ struct Imports {
     module: usize,
     name: Option<usize>,
     local: Option<usize>,
+    /// Captured where a module given no name is known by the last
+    /// part of its path (Go's `import "net/http"`).
+    path: Option<usize>,
+}
+
+/// The query that finds what may be a mention of a door, and which of
+/// its captures is a mention and which what holds none.
+struct Uses {
+    pattern: Pattern,
+    used: usize,
+    skip: Option<usize>,
 }
 
 /// A rule, ready: its query read, and which of the query's captures is
@@ -201,6 +220,17 @@ pub struct Scanned {
     /// (`source\0(...)`), the bytes of each place it captured, in the
     /// order they were found.
     pub matched: std::collections::BTreeMap<String, Vec<Range<usize>>>,
+    /// The chains of names that may be mentions of a door whose
+    /// mention is its effect (`os.environ`), by the doors the scan
+    /// was made with.
+    #[serde(default)]
+    pub uses: Vec<Use>,
+    /// Its calls of macros, what is called written with its `!`
+    /// (`println!`). They are no calls of functions, so they are kept
+    /// apart from `calls` and no path goes through one: only a door
+    /// can be one (`crate::effects`).
+    #[serde(default)]
+    pub macros: Vec<Call>,
 }
 
 /// A file's text as it is judged: all of it, and as a rope, made only
@@ -225,6 +255,8 @@ pub struct Reader {
     functions: Option<Functions>,
     calls: Option<Calls>,
     imports: Option<Imports>,
+    uses: Option<Uses>,
+    doors: Doors,
     builtins: Vec<String>,
     sources: Vec<Finder>,
     sinks: Vec<Finder>,
@@ -392,6 +424,7 @@ impl Reader {
         let calls = catalog.calls.as_deref().and_then(|source| {
             match pattern(language, source, &["call", "callee"]) {
                 Ok((pattern, captures)) => Some(Calls {
+                    mark: pattern.capture("macro"),
                     pattern,
                     call: captures[0],
                     callee: captures[1],
@@ -408,6 +441,7 @@ impl Reader {
                     module: captures[0],
                     name: pattern.capture("name"),
                     local: pattern.capture("local"),
+                    path: pattern.capture("path"),
                     pattern,
                 }),
                 Err(why) => {
@@ -416,6 +450,23 @@ impl Reader {
                 }
             }
         });
+        let doors = Doors::new(&catalog.effects, &catalog.globals).told_as(language.name());
+        // Asked of a file only if a door is one by a mention.
+        let uses = catalog
+            .uses
+            .as_deref()
+            .filter(|_| doors.any_uses())
+            .and_then(|source| match pattern(language, source, &["use"]) {
+                Ok((pattern, captures)) => Some(Uses {
+                    used: captures[0],
+                    skip: pattern.capture("skip"),
+                    pattern,
+                }),
+                Err(why) => {
+                    problems.push(format!("uses: {why}"));
+                    None
+                }
+            });
         let sources = finders(language, "source", &catalog.sources, &mut problems);
         let sinks = finders(language, "sink", &catalog.sinks, &mut problems);
         let marks = finders(language, "mark", &catalog.marks, &mut problems);
@@ -424,6 +475,8 @@ impl Reader {
                 functions,
                 calls,
                 imports,
+                uses,
+                doors,
                 builtins: catalog.builtins.clone(),
                 sources,
                 sinks,
@@ -476,11 +529,15 @@ impl Reader {
                 .collect();
             matched.insert(key.clone(), places);
         }
+        let imports = self.imports(syntax, text);
+        let (calls, macros) = self.calls(syntax, text);
         Scanned {
             functions: self.functions(syntax, text),
-            calls: self.calls(syntax, text),
-            imports: self.imports(syntax, text),
+            calls,
+            uses: self.uses(syntax, text, &imports),
+            imports,
             matched,
+            macros,
         }
     }
 
@@ -517,6 +574,8 @@ impl Reader {
             calls,
             imports,
             matched,
+            uses,
+            macros,
         } = scanned;
         let (functions, calls, imports) = (functions.clone(), calls.clone(), imports.clone());
         let kept = !functions.is_empty() || !calls.is_empty();
@@ -625,6 +684,23 @@ impl Reader {
                 }
             }
         }
+        let effects = self.doors.sites(
+            &calls,
+            macros,
+            uses,
+            &Written {
+                functions: &functions,
+                imports: &imports,
+                text: text.whole,
+            },
+            &|bytes| place(text.rope(), bytes),
+            &|line| {
+                (
+                    line_shown(text.rope(), line),
+                    line_indent(text.rope(), line),
+                )
+            },
+        );
         Facts {
             functions,
             calls,
@@ -632,6 +708,7 @@ impl Reader {
             sources,
             sinks,
             marks,
+            effects,
             text: if kept { written.into() } else { Arc::from("") },
         }
     }
@@ -727,8 +804,10 @@ impl Reader {
             };
             let name = written(imports.name);
             // Known by its own name, or the module's, if by no other.
+            let by_path = written(imports.path).map(|(at, path)| (at, effects::last_part(&path)));
             let Some((at, local)) = written(imports.local)
                 .or_else(|| name.clone())
+                .or(by_path)
                 .or_else(|| Some((module.start, text.slice_to_string(module.clone()))))
             else {
                 continue;
@@ -746,11 +825,30 @@ impl Reader {
         found.into_iter().map(|(_, import)| import).collect()
     }
 
-    fn calls(&self, syntax: &Syntax, text: &Rope) -> Vec<Call> {
-        let Some(calls) = &self.calls else {
+    /// The chains of names in `text` that may be mentions of a door.
+    fn uses(&self, syntax: &Syntax, text: &Rope, imports: &[Import]) -> Vec<Use> {
+        let Some(uses) = &self.uses else {
             return Vec::new();
         };
+        let (mut captured, mut skipped) = (Vec::new(), Vec::new());
+        for matched in syntax.find(&uses.pattern, text) {
+            captured.extend(matched.get(uses.used));
+            skipped.extend(uses.skip.and_then(|skip| matched.get(skip)));
+        }
+        if captured.is_empty() {
+            return Vec::new();
+        }
+        let whole = text.slice_to_string(0..text.len_bytes());
+        effects::uses(&self.doors, captured, &skipped, imports, &whole)
+    }
+
+    /// The calls in `text`, and its calls of macros.
+    fn calls(&self, syntax: &Syntax, text: &Rope) -> (Vec<Call>, Vec<Call>) {
+        let Some(calls) = &self.calls else {
+            return (Vec::new(), Vec::new());
+        };
         let mut found: Vec<Call> = Vec::new();
+        let mut macros: Vec<Call> = Vec::new();
         for matched in syntax.find(&calls.pattern, text) {
             let (Some(bytes), Some(callee)) = (matched.get(calls.call), matched.get(calls.callee))
             else {
@@ -766,16 +864,32 @@ impl Reader {
             while !written.is_char_boundary(kept - callee.start) {
                 kept += 1;
             }
-            let callee_text = written[kept - callee.start..].to_string();
-            found.push(Call {
+            let mut callee_text = written[kept - callee.start..].to_string();
+            let mut handed = callee.end.min(bytes.end);
+            let marked = calls.mark.is_some_and(|mark| matched.get(mark).is_some());
+            if marked {
+                callee_text.push('!');
+                let after = text.slice_to_string(handed..bytes.end);
+                let space = after.len() - after.trim_start().len();
+                if after[space..].starts_with('!') {
+                    handed += space + 1;
+                }
+            }
+            let call = Call {
                 builtin: builtin(&written, &self.builtins),
                 callee: callee_text,
                 at: place(text, &callee),
-                arguments: callee.end.min(bytes.end)..bytes.end,
+                arguments: handed..bytes.end,
                 bytes,
-            });
+            };
+            if marked {
+                macros.push(call);
+            } else {
+                found.push(call);
+            }
         }
         found.sort_by_key(|call| (call.bytes.start, Reverse(call.bytes.end)));
-        found
+        macros.sort_by_key(|call| (call.bytes.start, Reverse(call.bytes.end)));
+        (found, macros)
     }
 }

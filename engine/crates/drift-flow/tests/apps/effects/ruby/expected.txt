@@ -1,0 +1,86 @@
+crypto.rb:4:crypto.cipher:OpenSSL::Cipher:new
+crypto.rb:5:crypto.cipher:OpenSSL::Cipher::AES256:new
+crypto.rb:6:crypto.digest:Digest::SHA256:hexdigest
+crypto.rb:7:crypto.digest:OpenSSL::HMAC:hexdigest
+crypto.rb:8:crypto.sign:OpenSSL::PKey::RSA:new
+crypto.rb:9:crypto.kdf:OpenSSL::KDF:pbkdf2_hmac
+crypto.rb:10:random.secure:SecureRandom:hex
+crypto.rb:15:crypto.kdf:BCrypt::Password:create
+crypto.rb:16:db:PG:connect
+crypto.rb:17:db:SQLite3::Database:new
+crypto.rb:19:clock:Date:today
+crypto.rb:24:crypto.digest:Digest::SHA3:hexdigest
+crypto.rb:25:crypto.digest:OpenSSL::Digest::SHA256:digest
+crypto.rb:26:random.secure:RbNaCl::Random:random_bytes
+env.rb:2:env::ENV
+env.rb:3:env::ENV
+env.rb:4:env::ENV
+env.rb:5:env::ENV
+env.rb:6:env.write:ENV:store
+env.rb:10:env.write::ENV
+env.rb:11:env.write::ENV
+files.rb:8:fs.read:File:read
+files.rb:9:fs.write:File:write
+files.rb:10:fs.read:File:open
+files.rb:11:fs.read:File:exist?
+files.rb:12:fs.write:File:delete
+files.rb:13:fs.read:Dir:glob
+files.rb:14:fs.write:Dir:mkdir
+files.rb:15:fs.write:FileUtils:mkdir_p
+files.rb:16:fs.write:FileUtils:rm_rf
+files.rb:17:fs.write:Tempfile:create
+files.rb:18:fs.read:IO:read
+files.rb:22:stream:Logger:new
+files.rb:23:fs.write:PStore:new
+files.rb:24:fs.write:File:open
+files.rb:25:fs.read:File:open
+files.rb:28:fs.write:File:new
+http.rb:11:net.http:Net::HTTP:get
+http.rb:12:net.http:Net::HTTP:get_response
+http.rb:13:net.http:Net::HTTP:new
+http.rb:15:net.http:URI:open
+http.rb:20:net.raw:TCPSocket:new
+http.rb:21:net.raw:TCPSocket:open
+http.rb:22:net.dns:Resolv:getaddress
+http.rb:23:net.raw:TCPServer:new
+kernel.rb:5:stream::puts
+kernel.rb:6:proc::system
+kernel.rb:7:proc::`
+kernel.rb:8:proc::`
+kernel.rb:9:proc::spawn
+kernel.rb:10:clock.sleep::sleep
+kernel.rb:11:random::rand
+kernel.rb:12:stream::warn
+kernel.rb:13:fs.read::open
+kernel.rb:19:stream:$stderr:puts
+kernel.rb:20:stream:STDOUT:write
+kernel.rb:21:proc:Kernel:system
+kernel.rb:22:proc:Open3:capture2
+kernel.rb:23:proc:IO:popen
+kernel.rb:24:proc:Process:spawn
+kernel.rb:25:clock:Time:now
+kernel.rb:26:clock:Process:clock_gettime
+kernel.rb:27:stream::p
+shadow.rb:19:proc:Kernel:system
+shadow.rb:39:random:Random:rand
+# not: crypto.rb:18 Sequel.connect is a gem's, read where it is installed, in no table
+# not: crypto.rb:27 Digest::SHA256::Inner is two names under Digest, not one
+# not: env.rb:7 "ENV" in a string is not a mention of the constant
+# not: env.rb:8 env is a local variable, not ENV
+# not: env.rb:9 env.fetch is sent to a local variable, not to ENV
+# not: files.rb:19 File.join touches no file
+# not: files.rb:20 File.basename touches no file
+# not: files.rb:21 Pathname.new makes a value, and read is a method of it
+# not: files.rb:27 File.open with a mode that is not written out: a read that is not sure
+# not: http.rb:10 URI(url) makes a value
+# not: http.rb:14 Net::HTTP::Get.new is a request not yet sent; request is a method of a value
+# not: http.rb:24 write is a method of a value
+# not: http.rb:29 Faraday.get is a gem's, read where it is installed, in no table
+# not: http.rb:30 Faraday.new is a gem's
+# not: http.rb:31 get is a method of a value
+# not: kernel.rb:28 exit starts no program
+# not: shadow.rb:17 system is Shell's own method, defined in this class
+# not: shadow.rb:18 open is Shell's own method, defined in this class
+# not: shadow.rb:24 system is sent to a value, a Shell
+# not: shadow.rb:25 open is sent to a value, a Shell
+# not: shadow.rb:35 Random is Billing::Random, defined in this module

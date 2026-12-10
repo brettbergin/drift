@@ -1,0 +1,59 @@
+# The effect sites drift must find in this folder, and the places that
+# look like one and are not. The files are read, never run.
+#
+# A site is one line:
+#
+#   <file>:<line>:<effect>:<module>:<name>
+#
+# <line> counts from 1. <module> is the module as the file's import
+# writes it ("http" or "node:http", whichever the file wrote), and is
+# empty for a global. <name> is the door's name in
+# packs/javascript/effects.toml, which TypeScript and TSX have by the
+# catalog they inherit. A module can have a colon in it:
+# <file>, <line> and <effect> are the first three parts, <name> is the
+# last, and <module> is what is between.
+#
+# Every site here is sure. Sites are sorted by file, then line; two on
+# one line are in the order they are written. A line that is not here
+# has no site: an import or require is never one itself.
+#
+# `# not: <file>:<line> <reason>` is a place that must not be a site.
+#
+# Each source line that is a site ends in `// => <effect>:<module>:<name>`
+# and each that must not be one in `// not: <reason>`; this file is
+# those, gathered.
+#
+# Two rules here are said by the table (docs/packs.md): `Date` is the
+# clock only when it is constructed with nothing (`args = 0`), and
+# "default" is the module itself constructed (`new Database()` of
+# better-sqlite3).
+#
+# A site says a built-in's module bare ("fs" for a file that wrote
+# "node:fs"): the test takes "node:" off both before it compares, but
+# for node:sqlite, which has no other spelling.
+
+client.ts:16:net.http:node:https:request
+client.ts:23:fs.read:fs/promises:readFile
+# not: client.ts:25 fetch is from the file ./fetch, not the global
+client.ts:26:fs.write:fs/promises:writeFile
+client.ts:31:env::process.env
+client.ts:32:random.secure:crypto:randomInt
+client.ts:33:crypto.digest:crypto:createHmac
+# not: client.ts:37 axios is a package, and no door: it is read
+client.ts:38:clock::Date
+# not: client.ts:39 a Date made from text reads no clock
+# not: client.ts:47 a method of the file's own class
+# not: client.ts:51 fetch is from the file ./fetch, not the global
+fetch.ts:6:net.http:node:http:get
+store.ts:10:db:node:sqlite:DatabaseSync
+store.ts:14:db:better-sqlite3:default
+store.ts:18:db:sqlite3:Database
+# not: store.ts:22 pg is written in JavaScript, and no door: it is read
+store.ts:26:env::process.env
+store.ts:27:crypto.kdf:bcrypt:hash
+view.tsx:11:net.http::fetch
+view.tsx:14:stream::console.error
+# not: view.tsx:17 a browser's own storage is no effect yet
+view.tsx:18:clock::Date
+view.tsx:19:random::Math.random
+view.tsx:20:net.http::navigator.sendBeacon

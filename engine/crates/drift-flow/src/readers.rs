@@ -46,8 +46,9 @@ struct Held {
 /// What a file of one pack is read by, as numbers.
 struct Tags {
     /// What reads its tree, the same in every run: this drift, the
-    /// grammar, and the catalog's queries for functions, calls and
-    /// imports, and its builtins. What is kept beyond this run is known
+    /// grammar, and the catalog's queries for functions, calls,
+    /// imports and mentions, its builtins, and its doors that are
+    /// doors by a mention. What is kept beyond this run is known
     /// by it.
     scanned: String,
     /// All of the catalog, and the family, besides.
@@ -198,9 +199,24 @@ impl Readers {
             return None;
         }
         let pack = self.language(languages, path, text)?;
-        self.make_ready(languages, &pack);
-        let (language, reader) = self.ready.get(&pack)?.as_ref()?;
-        let family = self.catalogs.family(&pack)?;
+        self.read_as(languages, &pack, path, text)
+    }
+
+    /// As [`Readers::read`], of a file known to be of the language
+    /// whose pack is `pack`, whatever its name says.
+    pub fn read_as(
+        &mut self,
+        languages: &mut Languages,
+        pack: &str,
+        path: &str,
+        text: &str,
+    ) -> Option<File> {
+        if text.len() > MOST_BYTES {
+            return None;
+        }
+        self.make_ready(languages, pack);
+        let (language, reader) = self.ready.get(pack)?.as_ref()?;
+        let family = self.catalogs.family(pack)?;
         parsed(language, reader, family, path, text)
     }
 
@@ -218,6 +234,13 @@ impl Readers {
             .detect(Some(Path::new(path)), &start[..end])?
             .name;
         self.catalogs.get(pack).map(|_| pack.clone())
+    }
+
+    /// Whether the pack `pack` has a catalog: whether a file of its
+    /// language is read at all.
+    #[must_use]
+    pub fn reads_as(&self, pack: &str) -> bool {
+        self.catalogs.get(pack).is_some()
     }
 
     /// Makes the catalog of the pack `pack` ready, if it has not been.
@@ -276,6 +299,15 @@ impl Readers {
                         &catalog.calls,
                         &catalog.imports,
                         &catalog.builtins,
+                        &catalog.uses,
+                        &catalog.globals,
+                        // What is kept of a file's mentions is what
+                        // these doors made of them.
+                        catalog
+                            .effects
+                            .iter()
+                            .filter(|door| door.uses)
+                            .collect::<Vec<_>>(),
                     )
                 });
                 let with = format!("{}\0{pack}\0{grammar:?}\0{reads:?}", crate::lasting::BUILD);
