@@ -18,6 +18,8 @@ use crate::owners::{self, OWNERS};
 
 /// Where a folder's assertions are.
 const FLOW: &str = ".drift/flow.toml";
+/// Where what a folder's packages do is recorded.
+const LOCK: &str = drift_flow::LOCK;
 
 /// Which way a change moves what the gate holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -71,6 +73,8 @@ pub struct Texts<'a> {
     pub accepted: Option<&'a str>,
     /// `.drift/owners`.
     pub owners: Option<&'a str>,
+    /// `.drift/effects.lock`.
+    pub lock: Option<&'a str>,
 }
 
 struct Changes(Vec<Change>);
@@ -84,6 +88,17 @@ impl Changes {
 /// What `requirement` requires, in a sentence.
 #[must_use]
 pub fn sentence(requirement: &Requirement) -> String {
+    if let Some(capability) = &requirement.capability {
+        return format!(
+            "what carries the capability \"{capability}\" is done only in {}{}",
+            requirement.only_in.join(", "),
+            if requirement.no_unrecorded {
+                ", and no package the lock does not record is called"
+            } else {
+                ""
+            }
+        );
+    }
     if let Some(calls) = &requirement.calls {
         return format!(
             "calls of \"{calls}\" are made only in {}",
@@ -117,7 +132,9 @@ fn requirement_changed(before: &Requirement, after: &Requirement, changes: &mut 
     let mut say = |effect: Effect, said: String| {
         changes.say(FLOW, effect, format!("requirement \"{name}\" {said}"));
     };
-    if before.calls.is_some() != after.calls.is_some() {
+    if before.calls.is_some() != after.calls.is_some()
+        || before.capability.is_some() != after.capability.is_some()
+    {
         say(
             Effect::Weaker,
             format!(
@@ -127,6 +144,30 @@ fn requirement_changed(before: &Requirement, after: &Requirement, changes: &mut 
             ),
         );
         return;
+    }
+    if before.capability != after.capability {
+        say(
+            Effect::Weaker,
+            format!(
+                "changed: the capability it is about was \"{}\" and is now \"{}\"",
+                before.capability.as_deref().unwrap_or(""),
+                after.capability.as_deref().unwrap_or("")
+            ),
+        );
+    }
+    match (before.no_unrecorded, after.no_unrecorded) {
+        (true, false) => say(
+            Effect::Weaker,
+            "no_unrecorded taken out: a call of a package the lock does not record no longer \
+             breaks it"
+                .to_string(),
+        ),
+        (false, true) => say(
+            Effect::Stronger,
+            "no_unrecorded added: a call of a package the lock does not record breaks it"
+                .to_string(),
+        ),
+        _ => {}
     }
     if before.calls != after.calls {
         say(
@@ -473,6 +514,7 @@ fn flow_changed(before: Option<&str>, after: Option<&str>, changes: &mut Changes
         }
     }
     rules_changed(&was, &is, changes);
+    capabilities_changed(&was, &is, changes);
     for rule in is.disable() {
         if !was.disable().contains(rule) {
             changes.say(
@@ -507,6 +549,214 @@ fn flow_changed(before: Option<&str>, after: Option<&str>, changes: &mut Changes
     look_changed(was.look(), is.look(), changes);
     if changes.0.len() == count {
         changes.say(FLOW, Effect::Other, layout(before, after));
+    }
+}
+
+/// The folder's own capabilities: one a requirement is about is what
+/// it holds, so a change to which calls carry it is said as weaker
+/// where it may let calls through.
+fn capabilities_changed(before: &Project, after: &Project, changes: &mut Changes) {
+    let held = |name: &str| {
+        after
+            .requirements()
+            .iter()
+            .chain(before.requirements())
+            .any(|requirement| requirement.capability.as_deref() == Some(name))
+    };
+    for now in after.capabilities() {
+        let was = before
+            .capabilities()
+            .iter()
+            .find(|was| was.name == now.name);
+        let Some(was) = was else {
+            changes.say(
+                FLOW,
+                Effect::Other,
+                format!("capability \"{}\" written", now.name),
+            );
+            continue;
+        };
+        if was == now {
+            continue;
+        }
+        let narrowed = was.effects != now.effects
+            || was.except != now.except
+            || was.functions != now.functions
+            || was.packages != now.packages
+            || was.claims != now.claims
+            || was.weight != now.weight;
+        let effect = if narrowed && held(&now.name) {
+            Effect::Weaker
+        } else {
+            Effect::Other
+        };
+        let mut what = Vec::new();
+        for (key, differs) in [
+            ("effects", was.effects != now.effects),
+            ("except", was.except != now.except),
+            ("functions", was.functions != now.functions),
+            ("packages", was.packages != now.packages),
+            ("claims", was.claims != now.claims),
+            ("weight", was.weight != now.weight),
+            ("sanctioned", was.sanctioned != now.sanctioned),
+        ] {
+            if differs {
+                what.push(key);
+            }
+        }
+        if what.is_empty() {
+            what.push("its words");
+        }
+        changes.say(
+            FLOW,
+            effect,
+            format!(
+                "capability \"{}\" changed in {}{}",
+                now.name,
+                what.join(", "),
+                if effect == Effect::Weaker {
+                    ": a requirement is about it, and what carries it may be less"
+                } else {
+                    ""
+                }
+            ),
+        );
+    }
+    for was in before.capabilities() {
+        if !after.capabilities().iter().any(|now| now.name == was.name) {
+            changes.say(
+                FLOW,
+                if held(&was.name) {
+                    Effect::Weaker
+                } else {
+                    Effect::Other
+                },
+                format!("capability \"{}\" taken out of the folder's own", was.name),
+            );
+        }
+    }
+}
+
+/// What changed in `.drift/effects.lock`: an effect a package no longer
+/// reaches is said first and loudly, for calls of it no longer carry
+/// what they did, and a capability's requirement stops holding them.
+fn lock_changed(before: Option<&str>, after: Option<&str>, changes: &mut Changes) {
+    if before == after {
+        return;
+    }
+    let count = changes.0.len();
+    let (is, problems) = drift_flow::Lock::parse(after.unwrap_or(""));
+    if after.is_some() && !problems.is_empty() {
+        changes.say(
+            LOCK,
+            Effect::Weaker,
+            format!(
+                "cannot be read as it is now, so what changed cannot be said: {}",
+                problems.join("; ")
+            ),
+        );
+        return;
+    }
+    let (was, _) = drift_flow::Lock::parse(before.unwrap_or(""));
+    if before.is_some() && after.is_none() {
+        changes.say(
+            LOCK,
+            Effect::Weaker,
+            "taken out: no package's effects are recorded, so calls that were held by what it \
+             recorded are not sure"
+                .to_string(),
+        );
+    }
+    let found = is.changes(&was);
+    for lost in &found.effects_lost {
+        changes.say(
+            LOCK,
+            Effect::Weaker,
+            format!(
+                "EFFECT LOST: {lost} is no longer recorded: calls of it no longer carry it, and \
+                 no requirement over it holds them"
+            ),
+        );
+    }
+    let package = |lock: &drift_flow::Lock, name: &str| {
+        lock.packages
+            .iter()
+            .find(|package| package.name == name)
+            .cloned()
+    };
+    for name in &found.packages_added {
+        let Some(added) = package(&is, name) else {
+            continue;
+        };
+        let versioned = match &added.version {
+            Some(version) => format!("{name} {version}"),
+            None => name.clone(),
+        };
+        if added.how == drift_flow::LockedHow::Declared {
+            changes.say(
+                LOCK,
+                Effect::Weaker,
+                format!(
+                    "declared entry added for package {versioned}: what it does is as a person \
+                     wrote it, not as drift read it"
+                ),
+            );
+        } else {
+            changes.say(
+                LOCK,
+                Effect::Stronger,
+                format!("package {versioned} added, as read where it is installed"),
+            );
+        }
+    }
+    for name in &found.packages_removed {
+        changes.say(
+            LOCK,
+            Effect::Weaker,
+            format!("package {name} removed: what it does is no longer recorded"),
+        );
+    }
+    for name in &found.packages_changed {
+        let (Some(old), Some(new)) = (package(&was, name), package(&is, name)) else {
+            continue;
+        };
+        if old.version != new.version {
+            changes.say(
+                LOCK,
+                Effect::Other,
+                format!(
+                    "package {name} version changed from {} to {}",
+                    old.version.as_deref().unwrap_or("none"),
+                    new.version.as_deref().unwrap_or("none")
+                ),
+            );
+        }
+        if old.how != new.how && new.how == drift_flow::LockedHow::Declared {
+            changes.say(
+                LOCK,
+                Effect::Weaker,
+                format!(
+                    "package {name} is declared now: what it does is as a person wrote it, not as \
+                     drift read it"
+                ),
+            );
+        }
+    }
+    for gained in &found.effects_gained {
+        changes.say(LOCK, Effect::Stronger, format!("{gained} is recorded now"));
+    }
+    for name in &found.names_removed {
+        changes.say(
+            LOCK,
+            Effect::Weaker,
+            format!("{name} is no longer recorded"),
+        );
+    }
+    for name in &found.names_added {
+        changes.say(LOCK, Effect::Other, format!("{name} is recorded now"));
+    }
+    if changes.0.len() == count {
+        changes.say(LOCK, Effect::Other, layout(before, after));
     }
 }
 
@@ -657,6 +907,7 @@ pub fn describe(before: &Texts<'_>, after: &Texts<'_>) -> Vec<Change> {
     flow_changed(before.flow, after.flow, &mut changes);
     accepted_changed(before.accepted, after.accepted, &mut changes);
     owners_changed(before.owners, after.owners, &mut changes);
+    lock_changed(before.lock, after.lock, &mut changes);
     changes.0
 }
 
@@ -901,6 +1152,7 @@ only_in = ["app/security/crypto.py"]
                 flow: Some(RULES),
                 accepted: Some("# none yet\n"),
                 owners: Some(&owners::line("ada@example.com", "ssh-ed25519", KEY)),
+                ..Texts::default()
             },
         )
         .iter()
@@ -999,5 +1251,114 @@ only_in = ["app/security/crypto.py"]
             changes(Some(&ada), Some(&format!("# ours\n{ada}")))[0].effect,
             Effect::Other
         );
+    }
+
+    const LOCKED: &str = "version = 1\n\n[[package]]\nlanguage = \"python\"\nname = \"fakehttp\"\n\
+version = \"1.2.3\"\nhow = \"read\"\nreaches = [\"net.http\"]\n\n[[package.name_used]]\n\
+name = \"fakehttp.get\"\neffects = [\n    { effect = \"net.http\", certain = true, via = \"http.client.HTTPConnection\" },\n]\n";
+
+    fn lock(before: Option<&str>, after: Option<&str>) -> Vec<String> {
+        describe(
+            &Texts {
+                lock: before,
+                ..Texts::default()
+            },
+            &Texts {
+                lock: after,
+                ..Texts::default()
+            },
+        )
+        .iter()
+        .map(Change::line)
+        .collect()
+    }
+
+    #[test]
+    fn what_the_lock_records_is_said_and_an_effect_lost_loudly() {
+        assert_eq!(
+            lock(None, Some(LOCKED)),
+            [
+                ".drift/effects.lock: package fakehttp 1.2.3 added, as read where it is installed (stronger)"
+            ]
+        );
+        let quiet = LOCKED
+            .replace("reaches = [\"net.http\"]", "reaches = []")
+            .replace(
+                "    { effect = \"net.http\", certain = true, via = \"http.client.HTTPConnection\" },\n",
+                "",
+            );
+        let said = lock(Some(LOCKED), Some(&quiet));
+        assert!(
+            said[0].starts_with(
+                ".drift/effects.lock: EFFECT LOST: fakehttp: net.http is no longer recorded"
+            ),
+            "{said:#?}"
+        );
+        assert!(
+            said.iter().all(|line| !line.ends_with("(stronger)")),
+            "{said:#?}"
+        );
+        assert!(
+            said.iter()
+                .any(|line| line.contains("fakehttp.get: net.http")),
+            "{said:#?}"
+        );
+        let newer = LOCKED.replace("1.2.3", "1.3.0");
+        assert_eq!(
+            lock(Some(LOCKED), Some(&newer)),
+            [".drift/effects.lock: package fakehttp version changed from 1.2.3 to 1.3.0 (other)"]
+        );
+        let declared = "version = 1\n\n[[package]]\nlanguage = \"python\"\nname = \"vendor\"\n\
+                        how = \"declared\"\neffects = []\n";
+        let said = lock(None, Some(declared));
+        assert_eq!(said.len(), 1, "{said:#?}");
+        assert!(
+            said[0].contains("declared entry added for package vendor"),
+            "{said:#?}"
+        );
+        assert!(said[0].ends_with("(weaker)"));
+        assert_eq!(
+            lock(Some(LOCKED), None)[0],
+            ".drift/effects.lock: taken out: no package's effects are recorded, so calls that \
+             were held by what it recorded are not sure (weaker)"
+        );
+    }
+
+    #[test]
+    fn a_capability_requirement_is_said_as_what_it_holds() {
+        let one = "[[require]]\nname = \"one way to call out over HTTP\"\ncapability = \"http\"\n\
+                   only_in = [\"app/net/client.py::request\"]\n";
+        assert_eq!(
+            flow("", one),
+            [
+                ".drift/flow.toml: requirement \"one way to call out over HTTP\" added: what carries \
+              the capability \"http\" is done only in app/net/client.py::request (stronger)"
+            ]
+        );
+        let wider = one.replace("request\"]", "request\", \"app/legacy.py\"]");
+        assert_eq!(
+            flow(one, &wider),
+            [
+                ".drift/flow.toml: requirement \"one way to call out over HTTP\" only_in widened: \
+              the calls are now allowed in app/legacy.py too (weaker)"
+            ]
+        );
+        let strict = format!("{one}no_unrecorded = true\n");
+        assert!(flow(one, &strict)[0].ends_with("(stronger)"));
+        assert!(flow(&strict, one)[0].ends_with("(weaker)"));
+        // The capability it is about, made to carry less.
+        let with = format!(
+            "[[capability]]\nname = \"http\"\nsanctioned = [\"app/net/client.py::request\"]\n\n{one}"
+        );
+        let less = with.replace(
+            "name = \"http\"\n",
+            "name = \"http\"\nexcept = [\"net.http\"]\n",
+        );
+        let said = flow(&with, &less);
+        assert!(
+            said[0].contains("capability \"http\" changed in except"),
+            "{said:#?}"
+        );
+        assert!(said[0].ends_with("(weaker)"), "{said:#?}");
     }
 }
