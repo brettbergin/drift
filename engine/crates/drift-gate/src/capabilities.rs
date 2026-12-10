@@ -15,6 +15,8 @@
 //! - `sync`: writes `.drift/effects.lock` from what the folder's
 //!   packages are read to do (`flow.lock_write`), and says what changed;
 //!   with `--check`, writes nothing, and exits 1 if it would change.
+//!   Calls already in the folder that the recorded packages make break
+//!   a held capability are said; `--accept` accepts them as debt.
 //! - `choose CAP=PLACE[,PLACE]`: makes the places the one way of the
 //!   capability (`flow.capabilities_promote`): the capability and its
 //!   requirement in `.drift/flow.toml`, the lock where it is needed, and
@@ -60,6 +62,9 @@ are said as \"looks like\": suggestions, never counted, never blocking.
     --check           write nothing; exit 1 if the lock would change
     --live            read every installed package again, not only what
                       the lock lacks
+    --accept          accept, as debt in .drift/accepted.toml, each call
+                      in the folder that the lock makes break a held
+                      capability (by default they are said, and block)
   choose CAP=PLACE    make PLACE (a way's place as the census lists it,
                       app/net/client.py::request, or files by glob) the
                       one way of CAP: the capability and its requirement
@@ -134,6 +139,9 @@ pub struct Options {
     pub check: bool,
     /// `--live`, for sync.
     pub live: bool,
+    /// `--accept`, for sync: accept the calls the lock makes break a
+    /// held capability.
+    pub accept: bool,
     /// `--package`, for choose.
     pub packages: Vec<String>,
     /// `--no-accept`, for choose.
@@ -204,6 +212,7 @@ impl Options {
                 "--json" => options.json = true,
                 "--check" => options.check = true,
                 "--live" => options.live = true,
+                "--accept" => options.accept = true,
                 "--no-accept" => options.no_accept = true,
                 "--no-unrecorded" => options.no_unrecorded = true,
                 "--dry-run" | "-n" => options.dry_run = true,
@@ -235,6 +244,14 @@ impl Options {
         let choosing = matches!(options.doing, Doing::Choose(_));
         only("--check", options.check, options.doing == Doing::Sync)?;
         only("--live", options.live, options.doing == Doing::Sync)?;
+        only(
+            "--accept",
+            options.accept && !options.check,
+            options.doing == Doing::Sync,
+        )?;
+        if options.accept && options.check {
+            return Err("--accept writes, and --check writes nothing: ask for one".into());
+        }
         only("--package", !options.packages.is_empty(), choosing)?;
         only("--no-accept", options.no_accept, choosing)?;
         only("--no-unrecorded", options.no_unrecorded, choosing)?;
@@ -1081,8 +1098,40 @@ fn explain_main(options: &Options, file: &str, line: u64) -> Result<(String, i32
     Ok((out, EXIT_CLEAN))
 }
 
+/// The breaks of a held capability that block, by a call of a package
+/// the lock records, and are not accepted: what recording a package
+/// makes of calls already in the folder.
+fn through_the_lock(opened: &mut Opened) -> Result<Vec<Value>, String> {
+    let check = run(
+        &mut opened.engine,
+        "arch.start",
+        json!({"workspace": opened.workspace}),
+    )?["check"]
+        .as_u64()
+        .ok_or("arch.start gave no check")?;
+    run(&mut opened.engine, "arch.wait", json!({"check": check}))?;
+    let checked = run(&mut opened.engine, "arch.poll", json!({"check": check}))?;
+    Ok(each(&checked["broken"])
+        .iter()
+        .filter(|broken| {
+            let carrying = &broken["capability"];
+            carrying.is_object()
+                && broken["accepted"] != json!(true)
+                && broken["uncertain"] != json!(true)
+                && carrying["holds"] == json!(true)
+                && matches!(carrying["origin"].as_str(), Some("lock" | "declared"))
+        })
+        .cloned()
+        .collect())
+}
+
+fn fs_text(path: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+}
+
 fn sync_main(options: &Options) -> Result<(String, i32), String> {
     let mut opened = open(options)?;
+    let lock_there = opened.folder.join(drift_flow::LOCK).is_file();
     let read = run(
         &mut opened.engine,
         "flow.packages_start",
@@ -1095,24 +1144,80 @@ fn sync_main(options: &Options) -> Result<(String, i32), String> {
         "flow.packages_wait",
         json!({"packages": read}),
     )?;
+    // A folder with no lock and nothing to record is as its packages
+    // are: no lock that says nothing is written.
+    let empty = !lock_there && {
+        let would = run(
+            &mut opened.engine,
+            "flow.lock_write",
+            json!({"workspace": opened.workspace, "packages": read, "dry_run": true}),
+        )?;
+        number(&would["packages"]) == 0
+    };
     let wrote = run(
         &mut opened.engine,
         "flow.lock_write",
-        json!({"workspace": opened.workspace, "packages": read, "dry_run": options.check}),
+        json!({"workspace": opened.workspace, "packages": read,
+               "dry_run": options.check || empty}),
     )?;
-    let differs = wrote["differs"] == json!(true);
+    let differs = wrote["differs"] == json!(true) && !empty;
+    // What the lock, as written, makes of calls already in the folder.
+    let held = !options.check
+        && fs_text(&opened.folder.join(ASSERTIONS)).is_some_and(|text| text.contains("capability"));
+    let breaking = if held {
+        through_the_lock(&mut opened)?
+    } else {
+        Vec::new()
+    };
+    let mut accepted = Value::Null;
+    if options.accept && !breaking.is_empty() {
+        let breaks: Vec<Value> = breaking
+            .iter()
+            .map(|broken| {
+                json!({
+                    "fingerprint": broken["fingerprint"],
+                    "requirement": broken["requirement"],
+                    "where": format!(
+                        "{}:{}",
+                        word(&broken["file"]),
+                        number(&broken["at"]["line"]) + 1
+                    ),
+                })
+            })
+            .collect();
+        accepted = run(
+            &mut opened.engine,
+            "flow.accept",
+            json!({
+                "workspace": opened.workspace,
+                "breaks": breaks,
+                "why": "there when drift capabilities sync recorded its package",
+                "by": crate::init::who(&opened.folder),
+            }),
+        )?;
+    }
     let exit = if options.check && differs {
         EXIT_BLOCKED
     } else {
         EXIT_CLEAN
     };
     if options.json {
-        return Ok((pretty(&wrote), exit));
+        let mut said = wrote.clone();
+        said["breaking"] = json!(breaking);
+        said["accepted"] = accepted;
+        return Ok((pretty(&said), exit));
     }
     let lock = drift_flow::LOCK;
     let mut out = String::new();
+    if empty {
+        let _ = writeln!(
+            out,
+            "drift capabilities sync: no package to record, and no {lock}: nothing is written."
+        );
+    }
     let lines = each(&wrote["changes"]["lines"]);
     match (differs, options.check) {
+        (false, _) if empty => {}
         (false, _) => {
             let _ = writeln!(
                 out,
@@ -1145,6 +1250,49 @@ fn sync_main(options: &Options) -> Result<(String, i32), String> {
             "Not installed here and in no lock, so what they do is not known: {}",
             unknown.join(", ")
         );
+    }
+    if !breaking.is_empty() {
+        let _ = writeln!(
+            out,
+            "{} in the folder {} through what {lock} records, and {} a held capability:",
+            counted(breaking.len() as u64, "call", "calls"),
+            if breaking.len() == 1 { "holds" } else { "hold" },
+            if breaking.len() == 1 {
+                "breaks"
+            } else {
+                "break"
+            },
+        );
+        for broken in &breaking {
+            let _ = writeln!(
+                out,
+                "  {}:{}: {}: {}",
+                word(&broken["file"]),
+                number(&broken["at"]["line"]) + 1,
+                word(&broken["requirement"]),
+                word(&broken["capability"]["why"])
+            );
+        }
+        if accepted.is_null() {
+            let _ = writeln!(
+                out,
+                "They block, as anything new would. To accept them as debt: drift capabilities \
+                 sync --accept (written to {}; it waits for a seal where the folder is sealed).",
+                crate::accepted::ACCEPTED
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "drift capabilities sync: accepted {} in {}{}.",
+                number(&accepted["written"]),
+                crate::accepted::ACCEPTED,
+                if accepted["waits_for_seal"] == json!(true) {
+                    "; it counts once an owner has sealed it"
+                } else {
+                    ""
+                }
+            );
+        }
     }
     if differs && !options.check {
         let sealing = opened.folder.join(crate::owners::OWNERS).is_file();

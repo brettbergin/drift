@@ -604,7 +604,7 @@ and choosing one way of one. The same program as the gate:
 drift capabilities [PATH] [--capability NAME] [--all] [--json]
 drift capabilities explain FILE:LINE [PATH] [--json]
 drift capabilities point FILE:LINE [PATH] [--all] [--json]
-drift capabilities sync [PATH] [--check] [--live] [--json]
+drift capabilities sync [PATH] [--check] [--live] [--accept] [--json]
 drift capabilities choose CAP=PLACE[,PLACE] [PATH] [--package NAME]...
                    [--no-accept] [--no-unrecorded] [--dry-run] [--json]
 ```
@@ -636,7 +636,17 @@ drift capabilities choose CAP=PLACE[,PLACE] [PATH] [--package NAME]...
   packages (`flow.lock_write`): what the lock lacks is added, and with
   `--live` every installed package is read again. It says each change.
   `--check` writes nothing and exits 1 if the lock would change, for
-  CI. What it writes waits for a seal, as any change to `.drift` does.
+  CI; a folder with no lock and no package to record is as its
+  packages are (exit 0), and `sync` writes no lock for it. What it
+  writes waits for a seal, as any change to `.drift` does. Recording
+  a package can make calls already in the folder hold, and break a
+  held capability (written where the package was not installed, or
+  before the capability was held): `sync` lists each such call that
+  blocks and is not accepted, with its requirement and its why, and
+  says they block as anything new would. `--accept` accepts them in
+  `.drift/accepted.toml` as debt (`there when drift capabilities sync
+  recorded its package`), waiting for a seal where the folder is
+  sealed.
 - `choose http=app/net/client.py::request` promotes
   (`flow.capabilities_promote`): the capability's `sanctioned` and the
   requirement `one way to <does>` (`capability`, `only_in`, a message
