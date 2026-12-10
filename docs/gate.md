@@ -516,8 +516,14 @@ drift gate init [PATH] [--choose KIND=PLACE]... [--dry-run]
                       [--all] [--json] [--packs DIR] [--grammars DIR]
 ```
 
-It takes the engine's census (`flow.census_start`, docs/flow.md, The
-census): for each family, every function that calls it, the most
+It leads with the capabilities the folder does (calling out over HTTP,
+reading configuration, encrypting: docs/capabilities.md), a line each.
+Then it takes the engine's census by family (`flow.census_start`,
+docs/flow.md, The census), as older assertions name them, each read
+now as its capability (`cipher` is `encryption`, `password-hash` and
+`hash` are `hashing`, `token` is `signing`, `sql-connect` is
+`database`, `http-client` is `http`; docs/flow.md, "Families, read as
+capabilities"): for each, every function that does it, the most
 called first.
 
 ```
@@ -542,10 +548,12 @@ Encryption (cipher): 4 ways, 10 uses
   glob of files (`cipher=app/security`), several with commas between,
   and `--choose` again for another family. A family done one way can
   be chosen too, which keeps a second way from appearing.
-- **Capabilities** are listed after the families, a line each with how
-  many ways and files (`drift capabilities` lists the ways), and
-  `--capability http=app/net/client.py::request` makes one the only
-  way, as `drift capabilities choose` does (below). `--json` has them
+- **Capabilities** are listed first, a line each with how many ways
+  and files (`drift capabilities` lists the ways), and `--capability
+  http=app/net/client.py::request` makes one the only way, as `drift
+  capabilities choose` does (below). `--choose` with a capability's
+  name (`--choose encryption=...`) is the same as `--capability`; with
+  a family's kind it writes `calls = "<family>"`, as it always did. `--json` has them
   as `capabilities`, and what was chosen as `capabilities_chosen`.
 - **What is written.** Into `.drift/flow.toml`, by the engine's
   `flow.config_edit`, so that comments and every other line stay: a

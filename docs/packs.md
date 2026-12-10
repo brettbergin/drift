@@ -122,6 +122,19 @@ over the pack's grammar, each a key:
 | `spaces` | What functions are written in, each all of it as `@space`: by its `@name` and as `@module` (Rust's `mod name { }`, Ruby's `class` and `module`), as `@type` (Rust's `impl` and trait, a Go method), or as `@own` (Ruby's `class << self` and `def self.name`); and the package a file says it is of, as `@package` (Go). Optional. Calls between files in Go, Rust and Ruby are worked out from it: without it they are found by name alone |
 | `uses` | What may be a mention of a door whose mention is its effect (effects.toml, below) |
 
+Its marks are what places are for, to be passed or to be held to one
+place: a pack ships few. The lists of libraries it once shipped as
+families (`cipher`, `http-client`, and the rest) are retired into
+capabilities: what makes a call one of a family is the effect it has
+(effects.toml, and capabilities.toml, below), and `calls = "cipher"`
+is read as the capability `encryption` (docs/flow.md, "Families, read
+as capabilities"). The engine keeps one table of the names those rules
+had, family and language to rule name, so that a break accepted under
+one is known by it still; it names no library, and nothing is added to
+it. `deserialize` (`pickle.loads`, `yaml.load`, `Marshal.load`) stays a
+mark of the Python, JavaScript and Ruby packs: unsafe loading is a
+property of an interface, not an effect.
+
 ## Its runtime's doors: effects.toml
 
 `effects.toml` is the pack's boundary table: the names of the
@@ -323,6 +336,14 @@ quiet = false                    # true: said after every other
 A folder's own `.drift/flow.toml` takes the same keys in its
 `[[capability]]` tables, with `sanctioned` and `functions`, over
 these (docs/flow.md, Capabilities).
+
+A family that was retired is read as one of these, and some of an
+effect of it (docs/flow.md, "Families, read as capabilities"):
+`cipher` is `encryption`, `password-hash` and `hash` are `hashing` by
+`crypto.kdf` and `crypto.digest`, `token` is `signing`, `random` is
+`random`, `sql-connect` is `database`, `http-client` is `http`, and
+`subprocess` is `subprocess`. A name of these that a family's mapping
+uses is not to be changed.
 
 ## What macOS calls its files
 

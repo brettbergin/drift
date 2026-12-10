@@ -49,14 +49,15 @@ That stays, and three more kinds come:
    somewhere else, and is found the moment it is written, whether or
    not any path reaches it.
 
-**Families** come with the packs, as marks of kinds a person need not
-write: `cipher`, `password-hash`, `hash` (digests and HMACs of
-anything else), `token` (JWT and the like), `random` (randomness for
-secrets), `sql-connect`, `http-client`, `subprocess`, `deserialize`,
-each for the libraries each language uses most (Python, JavaScript
-and TypeScript, Go, Rust, Ruby first). A folder can add its own
-families as marks: how a session is kept, for one, differs too much
-from one framework to the next for a pack to name it.
+**Families** were the first form of "one way": marks the packs
+shipped (`cipher`, `password-hash`, `hash`, `token`, `random`,
+`sql-connect`, `http-client`, `subprocess`), each a list of library
+names. They are now capabilities: see docs/capabilities.md. A
+requirement that says `calls = "cipher"` keeps working, read as the
+capability `encryption`, and what was accepted under it still is
+(docs/flow.md, "Families, read as capabilities"). `deserialize` is
+still a mark the packs ship, and a folder can still write its own
+families as marks.
 
 ## The gate
 
@@ -178,8 +179,9 @@ step (a GitHub action, and two commands for any other CI) are built
 ## Adopting it on a codebase that exists
 
 `drift gate init` (and the Flow Console's Assertions section) takes a
-census: for each family, every place the codebase calls it, grouped by
-the function that does. "Encryption is done 4 ways: `Crypto.seal`
+census: for each capability, and for each family as older assertions
+name it, every place the codebase does it, grouped by the function
+that does (docs/capabilities.md, "Discovery"). "Encryption is done 4 ways: `Crypto.seal`
 (31 callers), `utils.encrypt_field` (6), a direct `Fernet` in
 `billing/export.py`, a direct `AES.new` in `legacy/sync.py`." Choosing
 the sanctioned one writes its mark and an Only Here assertion, and
@@ -250,7 +252,8 @@ toward not blocking on a guess:
   is accepted again or the assertion is changed, both of which wait
   for a seal where the folder seals.
 - **A bare `exec` in JavaScript is a subprocess only when the file
-  imports it from `child_process`.** A file's own `exec`, or one from
+  imports it from `child_process`.** (Of the lists; a door of the
+  runtime's table is found by imports in the same way.) A file's own `exec`, or one from
   another library, is not one. The same goes for every bare name a
   family lists: one the file makes itself, is handed, or imports from
   a file beside it is the file's own.
@@ -272,6 +275,7 @@ released after it merges.
 | A6 | `drift check` shipped: Mac app helper and launcher (`Contents/Helpers/drift-check`, `drift check`, `drift gate`), Linux binary beside `drift`, release assets for Linux, the CI step; drift itself from Homebrew (a cask of the notarized DMG, kept in step by each release) | Makefile, Scripts, linux, release workflow | done, with the launcher in the app's bundle and the cask's `drift` command (0.1.51); left: `drift-check` alone for macOS CI |
 | A7 | Assertions in the Flow Console, Make This the Sanctioned Way | Linux, Mac | done, on both |
 | A8 | End to end: an agent in a scratch repo is stopped from adding a second way to encrypt; corpora show zero false blocks | tests, docs | done: docs/assertions-proof.md |
+| C1-C10 | Capabilities (docs/capabilities.md) supersede the family parts of A1, A5 and A7: what a family was is told by effects, the census is over capabilities, and `calls = "<family>"` is read as its capability | engine, packs, Linux, Mac | see docs/capabilities.md, Status |
 
 Status, as of 0.1.51. A1 to A6 are done, on Linux as on the Mac: the
 engine, `drift check`, the gate, the seal, the census, and both

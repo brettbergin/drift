@@ -1955,9 +1955,9 @@ message = "encrypt with app.security.crypto.encrypt"   # optional
 ```
 
 - **`calls`** names marks as `through` does: the folder's own, or a
-  family the packs ship (below), so `calls = "cipher"` works in any
-  folder without a mark written. One that no mark is called or is of
-  is said, as an unknown `through` is.
+  family (below), so `calls = "cipher"` works in any folder without a
+  mark written. One that no mark is called or is of, and that is no
+  family, is said, as an unknown `through` is.
 - **`only_in`** lists the places, at least one. A place is a glob of
   files from the folder (`*` is any of one name, `?` one character,
   `**` any names; a folder is all that is in it), or one function of
@@ -2031,44 +2031,80 @@ requirement out and keeps the capability, and says the accepted
 entries it leaves behind (orphaned). `drift capabilities choose` is the
 same at the command line (docs/gate.md).
 
-**Families** are marks the packs ship, of kinds a person need not
-write: `cipher`, `password-hash`, `hash`, `token`, `random`,
-`sql-connect`, `http-client`, `subprocess`, and `deserialize`, for Python,
-JavaScript (and TypeScript and TSX), Go, Rust, and Ruby. Each names a
-library's own calls as they are written (`Fernet`, `AES.new`,
-`crypto.createCipheriv`, `aes.NewCipher`, `OpenSSL::Cipher.new`), so
-that a program's own `encrypt` or `connect` is not one. A name a file
-imports from a library is the library's whatever the file calls it, in
-Python and JavaScript, whose imports are read: `import JWT from
-"jsonwebtoken"` makes `JWT.decode` a token call, and `from subprocess
-import Popen` makes `Popen` a subprocess. A bare name a pack lists
-(`fetch`, `execSync`, `urlopen`) is not the library's where the file
-makes that name itself: a function it defines, a name a function the
-call is in is handed, a name something is put in (`const { fetch } =
-props`), or one imported from a file beside it. That errs toward not
-finding: a call missed blocks nothing, and one wrongly found stops a
-commit. Ruby's are found by what a call is sent to, as it is written:
-`Encryptor.encrypt` and `::OpenSSL::Digest.new` are the libraries',
-and `Gitlab::Encryptor.encrypt` is not. A model that declares an
-encrypted column (`attr_encrypted :token`, Rails' `encrypts :token`,
-Lockbox's `has_encrypted :token`) is a `cipher` call where it is
-declared, and `has_secure_password` a `password-hash`: only sent to
-nothing, in the body of a class or of a concern's `included do`, and,
-for the three that encrypt, first handed a symbol, so a method's own
-`encrypts(value)` is not one. A folder's own mark means what the
-folder says, its own functions too. In Go and Rust a library imported under another name is
-not found. `hash` is a digest or a keyed digest of anything
-(`hashlib.sha256`, `hmac.new`, `crypto.createHash`, `sha256.Sum256`,
-`Sha256::digest`, `Digest::SHA256.hexdigest`): hashing a password
-with a library made for that is `password-hash`, and no call is both.
-JavaScript's `createHash` and `createHmac` alone are found only where
-the file takes them out of `node:crypto`. `random` is randomness for
-secrets and randomness that is not, each its own rule so the name says
-which (`Python random module (not for secrets)`); Go's `rand` is both
-packages, as the file imports. Go and Rust have no `deserialize`: what
-is unsafe to load is not told by a call there. A family is switched off
-by its rule's name as any rule is, and a folder adds its own families
-as marks.
+**Families, read as capabilities.** A family was a mark the packs
+shipped, of a kind a person need not write, that listed the libraries
+each language uses most. They are retired into capabilities
+(docs/capabilities.md): a call is one of a family because of what it
+does at the edge of the language's runtime, read from the runtime's
+table (`packs/<language>/effects.toml`) and from the packages the folder
+imports (Dependencies, above), and not because its name is on a list.
+`calls = "<family>"` works in any folder, with no mark written, and
+means the calls that carry the family's capability with one of its
+effects:
+
+| Family | Capability | Its effects |
+|---|---|---|
+| `cipher` | `encryption` | `crypto.cipher` |
+| `password-hash` | `hashing` | `crypto.kdf` |
+| `hash` | `hashing` | `crypto.digest` |
+| `token` | `signing` | `crypto.sign` |
+| `random` | `random` | `random`, `random.secure` |
+| `sql-connect` | `database` | `db` |
+| `http-client` | `http` | `net.http` |
+| `subprocess` | `subprocess` | `proc` |
+
+- **Which calls.** A call carries the capability as a requirement over
+  the capability says (`Capabilities::carried`: a door of the table by
+  its effect, a call of a package's name by the heaviest capability its
+  effects fit), and is the family's if an effect of the family's is
+  among them. Of `hashing`, a call with a key derivation is
+  `password-hash` and not also `hash`. Each such call is a mark of the
+  family's kind, at the call, made after the folder's packages
+  (`drift_flow::families`, done by `arch.*` and `flow.census_*`), and
+  Only Here, the census and what choosing a way would break go on over
+  it as they did over the lists.
+- **What it is known by.** A break of Only Here is known by the
+  requirement, the rule's name, the file, the functions it is in, and
+  what is called. A mark made of a capability is given the name the
+  pack's rule of its family and language had (`Python cipher
+  (cryptography, PyCryptodome, PyNaCl)`), so a call the list found and
+  the capability finds has the fingerprint it had, and what was
+  accepted of it still is. Where a language had two or three rules of
+  one family, the effect picks one (`random.secure` is the one for
+  secrets), and the break is known by the others too: `arch.poll` says
+  it accepted under any of them, by the fingerprint it was accepted
+  under. That table is of rule names alone, no library is in it. A
+  language that had no rule of a family gives the family's own name.
+- **What blocks.** A mark made of a capability holds as its call does
+  (Whether a site holds): sure to be the door, and the door's effect
+  the table's, worked out by imports alone, or recorded in
+  `.drift/effects.lock`. One that does not hold is said and never
+  blocks (`uncertain`). A list blocked on a name alone; a capability
+  does not.
+- **What a list found that a capability does not.** A package drift
+  has not read (not installed where the check runs, and not in the
+  lock) does nothing drift can see: install it and run `drift
+  capabilities sync`, and its calls are the family's again. A library
+  that does its work in the language itself (`crypto-js`), a
+  declaration that makes a model encrypt later (`attr_encrypted`,
+  `has_secure_password`), and a name a file uses without importing it
+  are no effect at all; a folder that wants those held writes its own
+  mark of the family's kind, which counts as it always did.
+- **What a capability finds that a list did not.** A library no list
+  named (`pymssql`), another door of the runtime (`build_opener`,
+  `uuid4`, `crypt`), and HMAC, which the Python and Rust tables make
+  `crypto.sign` (`token`) where the lists made it `hash`. Compared with
+  a base, as the gate's hooks and CI compare, a call that was there
+  before is not new whichever finds it.
+- **Packs that still have the lists** (a pack from before, or a folder
+  that keeps its own copy) still make their marks: one at a call a
+  capability finds gives way to the mark made of it, which takes its
+  rule's name, and one no capability finds stays as the list made it.
+- `deserialize` is not retired: loading what is unsafe to load is a
+  property of an interface, not an effect at the runtime's edge, and
+  the packs still ship its marks (`pickle.loads`, `yaml.load`,
+  `Marshal.load`). A family is switched off by its rule's name as any
+  rule is, and a folder adds its own families as marks.
 
 A program outside drift asks the same (`arch.start`, `arch.poll`
 over the socket, docs/extending.md): an agent that has edited a file
@@ -2079,9 +2115,13 @@ yet on the answer.
 ## The census
 
 `flow.census_start` says how a folder does each thing today, before
-anything is required of it: for each family (the marks of one kind,
-`cipher`, a pack's or the folder's own) with a call in the folder,
-every way it is done, the most called first. It is what adopting the
+anything is required of it: for each family (the marks of one kind:
+`cipher`, read now as its capability, `deserialize`, or the folder's
+own) with a call in the folder, every way it is done, the most called
+first. It is the census over capabilities (below) in the shape the
+family census always had, which the windows read: a family read as a
+capability says it (`capability`), and its `libraries` are the rule
+names its calls are known by. It is what adopting the
 gate starts from (docs/gate.md, `drift gate init`): "encryption is done
 four ways" is four entries to read, and one to choose.
 
@@ -2250,7 +2290,8 @@ ships that the folder has said nothing of, and taking the line out
 `flow.capabilities_start` says every way a folder does each capability
 today. It is the census (above) taken over capabilities instead of
 families, and what choosing a sanctioned way will start from; the
-family census and its commands are as they were.
+family census and its commands answer as they did, each retired family
+read as its capability (Only here, "Families, read as capabilities").
 
 - **A way** is a function of the folder's, or the top of a file, with
   a site of its own that carries the capability: its own call of a

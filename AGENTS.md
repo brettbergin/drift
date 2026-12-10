@@ -1,9 +1,19 @@
 # Working in this repository
 
-drift is a native macOS IDE: a Rust engine (`engine/`) linked into a
-Swift/AppKit shell (`Sources/`). Read [docs/PLAN.md](docs/PLAN.md) before
-changing anything; it holds the decisions, the architecture, and the
-milestone you are in.
+drift is an editor (Mac and Linux) and a provider-neutral commit gate
+that hold a codebase's foundations still while agents change what is
+around them: one sanctioned way to do each common thing, found from the
+effects code has at the edge of its runtime, held by the gate, and
+sealed by its owners ([docs/capabilities.md](docs/capabilities.md),
+[docs/assertions.md](docs/assertions.md), [docs/gate.md](docs/gate.md)).
+The editor's other features (Flow's paths, git, language servers, the
+rest) are built on the same engine.
+
+It is a Rust engine (`engine/`) with two shells: Swift/AppKit on the Mac
+(`Sources/`) and GTK4 on Linux (`linux/`, docs/linux.md); `drift check`
+and `drift gate` are the engine without a window (`engine/crates/drift-gate`).
+Read [docs/PLAN.md](docs/PLAN.md) before changing anything; it holds the
+decisions, the architecture, and the milestone you are in.
 
 ## Commands
 

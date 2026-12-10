@@ -7,30 +7,32 @@ error, authenticating, encrypting, reaching the database), finds
 where it is done several ways today, and refuses a commit that adds
 another. It works out what code does from the effects it has at the
 edge of the language's runtime, followed up the call graph, and not
-from lists of libraries. This is the plan for it; docs/assertions.md
-is the gate it stands on.
+from lists of libraries. This says what it does and how, with the
+milestones it was built in kept as history (Milestones, Status);
+docs/assertions.md is the gate it stands on.
 
 ## Why this, and why not families
 
 An agent without the whole codebase in view writes a second HTTP
 client, a third way to read configuration, a fourth logger. Each
-change reads well alone. The gate (docs/assertions.md) already
-refuses a commit that breaks an assertion, and Only Here is the
-assertion that holds "one way". What it holds today is too narrow
-and too literal:
+change reads well alone. The gate (docs/assertions.md) refuses a
+commit that breaks an assertion, and Only Here is the assertion that
+holds "one way". What it held first, the families, was too narrow and
+too literal:
 
-- **Families are lists of library names.** `http-client` is
+- **Families were lists of library names.** `http-client` was
   `requests.get`, `httpx.Client`, and forty more, per language, kept
   by hand in each pack. A library written next year, an alias, or a
   folder's own wrapper round `socket` is not on the list. The list is
   a grep with a table behind it.
-- **Families are security plumbing.** Ciphers, tokens, password
+- **Families were security plumbing.** Ciphers, tokens, password
   hashes. Encryption was an example of the foundation, not the
   foundation: the things a codebase wants done one way are mostly
   ordinary (HTTP, logging, configuration, the clock).
 
-So the unit becomes the **capability**, and what makes a call one is
-what it does.
+So the unit is the **capability**, and what makes a call one is what
+it does. The families are retired into it (C10): `calls = "cipher"` is
+read as the capability `encryption` (Definition, below).
 
 ## The model
 
@@ -128,8 +130,10 @@ sanctioned way.
 
 ## Discovery: the census
 
-The census (`flow.census_*`, `drift gate init`, the console) is taken
-over capabilities instead of families. For each capability with a way
+The census (`flow.capabilities_*`, `drift capabilities`, `drift gate
+init`, the console) is taken over capabilities. The family census
+(`flow.census_*`) answers in its old shape for the windows that read
+it, each retired family read as its capability. For each capability with a way
 in the folder: every way, how many calls there are of it, the files
 that use it, the chain that makes it one, and how sure drift is.
 Capabilities are ranked by **spread** (how many separate ways, over
@@ -180,8 +184,35 @@ where it is installed, `.drift/effects.lock`, so that they hold.
 carry the capability across the folder's edge: it goes alone (no
 `calls`, `from`, `to`, `through` or `by`), and `only_in` is required.
 Choosing the same capability again adds its places to the one
-requirement. `calls = "<family>"` keeps working, unchanged, for
-folders that have it.
+requirement.
+
+**The families, retired.** A folder that wrote `calls = "<family>"`
+before capabilities keeps it: it is read as Only Here over the calls
+that carry the family's capability with one of its effects, and the
+break of a call is known by the fingerprint it had, so debt accepted
+under the lists is accepted still:
+
+| Family | Capability | Effects |
+|---|---|---|
+| `cipher` | `encryption` | `crypto.cipher` |
+| `password-hash` | `hashing` | `crypto.kdf` |
+| `hash` | `hashing` | `crypto.digest` |
+| `token` | `signing` | `crypto.sign` |
+| `random` | `random` | `random` |
+| `sql-connect` | `database` | `db` |
+| `http-client` | `http` | `net.http` |
+| `subprocess` | `subprocess` | `proc` |
+
+`hashing` stays one capability, as shipped; the two families that
+were in it are told apart by the effect (a key derivation is a
+password's). `deserialize` is not retired: loading what is unsafe to
+load is a property of an interface, not an effect, and the packs keep
+its marks. What a list found that a capability does not (a package
+not read, a library that does its work in the language itself, a
+declaration such as `attr_encrypted`) is no longer found, and what a
+capability finds that a list did not is: docs/flow.md, "Families, read
+as capabilities", has both, and a folder that wants a call held that
+no effect tells writes its own mark, as ever.
 
 **Which capability a package's call carries.** A call of a name of a
 package carries only the heaviest capabilities whose effects it has
@@ -295,7 +326,7 @@ changes), released after it merges.
 | C7 | Linux: the console's Capabilities (census, ways, chain, promote, debt, look-alikes), Make This the Sanctioned Way by pointing, why a call is what it is | linux |
 | C8 | The Mac: the same | Sources |
 | C9 | Proof: the four corpora and more, zero false blocks, the census read by hand for what it gets wrong, timings, an agent stopped from adding a second HTTP client and a second config reader (`make gate-e2e`) | tests, docs/capabilities-proof.md |
-| C10 | The families retired into the boundary tables (the library lists removed from the packs, `calls = "<family>"` read as its capability); README and docs say what drift is for | packs, docs |
+| C10 | The families retired into capabilities (the library lists out of the packs, `calls = "<family>"` read as its capability, debt accepted under them kept); README and docs say what drift is for | drift-flow, drift-kernel, drift-gate, packs, docs |
 
 ## How it is built
 
@@ -308,8 +339,9 @@ touches Swift or what Swift tests read from the engine.
 
 ## Status
 
-C1 stands for Python, JavaScript, TypeScript, TSX, Go, Rust and Ruby.
-This table is kept as each lands.
+What stands of each milestone, kept as each lands. Effects, summaries
+and packages stand for Python, JavaScript, TypeScript, TSX, Go, Rust
+and Ruby.
 
 | | Stands |
 |---|---|
@@ -322,4 +354,4 @@ This table is kept as each lands.
 | C7 | not started |
 | C8 | not started |
 | C9 | not started |
-| C10 | not started |
+| C10 | done in the engine (`drift_flow::families`; docs/flow.md "Families, read as capabilities"): `calls = "<family>"` is Only Here over the calls that carry the family's capability, by `arch.*`, `flow.census_*` and `drift gate init`; a break is known by the fingerprint the packs' list gave it (the rule's name kept per family and language, and every rule of a family that had several, `also`), so accepted debt stays accepted: a folder adopted with 0.1.60 has every break accepted and nothing new with no list in the packs (drift-gate/tests/families.rs); `drift gate init` leads with capabilities and takes a capability's name to `--choose`; `flow.census_*` answer in their old shape (with `capability`), so the windows read them unchanged. Read on flask, sqlmap, juice-shop and a gitlab checkout against 0.1.60: the families found by both are the same calls; what the lists found and effects do not is packages not installed there, Ruby's encrypted-attribute declarations and Devise, and libraries in the language itself; what effects find and the lists did not is right where read (other doors, other drivers), and HMAC moves from `hash` to `token`. README and AGENTS.md say what drift is for |
