@@ -150,6 +150,9 @@ fn workspace_close(engine: &mut Engine, args: Value) -> Result<Value, CommandErr
     engine
         .packages
         .retain(|_, packaged| packaged.workspace != workspace);
+    engine
+        .capability_censuses
+        .retain(|_, counted| counted.workspace != workspace);
     Ok(Value::Null)
 }
 

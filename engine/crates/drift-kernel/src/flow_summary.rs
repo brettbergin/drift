@@ -50,12 +50,12 @@ const MOST_PAGE: usize = 500;
 const USUAL_PAGE: usize = 50;
 
 /// What a summary came to: the summaries, and the files they are of.
-struct Taken {
-    all: Summaries,
-    files: Vec<File>,
+pub(crate) struct Taken {
+    pub(crate) all: Summaries,
+    pub(crate) files: Vec<File>,
     /// The packages the folder uses: a call of a name of one is an
     /// effect site among the files'.
-    packages: Packages,
+    pub(crate) packages: Packages,
 }
 
 /// A summary under way or over, and the folder it is of.
@@ -193,6 +193,35 @@ fn not_done(id: u64) -> CommandError {
         "not_done",
         format!("summary {id} is not done, or was called off"),
     )
+}
+
+impl Engine {
+    /// What summary `id` came to, for a census of folder `workspace`
+    /// to count the ways of, with how many files it had to read, how
+    /// many it read, and how many tests it left out.
+    pub(crate) fn summary_taken(
+        &self,
+        id: u64,
+        workspace: u64,
+    ) -> Result<(Arc<Taken>, (usize, usize, usize)), CommandError> {
+        let summed = self.summaries.get(&id).ok_or_else(|| no_such_summary(id))?;
+        if summed.workspace != workspace {
+            return Err(CommandError::new(
+                "bad_arguments",
+                format!("summary {id} is of another folder"),
+            ));
+        }
+        let taken = summed.taken().ok_or_else(|| not_done(id))?;
+        let progress = summed
+            .shared
+            .progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Ok((
+            taken,
+            (progress.files, progress.read, progress.tests_left_out),
+        ))
+    }
 }
 
 /// Sets the summaries of a folder going. Whatever summary that folder
@@ -335,7 +364,7 @@ fn door_json(door: &Arrival) -> Value {
 
 /// An effect with its chain, as it is answered: with the lines to
 /// show.
-fn reached_json(reached: &Reached, packages: &Packages) -> Value {
+pub(crate) fn reached_json(reached: &Reached, packages: &Packages) -> Value {
     let mut answer = json!(reached);
     if let Some(door) = &reached.door {
         answer["door"] = door_json(door);

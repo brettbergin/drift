@@ -831,6 +831,60 @@ Stop Looking for Flows: Calls a look off and forgets it.
 |---|---|---|---|
 | `flow` | number | yes | The look, by the number `flow.start` gave it. |
 
+### `flow.capabilities_cancel`
+
+Stop Taking the Census Over Capabilities: Calls a census over a folder's capabilities off and forgets it.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `capabilities` | number | yes | The census, by the number `flow.capabilities_start` gave it. |
+
+### `flow.capabilities_poll`
+
+The Census Over Capabilities So Far: How a census over a folder's capabilities is getting on, and once it is done every way the folder does each capability today (docs/flow.md, The census over capabilities). A capability is a kind of work told by effects (`packs/capabilities.toml`, and the folder's own `[[capability]]` tables). A way is a function of the folder's, or the top of a file, with a site of its own that carries the capability: its own call of a door, not one it reaches through the functions it calls. Ways are grouped by what they go through (the package the door is of). Capabilities are ranked by spread: the ways with a sure site, most first, then how many things they go through, then how many files, then every way; the quiet ones after all the others. Inside one, the sanctioned ways come first, then the ways with a sure site by how many sure calls there are of each, and last the ways none of whose sites is sure. A folder can have thousands of ways of one capability, so each comes with a page of them. It says; nothing blocks on it.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Whether it is `done` or `cancelled`, what it is doing as `phase` (`reading` the files, `counting` once every file is read, `done`, or `cancelled`), how many `files` there are and how many are `read`, how many `tests_left_out`, and `problems` (with the rules, the packs, or a capability that names a function the folder does not have). Once done: `truncated` and `unfinished` as `flow.summary_poll` says them, `total` (how many capabilities are answered), and `capabilities`, each `{name, title, does, effects, except, quiet, folder, ways_total, ways_sure, vias, files, sanctioned, sanctioned_missing, offset, more, groups}`: what rules call it, what a person calls it, what it is to do after "one way to", the effects that tell it and those under them that do not, whether it is one a program does everywhere (`quiet`: said last, for a window to fold away), whether the folder wrote or changed it, how many ways there are and how many have a sure site, how many things they go through and how many files they are in, the ways the folder says are sanctioned and those of them that are no way today, and a page of the ways: from `offset`, with `more` after it. `groups` is the page by what the ways go through, `{via, language, from, total, ways}`: the package (empty for the language's own names and for functions pointed at), the language by its family, where it comes from (`own`: one of the language's own names; `runtime`: its runtime or standard library; `native`: a compiled package the boundary table names; `pointed`: a person pointed at the function), and how many ways go through it in all, on the page or not. A way is `{kind, function, file, place, at, via, language, from, effects, sites, sure_sites, sure, shown, callers, unsure_callers, caller_files, users, unsure_users, user_files, sanctioned, pointed}`: `wrapper` if calls elsewhere are worked out to be to it and `direct` if not, its function (null for the top of a file), its `place` as `sanctioned` and `only_in` write it, how many sites of the capability it has itself and how many are sure, the first five as `{effect, module, name, at, text, indent, call, native, sure}`, how many calls there are of it, how many of those are not sure and how many files they are in, and how many functions reach it through any number of calls (`users`), how many of those only through a call that is not sure, and how many files they are in. With `chains`, a way has `chains` too, each as `flow.why` says an effect.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `capabilities` | number | yes | The census, by the number `flow.capabilities_start` gave it. |
+| `capability` | string |  | Only this capability, by its name (`http`). Refused as `no_such_capability` if the census found no way of one so called. |
+| `offset` | number |  | How many of the capability's ways to pass over first: only with `capability`. Left out, none. |
+| `limit` | number |  | The most ways each capability is answered with: 10 if left out, at most 200. |
+| `chains` | boolean |  | Whether each way comes with `chains`: for each effect of its sites, how it reaches the door, as `flow.why` says an effect. Left out, it does not. |
+
+### `flow.capabilities_start`
+
+Take a Census of the Ways the Folder Does Each Capability: Sets a census over a folder's capabilities going: every way the folder does each capability today (docs/flow.md, The census over capabilities). Whatever such census the folder had is called off. Text that is open and not saved is read as it is; tests are left out unless the folder's own rules say `tests = true`. Nothing is parsed that a look, a census, or a summary has read already. Handed a `summary` that is done, it reads nothing and sums nothing up again.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{capabilities, listing}`: the census's number, and whether the folder was still being listed.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `summary` | number |  | A summary of the same folder that is done, by the number `flow.summary_start` gave it: the ways are counted in what it read, as it was then. Refused as `no_such_summary`, as `not_done`, or, if it is another folder's, as `bad_arguments`. Left out, the folder is read and summed up. |
+| `depth` | number |  | The most calls a chain is kept with, at most 32, where the census sums the folder up itself. Left out, as the folder's `[look] depth` says, and if it says nothing, 8. |
+
+### `flow.capabilities_wait`
+
+Wait for the Census Over Capabilities: Does not answer until a census over a folder's capabilities is over. For tests: it holds every window up while it waits.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `capabilities` | number | yes | The census, by the number `flow.capabilities_start` gave it. |
+
 ### `flow.catalog`
 
 What Flow Looks For: What is looked for in a folder: for each language that has a catalog, its sources and sinks, with the folder's own rules over the pack's.
@@ -908,11 +962,11 @@ Wait for the Census: Does not answer until a census is over. For tests: it holds
 
 ### `flow.config`
 
-Flow Configuration: Everything that sets what flow looks for in a folder, for a window to show as one thing: every pack's rules and the folder's own, each saying where it comes from and whether it is switched off; what the folder requires; how far a look goes; whether tests are read; and how many paths have been reviewed.
+Flow Configuration: Everything that sets what flow looks for in a folder, for a window to show as one thing: every pack's rules and the folder's own, each saying where it comes from and whether it is switched off; what the folder requires; the capabilities it goes by; how far a look goes; whether tests are read; and how many paths have been reviewed.
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{path, exists, version, problem, disable, tests, servers, look, look_set, usual, most, rules, requirements, reviews, reviews_path, problems}`: the folder's `.drift/flow.toml`, whether it is there, its `version` for `flow.config_edit` (`""` for none), and what is wrong with it; the names it switches off; whether tests are read; whether a look's calls are put to the language servers (`[look] servers`); the bounds a look goes by (`{depth, returns, each, limit}`), those `[look]` sets, the usual ones, and the most each may be; each rule as `{as, name, kind, framework, language, symbols, query, defined, argument, builds, from, on, overridden}`, `argument` and `builds` saying, for a sink, which argument is judged and whether its calls build what they hand on, `from` being `pack` or `folder` and `overridden` a pack's rule one of the folder's takes the place of; each requirement (`{name, from, to, through, message, by, calls, only_in}`, `from` empty for every call of the sink, `by` `call` or `value`, `calls` and `only_in` for one about where calls are made) with what it names that nothing is (`unknown`); `{fine, fix, paths, problem}` of the reviews, each path said of as `{fingerprint, title, verdict, note}`; and every problem with the rules.
+- Gives: `{path, exists, version, problem, disable, tests, servers, look, look_set, usual, most, rules, requirements, capabilities, reviews, reviews_path, problems}`: the folder's `.drift/flow.toml`, whether it is there, its `version` for `flow.config_edit` (`""` for none), and what is wrong with it; the names it switches off; whether tests are read; whether a look's calls are put to the language servers (`[look] servers`); the bounds a look goes by (`{depth, returns, each, limit}`), those `[look]` sets, the usual ones, and the most each may be; each rule as `{as, name, kind, framework, language, symbols, query, defined, argument, builds, from, on, overridden}`, `argument` and `builds` saying, for a sink, which argument is judged and whether its calls build what they hand on, `from` being `pack` or `folder` and `overridden` a pack's rule one of the folder's takes the place of; each requirement (`{name, from, to, through, message, by, calls, only_in}`, `from` empty for every call of the sink, `by` `call` or `value`, `calls` and `only_in` for one about where calls are made) with what it names that nothing is (`unknown`); each capability as it stands, what drift ships (`packs/capabilities.toml`) with the folder's own `[[capability]]` over it, `{name, title, does, effects, except, quiet, functions, sanctioned, folder}`, `folder` saying the folder wrote or changed it; `{fine, fix, paths, problem}` of the reviews, each path said of as `{fingerprint, title, verdict, note}`; and every problem with the rules.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
@@ -929,7 +983,7 @@ Change Flow Configuration: Changes a folder's `.drift/flow.toml` an entry at a t
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
-| `edits` | array of object | yes | The changes, in order, each an object with an `op`: `disable` or `enable` with a `name`; `tests` with a boolean `value`; `look` with a `bound` (`depth`, `returns`, `each`, `limit`) and a `value`, null for the usual; `servers` with a boolean `on`; `put` with `as` (`source`, `sink`, `mark`), a `rule` (`{name, kind, framework?, language?, query?, symbols?, defined?, argument?, builds?}`, the last two a sink's only), and `was`, the name of the one it changes if another; `remove` with `as` and `name`; `require` with a `requirement` (`{name, from?, to, through?, message?, by?}`: `from` empty or left out for every call of the sink; `by` `call` (not written) or `value`, left out to leave it as it is; or `{name, calls, only_in, message?}` for one about where calls are made) and `was`; `unrequire` with a `name`. |
+| `edits` | array of object | yes | The changes, in order, each an object with an `op`: `disable` or `enable` with a `name`; `tests` with a boolean `value`; `look` with a `bound` (`depth`, `returns`, `each`, `limit`) and a `value`, null for the usual; `servers` with a boolean `on`; `put` with `as` (`source`, `sink`, `mark`), a `rule` (`{name, kind, framework?, language?, query?, symbols?, defined?, argument?, builds?}`, the last two a sink's only), and `was`, the name of the one it changes if another; `remove` with `as` and `name`; `require` with a `requirement` (`{name, from?, to, through?, message?, by?}`: `from` empty or left out for every call of the sink; `by` `call` (not written) or `value`, left out to leave it as it is; or `{name, calls, only_in, message?}` for one about where calls are made) and `was`; `unrequire` with a `name`; `capability` with a `capability` (`{name, title?, does?, effects?, except?, quiet?, functions?, sanctioned?}`: the table is made to say what it says, and of a name drift ships a key left out is as drift ships it) and `was`; `uncapability` with a `name`; `sanction` with a `capability` (its name) and `places` (the sanctioned ways, each `file::function` or a file; none takes the line out), which leaves the rest of what the folder says of it. |
 | `version` | string |  | The file's version as `flow.config` said it. If the file has been changed since, nothing is changed (`changed`). |
 
 ### `flow.config_try`

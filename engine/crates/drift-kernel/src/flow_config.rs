@@ -171,6 +171,11 @@ fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
     if let Some(why) = &problem {
         problems.push(format!("{PROJECT}: {why}"));
     }
+    // The capabilities as they stand: what is shipped, with the
+    // folder's own over it.
+    let (capabilities, wrong) =
+        crate::flow_capabilities::defined_for(&root, engine.languages.borrow().packs());
+    problems.extend(wrong);
     Ok(json!({
         "path": path,
         "exists": text.is_some(),
@@ -190,6 +195,7 @@ fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         },
         "rules": rules,
         "requirements": requirements,
+        "capabilities": capabilities,
         "reviews": reviews,
         "reviews_path": root.join(REVIEWS),
         "problems": problems,
