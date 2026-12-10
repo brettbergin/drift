@@ -242,7 +242,18 @@ impl Report {
             } else {
                 let _ = writeln!(text, "   What it says: {}", broken.said);
             }
-            if let Some(only) = &broken.only_here {
+            if let (Some(only), Some(carried)) = (&broken.only_here, &broken.capability) {
+                let _ = writeln!(
+                    text,
+                    "   breaks: {}",
+                    carried.breaks(&only.shown, &only.places())
+                );
+                let _ = writeln!(text, "   why: {}", carried.why);
+                let _ = writeln!(text, "   use: {}", carried.uses_line());
+                for step in &broken.steps {
+                    let _ = writeln!(text, "   Here: {}: {}", place(step), step.code);
+                }
+            } else if let Some(only) = &broken.only_here {
                 let _ = writeln!(
                     text,
                     "   The call: {}, one of the calls of \"{}\"",
@@ -301,17 +312,39 @@ impl Report {
             }
             text.push('\n');
         }
-        if !self.not_sure.is_empty() {
+        let (carrying, handed): (Vec<&Break>, Vec<&Break>) = self
+            .not_sure
+            .iter()
+            .partition(|broken| broken.capability.is_some());
+        if !handed.is_empty() {
             let _ = writeln!(
                 text,
                 "Not sure (drift could not tell what is handed there; these do not block):"
             );
-            for broken in &self.not_sure {
+            for broken in &handed {
                 let _ = writeln!(
                     text,
                     "  {}:{}:{}: {}",
                     broken.file, broken.line, broken.column, broken.said
                 );
+            }
+            text.push('\n');
+        }
+        if !carrying.is_empty() {
+            let _ = writeln!(
+                text,
+                "Not sure (drift could not tell that these calls do what their capability is; \
+                 these do not block):"
+            );
+            for broken in &carrying {
+                let _ = writeln!(
+                    text,
+                    "  {}:{}:{}: {}",
+                    broken.file, broken.line, broken.column, broken.said
+                );
+                if let Some(carried) = &broken.capability {
+                    let _ = writeln!(text, "    why: {}", carried.why);
+                }
             }
             text.push('\n');
         }
@@ -421,6 +454,15 @@ impl Report {
                     "by": broken.by,
                 },
             });
+            if let Some(carried) = &broken.capability {
+                result["properties"]["capability"] = json!(carried.capability);
+                result["properties"]["door"] = json!(carried.door);
+                result["properties"]["why"] = json!(carried.why);
+                result["properties"]["use"] = json!(carried.uses);
+                if let Some(package) = &carried.unrecorded_package {
+                    result["properties"]["unrecorded_package"] = json!(package);
+                }
+            }
             if let Some(only) = &broken.only_here {
                 result["properties"]["calls"] = json!(only.calls);
                 result["properties"]["callee"] = json!(only.callee);
@@ -506,6 +548,15 @@ fn place(step: &Step) -> String {
 /// engine says there, and, for a call made where it may not be whose
 /// requirement has words of its own, where it may be made as well.
 fn said(broken: &Break) -> String {
+    if let (Some(only), Some(carried)) = (&broken.only_here, &broken.capability) {
+        return format!(
+            "{} (breaks: {}; why: {}; use: {})",
+            broken.said,
+            carried.breaks(&only.shown, &only.places()),
+            carried.why,
+            carried.uses_line()
+        );
+    }
     match &broken.only_here {
         Some(only) if broken.message.is_some() => format!(
             "{} ({} is called here; calls of \"{}\" are allowed only in {})",

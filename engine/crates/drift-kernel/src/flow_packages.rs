@@ -412,6 +412,9 @@ struct WriteArgs {
     workspace: u64,
     /// The read to write the lock from.
     packages: u64,
+    /// Whether to write nothing, and say what would change.
+    #[serde(default)]
+    dry_run: bool,
 }
 
 fn refused(why: String) -> CommandError {
@@ -423,6 +426,7 @@ fn lock_write(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let WriteArgs {
         workspace,
         packages: id,
+        dry_run,
     } = parse(args)?;
     let root = engine.workspace(workspace)?.root().to_path_buf();
     let packaged = engine.packages.get(&id).ok_or_else(|| no_such_read(id))?;
@@ -466,7 +470,8 @@ fn lock_write(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     };
     let after = taken.packages.lock(before.as_ref());
     let text = after.written();
-    let written = before_text.as_deref() != Some(text.as_str());
+    let differs = before_text.as_deref() != Some(text.as_str());
+    let written = differs && !dry_run;
     if written {
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(|why| refused(format!("{LOCK}: {why}")))?;
@@ -479,6 +484,7 @@ fn lock_write(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     Ok(json!({
         "path": LOCK,
         "written": written,
+        "differs": differs,
         "packages": after.packages.len(),
         "bytes": text.len(),
         "changes": changes,

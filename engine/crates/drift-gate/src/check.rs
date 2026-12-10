@@ -420,6 +420,7 @@ fn narrow_of(
         ACCEPTED,
         crate::seal::SEAL,
         crate::owners::OWNERS,
+        drift_flow::LOCK,
     ] {
         paths.push(under(name));
     }
@@ -443,19 +444,32 @@ fn on_disk_only(repo: &Repo, tree: &str, folder: &Path, path: &str) -> bool {
 
 /// What a commit was found to break, by the assertions as they are now:
 /// kept from an earlier check if one was made, or found.
+/// What a check is kept by, beside the tree: the assertions, and the
+/// effects lock where there is one (what it records holds).
+fn keyed(assertions: &str, lock: Option<&str>) -> String {
+    match lock {
+        Some(lock) => format!("{assertions}\0{}\0{lock}", drift_flow::LOCK),
+        None => assertions.to_string(),
+    }
+}
+
 fn base_found(
     repo: &Repo,
     commit: &str,
     sub: &Path,
-    assertions: &str,
+    (assertions, lock): (&str, Option<&str>),
     resources: &Resources,
     timings: &Timings,
 ) -> Result<(Base, bool), Unreadable> {
     let tree = repo.tree_of(commit)?;
-    let entry = repo
-        .common_dir()
-        .ok()
-        .map(|git_dir| cache::entry(&git_dir, &tree, assertions, &sub.to_string_lossy()));
+    let entry = repo.common_dir().ok().map(|git_dir| {
+        cache::entry(
+            &git_dir,
+            &tree,
+            &keyed(assertions, lock),
+            &sub.to_string_lossy(),
+        )
+    });
     if let Some(base) = entry.as_deref().and_then(cache::read) {
         if timings.verbose {
             eprintln!("drift check: base: kept from an earlier check");
@@ -473,6 +487,11 @@ fn base_found(
         fs::create_dir_all(folder).map_err(|why| format!("the base: {why}"))?;
     }
     fs::write(&rules, assertions).map_err(|why| format!("the base: {why}"))?;
+    // And the effects lock as it is now, so that a package recorded
+    // since does not make what already called it new.
+    if let Some(lock) = lock {
+        fs::write(root.join(drift_flow::LOCK), lock).map_err(|why| format!("the base: {why}"))?;
+    }
     timings.say("base: written out", started.elapsed());
     let started = Instant::now();
     let found = checked(resources, &root)?;
@@ -600,6 +619,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
     };
 
     let assertions = read_file(&root, ASSERTIONS)?.unwrap_or_default();
+    let lock = read_file(&root, drift_flow::LOCK)?;
     let project = Project::parse(&assertions).map_err(|why| format!("{ASSERTIONS}: {why}"))?;
     let accepted = match read_file(&root, ACCEPTED)? {
         None => AcceptedFile::default(),
@@ -695,7 +715,12 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
     if let (Some(repo), Some(tree)) = (&repo, &tree_checked)
         && let Ok(git_dir) = repo.common_dir()
     {
-        let entry = cache::entry(&git_dir, tree, &assertions, &sub.to_string_lossy());
+        let entry = cache::entry(
+            &git_dir,
+            tree,
+            &keyed(&assertions, lock.as_deref()),
+            &sub.to_string_lossy(),
+        );
         cache::write(&entry, &as_base(&found));
     }
 
@@ -728,8 +753,14 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                 false
             }
             Some(commit) => {
-                let (base, kept) =
-                    base_found(repo, commit, &sub, &assertions, &resources, &timings)?;
+                let (base, kept) = base_found(
+                    repo,
+                    commit,
+                    &sub,
+                    (&assertions, lock.as_deref()),
+                    &resources,
+                    &timings,
+                )?;
                 before = Some(base);
                 kept
             }
@@ -880,6 +911,13 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             }
             if !requirement["by"].is_null() {
                 said["by"] = requirement["by"].clone();
+            }
+            if !requirement["capability"].is_null() {
+                said["capability"] = requirement["capability"].clone();
+                said["only_in"] = requirement["only_in"].clone();
+                if requirement["no_unrecorded"] == json!(true) {
+                    said["no_unrecorded"] = json!(true);
+                }
             }
             if count(true) > 0 {
                 said["uncertain"] = json!(count(true));

@@ -51,6 +51,9 @@ pub enum Breaks {
         /// The places it may be made, as the requirement lists them.
         only_in: Vec<String>,
     },
+    /// A call that carries a capability across the folder's edge
+    /// outside every place it may be done (`crate::held`).
+    Capability(Box<crate::held::Carrying>),
 }
 
 /// What breaks a requirement, and where.
@@ -83,7 +86,7 @@ impl Broken {
     pub fn path(&self) -> Option<&Path> {
         match &self.breaks {
             Breaks::Path(path) => Some(path),
-            Breaks::Call { .. } => None,
+            Breaks::Call { .. } | Breaks::Capability(_) => None,
         }
     }
 
@@ -93,6 +96,7 @@ impl Broken {
         match &self.breaks {
             Breaks::Path(path) => &path.sink,
             Breaks::Call { site, .. } => site,
+            Breaks::Capability(carrying) => &carrying.site,
         }
     }
 
@@ -108,6 +112,14 @@ impl Broken {
     /// or what is called and where it may be.
     #[must_use]
     pub fn said(&self) -> String {
+        if let Breaks::Capability(carrying) = &self.breaks
+            && let Some(package) = carrying.unrecorded()
+        {
+            return format!(
+                "{}: unrecorded package {package}: run drift capabilities sync",
+                self.requirement
+            );
+        }
         if let Some(message) = &self.message {
             return format!("{}: {message}", self.requirement);
         }
@@ -118,6 +130,15 @@ impl Broken {
                     "{}: {shown} is called here, outside {}",
                     self.requirement,
                     only_in.join(" and ")
+                );
+            }
+            Breaks::Capability(carrying) => {
+                return format!(
+                    "{}: {} is {} here, outside {}",
+                    self.requirement,
+                    carrying.shown,
+                    carrying.capability,
+                    carrying.only_in.join(" and ")
                 );
             }
         };
@@ -191,6 +212,11 @@ pub fn check(
 ) -> Checked {
     let mut checked = Checked::default();
     for requirement in requirements {
+        // Where a capability is done is `crate::held`'s to say: it
+        // needs the capabilities and the folder's packages.
+        if requirement.capability.is_some() {
+            continue;
+        }
         if requirement.calls.is_some() {
             checked
                 .broken

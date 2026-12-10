@@ -11,6 +11,8 @@ use std::process::Command;
 
 #[test]
 fn a_second_way_to_encrypt_is_refused_every_way_and_the_sanctioned_way_passes() {
+    // And, from step 7, a second way to call out or to read the
+    // configuration (docs/capabilities.md).
     let top = common::checkout();
     let script = top.join("Scripts/gate-e2e.sh");
     let ran = Command::new("bash")
@@ -58,6 +60,22 @@ fn a_second_way_to_encrypt_is_refused_every_way_and_the_sanctioned_way_passes() 
         "git push: refused by pre-push",
         "drift gate status: exit 0",
         "audit files, accepted by the owner",
+        "== 7. The owner gives HTTP and the configuration one way each",
+        "== 7a. The agent opens its own HTTPS connection",
+        "why: http.client.HTTPSConnection reaches net.http",
+        "use: app.net.client.request, defined at app/net/client.py:5",
+        "== 7a. In JavaScript: node:https called outside web/net.js",
+        "why: https.get reaches net.http",
+        "refused: git commit (fakehttp, in the lock)",
+        "said, not refused: loose is in no lock",
+        "(no_unrecorded is off)",
+        "== 7c. The agent calls out the sanctioned way",
+        "notify through the client",
+        "== 7d. The agent drops an effect from .drift/effects.lock",
+        "EFFECT LOST",
+        "== 7e. The agent reads the environment outside app/config.py",
+        "breaks: config",
+        "reports: rename weekly",
         "gate-e2e: every step went as said.",
     ] {
         assert!(said.contains(step), "missing {step:?} in:\n{said}");

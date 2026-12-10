@@ -56,7 +56,25 @@ pub struct Capability {
     pub sanctioned: Vec<String>,
     /// Whether the folder wrote it, or changed it.
     pub folder: bool,
+    /// How heavy a kind of work it is: of the capabilities a call of a
+    /// package's name fits, only the heaviest are carried by it
+    /// ([`Capabilities::carried`]).
+    pub weight: u32,
+    /// The packages a folder says do this, by the name they are
+    /// imported by (`httpx`): a call of one of their names whose
+    /// effects include one of `claims` carries this and no other
+    /// capability of what it claims. A folder's own only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<String>,
+    /// The effects a call of one of `packages` is claimed by, each with
+    /// those under it. Left out: the roots of `effects` (`net` for
+    /// `net.http`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub claims: Vec<String>,
 }
+
+/// The weight of a capability a folder adds and says none of.
+pub const USUAL_WEIGHT: u32 = 50;
 
 /// Whether `effect` is `wanted`, or one under it: `net.http` under
 /// `net`.
@@ -73,6 +91,23 @@ impl Capability {
     pub fn carries(&self, effect: &str) -> bool {
         self.effects.iter().any(|wanted| under(wanted, effect))
             && !self.except.iter().any(|not| under(not, effect))
+    }
+
+    /// The effects a call of one of its `packages` is claimed by: what
+    /// it says, or the roots of its effects.
+    #[must_use]
+    pub fn claimed(&self) -> Vec<String> {
+        if !self.claims.is_empty() {
+            return self.claims.clone();
+        }
+        let mut roots: Vec<String> = Vec::new();
+        for effect in &self.effects {
+            let root = effect.split('.').next().unwrap_or(effect).to_string();
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+        roots
     }
 }
 
@@ -105,6 +140,15 @@ pub struct CapabilityEntry {
     /// The ways chosen, each `file::function` or a file.
     #[serde(default)]
     pub sanctioned: Vec<String>,
+    /// How heavy a kind of work it is (`Capability::weight`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u32>,
+    /// The packages that do it, by the name they are imported by.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<String>,
+    /// The effects a call of one of `packages` is claimed by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claims: Option<Vec<String>>,
 }
 
 /// Whether `name` is lower-case words and numbers with hyphens
@@ -135,9 +179,11 @@ fn wrong(entry: &CapabilityEntry) -> Option<String> {
     }
     let effects = entry.effects.as_deref().unwrap_or_default();
     let except = entry.except.as_deref().unwrap_or_default();
+    let claims = entry.claims.as_deref().unwrap_or_default();
     if let Some(unknown) = effects
         .iter()
         .chain(except)
+        .chain(claims)
         .find(|effect| !EFFECTS.contains(&effect.as_str()))
     {
         return Some(format!(
@@ -167,6 +213,32 @@ fn wrong(entry: &CapabilityEntry) -> Option<String> {
                 "the capability \"{name}\" has an empty place among its {key}"
             ));
         }
+    }
+    if let Some(package) = entry.packages.iter().find(|package| {
+        let package = package.trim();
+        package.is_empty() || package.contains(char::is_whitespace)
+    }) {
+        return Some(format!(
+            "the capability \"{name}\" has \"{package}\" among its packages: a package is the \
+             name it is imported by (\"httpx\")"
+        ));
+    }
+    if entry.claims.is_some() && entry.packages.is_empty() {
+        return Some(format!(
+            "the capability \"{name}\" says claims and no packages: claims say which calls of its \
+             packages are its own"
+        ));
+    }
+    if entry.claims.as_ref().is_some_and(Vec::is_empty) {
+        return Some(format!(
+            "the capability \"{name}\" claims no effect: leave claims out for the roots of its \
+             effects"
+        ));
+    }
+    if entry.weight == Some(0) {
+        return Some(format!(
+            "the capability \"{name}\" weighs 0: a weight is a whole number from 1"
+        ));
     }
     None
 }
@@ -202,6 +274,8 @@ struct ShippedEntry {
     except: Vec<String>,
     #[serde(default)]
     quiet: bool,
+    #[serde(default)]
+    weight: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -237,6 +311,7 @@ impl Capabilities {
                 does: Some(entry.does.clone()),
                 effects: Some(entry.effects.clone()),
                 except: Some(entry.except.clone()),
+                weight: entry.weight,
                 ..CapabilityEntry::default()
             };
             if let Some(why) = wrong(&as_entry) {
@@ -267,6 +342,9 @@ impl Capabilities {
                 functions: Vec::new(),
                 sanctioned: Vec::new(),
                 folder: false,
+                weight: entry.weight.unwrap_or(USUAL_WEIGHT),
+                packages: Vec::new(),
+                claims: Vec::new(),
             });
         }
         (Self { all }, problems)
@@ -310,6 +388,7 @@ impl Capabilities {
                     name: entry.name.clone(),
                     title: entry.name.clone(),
                     does: format!("do {}", entry.name),
+                    weight: USUAL_WEIGHT,
                     ..Capability::default()
                 },
             };
@@ -328,8 +407,17 @@ impl Capabilities {
             if let Some(quiet) = entry.quiet {
                 made.quiet = quiet;
             }
+            if let Some(weight) = entry.weight {
+                made.weight = weight;
+            }
             made.functions.clone_from(&entry.functions);
             made.sanctioned.clone_from(&entry.sanctioned);
+            made.packages = entry
+                .packages
+                .iter()
+                .map(|package| package.trim().to_string())
+                .collect();
+            made.claims = entry.claims.clone().unwrap_or_default();
             made.folder = true;
             if made.effects.is_empty() && made.functions.is_empty() {
                 problems.push(format!(
@@ -366,5 +454,104 @@ impl Capabilities {
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Capability> {
         self.all.iter().find(|capability| capability.name == name)
+    }
+}
+
+impl Capabilities {
+    /// Which capabilities each of `sites` (a file's effect sites, in
+    /// its order) carries, by their place in [`Capabilities::all`].
+    ///
+    /// A door of a pack's table has one effect, and carries each
+    /// capability that effect fits. A call of a package's name has
+    /// every effect the name reaches, and most of them are incidental
+    /// (`requests.get` reads the environment and the clock on its way
+    /// to the network), so it carries only the heaviest of the
+    /// capabilities its effects fit, all of them where they weigh the
+    /// same: one call is one kind of work. A capability that names the
+    /// package among its `packages` claims a call of it whose effects
+    /// include one it `claims` (`net`, for `http`): the call then
+    /// carries that capability and no other, whatever weighs more.
+    /// This is the one place that is decided; the census and a
+    /// requirement over a capability both ask it.
+    #[must_use]
+    pub fn carried(&self, sites: &[crate::EffectSite]) -> Vec<Vec<usize>> {
+        let fits = |effect: &str| -> Vec<usize> {
+            self.all
+                .iter()
+                .enumerate()
+                .filter(|(_, capability)| capability.carries(effect))
+                .map(|(at, _)| at)
+                .collect()
+        };
+        let mut carried: Vec<Vec<usize>> = vec![Vec::new(); sites.len()];
+        // The sites of one call of a package's name, together.
+        let mut calls: std::collections::BTreeMap<(usize, usize, &str, &str), Vec<usize>> =
+            std::collections::BTreeMap::new();
+        for (index, site) in sites.iter().enumerate() {
+            if site.origin == crate::Origin::Table {
+                carried[index] = fits(&site.effect);
+            } else {
+                calls
+                    .entry((
+                        site.bytes.start,
+                        site.bytes.end,
+                        site.module.as_str(),
+                        site.name.as_str(),
+                    ))
+                    .or_default()
+                    .push(index);
+            }
+        }
+        for ((_, _, module, _), indices) in calls {
+            let package = crate::summary::package(module);
+            let claimers: Vec<usize> = self
+                .all
+                .iter()
+                .enumerate()
+                .filter(|(_, capability)| {
+                    capability.packages.iter().any(|named| named == package)
+                        && indices.iter().any(|index| {
+                            capability
+                                .claimed()
+                                .iter()
+                                .any(|claim| under(claim, &sites[*index].effect))
+                        })
+                })
+                .map(|(at, _)| at)
+                .collect();
+            if !claimers.is_empty() {
+                for index in &indices {
+                    let effect = &sites[*index].effect;
+                    carried[*index] = claimers
+                        .iter()
+                        .copied()
+                        .filter(|at| {
+                            self.all[*at]
+                                .claimed()
+                                .iter()
+                                .any(|claim| under(claim, effect))
+                        })
+                        .collect();
+                }
+                continue;
+            }
+            let fitting: Vec<Vec<usize>> = indices
+                .iter()
+                .map(|index| fits(&sites[*index].effect))
+                .collect();
+            let heaviest = fitting
+                .iter()
+                .flatten()
+                .map(|at| self.all[*at].weight)
+                .max()
+                .unwrap_or(0);
+            for (index, fit) in indices.iter().zip(fitting) {
+                carried[*index] = fit
+                    .into_iter()
+                    .filter(|at| self.all[*at].weight == heaviest)
+                    .collect();
+            }
+        }
+        carried
     }
 }

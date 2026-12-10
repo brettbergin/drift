@@ -282,6 +282,9 @@ fn a_folders_capability_of_a_shipped_name_changes_what_it_writes_and_keeps_the_r
             functions: Vec::new(),
             sanctioned: vec!["app/net/client.py::request".into()],
             folder: true,
+            weight: 100,
+            packages: Vec::new(),
+            claims: Vec::new(),
         }
     );
     // It keeps its place among the shipped, and the folder's new one
@@ -851,4 +854,106 @@ fn a_census_of_nothing_is_empty() {
     let census = capability_census(&[], &all, &shipped());
     assert!(census.capabilities.is_empty());
     assert!(census.problems.is_empty());
+}
+
+#[test]
+fn each_shipped_capability_has_a_weight_and_the_network_and_the_database_weigh_most() {
+    let shipped = shipped();
+    let weights: Vec<(&str, u32)> = shipped
+        .all()
+        .iter()
+        .map(|capability| (capability.name.as_str(), capability.weight))
+        .collect();
+    assert_eq!(
+        weights,
+        [
+            ("http", 100),
+            ("network", 90),
+            ("database", 100),
+            ("config", 50),
+            ("subprocess", 80),
+            ("random", 40),
+            ("encryption", 70),
+            ("hashing", 70),
+            ("signing", 70),
+            ("files-write", 60),
+            ("clock", 20),
+            ("logging", 10),
+            ("files-read", 30),
+        ]
+    );
+}
+
+#[test]
+fn a_folder_says_a_capabilitys_weight_and_the_packages_that_do_it() {
+    let project = Project::parse(
+        "[[capability]]\nname = \"http\"\npackages = [\"httpx\", \"aiohttp\"]\n\n\
+         [[capability]]\nname = \"flags\"\neffects = [\"env\"]\nweight = 75\npackages = [\"launchdarkly\"]\nclaims = [\"net\", \"env\"]\n",
+    )
+    .expect("it reads");
+    let (defined, problems) = shipped().over(&project);
+    assert_eq!(problems, Vec::<String>::new());
+    let http = defined.get("http").expect("http");
+    assert_eq!(http.packages, ["httpx", "aiohttp"]);
+    assert_eq!(http.weight, 100, "the shipped weight stays");
+    assert_eq!(http.claimed(), ["net"]);
+    let flags = defined.get("flags").expect("flags");
+    assert_eq!(flags.weight, 75);
+    assert_eq!(flags.claimed(), ["net", "env"]);
+    // A new one that says no weight weighs the usual.
+    let project = Project::parse("[[capability]]\nname = \"tick\"\neffects = [\"clock\"]\n")
+        .expect("it reads");
+    let (defined, _) = shipped().over(&project);
+    assert_eq!(defined.get("tick").expect("tick").weight, 50);
+    // What is wrong refuses the file.
+    let refused = |text: &str| Project::parse(text).expect_err("refused");
+    let spaced = refused("[[capability]]\nname = \"http\"\npackages = [\"http x\"]\n");
+    assert!(spaced.contains("http x"), "{spaced}");
+    let alone = refused("[[capability]]\nname = \"http\"\nclaims = [\"net\"]\n");
+    assert!(alone.contains("claims"), "{alone}");
+    let nothing = refused("[[capability]]\nname = \"http\"\npackages = [\"httpx\"]\nclaims = []\n");
+    assert!(nothing.contains("claims no effect"), "{nothing}");
+    let teleport = refused(
+        "[[capability]]\nname = \"http\"\npackages = [\"httpx\"]\nclaims = [\"teleport\"]\n",
+    );
+    assert!(teleport.contains("teleport"), "{teleport}");
+    let light = refused("[[capability]]\nname = \"http\"\nweight = 0\n");
+    assert!(light.contains("weighs 0"), "{light}");
+}
+
+#[test]
+fn the_packages_a_capability_claims_are_written_by_an_edit() {
+    let after = edit(
+        WRITTEN,
+        &edits(json!([{"op": "capability", "capability": {
+            "name": "http",
+            "title": "Calls out",
+            "sanctioned": ["app/net/client.py::request"],
+            "packages": ["httpx"],
+            "weight": 120,
+        }}])),
+    )
+    .expect("it applies");
+    assert!(
+        after.contains(
+            "sanctioned = [\n  \"app/net/client.py::request\", # the one\n]\nweight = 120\npackages = [\"httpx\"]\n"
+        ),
+        "{after}"
+    );
+    let project = Project::parse(&after).expect("it reads");
+    let http = &project.capabilities()[0];
+    assert_eq!(http.packages, ["httpx"]);
+    assert_eq!(http.weight, Some(120));
+    assert_eq!(http.claims, None);
+    // Said again without them, they are taken out.
+    let back = edit(
+        &after,
+        &edits(json!([{"op": "capability", "capability": {
+            "name": "http",
+            "title": "Calls out",
+            "sanctioned": ["app/net/client.py::request"],
+        }}])),
+    )
+    .expect("it applies");
+    assert_eq!(back, WRITTEN);
 }

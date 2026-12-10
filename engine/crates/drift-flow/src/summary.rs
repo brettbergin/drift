@@ -85,7 +85,7 @@ use crate::census;
 use crate::graph::{Bounds, File, Known, Map, Node, Resolved, Target, innermost};
 use crate::only::written_in;
 use crate::own;
-use crate::{Call, EffectHow, Origin, Place, indent, shown};
+use crate::{Call, EffectHow, EffectSite, Origin, Place, indent, shown};
 
 /// How many calls are looked at for each of [`Bounds::steps`]: a
 /// look's steps each weigh what is handed on, and these do not.
@@ -435,6 +435,26 @@ pub(crate) fn package(module: &str) -> &str {
         .split(['.', ':', '/'])
         .find(|part| !part.is_empty())
         .unwrap_or("")
+}
+
+/// The packages file `file` (`read`) imports that are worked out to
+/// be files of the folder's (`import random` beside a `random.py`).
+pub(crate) fn folders_packages<'a>(map: &Map<'_>, file: usize, read: &'a File) -> HashSet<&'a str> {
+    read.facts
+        .imports
+        .iter()
+        .filter(|import| {
+            !import.module.starts_with('.') && map.imported_from_folder(file, &import.local)
+        })
+        .map(|import| package(&import.module))
+        .collect()
+}
+
+/// Whether `site` is of a door whose package is one of `folders`
+/// ([`folders_packages`]): then it is not the door, and nothing
+/// recorded of a package of that name makes it count.
+pub(crate) fn folders_door(folders: &HashSet<&str>, site: &EffectSite) -> bool {
+    site.how == EffectHow::Import && folders.contains(package(&site.module))
 }
 
 /// What is called, without space and with one way of writing a dot.
@@ -816,25 +836,14 @@ pub fn summaries(files: &[File], known: &[Known], bounds: &Bounds) -> Summaries 
         if read.facts.effects.is_empty() {
             continue;
         }
-        // The packages this file imports that are worked out to be
-        // files of the folder's.
-        let folders: HashSet<&str> = read
-            .facts
-            .imports
-            .iter()
-            .filter(|import| {
-                !import.module.starts_with('.') && map.imported_from_folder(file, &import.local)
-            })
-            .map(|import| package(&import.module))
-            .collect();
+        let folders = folders_packages(&map, file, read);
         for (index, site) in read.facts.effects.iter().enumerate() {
             names.insert(site.effect.as_str());
             let place = match innermost(&read.facts.functions, &site.bytes, None) {
                 Some(function) => owner[file][function],
                 None => top[file],
             };
-            let folders_own =
-                site.how == EffectHow::Import && folders.contains(package(&site.module));
+            let folders_own = folders_door(&folders, site);
             if folders_own {
                 shadowed.insert((file, index as u32));
             }

@@ -15,6 +15,9 @@
 #                          .drift/flow.toml, without a window (docs/gate.md)
 #   drift gate install|uninstall|status|init|seal|accept ...
 #                          hold every commit of a repository to them
+#   drift capabilities [explain|sync|choose] ...
+#                          how a folder does each capability, and choosing
+#                          one way of one (docs/capabilities.md)
 #
 # With --wait a program can use drift as its editor:
 #   git config --global core.editor "drift --wait"
@@ -79,13 +82,13 @@ if [[ ${1:-} == ctl ]]; then
   exec "$helper" "$@"
 fi
 
-# `drift check` and `drift gate`: the app's drift-check helper does
-# both (docs/gate.md), and what follows is its to read. The hooks
+# `drift check`, `drift gate` and `drift capabilities`: the app's
+# drift-check helper does all three (docs/gate.md), and what follows is its to read. The hooks
 # `drift gate install` writes run this launcher (`drift gate hook
 # NAME`), by its whole path, unless --program names another: it stays
 # where it is when drift updates itself or is installed again, and it
 # finds the app that is there then.
-if [[ ${1:-} == check || ${1:-} == gate ]]; then
+if [[ ${1:-} == check || ${1:-} == gate || ${1:-} == capabilities ]]; then
   if [[ ! -d $APP ]]; then
     echo "drift: $APP is not installed; run make install in the drift repository" >&2
     exit 69

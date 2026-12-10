@@ -7,7 +7,8 @@
 # Lays the built app out under a scratch prefix (Scripts/linux-install.sh)
 # and, with nothing but that prefix:
 #
-#   - `drift check --version` and `drift gate --help` answer without a
+#   - `drift check --version`, `drift gate --help` and `drift
+#     capabilities --help` answer without a
 #     window (no display is set), and say what drift-check itself says;
 #   - `drift check` passes its exit status on;
 #   - in a scratch repository, `drift gate install` writes hooks that
@@ -51,6 +52,7 @@ said=$("$drift" check --version)
 [[ $said == "drift check "* ]] || fail "drift check --version said: $said"
 [[ $said == "$("$prefix/bin/drift-check" --version)" ]] || fail "drift check is not the drift-check beside it"
 "$drift" gate --help | grep -q "gate install" || fail "drift gate --help does not say install"
+"$drift" capabilities --help | grep -q "capabilities choose" || fail "drift capabilities --help does not say choose"
 echo "linux-gate-check: $said, from $drift"
 
 # A repository with one way to encrypt.

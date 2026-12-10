@@ -162,26 +162,51 @@ What is written, all in `.drift/` and all waiting for a seal:
 [[capability]]
 name = "http"
 title = "HTTP calls"
-effects = ["net.http"]
 sanctioned = ["app/net/client.py::request"]
 
 [[require]]
-name = "one way to make HTTP calls"
+name = "one way to call out over HTTP"
 capability = "http"
 only_in = ["app/net/client.py::request"]
 message = "Call out over HTTP with app.net.client.request"
 ```
 
 and each place that breaks it today in `.drift/accepted.toml`, as
-debt. `capability = ` in a requirement is Only Here over the calls
-that carry the capability across the folder's edge, sure ones only.
-`calls = "<family>"` keeps working, unchanged, for folders that have
-it.
+debt (`why = "there when http was given one way"`), those drift is
+not sure of too, so that a lock written later does not make them new;
+and, where calls of a package carry the capability and were only read
+where it is installed, `.drift/effects.lock`, so that they hold.
+`capability = ` in a requirement is Only Here over the calls that
+carry the capability across the folder's edge: it goes alone (no
+`calls`, `from`, `to`, `through` or `by`), and `only_in` is required.
+Choosing the same capability again adds its places to the one
+requirement. `calls = "<family>"` keeps working, unchanged, for
+folders that have it.
+
+**Which capability a package's call carries.** A call of a name of a
+package carries only the heaviest capabilities whose effects it has
+(`weight` in `packs/capabilities.toml`: HTTP 100, other network 90,
+database 100, config 50, ...), so `requests.get`, which reads the
+environment and opens a socket on its way to HTTP, is HTTP and not
+also configuration and other network. A folder can say outright that
+a package does a capability and nothing else it claims:
+
+```toml
+[[capability]]
+name = "http"
+packages = ["httpx"]
+claims = ["net"]        # left out: the roots of the capability's effects
+```
+
+The census and the requirement go by the one function that decides
+this (`Capabilities::carried`). A call of the runtime's own door
+carries every capability that fits it.
 
 ## Enforcement
 
 The gate does not change: `drift check`, the three hooks, the ledger,
-the seal, CI. What changes is what an Only Here can name. A commit
+the seal, CI. What changes is what an Only Here can name, and that
+the seal is over `.drift/effects.lock` too where there is one. A commit
 that adds a call carrying `net.http` outside the sanctioned place is
 refused, and told why and what to do:
 
@@ -197,7 +222,11 @@ sure: the call is resolved to its target by an import or a language
 server (not by name), and the target's effect is from the boundary
 table, the lock, or a read of the package. Everything else (a name
 matched alone, a dynamic call, `native`, an unrecorded package, a
-look-alike) is said and does not block.
+look-alike) is said and does not block. A requirement that says
+`no_unrecorded = true` breaks at every call of a package the lock
+does not name, whatever the package does, outside its places:
+"unrecorded package loose: run drift capabilities sync" (a call drift
+is not sure of is not sure there too).
 
 Of a package, one more thing decides, and it is decided once
 (`EffectSite::holds`; docs/flow.md, "Whether a site holds"). What
@@ -218,8 +247,8 @@ every real HTTP library. So:
 - The call of the name must still be sure. A lock makes no guess
   about which function is called into a fact.
 
-That is the rule the census counts a way's sure sites by today, and
-the one a requirement over capabilities (C6) is to block by. A chain
+That is the rule the census counts a way's sure sites by, and the one
+a requirement over capabilities blocks by. A chain
 of calls inside the folder is not made sure by the lock: a summary
 says `sure` only of what drift worked out (`flow.summary_start`,
 `flow.why`). Zero false blocks on drift's
@@ -228,9 +257,11 @@ for each milestone before it blocks by default, as in
 docs/assertions-proof.md.
 
 **Standing alone.** `drift check` and `drift gate` need no editor
-and no dependencies installed (the lock). New: `drift capabilities`
-(census, `--choose`, `explain <file:line>`, `sync` to write the lock
-again). The CI action is the same step. The editors (Mac and Linux)
+and no dependencies installed (the lock). `drift capabilities` is the
+census; `drift capabilities explain FILE:LINE` says what a line
+carries and why; `drift capabilities sync` writes the lock again
+(`--check`: exit 1 if it would change, for CI); `drift capabilities
+choose CAP=PLACE` promotes (docs/gate.md). The CI action is the same step. The editors (Mac and Linux)
 are where a person looks at the census, points, promotes, and pays
 down debt.
 
@@ -287,7 +318,7 @@ This table is kept as each lands.
 | C3 | done for Python; other languages need a locator each (`flow.packages_start`, `flow.packages_poll`, `flow.lock_write`, `flow.lock_read`; docs/flow.md "Dependencies" and "The effects lock"): packages found in a virtualenv, `[dependencies]` of `.drift/flow.toml`, or `$VIRTUAL_ENV`, read as files and kept by content; each name a folder calls is an effect site with `origin` and `certain`; `.drift/effects.lock` written the same every time, read first, with a person's `declared` entries kept; compiled modules are `native`. Every effect of the network in the real HTTP libraries is by a method's name somewhere and so not `certain`: read live it is said and does not count, and it counts once the lock records it ("What blocks, exactly", above). What a package does by data is missed (`boto3.client`, `sqlalchemy.create_engine`). JavaScript, TypeScript, Go, Rust and Ruby have no locator yet (`Locator` in `drift-flow/src/packages.rs`): each needs where its packages are (`node_modules`, the module cache, the cargo registry, gems), which import is which package, and a file's outline |
 | C4 | done (engine: `packs/capabilities.toml`, `[[capability]]` in `.drift/flow.toml`, `flow.capabilities_start`, `flow.capabilities_poll`; docs/flow.md "Capabilities" and "The census over capabilities"; commands only, no window yet): ways are a function's own sites through the runtime's doors and through the packages C3 reads (`via` the package, `from` `package`, counted as sure where the site holds); what is not the folder's own code is left out (`ignore`, `node_modules`, `vendor`, `third_party`, `thirdparty`); a drift from before this refuses a `.drift/flow.toml` that has a `[[capability]]` |
 | C5 | not started |
-| C6 | not started |
+| C6 | done (`capability =` requirements in drift-flow, checked by `arch.*` with the others; `flow.capabilities_propose`, `flow.capabilities_promote`, `flow.capabilities_demote`; `drift check` saying `breaks:`, `why:` and `use:`; `drift capabilities` with `explain`, `sync` and `choose`; `drift gate init --capability`; the seal over `.drift/effects.lock`; `no_unrecorded`; `weight` and a folder's `packages` and `claims`). On flask, sqlmap, juice-shop and a gitlab checkout, the three widest capabilities each promoted to their most called way: no new break blocks, and 82 accepted sites that block read by hand (all of flask's 7, 25 of each other) carried what they were said to; the one to argue with is Ruby's `OpenSSL::HMAC.digest`, which the Ruby table makes a digest (hashing) where Python's makes `hmac` a signature. A check of what is staged reads every file while a capability is required (the narrow check by changed files is for `calls =` alone): about 9 s on the gitlab checkout (8,464 files, three requirements, 982 accepted) |
 | C7 | not started |
 | C8 | not started |
 | C9 | not started |

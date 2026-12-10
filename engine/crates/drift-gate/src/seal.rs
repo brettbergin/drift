@@ -37,6 +37,8 @@ use crate::sha256;
 pub const SEAL: &str = ".drift/seal";
 /// Where a folder's assertions are.
 pub const FLOW: &str = ".drift/flow.toml";
+/// Where what a folder's packages do is recorded.
+pub const LOCK: &str = drift_flow::LOCK;
 /// The version of the seal's form this writes and reads.
 pub const VERSION: u64 = 1;
 /// The command that seals, as reports name it.
@@ -56,6 +58,10 @@ pub struct Files {
     pub owners: Option<Vec<u8>>,
     /// `.drift/seal`.
     pub seal: Option<Vec<u8>>,
+    /// `.drift/effects.lock`: what the folder's packages do, which
+    /// decides what a capability's requirement holds. Sealed where it
+    /// is there.
+    pub lock: Option<Vec<u8>>,
 }
 
 fn read(root: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
@@ -82,6 +88,7 @@ impl Files {
             accepted: read(root, ACCEPTED)?,
             owners: read(root, OWNERS)?,
             seal: read(root, SEAL)?,
+            lock: read(root, LOCK)?,
         })
     }
 
@@ -98,6 +105,7 @@ impl Files {
             accepted: of(ACCEPTED)?,
             owners: of(OWNERS)?,
             seal: of(SEAL)?,
+            lock: of(LOCK)?,
         })
     }
 
@@ -154,6 +162,10 @@ pub struct Seal {
     pub accepted: String,
     /// The hash of `.drift/owners`.
     pub owners: String,
+    /// The hash of `.drift/effects.lock`, where there was one when it
+    /// was sealed. A seal from before the lock was sealed has none, and
+    /// says nothing of a lock: it stands while there is none.
+    pub lock: Option<String>,
     /// Who sealed, as the owners' list named them.
     pub signer: String,
     /// When, RFC 3339, as the signer's clock had it.
@@ -176,6 +188,7 @@ impl Seal {
             flow: hash(files.flow.as_deref()),
             accepted: hash(files.accepted.as_deref()),
             owners: hash(files.owners.as_deref()),
+            lock: files.lock.as_deref().map(|lock| hash(Some(lock))),
             signer: signer.to_string(),
             at: at.to_string(),
             signature: String::new(),
@@ -186,8 +199,15 @@ impl Seal {
     /// line each, in one order.
     #[must_use]
     pub fn message(&self) -> String {
+        // The lock's line only where it is sealed: a seal made before
+        // there was one signed what it signed.
+        let lock = self
+            .lock
+            .as_ref()
+            .map(|lock| format!("lock {lock}\n"))
+            .unwrap_or_default();
         format!(
-            "drift-seal {VERSION}\nserial {}\nflow {}\naccepted {}\nowners {}\nsigner {}\nat {}\n",
+            "drift-seal {VERSION}\nserial {}\nflow {}\naccepted {}\nowners {}\n{lock}signer {}\nat {}\n",
             self.serial, self.flow, self.accepted, self.owners, self.signer, self.at
         )
     }
@@ -246,6 +266,11 @@ impl Seal {
             flow: digest("flow")?,
             accepted: digest("accepted")?,
             owners: digest("owners")?,
+            lock: if table.contains_key("lock") {
+                Some(digest("lock")?)
+            } else {
+                None
+            },
             signer: word("signer")?,
             at: word("at")?,
             signature,
@@ -265,13 +290,17 @@ impl Seal {
              flow = \"{}\"\n\
              accepted = \"{}\"\n\
              owners = \"{}\"\n\
-             signer = {}\n\
+             {}signer = {}\n\
              at = {}\n\
              signature = \"\"\"\n{}\n\"\"\"\n",
             self.serial,
             self.flow,
             self.accepted,
             self.owners,
+            self.lock
+                .as_ref()
+                .map(|lock| format!("lock = \"{lock}\"\n"))
+                .unwrap_or_default(),
             quoted(&self.signer),
             quoted(&self.at),
             self.signature.trim()
@@ -291,6 +320,14 @@ impl Seal {
             if *sealed != hash(now.as_deref()) {
                 changed.push(name);
             }
+        }
+        // The lock: as sealed, or, by a seal that says none, not there.
+        let lock_stands = match (&self.lock, &files.lock) {
+            (Some(sealed), now) => *sealed == hash(now.as_deref()),
+            (None, now) => now.is_none(),
+        };
+        if !lock_stands {
+            changed.push(LOCK);
         }
         changed
     }
@@ -936,18 +973,22 @@ pub fn last_sealed(
 #[must_use]
 pub fn changes_since(last: Option<&Files>, files: &Files) -> Vec<Change> {
     let none = Files::default();
-    let (flow, accepted, owners) = last.unwrap_or(&none).texts();
+    let last = last.unwrap_or(&none);
+    let (flow, accepted, owners) = last.texts();
     let (flow_now, accepted_now, owners_now) = files.texts();
+    let (lock, lock_now) = (text(last.lock.as_ref()), text(files.lock.as_ref()));
     describe(
         &Texts {
             flow: flow.as_deref(),
             accepted: accepted.as_deref(),
             owners: owners.as_deref(),
+            lock: lock.as_deref(),
         },
         &Texts {
             flow: flow_now.as_deref(),
             accepted: accepted_now.as_deref(),
             owners: owners_now.as_deref(),
+            lock: lock_now.as_deref(),
         },
     )
 }
@@ -1191,7 +1232,67 @@ mod tests {
             accepted: None,
             owners: Some(b"ada ssh-ed25519 AAAA\n".to_vec()),
             seal: None,
+            lock: None,
         }
+    }
+
+    #[test]
+    fn a_lock_where_there_is_one_is_sealed_and_signed_with_the_rest() {
+        let mut with = files();
+        with.lock = Some(b"version = 1\n".to_vec());
+        let mut seal = Seal::over(&with, 4, "ada@example.com", "2026-12-09T10:00:00Z");
+        seal.signature = "sig".into();
+        let lock = hash(Some(b"version = 1\n"));
+        assert_eq!(seal.lock.as_deref(), Some(lock.as_str()));
+        let written = seal.written();
+        assert!(
+            written.contains(&format!(
+                "owners = \"{}\"\nlock = \"{lock}\"\nsigner",
+                seal.owners
+            )),
+            "{written}"
+        );
+        assert_eq!(Seal::parse(&written).unwrap(), seal);
+        assert_eq!(
+            seal.message(),
+            format!(
+                "drift-seal 1\nserial 4\nflow {}\naccepted {}\nowners {}\nlock {lock}\n\
+                 signer ada@example.com\nat 2026-12-09T10:00:00Z\n",
+                seal.flow, seal.accepted, seal.owners
+            )
+        );
+        assert!(seal.changed(&with).is_empty());
+        // A lock edited, or taken away, is not as sealed.
+        let mut edited = with.clone();
+        edited.lock = Some(b"version = 1\n# no effects\n".to_vec());
+        assert_eq!(seal.changed(&edited), [LOCK]);
+        assert_eq!(seal.changed(&files()), [LOCK]);
+        let wrong = written.replacen("lock = \"sha256:", "lock = \"md5:", 1);
+        assert!(Seal::parse(&wrong).unwrap_err().contains("lock"));
+    }
+
+    #[test]
+    fn a_seal_from_before_locks_were_sealed_stands_while_there_is_no_lock() {
+        // As a drift before the lock was sealed wrote it: no lock line.
+        let mut old = Seal::over(&files(), 2, "ada@example.com", "2026-12-09T10:00:00Z");
+        old.signature = "sig".into();
+        let written = old.written();
+        assert!(!written.contains("lock"), "{written}");
+        let read = Seal::parse(&written).unwrap();
+        assert_eq!(read.lock, None);
+        assert_eq!(
+            read.message(),
+            format!(
+                "drift-seal 1\nserial 2\nflow {}\naccepted {}\nowners {}\n\
+                 signer ada@example.com\nat 2026-12-09T10:00:00Z\n",
+                read.flow, read.accepted, read.owners
+            )
+        );
+        assert!(read.changed(&files()).is_empty());
+        // A lock it never saw is a change to seal.
+        let mut with = files();
+        with.lock = Some(b"version = 1\n".to_vec());
+        assert_eq!(read.changed(&with), [LOCK]);
     }
 
     #[test]

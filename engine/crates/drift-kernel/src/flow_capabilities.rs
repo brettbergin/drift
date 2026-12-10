@@ -26,14 +26,16 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
+use drift_flow::accepted::{ACCEPTED, Accepted, AcceptedFile, append, now};
 use drift_flow::{
-    Bounds, Capabilities, CapabilityCensus, CapabilityWay, CapabilityWays, Lasting, Project,
-    capability_census_of,
+    Bounds, Capabilities, CapabilityCensus, CapabilityEntry, CapabilityWay, CapabilityWays, Edit,
+    Holding, LOCK, Lasting, Origin, Project, Requirement, RequirementEntry, capability_census_of,
+    check_capabilities,
 };
 use drift_syntax::Packs;
 use serde::Deserialize;
@@ -78,7 +80,7 @@ impl Drop for Counted {
 /// ship with the folder's own over them, and what was wrong with
 /// either. Rules that cannot be read at all are said where the rules
 /// are read, and drift's stand alone.
-fn capabilities_for(root: &Path, packs: &Packs) -> (Capabilities, Vec<String>) {
+pub(crate) fn capabilities_for(root: &Path, packs: &Packs) -> (Capabilities, Vec<String>) {
     let (shipped, mut problems) = Capabilities::load(packs);
     let Some(project) = fs::read_to_string(root.join(PROJECT))
         .ok()
@@ -468,6 +470,595 @@ pub(crate) fn defined_for(root: &Path, packs: &Packs) -> (Value, Vec<String>) {
     (json!(capabilities.all()), problems)
 }
 
+// ---- choosing the one way ----
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChooseArgs {
+    /// The census the choice is made from.
+    capabilities: u64,
+    /// The capability, by its name.
+    capability: String,
+    /// The ways chosen: `file::function`, or files by a glob.
+    sanctioned: Vec<String>,
+    /// The packages that do it, said to be its own (`packages`).
+    #[serde(default)]
+    packages: Vec<String>,
+    /// Whether a call of a package the lock does not name breaks it.
+    #[serde(default)]
+    no_unrecorded: Option<bool>,
+    /// For `flow.capabilities_promote`: whether what breaks it today is
+    /// accepted, as debt. True unless said.
+    #[serde(default)]
+    accept: Option<bool>,
+    /// Who accepts it, for the entries.
+    #[serde(default)]
+    by: Option<String>,
+}
+
+/// The most places one capability is chosen with.
+const MOST_PLACES: usize = 100;
+
+/// A break a choice would make, as it is answered.
+struct Would {
+    broken: drift_flow::Broken,
+    /// Whether it would block: it holds, or will once the lock records
+    /// what was read of its package.
+    blocks: bool,
+}
+
+/// What a choice would write and break.
+struct Proposal {
+    root: PathBuf,
+    before: String,
+    after: String,
+    breaks: Vec<Would>,
+    /// The lock as it would be written, where package sites are
+    /// involved that the lock does not record.
+    lock: Option<drift_flow::Lock>,
+    lock_before: Option<String>,
+    answer: Value,
+}
+
+/// `s` with its first letter a capital.
+fn capital(said: &str) -> String {
+    let mut letters = said.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + letters.as_str()
+    })
+}
+
+/// What a requirement over a capability says where it is broken: what
+/// to call, or where it is done.
+fn message_for(does: &str, places: &[String]) -> String {
+    let functions: Vec<String> = places
+        .iter()
+        .filter_map(|place| {
+            let (file, function) = place.split_once("::")?;
+            Some(match file.trim().strip_suffix(".py") {
+                Some(module) => {
+                    let module = module.strip_suffix("/__init__").unwrap_or(module);
+                    format!("{}.{}", module.replace('/', "."), function.trim())
+                }
+                None => format!("{} ({})", function.trim(), file.trim()),
+            })
+        })
+        .collect();
+    if functions.len() == places.len() {
+        format!("{} with {}", capital(does), functions.join(" or "))
+    } else {
+        format!("{} only in {}", capital(does), places.join(", "))
+    }
+}
+
+/// `more` added to `list`, each once, in the order said.
+fn joined(list: &[String], more: &[String]) -> Vec<String> {
+    let mut all: Vec<String> = list.to_vec();
+    for one in more {
+        if !all.contains(one) {
+            all.push(one.clone());
+        }
+    }
+    all
+}
+
+fn bad_choice(why: impl Into<String>) -> CommandError {
+    CommandError::new("bad_choice", why)
+}
+
+fn break_json(would: &Would) -> Value {
+    let broken = &would.broken;
+    let place = broken.place();
+    let mut answer = json!({
+        "fingerprint": broken.fingerprint,
+        "requirement": broken.requirement,
+        "file": place.file,
+        "function": place.function,
+        "at": place.at,
+        "text": place.text,
+        "said": broken.said(),
+        "where": format!("{}:{}", place.file, place.at.line + 1),
+    });
+    if let drift_flow::Breaks::Capability(carrying) = &broken.breaks {
+        answer["callee"] = json!(carrying.callee);
+        answer["door"] = json!(carrying.door);
+        answer["why"] = json!(carrying.why);
+        answer["holds"] = json!(carrying.holds);
+        answer["origin"] = json!(carrying.origin);
+    }
+    answer
+}
+
+/// What choosing `args.sanctioned` as the one way of a capability
+/// would write and break. Nothing is written.
+#[allow(clippy::too_many_lines)]
+fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandError> {
+    let name = args.capability.trim();
+    let places: Vec<String> = args
+        .sanctioned
+        .iter()
+        .map(|place| place.trim().to_string())
+        .filter(|place| !place.is_empty())
+        .collect();
+    if places.is_empty() {
+        return Err(bad_choice(format!("no place was chosen for {name}")));
+    }
+    if places.len() > MOST_PLACES {
+        return Err(CommandError::new(
+            "bad_arguments",
+            format!("sanctioned: at most {MOST_PLACES}"),
+        ));
+    }
+    let id = args.capabilities;
+    let counted = engine
+        .capability_censuses
+        .get(&id)
+        .ok_or_else(|| no_such(id))?;
+    let found = counted
+        .found
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .ok_or_else(|| {
+            CommandError::new(
+                "not_done",
+                format!("the census over capabilities {id} is not done, or was called off"),
+            )
+        })?;
+    let root = engine.workspace(counted.workspace)?.root().to_path_buf();
+    let path = root.join(PROJECT);
+    let before = fs::read_to_string(&path).unwrap_or_default();
+    let project = Project::parse(&before)
+        .map_err(|why| CommandError::new("bad_rules", format!("{PROJECT}: {why}")))?;
+    let packs = engine.languages.borrow().packs().clone();
+    let (shipped, _) = Capabilities::load(&packs);
+    let (now, _) = shipped.over(&project);
+    let Some(capability) = now.get(name) else {
+        return Err(CommandError::new(
+            "no_such_capability",
+            format!(
+                "there is no capability called \"{name}\": the capabilities are {}",
+                now.all()
+                    .iter()
+                    .map(|capability| capability.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ));
+    };
+    // The folder's entry, with the places and packages added to it.
+    let mut entry = project
+        .capabilities()
+        .iter()
+        .find(|entry| entry.name == name)
+        .cloned()
+        .unwrap_or_else(|| CapabilityEntry {
+            name: name.to_string(),
+            ..CapabilityEntry::default()
+        });
+    entry.sanctioned = joined(&entry.sanctioned, &places);
+    let packages: Vec<String> = args
+        .packages
+        .iter()
+        .map(|package| package.trim().to_string())
+        .filter(|package| !package.is_empty())
+        .collect();
+    entry.packages = joined(&entry.packages, &packages);
+    // One requirement a capability: a second choice adds its places.
+    let had = project
+        .requirements()
+        .iter()
+        .find(|requirement| requirement.capability.as_deref() == Some(name));
+    let only_in = joined(
+        had.map(|requirement| requirement.only_in.as_slice())
+            .unwrap_or_default(),
+        &entry.sanctioned,
+    );
+    let requirement = RequirementEntry {
+        name: had.map_or_else(
+            || format!("one way to {}", capability.does),
+            |requirement| requirement.name.clone(),
+        ),
+        message: Some(message_for(&capability.does, &entry.sanctioned)),
+        only_in: only_in.clone(),
+        capability: Some(name.to_string()),
+        no_unrecorded: args
+            .no_unrecorded
+            .or_else(|| had.map(|requirement| requirement.no_unrecorded))
+            .filter(|on| *on),
+        ..RequirementEntry::default()
+    };
+    let edits = vec![
+        Edit::Capability {
+            capability: entry.clone(),
+            was: None,
+        },
+        Edit::Require {
+            requirement: requirement.clone(),
+            was: had.map(|requirement| requirement.name.clone()),
+        },
+    ];
+    let after =
+        drift_flow::edit(&before, &edits).map_err(|why| bad_choice(format!("{PROJECT}: {why}")))?;
+    let changed = Project::parse(&after)
+        .map_err(|why| CommandError::new("bad_rules", format!("{PROJECT}: {why}")))?;
+    let (capabilities, _) = shipped.over(&changed);
+    let held = changed
+        .requirements()
+        .iter()
+        .find(|one| one.name == requirement.name)
+        .cloned()
+        .ok_or_else(|| bad_choice("the requirement was not written"))?;
+    let taken = &found.taken;
+    let holding = Holding {
+        capabilities: &capabilities,
+        packages: &taken.packages,
+        left: &taken.left,
+    };
+    let bounds = Bounds::default();
+    let checked = check_capabilities(
+        &taken.files,
+        std::slice::from_ref(&held),
+        &holding,
+        &bounds,
+        &[],
+    );
+    // Every call that carries it, wherever it is: what is inside the
+    // places is what the choice lets be.
+    let everywhere = Requirement {
+        only_in: vec!["\u{0}".to_string()],
+        no_unrecorded: false,
+        ..held.clone()
+    };
+    let all = check_capabilities(
+        &taken.files,
+        std::slice::from_ref(&everywhere),
+        &holding,
+        &bounds,
+        &[],
+    );
+    let outside = checked
+        .broken
+        .iter()
+        .filter(|broken| matches!(&broken.breaks, drift_flow::Breaks::Capability(c) if c.unrecorded().is_none()))
+        .count();
+    let allowed = all.broken.len().saturating_sub(outside);
+    // The places chosen now, alone: each choice is to let something be.
+    let chosen = Requirement {
+        only_in: places.clone(),
+        no_unrecorded: false,
+        ..held.clone()
+    };
+    let outside_chosen = check_capabilities(
+        &taken.files,
+        std::slice::from_ref(&chosen),
+        &holding,
+        &bounds,
+        &[],
+    )
+    .broken
+    .len();
+    if allowed == 0 || outside_chosen >= all.broken.len() {
+        return Err(bad_choice(format!(
+            "nothing that carries {name} is done in {}: every call of it would break the \
+             requirement",
+            places.join(" or ")
+        )));
+    }
+    // The packages read now, which the lock is to record so that
+    // their calls hold.
+    let mut to_record: std::collections::BTreeMap<String, (Option<String>, Vec<String>)> =
+        std::collections::BTreeMap::new();
+    for broken in &all.broken {
+        let drift_flow::Breaks::Capability(carrying) = &broken.breaks else {
+            continue;
+        };
+        if carrying.origin != Origin::Read {
+            continue;
+        }
+        let Some(package) = &carrying.package else {
+            continue;
+        };
+        let (_, names) = to_record
+            .entry(package.name.clone())
+            .or_insert_with(|| (package.version.clone(), Vec::new()));
+        if !names.contains(&carrying.door) {
+            names.push(carrying.door.clone());
+        }
+    }
+    let lock_path = root.join(LOCK);
+    let lock_before = fs::read_to_string(&lock_path).ok();
+    let lock = if to_record.is_empty() {
+        None
+    } else {
+        let before = match &lock_before {
+            Some(text) => {
+                let (lock, problems) = drift_flow::Lock::parse(text);
+                if let Some(why) = problems.first() {
+                    return Err(CommandError::new(
+                        "not_written",
+                        format!(
+                            "{LOCK} cannot be read as it is, and is left alone: {}",
+                            why.trim()
+                        ),
+                    ));
+                }
+                Some(lock)
+            }
+            None => None,
+        };
+        Some(taken.packages.lock(before.as_ref()))
+    };
+    let lock_changes = lock.as_ref().map(|lock| {
+        let before = lock_before
+            .as_deref()
+            .map(|text| drift_flow::Lock::parse(text).0)
+            .unwrap_or_default();
+        lock.changes(&before)
+    });
+    let recording = lock.is_some();
+    let breaks: Vec<Would> = checked
+        .broken
+        .into_iter()
+        .map(|broken| {
+            let blocks = match &broken.breaks {
+                drift_flow::Breaks::Capability(carrying) => {
+                    carrying.holds
+                        || (recording && carrying.origin == Origin::Read && carrying.sure)
+                }
+                _ => !broken.uncertain,
+            };
+            Would { broken, blocks }
+        })
+        .collect();
+    let mut files: std::collections::BTreeMap<&str, (usize, usize)> =
+        std::collections::BTreeMap::new();
+    for would in &breaks {
+        let counts = files.entry(&would.broken.place().file).or_default();
+        if would.blocks {
+            counts.0 += 1;
+        } else {
+            counts.1 += 1;
+        }
+    }
+    let mut by_file: Vec<(&str, (usize, usize))> = files.into_iter().collect();
+    by_file.sort_by(|a, b| (b.1.0 + b.1.1).cmp(&(a.1.0 + a.1.1)).then(a.0.cmp(b.0)));
+    let written = drift_flow::edit("", &edits).unwrap_or_default();
+    let answer = json!({
+        "capability": name,
+        "title": capability.title,
+        "entry": entry,
+        "requirement": requirement,
+        "edits": edits,
+        "written": written,
+        "path": path,
+        "allowed": allowed,
+        "blocking": breaks.iter().filter(|would| would.blocks).map(break_json).collect::<Vec<_>>(),
+        "not_sure": breaks.iter().filter(|would| !would.blocks).map(break_json).collect::<Vec<_>>(),
+        "files": by_file.iter().map(|(file, (blocking, not_sure))| json!({
+            "file": file, "blocking": blocking, "not_sure": not_sure,
+        })).collect::<Vec<_>>(),
+        "lock": to_record.iter().map(|(package, (version, names))| json!({
+            "package": package, "version": version, "names": names,
+        })).collect::<Vec<_>>(),
+        "lock_changes": lock_changes.map(|changes| changes.lines).unwrap_or_default(),
+        "already": had.map(|requirement| requirement.name.clone()),
+        "problems": checked.problems,
+    });
+    Ok(Proposal {
+        root,
+        before,
+        after,
+        breaks,
+        lock,
+        lock_before,
+        answer,
+    })
+}
+
+/// What choosing the one way of a capability would write, and what
+/// would break it today. Nothing is written.
+fn capabilities_propose(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let args: ChooseArgs = parse(args)?;
+    if args.accept.is_some() || args.by.is_some() {
+        return Err(CommandError::new(
+            "bad_arguments",
+            "accept and by are for flow.capabilities_promote: a proposal writes nothing",
+        ));
+    }
+    Ok(propose_of(engine, &args)?.answer)
+}
+
+/// Where a folder that seals its assertions lists whose keys count.
+const OWNERS: &str = ".drift/owners";
+
+fn not_written(why: String) -> CommandError {
+    CommandError::new("not_written", why)
+}
+
+/// Chooses the one way of a capability: writes the capability and its
+/// requirement into `.drift/flow.toml`, the lock where package sites
+/// are involved that it does not record, and what breaks it today into
+/// `.drift/accepted.toml`, as debt.
+fn capabilities_promote(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let args: ChooseArgs = parse(args)?;
+    let Proposal {
+        root,
+        before,
+        after,
+        breaks,
+        lock,
+        lock_before,
+        mut answer,
+    } = propose_of(engine, &args)?;
+    // The rules.
+    let path = root.join(PROJECT);
+    let flow_written = after != before;
+    if flow_written {
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder).map_err(|why| not_written(format!("{PROJECT}: {why}")))?;
+        }
+        fs::write(&path, &after).map_err(|why| not_written(format!("{PROJECT}: {why}")))?;
+    }
+    // The lock, by the one writer of it.
+    let mut lock_written = false;
+    if let Some(lock) = &lock {
+        let text = lock.written();
+        if lock_before.as_deref() != Some(text.as_str()) {
+            let path = root.join(LOCK);
+            if let Some(folder) = path.parent() {
+                fs::create_dir_all(folder).map_err(|why| not_written(format!("{LOCK}: {why}")))?;
+            }
+            fs::write(&path, &text).map_err(|why| not_written(format!("{LOCK}: {why}")))?;
+            lock_written = true;
+        }
+    }
+    // The debt, by the one writer of it.
+    let mut accepted: Vec<Accepted> = Vec::new();
+    if args.accept.unwrap_or(true) {
+        let path = root.join(ACCEPTED);
+        let had_text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(why) => return Err(not_written(format!("{ACCEPTED}: {why}"))),
+        };
+        let had = AcceptedFile::parse(&had_text)
+            .map_err(|why| not_written(format!("{ACCEPTED}: {why}")))?;
+        let at = now();
+        let by = args
+            .by
+            .as_deref()
+            .map(str::trim)
+            .filter(|by| !by.is_empty())
+            .unwrap_or("drift capabilities")
+            .to_string();
+        let why = format!("there when {} was given one way", args.capability.trim());
+        for would in &breaks {
+            let broken = &would.broken;
+            if had.get(&broken.fingerprint).is_some()
+                || accepted
+                    .iter()
+                    .any(|entry| entry.fingerprint == broken.fingerprint)
+            {
+                continue;
+            }
+            let place = broken.place();
+            accepted.push(Accepted {
+                fingerprint: broken.fingerprint.clone(),
+                requirement: Some(broken.requirement.clone()),
+                by: Some(by.clone()),
+                at: Some(at.clone()),
+                why: Some(why.clone()),
+                place: Some(format!("{}:{}", place.file, place.at.line + 1)),
+            });
+        }
+        let text = append(&had_text, &accepted)
+            .map_err(|why| not_written(format!("{ACCEPTED}: {why}")))?;
+        if text != had_text {
+            if let Some(folder) = path.parent() {
+                fs::create_dir_all(folder)
+                    .map_err(|why| not_written(format!("{ACCEPTED}: {why}")))?;
+            }
+            fs::write(&path, &text).map_err(|why| not_written(format!("{ACCEPTED}: {why}")))?;
+        }
+    }
+    answer["wrote"] = json!({
+        "flow": flow_written,
+        "lock": lock_written,
+        "accepted": accepted.len(),
+    });
+    answer["accepted"] = json!(accepted);
+    answer["waits_for_seal"] = json!(root.join(OWNERS).is_file());
+    Ok(answer)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DemoteArgs {
+    workspace: u64,
+    capability: String,
+}
+
+/// Takes the requirement over a capability out of `.drift/flow.toml`,
+/// and leaves the capability as the folder has it: its sanctioned ways
+/// are still said in the census. What was accepted of it is said, as
+/// no longer of any requirement.
+fn capabilities_demote(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DemoteArgs {
+        workspace,
+        capability,
+    } = parse(args)?;
+    let name = capability.trim();
+    let root = engine.workspace(workspace)?.root().to_path_buf();
+    let path = root.join(PROJECT);
+    let before = fs::read_to_string(&path).unwrap_or_default();
+    let project = Project::parse(&before)
+        .map_err(|why| CommandError::new("bad_rules", format!("{PROJECT}: {why}")))?;
+    let removed: Vec<String> = project
+        .requirements()
+        .iter()
+        .filter(|requirement| requirement.capability.as_deref() == Some(name))
+        .map(|requirement| requirement.name.clone())
+        .collect();
+    if removed.is_empty() {
+        return Err(CommandError::new(
+            "no_requirement",
+            format!("no requirement here is about the capability \"{name}\""),
+        ));
+    }
+    let edits: Vec<Edit> = removed
+        .iter()
+        .map(|name| Edit::Unrequire { name: name.clone() })
+        .collect();
+    let after = drift_flow::edit(&before, &edits)
+        .map_err(|why| CommandError::new("bad_rules", format!("{PROJECT}: {why}")))?;
+    fs::write(&path, &after).map_err(|why| not_written(format!("{PROJECT}: {why}")))?;
+    let orphaned: Vec<Value> = fs::read_to_string(root.join(ACCEPTED))
+        .ok()
+        .and_then(|text| AcceptedFile::parse(&text).ok())
+        .map(|accepted| {
+            accepted
+                .all()
+                .filter(|entry| {
+                    entry
+                        .requirement
+                        .as_ref()
+                        .is_some_and(|requirement| removed.contains(requirement))
+                })
+                .map(|entry| json!({"fingerprint": entry.fingerprint, "where": entry.place}))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!({
+        "capability": name,
+        "removed": removed,
+        "edits": edits,
+        "orphaned": orphaned,
+        "path": path,
+        "waits_for_seal": root.join(OWNERS).is_file(),
+    }))
+}
+
 pub(crate) const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "flow.capabilities_cancel",
@@ -475,9 +1066,24 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         run: capabilities_cancel,
     },
     CommandSpec {
+        name: "flow.capabilities_demote",
+        title: "Hold a Capability to One Way No More",
+        run: capabilities_demote,
+    },
+    CommandSpec {
         name: "flow.capabilities_poll",
         title: "The Census Over Capabilities So Far",
         run: capabilities_poll,
+    },
+    CommandSpec {
+        name: "flow.capabilities_promote",
+        title: "Make a Way the One Way of a Capability",
+        run: capabilities_promote,
+    },
+    CommandSpec {
+        name: "flow.capabilities_propose",
+        title: "What Choosing the One Way of a Capability Would Write",
+        run: capabilities_propose,
     },
     CommandSpec {
         name: "flow.capabilities_start",

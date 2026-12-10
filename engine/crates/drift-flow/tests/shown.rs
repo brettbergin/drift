@@ -70,7 +70,7 @@ fn a_break_says_what_is_called_in_full_and_is_known_as_it_was() {
         .map(|broken| {
             let (callee, shown) = match &broken.breaks {
                 Breaks::Call { callee, shown, .. } => (callee.clone(), shown.clone()),
-                Breaks::Path(_) => panic!("a path"),
+                Breaks::Path(_) | Breaks::Capability(_) => panic!("not a call"),
             };
             (callee, shown, broken.fingerprint.clone(), broken.said())
         })

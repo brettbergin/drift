@@ -64,6 +64,7 @@ mod every;
 mod export;
 mod facts;
 mod graph;
+mod held;
 pub mod lasting;
 mod layout;
 mod left;
@@ -81,7 +82,7 @@ mod value;
 mod ways;
 
 pub use ask::{Asked, AskedOf, ask, function_at, function_named};
-pub use capability::{CAPABILITIES_FILE, Capabilities, Capability, CapabilityEntry};
+pub use capability::{CAPABILITIES_FILE, Capabilities, Capability, CapabilityEntry, USUAL_WEIGHT};
 pub use catalog::{By, Catalog, Defined, Project, Requirement, Rule, names, names_rule};
 pub use catalogs::Catalogs;
 pub use census::{
@@ -97,6 +98,7 @@ pub use graph::{
     Bounds, Changed, End, File, Found, Hop, HopKind, Known, MANIFEST, Path, Resolved, Spot,
     manifest_of, paths, paths_with,
 };
+pub use held::{Carrying, Holding, SanctionedWay, check_capabilities};
 pub use lasting::Lasting;
 pub use layout::{Layout, Said, Space, SpaceKind};
 pub use left::{KEPT_FOR_OTHERS, Left};
@@ -104,8 +106,8 @@ pub use lock::{LOCK, Lock, LockChanges, Locked, LockedEffect, LockedHow, LockedN
 pub use packages::{
     Asked as PackagesAsked, Binding, ClassOutline, ClassRead, Environment, Got, Held, Located,
     Locator, ModuleRead, NameEffect, Outline, PackageBounds, PackageRead, Packages, PlaceRead,
-    Source, Sources, Stale, Step, StepHow, Typed, Used, UsedName, ValueOutline, locators,
-    read as read_packages,
+    Source, Sources, Stale, Step, StepHow, Typed, UnrecordedCall, Used, UsedName, ValueOutline,
+    locators, read as read_packages,
 };
 pub use readers::{Kept, Read, Readers};
 pub use review::{Review, Reviews, Verdict, shape};

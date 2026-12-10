@@ -1,5 +1,6 @@
 //! `drift check ...` and `drift gate ...`: the gate (docs/gate.md), typed
-//! as drift's own. Neither starts a window. Both are the `drift-check`
+//! as drift's own; and `drift capabilities ...` (docs/capabilities.md),
+//! which the same program does. Neither starts a window. Both are the `drift-check`
 //! installed beside `drift` (`PREFIX/bin`), run in this program's place
 //! with every word as it was typed: `drift check X` is `drift-check
 //! check X`, `drift gate Y` is `drift-check gate Y`. What it reads,
@@ -92,7 +93,7 @@ pub fn launch(
     sandboxed: bool,
 ) -> Option<Launch> {
     let command = arguments.first().map(String::as_str)?;
-    if command != "check" && command != "gate" {
+    if command != "check" && command != "gate" && command != "capabilities" {
         return None;
     }
     if sandboxed && command == "gate" && installs_with_its_own_path(&arguments[1..]) {
@@ -143,6 +144,25 @@ mod tests {
             &["gate", "install", "--if-missing", "allow"],
             &["gate", "seal", "sub folder", "--key", "~/.ssh/id"],
             &["check", "--", "-odd name"],
+        ] {
+            let asked = words(line);
+            assert_eq!(
+                launch(&asked, Some(Path::new(DRIFT)), installed, false),
+                Some(Launch::Run {
+                    program: PathBuf::from("/opt/drift/bin/drift-check"),
+                    arguments: asked.clone(),
+                }),
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn capabilities_run_the_drift_check_beside_drift_too() {
+        for line in [
+            &["capabilities"][..],
+            &["capabilities", "sync", "--check"],
+            &["capabilities", "choose", "http=app/net/client.py::request"],
         ] {
             let asked = words(line);
             assert_eq!(
