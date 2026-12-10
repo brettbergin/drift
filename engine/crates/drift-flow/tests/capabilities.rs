@@ -959,3 +959,56 @@ fn the_packages_a_capability_claims_are_written_by_an_edit() {
     .expect("it applies");
     assert_eq!(back, WRITTEN);
 }
+
+/// What builds, benchmarks or tests a program is not a way of it: a
+/// file under `.github`, `benches` or `benchsuite`, and in Rust what
+/// is written for tests inside a file (`#[cfg(test)]`, `mod tests`),
+/// as test files are left out. A folder that says such a directory is
+/// its own has its ways back.
+#[test]
+fn tooling_benches_and_a_rust_files_own_tests_are_no_ways() {
+    let files = real(&[
+        (
+            "src/lib.rs",
+            "use std::fs;\n\npub fn save() {\n    fs::write(\"a\", \"b\").unwrap();\n}\n\n#[cfg(test)]\nmod tests {\n    use std::fs;\n\n    #[test]\n    fn it() {\n        let braces = \"}{\";\n        fs::write(\"t\", braces).unwrap();\n    }\n}\n\n#[cfg(test)]\nfn helper() {\n    std::fs::write(\"h\", \"\").unwrap();\n}\n\npub fn keep() {\n    std::fs::write(\"k\", \"\").unwrap();\n}\n",
+        ),
+        (
+            "benches/bench.rs",
+            "pub fn bench() {\n    std::fs::write(\"x\", \"\").unwrap();\n}\n",
+        ),
+        (
+            ".github/tools/tool.rs",
+            "pub fn tool() {\n    std::fs::write(\"y\", \"\").unwrap();\n}\n",
+        ),
+    ]);
+    let all = summaries(&files, &[], &Bounds::default());
+    let places = |left: &drift_flow::Left| -> Vec<String> {
+        let census = drift_flow::capability_census_of(
+            &files,
+            &all,
+            &shipped(),
+            &drift_flow::Packages::default(),
+            left,
+        );
+        let mut places: Vec<String> = found(&census, "files-write")
+            .ways
+            .iter()
+            .map(|way| way.place.clone())
+            .collect();
+        places.sort();
+        places
+    };
+    assert_eq!(
+        places(&drift_flow::Left::of(None)),
+        ["src/lib.rs::keep", "src/lib.rs::save"]
+    );
+    let project = Project::parse("ignore = [\"!benches/**\"]\n").expect("it reads");
+    assert_eq!(
+        places(&drift_flow::Left::of(Some(&project))),
+        [
+            "benches/bench.rs::bench",
+            "src/lib.rs::keep",
+            "src/lib.rs::save"
+        ]
+    );
+}

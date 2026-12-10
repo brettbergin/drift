@@ -1790,7 +1790,13 @@ names it; if it is under a directory called `node_modules`, `vendor`,
 `third_party` or `thirdparty`, at any depth. drift takes a directory
 of one of those four names to hold someone else's code unless the
 folder says it is its own, and that holds with no `ignore` written and
-with no `.drift/flow.toml` at all.
+with no `.drift/flow.toml` at all. So is a path under a directory
+called `.github`, `benches` or `benchsuite`: what builds, checks or
+measures the program and is not the program, as its tests are not.
+And of a Rust file, the census over capabilities leaves out what is
+written for its tests inside it: an item marked `#[cfg(test)]` and a
+`mod tests` (or `mod test`) block, whole. A `!` entry that names the
+file keeps them.
 
 What is left out is left out of three things and no more: the census
 over capabilities (such a file is no way, and is counted in no
@@ -2423,8 +2429,10 @@ read as its capability (Only here, "Families, read as capabilities").
   summary read.
 - **What is left out.** A file that is not the folder's own code
   (`ignore`, and a directory called `node_modules`, `vendor`,
-  `third_party` or `thirdparty`: A folder's own rules, above) is no
-  way and is counted in no capability. It is read, and a call from it
+  `third_party`, `thirdparty`, `.github`, `benches` or `benchsuite`:
+  A folder's own rules, above) is no way and is counted in no
+  capability, nor is what a Rust file writes for its tests
+  (`#[cfg(test)]`, `mod tests`). It is read, and a call from it
   to a way is one of the way's callers.
 - **`phase`** is `reading`, then `packages` while a package is read,
   then `counting` (the effects summed up, then the ways), then `done`,
