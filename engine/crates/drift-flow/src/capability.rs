@@ -518,7 +518,10 @@ impl Capabilities {
     /// beside them is a guess, not the call's work (`send_file` reads
     /// a file; that an ETag might be a digest is a guess). A call
     /// whose every effect is a guess carries the heaviest of them,
-    /// and never holds ([`crate::EffectSite::holds`]): it is said. A
+    /// and never holds ([`crate::EffectSite::holds`]): it is said. An
+    /// environment read the package uses only inside itself (`inside`:
+    /// a debug switch) is not certain, is weighed only where nothing
+    /// else fits, and never outweighs what is certain. A
     /// certain effect with a heavier guess beside it carries its own
     /// capability and does not hold either ([`CarriedBy::outweighed`]):
     /// which of the two is the call's work cannot be told. A
@@ -608,26 +611,41 @@ impl Capabilities {
                 .iter()
                 .zip(&fitting)
                 .any(|(index, fit)| sites[*index].certain && !fit.is_empty());
+            // What the package reads only for itself (`inside`) is no
+            // work of the call's: it is weighed only where nothing
+            // else is.
+            let plain = indices
+                .iter()
+                .zip(&fitting)
+                .any(|(index, fit)| !sites[*index].inside && !fit.is_empty());
+            let counts = |index: usize| {
+                if certain {
+                    sites[index].certain
+                } else {
+                    !plain || !sites[index].inside
+                }
+            };
             let heaviest = indices
                 .iter()
                 .zip(&fitting)
-                .filter(|(index, _)| !certain || sites[**index].certain)
+                .filter(|(index, _)| counts(**index))
                 .flat_map(|(_, fit)| fit)
                 .map(|at| self.all[*at].weight)
                 .max()
                 .unwrap_or(0);
             // A guess heavier than what is certain may be the call's
-            // work, and what is certain incidental to it.
+            // work, and what is certain incidental to it. What is
+            // read inside is known not to be.
             let guessed = indices
                 .iter()
                 .zip(&fitting)
-                .filter(|(index, _)| !sites[**index].certain)
+                .filter(|(index, _)| !sites[**index].certain && !sites[**index].inside)
                 .flat_map(|(_, fit)| fit)
                 .map(|at| self.all[*at].weight)
                 .max()
                 .unwrap_or(0);
             for (index, fit) in indices.iter().zip(fitting) {
-                if certain && !sites[*index].certain {
+                if !counts(*index) {
                     continue;
                 }
                 carried[*index] = fit

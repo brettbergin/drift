@@ -736,6 +736,197 @@ pub(crate) fn carried(
     held.into_iter().map(str::to_string).collect()
 }
 
+/// Whether what is written at `origin` (a door, or a call) in the
+/// function `within` is handed out of it to whoever called it: the
+/// value is in what a `return` hands back, or is put in a member of
+/// what the function was handed or calls its own (`self.home = x`,
+/// `this.home = x`, `s.Home = x` with `s` returned), by the names
+/// [`carried`] follows. A function whose body is a value
+/// (`lambda: x`, `(n) => x`), or of a language whose functions hand
+/// back what they end with (`implicit`), hands out what its last
+/// statement holds. What is only tested (`if os.Getenv("X") != ""`),
+/// or put in a name that is only tested, is used inside and not
+/// handed out.
+pub(crate) fn handed_out(
+    text: &str,
+    statements: &Statements,
+    within: &Range<usize>,
+    origin: &Range<usize>,
+    selves: &[&str],
+    implicit: bool,
+) -> bool {
+    // A value written out with a brace round the door (Go's `return
+    // &Config{Home: os.Getenv("X")}`, `c := Config{...}`) is the
+    // statement before the brace.
+    let (held, origin) = match written_round(text, statements, within, origin, implicit) {
+        Some((_, None)) => return true,
+        Some((round, Some(into))) => {
+            let seed: HashSet<String> = into.into_iter().collect();
+            (
+                held_within(text, statements, &(round.end..within.end), &seed),
+                round,
+            )
+        }
+        None => (
+            carried(text, statements, within, origin, false)
+                .into_iter()
+                .collect(),
+            origin.clone(),
+        ),
+    };
+    let held: HashSet<String> = held.into_iter().filter(|name| name != "_").collect();
+    let origin = &origin;
+    // Put in what the caller has a hold of.
+    let handed = crate::own::parameters(text, within);
+    if held
+        .iter()
+        .any(|name| selves.contains(&name.as_str()) || handed.contains(name))
+    {
+        return true;
+    }
+    let holds = |statement: &Range<usize>, written: &str| {
+        (statement.start <= origin.start && origin.end <= statement.end)
+            || names(written).any(|name| held.contains(name))
+    };
+    let from = statements
+        .all
+        .partition_point(|statement| statement.end <= within.start);
+    let mut any = false;
+    let mut last: Option<&Range<usize>> = None;
+    for statement in statements.all[from..]
+        .iter()
+        .take_while(|statement| statement.start < within.end)
+    {
+        last = Some(statement);
+        let written = text[statement.clone()].trim_start();
+        let Some(rest) = written.strip_prefix("return") else {
+            continue;
+        };
+        if rest.starts_with(|next: char| next.is_alphanumeric() || next == '_') {
+            continue;
+        }
+        any = true;
+        if holds(statement, rest) {
+            return true;
+        }
+    }
+    if any {
+        return false;
+    }
+    // A body that is a value.
+    let written = &text[within.clone()];
+    let valued = written.trim_start().starts_with("lambda")
+        || written.find("=>").is_some_and(|arrow| {
+            !written[arrow + 2..].trim_start().starts_with('{') && !written[..arrow].contains('{')
+        });
+    if valued {
+        return true;
+    }
+    implicit && last.is_some_and(|last| holds(last, &text[last.clone()]))
+}
+
+/// The statement that a brace written after it holds `origin` in, if
+/// it is a `return` or puts what is in the brace in names (`return
+/// &T{...}`, `x := T{...}`, `return {...}`): all of it, to the brace's
+/// close, and the names it puts it in (none for a `return`, or for
+/// what a function that hands back what it ends with, `implicit`,
+/// ends with: Rust's `Client { proxy: env::var(..).ok() }`). The
+/// reader of statements takes such a brace for a block's.
+fn written_round(
+    text: &str,
+    statements: &Statements,
+    within: &Range<usize>,
+    origin: &Range<usize>,
+    implicit: bool,
+) -> Option<(Range<usize>, Option<Vec<String>>)> {
+    let bytes = text.as_bytes();
+    let from = statements
+        .all
+        .partition_point(|statement| statement.end <= within.start);
+    for statement in statements.all[from..]
+        .iter()
+        .take_while(|statement| statement.start < origin.start)
+    {
+        if statement.end >= origin.start || bytes.get(statement.end) != Some(&b'{') {
+            continue;
+        }
+        let close = closing_brace(bytes, statement.end)?;
+        if close < origin.end {
+            continue;
+        }
+        let written = text[statement.clone()].trim_start();
+        let word = written
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .next()
+            .unwrap_or("");
+        let round = statement.start..close + 1;
+        if word == "return" {
+            return Some((round, None));
+        }
+        // The function's own body, or a block's.
+        if close + 1 >= within.end
+            || matches!(
+                word,
+                "if" | "for"
+                    | "while"
+                    | "loop"
+                    | "switch"
+                    | "select"
+                    | "match"
+                    | "func"
+                    | "fn"
+                    | "pub"
+                    | "impl"
+                    | "async"
+                    | "unsafe"
+                    | "def"
+                    | "else"
+                    | "try"
+                    | "do"
+            )
+            || written.trim_end().ends_with(')')
+        {
+            continue;
+        }
+        if let Some((_, into)) = assignment(written) {
+            return Some((round, Some(into.into_iter().map(str::to_string).collect())));
+        }
+        // What the function ends with.
+        if implicit
+            && text[close + 1..within.end]
+                .bytes()
+                .all(|byte| byte.is_ascii_whitespace() || byte == b'}')
+        {
+            return Some((round, None));
+        }
+    }
+    None
+}
+
+/// The brace that closes the one at `open`, outside strings.
+fn closing_brace(bytes: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0_i32;
+    let mut index = open;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' | b'\'' | b'`' => {
+                index = string(bytes, index).0;
+                continue;
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
 /// What a sink at `sink` (bytes of the file) is handed: the statement
 /// it is in, from what is put somewhere if it is an assignment, and
 /// all of the sink. Its bytes, and the names written there.

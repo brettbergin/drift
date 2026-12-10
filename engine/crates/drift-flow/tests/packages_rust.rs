@@ -122,7 +122,13 @@ fn told(packages: &Packages) -> Vec<String> {
                     "{}: {} ({}) via {}",
                     name.name,
                     effect.effect,
-                    if effect.certain { "certain" } else { "by name" },
+                    if effect.inside {
+                        "used inside"
+                    } else if effect.certain {
+                        "certain"
+                    } else {
+                        "by name"
+                    },
                     effect.via
                 ));
             }
@@ -173,9 +179,14 @@ fn each_name_a_rust_program_calls_has_what_its_crate_reaches() {
             // `links`: compiled.
             "native_thing.fast: native (certain) via native_thing.fast",
             // The package `upper-case`, written `renamed`.
-            "renamed.upper: env (certain) via std::env::var",
+            // `let _ = std::env::var("LANG")`: read and dropped, and
+            // no configuration of the name's (docs/flow.md, "Handed
+            // out").
+            "renamed.upper: env (used inside) via std::env::var",
             // Through a crate that uses another.
-            "wrap.fetch: env (certain) via std::env::var",
+            // The proxy `Client::new` reads is used inside `fetch`,
+            // which hands back a status.
+            "wrap.fetch: env (used inside) via std::env::var",
             "wrap.fetch: net.raw (by name) via std::net::TcpStream::connect",
             "wrap.label: nothing",
         ]
@@ -252,7 +263,13 @@ fn sites(taken: &Taken) -> Vec<String> {
                 site.name,
                 site.origin.word(),
                 if site.sure { "" } else { " unsure" },
-                if site.certain { "" } else { " by-name" },
+                if site.inside {
+                    " inside"
+                } else if site.certain {
+                    ""
+                } else {
+                    " by-name"
+                },
             )
         })
         .collect()
@@ -272,13 +289,13 @@ fn a_call_of_a_crate_is_a_site_where_it_is_written() {
             "10: net.raw fakehttp.blocking.get read",
             "11: net.raw fakehttp.notify read by-name",
             "14: fs.read fakehttp.hostname read",
-            "15: env wrap.fetch read",
+            "15: env wrap.fetch read inside",
             "15: net.raw wrap.fetch read by-name",
             "17: native native_thing.fast read",
             "18: native ffi.abs read",
             "20: fs.write ffi.open_it read by-name",
             "21: clock dual.stamp read",
-            "22: env renamed.upper read",
+            "22: env renamed.upper read inside",
             "25: fs.read local.read read",
             "28: stream .println! table",
         ]

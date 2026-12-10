@@ -1055,7 +1055,10 @@ fn explain_main(options: &Options, file: &str, line: u64) -> Result<(String, i32
                     .and_then(Value::as_str)
                     .map(|version| format!(" {version}"))
                     .unwrap_or_default(),
-                if site["certain"] == json!(false) {
+                if site["inside"] == json!(true) {
+                    "; what it reads of the environment it uses inside, and does not hand \
+                     out (not configuration)"
+                } else if site["certain"] == json!(false) {
                     "; worked out through a call by a method's name inside it"
                 } else {
                     ""

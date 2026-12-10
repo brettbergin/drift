@@ -55,8 +55,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{
-    Binding, ClassRead, Edge, Environment, File, Got, Held, Located, Locator, ModuleRead, Outline,
-    PackageBounds, PackageRead, PlaceRead, Seed, Source, Sources, Step, StepHow, Typed,
+    Binding, ClassRead, Edge, Environment, File, Handing, Held, Located, Locator, ModuleRead,
+    Outline, PackageBounds, PackageRead, PlaceRead, Seed, Source, Sources, StepHow, Typed, Within,
+    spread,
 };
 
 // ---- Which module, and where ----
@@ -2619,6 +2620,15 @@ fn read_module(
         };
         // A call that is surely a door is that door; one that may be
         // (a method of a type, by its name) is followed as well.
+        // Where a door or a call is written, in the function it is in.
+        let within_of = |func: Option<usize>, bytes: &std::ops::Range<usize>| -> Option<Within> {
+            let func = func?;
+            Some(Within {
+                file: index as u32,
+                bytes: bytes.clone(),
+                scope: functions[module.funcs[func].function].bytes.clone(),
+            })
+        };
         let mut own_doors: HashSet<(usize, usize)> = HashSet::new();
         for site in &facts.effects {
             if site.sure {
@@ -2632,7 +2642,9 @@ fn read_module(
             } else {
                 format!("{}.{}", site.module, site.name)
             };
-            for place in places_at(site.bytes.start).1 {
+            let (func, places) = places_at(site.bytes.start);
+            let within = within_of(func, &site.bytes);
+            for place in places {
                 seeds.push(Seed {
                     place,
                     what: site.effect.clone(),
@@ -2640,6 +2652,7 @@ fn read_module(
                     door: door.clone(),
                     line: site.at.line,
                     outside: false,
+                    within: within.clone(),
                 });
             }
         }
@@ -2648,6 +2661,7 @@ fn read_module(
             let (func, from) = places_at(at);
             let line = call.at.line;
             let callee: String = call.callee.chars().filter(|c| !c.is_whitespace()).collect();
+            let within = within_of(func, &call.bytes);
             let edge = |to: u32, how: StepHow, edges: &mut Vec<Edge>| {
                 for &from in &from {
                     if to != from {
@@ -2657,6 +2671,7 @@ fn read_module(
                             line,
                             callee: callee.clone(),
                             how,
+                            within: within.clone(),
                         });
                     }
                 }
@@ -2674,6 +2689,7 @@ fn read_module(
                         door: door.clone(),
                         line,
                         outside,
+                        within: within.clone(),
                     });
                 }
             };
@@ -2873,11 +2889,18 @@ fn read_module(
                     line,
                     callee: format!("{}.{method} (of the {} it gives back)", ty.name, ty.name),
                     how: StepHow::Made,
+                    within: None,
                 });
             }
         }
     }
-    spread(&mut read, &edges, &seeds);
+    let texts: Vec<&str> = module
+        .reads
+        .iter()
+        .map(|reading| &reading.file.facts.text[..])
+        .collect();
+    let handing = Handing::new(texts, &[], false);
+    spread(&mut read, &edges, &seeds, &handing);
     if !natives.is_empty() {
         reaches.insert("native".to_string());
     }
@@ -2960,6 +2983,7 @@ fn mentions(module: &Module<'_>, func: usize, edges: &mut Vec<Edge>, seeds: &mut
                         line: line_of(start),
                         callee: chain.to_string(),
                         how: StepHow::Value,
+                        within: None,
                     });
                 }
             }
@@ -3012,6 +3036,7 @@ fn mentions(module: &Module<'_>, func: usize, edges: &mut Vec<Edge>, seeds: &mut
                     door: door.clone(),
                     line: line_of(start),
                     outside: false,
+                    within: None,
                 });
             }
         }
@@ -3052,94 +3077,5 @@ fn by_name(
     }
     for func in chosen {
         edge(module.funcs[func].place);
-    }
-}
-
-/// What reaches what, up the calls `edges` from what places have
-/// themselves (`seeds`): by certain calls from certain seeds first,
-/// then by any. Each place of `read` gets each effect and each
-/// outside name it reaches, with the call towards it.
-pub(super) fn spread(read: &mut PackageRead, edges: &[Edge], seeds: &[Seed]) {
-    use std::collections::VecDeque;
-    let count = read.places.len();
-    let mut into: Vec<Vec<u32>> = vec![Vec::new(); count];
-    for (index, edge) in edges.iter().enumerate() {
-        into[edge.to as usize].push(index as u32);
-    }
-    let mut by_what: BTreeMap<(bool, &str), Vec<&Seed>> = BTreeMap::new();
-    for seed in seeds {
-        by_what
-            .entry((seed.outside, seed.what.as_str()))
-            .or_default()
-            .push(seed);
-    }
-    let mut effects: Vec<Vec<Got>> = vec![Vec::new(); count];
-    let mut refs: Vec<Vec<Got>> = vec![Vec::new(); count];
-    let mut reached: Vec<u8> = vec![0; count];
-    for ((outside, what), seeds) in &by_what {
-        let mut touched: Vec<u32> = Vec::new();
-        let mut found: HashMap<u32, Got> = HashMap::new();
-        for certain in [true, false] {
-            let mark = if certain { 1 } else { 2 };
-            let mut queue: VecDeque<u32> = VecDeque::new();
-            for seed in seeds {
-                if certain && !seed.certain {
-                    continue;
-                }
-                if reached[seed.place as usize] & mark != 0 {
-                    continue;
-                }
-                reached[seed.place as usize] |= mark;
-                touched.push(seed.place);
-                queue.push_back(seed.place);
-                found.entry(seed.place).or_insert_with(|| Got {
-                    what: (*what).to_string(),
-                    certain: certain && seed.certain,
-                    step: None,
-                    door: Some((seed.door.clone(), seed.line)),
-                });
-            }
-            while let Some(at) = queue.pop_front() {
-                for &index in &into[at as usize] {
-                    let edge = &edges[index as usize];
-                    if certain && !edge.how.certain() {
-                        continue;
-                    }
-                    if reached[edge.from as usize] & mark != 0 {
-                        continue;
-                    }
-                    reached[edge.from as usize] |= mark;
-                    touched.push(edge.from);
-                    queue.push_back(edge.from);
-                    found.entry(edge.from).or_insert_with(|| Got {
-                        what: (*what).to_string(),
-                        certain,
-                        step: Some(Step {
-                            line: edge.line,
-                            callee: edge.callee.clone(),
-                            to: edge.to,
-                            how: edge.how,
-                        }),
-                        door: None,
-                    });
-                }
-            }
-        }
-        for place in touched {
-            reached[place as usize] = 0;
-        }
-        let mut found: Vec<(u32, Got)> = found.into_iter().collect();
-        found.sort_by_key(|(place, _)| *place);
-        for (place, got) in found {
-            if *outside {
-                refs[place as usize].push(got);
-            } else {
-                effects[place as usize].push(got);
-            }
-        }
-    }
-    for (place, (effects, refs)) in effects.into_iter().zip(refs).enumerate() {
-        read.places[place].effects = effects;
-        read.places[place].refs = refs;
     }
 }

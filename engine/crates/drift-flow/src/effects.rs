@@ -429,6 +429,12 @@ pub struct EffectSite {
     /// True of a table's door.
     #[serde(default = "yes")]
     pub certain: bool,
+    /// Of a door read of a package, of an effect configuration is told
+    /// by (`env`): every call on the way is certain, and the package
+    /// uses what it read inside and does not hand it out of the name
+    /// called (a debug switch). `certain` is then false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inside: bool,
 }
 
 impl EffectSite {
@@ -1345,6 +1351,7 @@ impl Doors {
                 native: hit.door.native,
                 origin: Origin::Table,
                 certain: true,
+                inside: false,
             }
         };
         let mut found: Vec<EffectSite> = Vec::new();

@@ -26,3 +26,4 @@ node_modules/
 !/engine/crates/drift-flow/tests/apps/packages_js/**/node_modules/
 !/engine/crates/drift-flow/tests/apps/packages_js/**/dist/
 !/engine/crates/drift-flow/tests/apps/packages_js/**/build/
+!/engine/crates/drift-flow/tests/apps/env_handed/**/node_modules/

@@ -8,7 +8,10 @@
 //! (`reaches`), and for each of its names the folder calls, the
 //! effects that name reaches: each with whether every call between
 //! the name and the runtime's door was worked out by an import or as
-//! a function's own (`certain`), and the door (`via`).
+//! a function's own (`certain`), and the door (`via`). An effect
+//! configuration is told by that the package reads only for itself,
+//! and does not hand out of the name, says so (`inside = true`, with
+//! `certain = false`: docs/flow.md, "Handed out").
 //!
 //! It is written one way ([`Lock::written`]): packages by language
 //! and name, names and effects in order, one fixed layout, and
@@ -64,6 +67,10 @@ pub struct LockedEffect {
     /// The door at the end: `http.client.HTTPConnection`. Empty where
     /// a person declared the effect and named none.
     pub via: String,
+    /// Whether what the package read is used inside it and not handed
+    /// out of the name (a debug switch): then not certain.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub inside: bool,
 }
 
 /// One name of a package that the folder calls.
@@ -115,6 +122,8 @@ struct EffectFile {
     effect: String,
     certain: Option<bool>,
     via: Option<String>,
+    #[serde(default)]
+    inside: bool,
 }
 
 #[derive(Deserialize)]
@@ -245,8 +254,9 @@ fn checked(package: PackageFile) -> Result<Locked, String> {
             .into_iter()
             .map(|effect| LockedEffect {
                 effect: effect.effect.trim().to_string(),
-                certain: effect.certain.unwrap_or(true),
+                certain: effect.certain.unwrap_or(true) && !effect.inside,
                 via: effect.via.unwrap_or_default(),
+                inside: effect.inside,
             })
             .collect();
         effects.sort();
@@ -381,10 +391,11 @@ impl Lock {
                 out.push_str("effects = [\n");
                 for effect in effects {
                     out.push_str(&format!(
-                        "    {{ effect = {}, certain = {}, via = {} }},\n",
+                        "    {{ effect = {}, certain = {}, via = {}{} }},\n",
                         quoted(&effect.effect),
                         effect.certain,
                         quoted(&effect.via),
+                        if effect.inside { ", inside = true" } else { "" },
                     ));
                 }
                 out.push_str("]\n");

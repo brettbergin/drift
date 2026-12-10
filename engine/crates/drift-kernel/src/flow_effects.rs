@@ -29,7 +29,7 @@ struct EffectsArgs {
 
 /// A site as it is answered.
 fn site_json(site: &EffectSite) -> Value {
-    json!({
+    let mut answer = json!({
         "effect": site.effect,
         "module": site.module,
         "name": site.name,
@@ -43,7 +43,12 @@ fn site_json(site: &EffectSite) -> Value {
         "native": site.native,
         "origin": site.origin.word(),
         "certain": site.certain,
-    })
+    });
+    // What a package reads only for itself, and does not hand out.
+    if site.inside {
+        answer["inside"] = json!(true);
+    }
+    answer
 }
 
 /// The effect sites of one file.

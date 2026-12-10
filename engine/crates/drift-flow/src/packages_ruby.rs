@@ -2502,6 +2502,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                     certain: certain && seed.certain,
                     step: None,
                     door: Some((seed.door.clone(), seed.line)),
+                    inside: false,
                 });
             }
             while let Some(at) = queue.pop_front() {
@@ -2523,6 +2524,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                             how: edge.how,
                         }),
                         door: None,
+                        inside: false,
                     });
                 }
             }
@@ -2849,6 +2851,7 @@ impl Linker<'_> {
                     certain: got.certain,
                     via: door,
                     chain: lines,
+                    inside: false,
                 }],
             );
         }
@@ -2892,6 +2895,7 @@ impl Linker<'_> {
                             certain: got.certain && sure && one.certain,
                             via: one.via.clone(),
                             chain,
+                            inside: false,
                         }],
                     );
                 }
@@ -2999,6 +3003,7 @@ impl Linker<'_> {
                             chain: vec![format!(
                                 "{name} is not written in Ruby in {gem}, which is compiled: what it does is not read"
                             )],
+                            inside: false,
                         });
                     }
                 }
@@ -3439,6 +3444,7 @@ fn read(
                 native: effect.effect == "native",
                 origin,
                 certain: effect.certain,
+                inside: effect.inside,
             },
         ));
     };
@@ -3513,6 +3519,7 @@ fn read(
                                 certain: effect.certain,
                                 via: effect.via.clone(),
                                 chain: Vec::new(),
+                                inside: effect.inside,
                             })
                             .collect(),
                         origin,
@@ -3530,6 +3537,7 @@ fn read(
                                 certain: true,
                                 via: String::new(),
                                 chain: Vec::new(),
+                                inside: false,
                             })
                             .collect(),
                         origin,

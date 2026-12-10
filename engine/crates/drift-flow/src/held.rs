@@ -643,6 +643,12 @@ fn why(
         ));
     } else if !sure {
         said.push_str("; the call is not sure to be of it");
+    } else if !certain && site.inside && site.origin != Origin::Declared {
+        said.push_str(
+            "; used inside, not handed out: the package reads it for itself (a switch of its \
+             own) and does not hand it out of the name, so it is not configuration and never \
+             holds",
+        );
     } else if !certain && site.origin == Origin::Lock {
         said.push_str(
             "; by a method's name inside the package, as .drift/effects.lock records it \

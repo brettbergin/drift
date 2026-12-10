@@ -1193,6 +1193,37 @@ Nothing of a file's own facts changes, so nothing kept of a file is
 read through again because a package was read, and no path changes:
 a path is worked out as it was.
 
+**Handed out.** A package's read of the environment is configuration
+only where the package hands what it read out of the name the folder
+calls. Most packages read the environment for themselves: go-md2man's
+`Render` reads `MD2MAN_DEBUG` to decide whether to wrap what renders,
+semver reads `NODE_DEBUG` to decide whether to log. Neither gives the
+folder configuration, and a second config reader they are not. So of
+an `env` effect (and any under it but `env.write`) the read of a
+package keeps, at the door and at each call on the way from the name
+to it, whether what the door or the call gives back is handed out of
+the function it is in, by the names Flow follows (`link.rs`): it is in
+what a `return` hands back; or it is put in a member of what the
+function calls its own or is handed (`self.home = os.environ["X"]`,
+`this.home = process.env.X`, `s.Home = os.Getenv("X")` with `s`
+returned), or in a value written out with a brace that is returned or
+put in a name (`return &Config{Home: os.Getenv("X")}`); or the
+function's body is a value (`lambda: ...`, `(n) => ...`); or, in Rust,
+the function ends with it. What is only tested (`if
+os.Getenv("X") != ""`), or put in a name that is only tested, is used
+inside. An effect reached by certain calls only where something on
+the way is used inside is `certain = false` with `inside = true`, in
+the read and in the lock (`{ effect = "env", certain = false, via =
+"os.Getenv", inside = true }`): said with the reason "used inside, not
+handed out", and it never holds. In weighing which capability a call
+carries (Capabilities, `weight`), such an effect is weighed only where
+nothing else fits, and never outweighs what the call certainly does.
+It is by names, roughly, as all of Flow is: a function that hands back
+an error it got from a call that read the environment is taken to hand
+the read out. The folder's own read of the environment
+(`os.environ["X"]` in its files) is a door of the table and is
+configuration as before.
+
 **What is missed.** What a package does only when a value says so:
 `boto3.client("s3")` builds its client from data, and no network is
 found; `sqlalchemy.create_engine(url)` picks its driver by the URL,
