@@ -9,11 +9,18 @@
 //! so nothing of the machine's has a say and nothing outside the
 //! test's folder is written. They need the packs' grammars built:
 //! `make grammars`.
+//!
+//! The check a window asks for runs in this process too, and finds the
+//! packs as `drift-check` does: by `DRIFT_PACKS`, or in a folder above
+//! the executable. The second holds only where cargo builds inside the
+//! checkout, and CI builds outside it (`CARGO_TARGET_DIR`), so every
+//! test here says where the packs are before anything else (`packs`).
 
 mod common;
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Once;
 
 use common::{APP, APP_CHECKED, Repo, committed};
 use drift_gate::install::{self, Missing};
@@ -23,6 +30,24 @@ use drift_gate::status;
 use serde_json::json;
 
 const ADA: &str = "ada@example.com";
+
+/// Tells this process where this checkout's packs and grammars are, as
+/// `common` tells each `drift-check` it runs. Every test calls this
+/// first, so the environment is written once, before any test reads it
+/// or starts a program that does.
+fn packs() {
+    static TOLD: Once = Once::new();
+    TOLD.call_once(|| {
+        let top = common::checkout();
+        // SAFETY: the tests of this file all begin here, and `Once`
+        // holds the others until this has returned, so nothing in this
+        // process reads the environment while it is written.
+        unsafe {
+            std::env::set_var("DRIFT_PACKS", top.join("packs"));
+            std::env::set_var("DRIFT_GRAMMARS", top.join("build/grammars"));
+        }
+    });
+}
 
 /// A repository whose one commit holds `app`, which says for itself
 /// where its hooks are and who its person is.
@@ -57,6 +82,7 @@ fn program() -> PathBuf {
 
 #[test]
 fn a_folder_in_no_checkout_says_so() {
+    packs();
     let folder = Repo::folder();
     let why = status::of(&folder.root()).unwrap_err();
     assert!(why.contains("is not in a checkout"), "{why}");
@@ -66,6 +92,7 @@ fn a_folder_in_no_checkout_says_so() {
 
 #[test]
 fn the_gate_is_installed_asked_about_and_taken_out_without_the_command() {
+    packs();
     let repo = own(APP_CHECKED);
     let before = status::of(&repo.root()).unwrap();
     assert!(before.installed.is_none());
@@ -133,6 +160,7 @@ fn the_gate_is_installed_asked_about_and_taken_out_without_the_command() {
 
 #[test]
 fn a_commit_round_the_gate_that_breaks_an_assertion_says_what_its_check_said() {
+    packs();
     let repo = own(APP_CHECKED);
     install::install_at(&repo.root(), &program(), Missing::Block).unwrap();
     repo.write("app.py", APP);
@@ -157,6 +185,7 @@ fn a_commit_round_the_gate_that_breaks_an_assertion_says_what_its_check_said() {
 
 #[test]
 fn sealing_starts_stands_goes_stale_and_is_approved_with_no_terminal() {
+    packs();
     let repo = own(APP_CHECKED);
     // Not adopted: nothing is sealed, and nothing blocks.
     let none = sealing::status_of(&repo.root()).unwrap();
@@ -243,6 +272,7 @@ fn sealing_starts_stands_goes_stale_and_is_approved_with_no_terminal() {
 
 #[test]
 fn a_key_that_is_no_owners_signs_nothing() {
+    packs();
     let repo = own(APP_CHECKED);
     key(&repo);
     sealing::seal_folder(
