@@ -81,8 +81,8 @@ drift gate accept FINGERPRINT... --why REASON
   goes through makes it another.
 - What the base breaks is kept under git's own folder,
   `.git/drift/check-cache/<tree>-<hash>.json`, by the commit's tree and
-  by a hash of the assertions, the folder in the repository, and
-  drift's version, so a second check against the same commit checks
+  by a hash of the assertions (and of `.drift/effects.lock`, where
+  there is one), the folder in the repository, and drift's version, so a second check against the same commit checks
   one tree, not two. What `--commit` finds is kept the same way, so
   the commit made after it has its base already.
 - **A change is checked by reading what changed.** Where every
@@ -95,8 +95,12 @@ drift gate accept FINGERPRINT... --why REASON
   compares the two), and a commit to a repository of twelve thousand
   files is checked in about a second instead of twenty
   (docs/assertions-proof.md). `--whole` reads everything. A requirement
-  about paths, more than 2000 files changed, or assertions on disk
-  that are not staged: everything is read.
+  about paths, a requirement over a capability (whether a call carries
+  one can turn on files beside it: a module of the folder's that
+  shadows a library's name, a package installed in the folder), more
+  than 2000 files changed, or assertions on disk that are not staged:
+  everything is read. A gitlab checkout of 8,464 files with three
+  capabilities required is about 9 seconds so.
 - What is staged and checked is kept as a commit's is, by its tree: it
   is the base of the commit after it.
 - **A call that was there is not new because the function around it
@@ -141,6 +145,26 @@ as the engine finds them (docs/flow.md, Architecture rules):
   `only_in`). It is one place, not a path: the report says what is
   called, which calls the requirement is about, and every place they
   are allowed.
+- **A call that carries a capability outside its one way**
+  (`capability`, `only_in`; docs/capabilities.md). It is one place
+  too, said with three lines:
+
+  ```
+  breaks: http (HTTP calls): http.client.HTTPSConnection is called here, outside app/net/client.py::request
+  why: http.client.HTTPSConnection reaches net.http (a door of the runtime)
+  use: app.net.client.request, defined at app/net/client.py:5
+  ```
+
+  `why` names the door of the runtime, or the package, its version,
+  how its effect is known (`read`, `lock`, `declared`) and the door
+  inside it. A call blocks only where it holds: sure, and of a door,
+  or of a package whose effect drift worked out with no call by a
+  name alone, or that `.drift/effects.lock` records. Anything else is
+  said under "Not sure", with its `why`, and never blocks. With
+  `no_unrecorded = true` a call of a package the lock does not name
+  breaks it too: "unrecorded package NAME: run drift capabilities
+  sync". The base is checked with the lock as it is now, so recording
+  a package does not make what already called it new.
 
 **What drift could not tell of never blocks.** Where the engine says
 `uncertain` (a write handed a field of an object, a name from another
@@ -191,7 +215,8 @@ key the repository does not hold, by the installed `ssh-keygen`: drift
 has no key and no crypto of its own, and looks at nothing about who or
 what runs it.
 
-Three files, kept with the code:
+Three files, kept with the code (four, where the folder has
+`.drift/effects.lock`, below):
 
 - `.drift/owners`: whose keys count, a line each in git's
   allowed-signers form. A folder that has this file has its assertions
@@ -221,6 +246,19 @@ Three files, kept with the code:
   -----END SSH SIGNATURE-----
   """
   ```
+
+  Where the folder has `.drift/effects.lock` (what its packages do,
+  which decides what a capability's requirement holds; docs/flow.md,
+  "The effects lock") the seal holds its hash too, as `lock =
+  "sha256:..."` after `owners`, and what is signed has a line `lock
+  sha256:...` after the owners line. A seal without it was made where
+  there was no lock (or by a drift before the lock was sealed): it
+  stands while there is none, and a lock that appears is a change to
+  seal. What changed in it is said: a package added (`stronger` when
+  read, `weaker` when a person declared it), removed, or of another
+  version, and loudest, `EFFECT LOST: requests.get: net.http`, an
+  effect no longer recorded, whose calls a requirement no longer
+  holds.
 
   Each hash is the SHA-256 of the file with CRLF line ends read as LF.
   A file that is not there is said as the hash of nothing
@@ -504,6 +542,11 @@ Encryption (cipher): 4 ways, 10 uses
   glob of files (`cipher=app/security`), several with commas between,
   and `--choose` again for another family. A family done one way can
   be chosen too, which keeps a second way from appearing.
+- **Capabilities** are listed after the families, a line each with how
+  many ways and files (`drift capabilities` lists the ways), and
+  `--capability http=app/net/client.py::request` makes one the only
+  way, as `drift capabilities choose` does (below). `--json` has them
+  as `capabilities`, and what was chosen as `capabilities_chosen`.
 - **What is written.** Into `.drift/flow.toml`, by the engine's
   `flow.config_edit`, so that comments and every other line stay: a
   requirement `One way to encrypt` (`calls = "cipher"`, `only_in` the
@@ -535,6 +578,52 @@ refuse the commit, listing the requirement added and each break
 accepted; `--json` says `waits_for_seal`. Where they are not, it
 offers `drift gate seal --init`. Either way it names `drift gate
 install`, which is what holds every commit to what was written.
+
+## Capabilities: drift capabilities
+
+How a folder does each capability today (calling out over HTTP,
+reading its configuration, running programs; docs/capabilities.md),
+and choosing one way of one. The same program as the gate:
+`drift capabilities ...` is `drift-check capabilities ...`.
+
+```
+drift capabilities [PATH] [--capability NAME] [--all] [--json]
+drift capabilities explain FILE:LINE [PATH] [--json]
+drift capabilities sync [PATH] [--check] [--live] [--json]
+drift capabilities choose CAP=PLACE[,PLACE] [PATH] [--package NAME]...
+                   [--no-accept] [--no-unrecorded] [--dry-run] [--json]
+```
+
+- With no word, the census (`flow.capabilities_poll`): the
+  capabilities ranked by spread, the quiet ones (logging, the clock)
+  only with `--all`, each with its ways grouped by what they go
+  through, each way `sure` or `not sure`, the sanctioned first; the
+  first 10 of each, every one with `--all`.
+- `explain app/billing/ping.py:5` says what the line carries, by which
+  door or package (and how the package's effect is known), the chain
+  of calls to the door (`flow.why`), and what a requirement says
+  there: whether it breaks it (and blocks, is accepted, or is not
+  sure), with the ways to use.
+- `sync` writes `.drift/effects.lock` from a read of the folder's
+  packages (`flow.lock_write`): what the lock lacks is added, and with
+  `--live` every installed package is read again. It says each change.
+  `--check` writes nothing and exits 1 if the lock would change, for
+  CI. What it writes waits for a seal, as any change to `.drift` does.
+- `choose http=app/net/client.py::request` promotes
+  (`flow.capabilities_promote`): the capability's `sanctioned` and the
+  requirement `one way to <does>` (`capability`, `only_in`, a message
+  naming what to call) in `.drift/flow.toml`, the lock where calls of
+  a package carry the capability and are not yet recorded, and each
+  call that breaks it today accepted in `.drift/accepted.toml`, by
+  git's `user.name`, as `there when http was given one way` (those
+  drift is not sure of too). `--package httpx` says the package's
+  calls are the capability; `--no-accept` accepts nothing;
+  `--no-unrecorded` writes `no_unrecorded = true`; `--dry-run` writes
+  nothing (`flow.capabilities_propose`). A place where nothing carries
+  the capability is refused, exit 2.
+
+Exit status: 0 done; 1 `sync --check` found the lock would change; 2
+the folder or what was asked cannot be read.
 
 ## Where the packs are
 
@@ -647,6 +736,17 @@ from 1; columns are UTF-16 units, as the engine's are.
   says, and nothing is known by it), and the places it may be made.
   Its `steps` are the one place, of kind `site`, with `to` what is
   called, as `shown` says it.
+- `capability` is there only for a call that carries a capability
+  outside its one way (and `only_here` then has the capability's name
+  as `calls`): `{capability, title, door, why, origin, package, holds,
+  use, unrecorded_package}`: the door or the package it goes out by,
+  how drift knows (`why`, as the text says it), how the effect is
+  known (`table`, `read`, `lock`, `declared`), the package as
+  `name@version` or null, whether it holds (blocks when sure; not sure
+  otherwise), the sanctioned ways as `{place, said, file, line}`, and
+  for `no_unrecorded` the package the lock does not record. A
+  requirement over a capability has `capability`, `only_in`, and
+  `no_unrecorded` where it says it. Added to `schema` 1.
 - A break's `status` is `blocking`, `existing` (broken at the base
   too), or `accepted` (then `accepted` is its entry: `fingerprint`,
   `requirement`, `by`, `at`, `why`, `where`, each null if not said).
@@ -685,8 +785,10 @@ before, and `note` for what drift is not sure of; and with `--base` a
 `baselineState` of `new` or `unchanged`. An accepted break is
 suppressed (`external`, `accepted`, its `why` as the justification).
 A result's `properties` have its `status`, `uncertain`, and `by`, and
-for a call made where it may not be `calls`, `callee`, and `only_in`;
-its message says where the call may be made, and its code flow is the
+for a call made where it may not be `calls`, `callee`, and `only_in`,
+and for one that carries a capability `capability`, `door`, `why`, and
+`use` too; its message says where the call may be made (and for a
+capability its `breaks`, `why`, and `use`), and its code flow is the
 one place.
 A seal that does not stand is a result of its own, of the rule
 `drift/seal`, at the file that changed (or `.drift/seal`), level

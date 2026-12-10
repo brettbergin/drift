@@ -1551,7 +1551,8 @@ message = "encrypt with app.security.crypto.encrypt"   # optional
   function name them, and a Go method's receiver does. A call in a
   function written inside the one named is inside it.
 - **`from`, `to`, `through`, and `by`** do not go with `calls`: the file is
-  refused if they are there, and so is `only_in` without `calls`.
+  refused if they are there, and so is `only_in` without `calls` or
+  `capability` (below).
 - **What is said** at a call outside is the requirement's `message`,
   or what is called and where it may be: "One way to encrypt: Fernet is
   called here, outside app/security/crypto.py".
@@ -1561,6 +1562,58 @@ moving do not change: of a path, the requirement and the path's
 fingerprint; of a call, the requirement, the mark, the file, the
 functions the call is in, and what is called (a second such call in one
 function is known by its turn).
+
+**Over a capability.** `capability` in place of `calls` holds what
+carries a capability (Capabilities, below) to its places: every call
+the folder makes across its edge that carries it, by a door of the
+runtime or by a name of a package, is to be made inside `only_in`.
+
+```toml
+[[require]]
+name = "one way to call out over HTTP"
+capability = "http"
+only_in = ["app/net/client.py::request"]
+message = "Call out over HTTP with app.net.client.request"   # optional
+no_unrecorded = true   # optional: a package the lock does not name breaks it too
+```
+
+- It goes alone: `calls`, `from`, `to`, `through`, and `by` are
+  refused beside it, and `only_in` is required. `no_unrecorded`
+  without `capability` is refused.
+- Each call breaks it once, where it is, whatever effects of the
+  capability it has. What is said is the message, or "one way to call
+  out over HTTP: http.client.HTTPSConnection is http here, outside
+  app/net/client.py::request"; `arch.poll` gives the break a
+  `capability` with the door or package, how drift knows (`why`), and
+  the sanctioned ways to `use`, each with where it is defined.
+- A call breaks it surely only where it holds (Whether a site holds,
+  above): sure, and a door of a table, or a package's name whose
+  effect was worked out with no call by a name alone or is recorded in
+  `.drift/effects.lock`. Every other call that carries the capability
+  is a break that is not sure (`uncertain`), said and never counted.
+- With `no_unrecorded = true`, each call outside the places of a
+  package the folder imports that the lock does not name breaks it
+  too: "unrecorded package loose: run drift capabilities sync", not
+  sure where the call is not.
+- A file the folder leaves out (`ignore`, `node_modules`, ...) is not
+  the folder's edge, and breaks nothing.
+- Its fingerprint is of the requirement, the capability, the file,
+  the functions the call is in, and what is called, with its turn for
+  a second such call in one function: lines moving do not change it,
+  and the gate pairs a call whose function was renamed as it does for
+  `calls`.
+
+`flow.capabilities_propose` says what choosing ways as a capability's
+one way would write and break, writing nothing; `flow.capabilities_promote`
+writes it (the capability's `sanctioned` and `packages`, the
+requirement, the lock where calls of a package carry the capability
+and were only read, and, unless `accept` is false, what breaks it
+today in `.drift/accepted.toml`, those not sure of too, `why` "there
+when http was given one way"); a second promote of the capability adds
+its places to the one requirement. `flow.capabilities_demote` takes the
+requirement out and keeps the capability, and says the accepted
+entries it leaves behind (orphaned). `drift capabilities choose` is the
+same at the command line (docs/gate.md).
 
 **Families** are marks the packs ship, of kinds a person need not
 write: `cipher`, `password-hash`, `hash`, `token`, `random`,
@@ -1731,8 +1784,24 @@ functions = ["app/money.py::add", "app/money.py::Money.round"]
   and said (`problems`) if it has neither `effects` nor `functions`.
 - **`sanctioned`** are the ways the folder has chosen, each
   `file::function` as `only_in` writes one, or a file for its top. It
-  marks those ways in the census and holds nothing yet: a requirement
-  does (docs/capabilities.md, C6).
+  marks those ways in the census, and is what a requirement over the
+  capability says to `use`; it holds nothing alone: a requirement
+  (`capability =`, Only here, above) does.
+- **`weight`** decides which capability a call of a package's name
+  carries when its effects fit several: only the heaviest (shipped:
+  `http` 100, `network` 90, `database` 100, `subprocess` 80,
+  `encryption`, `hashing` and `signing` 70, `files-write` 60, `config`
+  50, `random` 40, `files-read` 30, `clock` 20, `logging` 10; 50 where
+  none is said). `requests.get` reads the environment and opens a
+  socket on its way to HTTP: it is `http` alone. A call of a door of
+  the runtime carries every capability it fits.
+- **`packages`** are packages, by the name they are imported by, whose
+  calls are this capability and no other of what it **`claims`**
+  (effects; left out, the roots of its effects: `net` for `http`): a
+  call of `httpx` with an effect under `net` is `http` and not
+  `network`, whatever weights say. `claims` without `packages` is
+  refused. The census and a requirement decide this one way
+  (`Capabilities::carried`).
 - **`functions`** are the functions a person pointed at, each
   `file::function`. They are ways of the capability whatever they do.
   What a function looks like (a fingerprint) is not read yet and will
@@ -2052,7 +2121,7 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.packages_poll` | `packages`, `chains?`                       | `{done, cancelled, phase, files, read, package, packages_read, packages_wanted, problems, lock}`, and once done `{locked, live, roots, packages, unrecorded, unrecorded_names, unknown, stale, parsed, sites, truncated}`: each package as `{language, name, direct, version, distribution, found, how, digest, reaches, names, native, imports, not_found, files, parsed, cached, millis, cut, dropped}`, each name as `{name, effects, origin, calls, unresolved, recorded}`, each effect `{effect, certain, via}` and its `chain` if asked |
 | `flow.packages_cancel` | `packages`                                | Calls it off and forgets it |
 | `flow.packages_wait` | `packages`                                  | For tests: does not answer until the read is done |
-| `flow.lock_write` | `workspace`, `packages`                        | `{path, written, packages, bytes, changes, unknown, live}`: writes `.drift/effects.lock` from a read that is done (The effects lock, above); `changes` has `lines`, what differs in words |
+| `flow.lock_write` | `workspace`, `packages`, `dry_run?`            | `{path, written, differs, packages, bytes, changes, unknown, live}`: writes `.drift/effects.lock` from a read that is done (The effects lock, above), or with `dry_run` writes nothing and says whether it `differs`; `changes` has `lines`, what differs in words |
 | `flow.lock_read` | `workspace`                                     | `{path, exists, packages, problems}`: the lock as it is |
 | `flow.summary_start` | `workspace`, `depth?`, `calls?`             | `{summary, listing}`: a number for the folder's effect summaries (Effect summaries, above). A folder has one at a time |
 | `flow.summary_poll` | `summary`, and any of `file`, `effect`, `sure`, `chains`, `offset`, `limit` | `{done, cancelled, phase, files, read, tests_left_out, problems, truncated, unfinished, places, counts, total, offset, functions}`: `phase` is `reading`, `following`, `done`, or `cancelled`; each function as `{file, function, place, at, effects, crossings, wrapper, callers, unsure_callers}`, each effect `{effect, sure, depth, cut}`, with `chain`, `door` and `lines` if `chains` |
@@ -2065,6 +2134,9 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.capabilities_start` | `workspace`, `summary?`, `depth?`      | `{capabilities, listing}`: a number for the census over capabilities (above). A folder has one at a time |
 | `flow.capabilities_poll` | `capabilities`, and any of `capability`, `offset`, `limit`, `chains` | `{done, cancelled, phase, files, read, tests_left_out, problems, truncated, unfinished, total, capabilities}`: each capability as `{name, title, does, effects, except, quiet, folder, ways_total, ways_sure, vias, files, sanctioned, sanctioned_missing, offset, more, groups}`, each group `{via, language, from, total, ways}` |
 | `flow.capabilities_cancel` | `capabilities`                        | Calls it off and forgets it |
+| `flow.capabilities_propose` | `capabilities`, `capability`, `sanctioned`, `packages?`, `no_unrecorded?` | `{capability, title, entry, requirement, edits, written, path, allowed, blocking, not_sure, files, lock, lock_changes, already, problems}`: what making the places the capability's one way would write and break (Only here, above), nothing written |
+| `flow.capabilities_promote` | as propose, and `accept?`, `by?`      | What propose says, and `{wrote, accepted, waits_for_seal}`: writes the rules, the lock where needed, and what breaks it today as accepted |
+| `flow.capabilities_demote` | `workspace`, `capability`             | `{capability, removed, edits, orphaned, path, waits_for_seal}`: takes the requirement over the capability out, keeps the capability, says its accepted entries orphaned |
 | `flow.capabilities_wait` | `capabilities`                          | For tests: does not answer until the census is over |
 | `flow.census_start` | `workspace`, `kinds?`                        | `{census, listing}`: a number for the census. A folder has one at a time |
 | `flow.census_poll` | `census`                                      | `{done, cancelled, phase, files, read, tests_left_out, families, problems}`: `phase` is what it is doing (`reading`, `counting`, `done`, `cancelled`); each family as `{kind, title, calls, uses, ways, libraries, callees}`, and each way as `{kind, function, file, place, at, calls, direct, callers, unsure, caller_sites}` (The census, above) |
@@ -2079,7 +2151,7 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.origin_cancel` | `origin`                                    | Calls it off and forgets it |
 | `flow.origin_wait` | `origin`                                      | For tests: does not answer until it is over |
 | `arch.start`   | `workspace`                                       | `{check, listing}`: a number for the check of the folder's requirements. A folder has one at a time |
-| `arch.poll`    | `check`                                           | `{done, cancelled, files, read, requirements, broken, truncated, problems}`: each requirement as `{name, from, to, through, calls, only_in, broken}` (with `by: "value"` if it is by value, and `uncertain`, how many drift could not tell of, if any), and each break as `{requirement, through, by, uncertain, said, file, at, fingerprint, path}`, `file` and `at` being the path's sink or the call, and `uncertain` whether drift could not tell (said as information, and not counted in `broken`). A call made outside where it may be has `calls`, `callee`, and `only_in` too, and its `path` is the call alone, at both ends. Answered done for the first time, what is broken is marked in what is open |
+| `arch.poll`    | `check`                                           | `{done, cancelled, files, read, requirements, broken, truncated, problems}`: each requirement as `{name, from, to, through, calls, only_in, broken}` (with `by: "value"` if it is by value, and `uncertain`, how many drift could not tell of, if any), and each break as `{requirement, through, by, uncertain, said, file, at, fingerprint, path}`, `file` and `at` being the path's sink or the call, and `uncertain` whether drift could not tell (said as information, and not counted in `broken`). A call made outside where it may be has `calls`, `callee`, and `only_in` too, and its `path` is the call alone, at both ends; one that carries a capability has `capability` too (the door or package, `why`, `use`), and its requirement `capability` and `no_unrecorded`. Answered done for the first time, what is broken is marked in what is open |
 | `arch.cancel`  | `check`                                           | Calls it off and forgets it |
 | `arch.wait`    | `check`                                           | For tests: does not answer until the check is over |
 
