@@ -651,7 +651,7 @@ part of that plan: a file's own sites, by the runtime's names, in
 Python, JavaScript, TypeScript, TSX, Go, Rust and Ruby. What a
 function reaches through the functions it calls is "Effect
 summaries", below; what a package the folder uses reaches is
-"Dependencies", below that, for Python so far.
+"Dependencies", below that, for Python and Ruby so far.
 Python is shown first; Rust and Ruby say what is called in their own
 ways, below.
 
@@ -1053,8 +1053,9 @@ package reaches is worked out by reading it: the package's files are
 read with the reader that reads the folder, each function of it is
 summed up as a folder's functions are, and each name the folder calls
 is given the effects its function reaches. No interpreter is run and
-nothing is installed: a package is files. This stands for Python;
-see "Other languages" below.
+nothing is installed: a package is files. This stands for Python,
+and for Ruby by the constant a call is sent to ("Ruby", below); see
+"Other languages" below.
 
 **Where packages are.** In three places, in this order, and a package
 found in one is not looked for in the next:
@@ -1197,6 +1198,99 @@ better says so in the lock.
 calls followed 12 deep through re-exports; what is left out is said
 (`cut`, `truncated`).
 
+**Ruby.** A gem is read where it is installed, as a Python package
+is, and what is looked up is the constant a call is sent to: Ruby
+has no import that says which gem `Faraday` is (`require` loads a
+file), so `Faraday.get(url)` is `faraday`'s because `faraday` is the
+gem that opens `Faraday`. No `ruby`, `bundle` or `gem` is run.
+
+- **Which gems.** The folder's `Gemfile.lock`: each gem of its `GEM`,
+  `GIT` and `PATH` sections at its version (`pg (1.7.1)` and its
+  platform builds are one gem). A `PATH` gem inside the folder is the
+  folder's own code. Ruby's own gems (`json`, `net-http`, `uri`,
+  `logger`, ...) are the runtime's whatever the lock says. With no
+  `Gemfile.lock`, a gem is what the folders `[dependencies] ruby`
+  lists hold, at its highest version, and that is said (`problems`).
+- **Where.** `<name>-<version>` in a folder of gems, the first that
+  has it: the folder's `vendor/bundle/ruby/*/gems` (and what
+  `.bundle/config` or `$BUNDLE_PATH` sets), what `[dependencies]
+  ruby` lists, `$GEM_HOME`, each of `$GEM_PATH`, `~/.gem/ruby/*`,
+  `~/.local/share/gem/ruby/*`, rbenv's, rvm's and asdf's, then the
+  system's (`/usr/lib/ruby/gems/*`, `/usr/local/lib/ruby/gems/*`,
+  `/var/lib/gems/*`). A gem from git is under `bundler/gems/<name>-
+  <revision>`. The variables and the home folder are what whoever asks
+  says (`Environment`); nothing is read from the process here.
+- **Which gem a constant is of.** A call sent to a constant path
+  (`Faraday::Connection.new`) whose first name the folder does not
+  open itself (a `class` or `module` of its own files, as Ruby looks
+  it up from where the call is) is looked for among the gems. A cheap
+  pass over each installed gem's `lib` (line by line, kept by its
+  files' names and sizes) says which classes and modules it opens,
+  and over its C extension (`rb_define_module("Oj")`) which constants
+  that defines. One gem opens the path's first name: it is that
+  gem's, sure. Several (`Faraday` is opened by `faraday` and by
+  `faraday-net_http`): the longest part of the path one of them
+  defines decides, where defining is having the file of its name
+  (`Faraday` and `lib/faraday.rb`, `Net::HTTP::Persistent` and
+  `lib/net/http/persistent.rb`), or failing that opening it. Still
+  several, and the call is each one's and not sure. A path the pack's
+  table names (`Net::HTTP`, `PG`, `BCrypt::Password`) or whose first
+  name is Ruby's own (`File`, `JSON`, `Net`, `String`) is never a
+  gem's, unless a longer part of it is defined by one
+  (`Net::HTTP::Persistent`). Only the gems that own a constant the
+  folder calls are read through, and the gems their calls go to.
+- **Inside a gem**, as in a Python package, a link is certain where
+  the text says what is called: a call sent to a constant of the gem
+  (`Request.get`: its own method, `def self.`, `class << self`,
+  `extend self`, `module_function`, by what it is made from, the
+  modules it extends, and what a module it takes in extends in its
+  `self.included`); a class made (`Client.new`: its `initialize`); a
+  call sent to nothing or to `self`, to a method of the same class
+  of the same kind, written with brackets or not (`current = http`);
+  `super`; and a method of what the class makes (`new.get(*args)`,
+  `Client.new(..).get`). By a name alone, and not certain: a method of
+  a value (`conn.request`), first among the classes the value is
+  named for (`connection_adapter.call` is `ConnectionAdapter`'s), then
+  among the gem's methods of that name, the calling file's first,
+  with the safeguards Python has (at most 3 families, 16 methods,
+  never a method Ruby's values have, never out of the gem); what a
+  class hands on (`def_delegators :session, :fetch`, `def_delegator`,
+  `delegate :get, to: :client`); and a name a constant does not
+  have where the class has `method_missing`. A class's own `new` that
+  makes another (`Faraday.new`) takes hold of what it makes, not
+  certainly. A call of another gem's constant goes on in that gem;
+  one of a class the gem's class is made from outside it
+  (`class Client < ::RedisClient`) too.
+- **A name the folder calls.** `Const::Path.method` is that method;
+  `Const::Path.new` is every method of the class and of what it is
+  made from, as a Python class is. A name of a gem with a C extension
+  (`ext/*/extconf.rb`, a `.so` or `.bundle` in `lib`) that is not
+  written in Ruby (`Oj.dump`) is `native`: certain where only the C
+  defines its constant, not certain where Ruby opens the constant and
+  the method may be made some other way. The lock writes a name as
+  Ruby does (`Faraday.get`, under the package `faraday`).
+- **Not installed.** A constant no installed gem opens is `unknown`,
+  said by the gem of the lock whose name spells it (`rest-client` of
+  `RestClient`, `net-http-persistent` of `Net::HTTP::Persistent`), or
+  by the constant where none does. Nothing is guessed of its effects.
+  A first name the folder opens or sets anywhere, at any depth
+  (`ALL = [...]` in a class), is taken as the folder's and not said,
+  as Ruby would most likely find it there.
+
+What is missed, read by hand on faraday, httparty, rest-client, redis,
+jwt, dotenv, sidekiq, rack and oj: what a gem decides by data. Faraday
+picks its adapter from a registry another gem fills, and builds its
+verbs with `class_eval` strings, so `Faraday.get` reaches nothing and
+`Faraday.new` only its environment; `Sequel.connect` loads its adapter
+by the URL's scheme; redis reaches the network through a driver
+`redis-client` picks from its configuration. A call inside a class
+that took a module in (`include HTTParty`, then `get "/x"`) is not
+looked for; nor is a method made by `define_method`,
+`class_eval`, `attr_*`, or a refinement; nor a `Struct.new` block's
+methods. A call with no brackets is told from a local name by the
+method's text, roughly. Rails is read like any gem: `Rails.logger`
+is `railties`'s, and what it reaches is what falls out.
+
 **Other languages.** A language is given packages by a locator
 (`Locator` in `engine/crates/drift-flow/src/packages.rs`,
 `packages_python.rs` for Python): where its packages are, which
@@ -1204,9 +1298,11 @@ import is which package, which files of one are read, what a relative
 import is, and the outline of a file (its classes and their bases,
 what is bound at its top). JavaScript needs `node_modules` and each
 package's `package.json` (`main`, `exports`); Go its module cache and
-`go.mod`; Rust `~/.cargo/registry` by `Cargo.lock`; Ruby its gems by
-`Gemfile.lock`. None is written yet: a call of a package in those
-languages is still no site.
+`go.mod`; Rust `~/.cargo/registry` by `Cargo.lock`. None of those is
+written yet: a call of a package in those languages is still no site.
+A language whose files do not say by an import which package a name
+is of reads its folder its own way (`Locator::read_folder`; Ruby,
+above).
 
 ## The effects lock
 

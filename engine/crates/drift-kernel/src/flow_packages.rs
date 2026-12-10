@@ -17,8 +17,10 @@
 //!
 //! No interpreter is run and nothing is installed: a package is
 //! files, read. Where packages are looked for is the folder's own
-//! virtualenv, what its `.drift/flow.toml` lists (`[dependencies]`),
-//! and `$VIRTUAL_ENV`, which is read here and nowhere deeper.
+//! virtualenv or bundle, what its `.drift/flow.toml` lists
+//! (`[dependencies]`), the home folder, the system's folders, and the
+//! variables a locator names (`$VIRTUAL_ENV`, `$GEM_HOME`, ...), which
+//! are read here and nowhere deeper.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
