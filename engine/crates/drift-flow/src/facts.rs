@@ -10,6 +10,7 @@ use drift_rope::Rope;
 use drift_syntax::{Language, Pattern, Syntax};
 use serde::{Deserialize, Serialize};
 
+use crate::effects::{self, Doors, EffectSite, Use, Written};
 use crate::link::{self, Statements};
 use crate::own;
 use crate::{Catalog, Defined, Rule, names};
@@ -132,6 +133,10 @@ pub struct Facts {
     /// The places marked as being for something: a check, a
     /// sanitizer. What a folder's requirements say a path is to pass.
     pub marks: Vec<Site>,
+    /// The places that have an effect: a call of one of the runtime's
+    /// doors, or a mention of one (`crate::effects`).
+    #[serde(default)]
+    pub effects: Vec<EffectSite>,
     /// The file's text, if it has a function or a call: what is
     /// handed on at each step of a path is read from it
     /// (`crate::link`). Empty where there is none, or it was not kept:
@@ -174,6 +179,14 @@ struct Imports {
     local: Option<usize>,
 }
 
+/// The query that finds what may be a mention of a door, and which of
+/// its captures is a mention and which what holds none.
+struct Uses {
+    pattern: Pattern,
+    used: usize,
+    skip: Option<usize>,
+}
+
 /// A rule, ready: its query read, and which of the query's captures is
 /// the place.
 struct Finder {
@@ -201,6 +214,11 @@ pub struct Scanned {
     /// (`source\0(...)`), the bytes of each place it captured, in the
     /// order they were found.
     pub matched: std::collections::BTreeMap<String, Vec<Range<usize>>>,
+    /// The chains of names that may be mentions of a door whose
+    /// mention is its effect (`os.environ`), by the doors the scan
+    /// was made with.
+    #[serde(default)]
+    pub uses: Vec<Use>,
 }
 
 /// A file's text as it is judged: all of it, and as a rope, made only
@@ -225,6 +243,8 @@ pub struct Reader {
     functions: Option<Functions>,
     calls: Option<Calls>,
     imports: Option<Imports>,
+    uses: Option<Uses>,
+    doors: Doors,
     builtins: Vec<String>,
     sources: Vec<Finder>,
     sinks: Vec<Finder>,
@@ -416,6 +436,23 @@ impl Reader {
                 }
             }
         });
+        let doors = Doors::new(&catalog.effects);
+        // Asked of a file only if a door is one by a mention.
+        let uses = catalog
+            .uses
+            .as_deref()
+            .filter(|_| doors.any_uses())
+            .and_then(|source| match pattern(language, source, &["use"]) {
+                Ok((pattern, captures)) => Some(Uses {
+                    used: captures[0],
+                    skip: pattern.capture("skip"),
+                    pattern,
+                }),
+                Err(why) => {
+                    problems.push(format!("uses: {why}"));
+                    None
+                }
+            });
         let sources = finders(language, "source", &catalog.sources, &mut problems);
         let sinks = finders(language, "sink", &catalog.sinks, &mut problems);
         let marks = finders(language, "mark", &catalog.marks, &mut problems);
@@ -424,6 +461,8 @@ impl Reader {
                 functions,
                 calls,
                 imports,
+                uses,
+                doors,
                 builtins: catalog.builtins.clone(),
                 sources,
                 sinks,
@@ -476,10 +515,12 @@ impl Reader {
                 .collect();
             matched.insert(key.clone(), places);
         }
+        let imports = self.imports(syntax, text);
         Scanned {
             functions: self.functions(syntax, text),
             calls: self.calls(syntax, text),
-            imports: self.imports(syntax, text),
+            uses: self.uses(syntax, text, &imports),
+            imports,
             matched,
         }
     }
@@ -517,6 +558,7 @@ impl Reader {
             calls,
             imports,
             matched,
+            uses,
         } = scanned;
         let (functions, calls, imports) = (functions.clone(), calls.clone(), imports.clone());
         let kept = !functions.is_empty() || !calls.is_empty();
@@ -625,6 +667,22 @@ impl Reader {
                 }
             }
         }
+        let effects = self.doors.sites(
+            &calls,
+            uses,
+            &Written {
+                functions: &functions,
+                imports: &imports,
+                text: text.whole,
+            },
+            &|bytes| place(text.rope(), bytes),
+            &|line| {
+                (
+                    line_shown(text.rope(), line),
+                    line_indent(text.rope(), line),
+                )
+            },
+        );
         Facts {
             functions,
             calls,
@@ -632,6 +690,7 @@ impl Reader {
             sources,
             sinks,
             marks,
+            effects,
             text: if kept { written.into() } else { Arc::from("") },
         }
     }
@@ -744,6 +803,23 @@ impl Reader {
         }
         found.sort_by_key(|(at, _)| *at);
         found.into_iter().map(|(_, import)| import).collect()
+    }
+
+    /// The chains of names in `text` that may be mentions of a door.
+    fn uses(&self, syntax: &Syntax, text: &Rope, imports: &[Import]) -> Vec<Use> {
+        let Some(uses) = &self.uses else {
+            return Vec::new();
+        };
+        let (mut captured, mut skipped) = (Vec::new(), Vec::new());
+        for matched in syntax.find(&uses.pattern, text) {
+            captured.extend(matched.get(uses.used));
+            skipped.extend(uses.skip.and_then(|skip| matched.get(skip)));
+        }
+        if captured.is_empty() {
+            return Vec::new();
+        }
+        let whole = text.slice_to_string(0..text.len_bytes());
+        effects::uses(&self.doors, captured, &skipped, imports, &whole)
     }
 
     fn calls(&self, syntax: &Syntax, text: &Rope) -> Vec<Call> {

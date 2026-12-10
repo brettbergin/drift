@@ -29,6 +29,11 @@
 //!   how many calls there are of that function. [`propose`] says what
 //!   choosing one as the sanctioned way would write and would break.
 //!
+//! - [`Effects`] is a pack's `effects.toml`: the runtime's doors
+//!   ([`Door`]), each with the effect it has. A call a file's imports
+//!   say is a call of one, or a mention of one that says a mention is
+//!   enough, is an [`EffectSite`] among the file's [`Facts`].
+//!
 //! This is reachability, not proof. A source's data is followed by
 //! name, roughly: in one function, so that a sink there is reached
 //! only if it is handed something of it, and from one function to
@@ -46,6 +51,7 @@ mod catalogs;
 mod census;
 mod check;
 mod config;
+mod effects;
 mod every;
 mod export;
 mod facts;
@@ -67,6 +73,7 @@ pub use census::{
 };
 pub use check::{Breaks, Broken, Checked, check};
 pub use config::{As, Bound, Edit, Look, RequirementEntry, RuleEntry, edit};
+pub use effects::{Door, EFFECTS, EffectHow, EffectSite, Effects, Use};
 pub use export::{markdown, sarif};
 pub use facts::{Call, Facts, Function, Import, Place, Reader, Scanned, Site, indent, shown};
 pub use graph::{

@@ -1,0 +1,693 @@
+# Python's doors: where a Python program touches the world outside
+# itself, by the names its own runtime and standard library give it.
+# docs/capabilities.md says what an effect is, docs/packs.md how this
+# file is read.
+#
+# Only the runtime is here. A library (requests, httpx, flask) is in no
+# table: what it does is told by reading it. The exception, at the end,
+# is the few packages that are compiled code, which cannot be read,
+# and are themselves the door for crypto and db.
+#
+# A door is a call the file's imports say is of the name; `uses = true`
+# makes any mention of it one. A method of a value (`conn.request()`,
+# `Path(p).read_text()`) is no door: the call that made the value is.
+
+# ---- net ----
+
+[[door]]
+effect = "net.raw"
+module = "socket"
+names = ["socket", "create_connection", "create_server", "socketpair", "fromfd"]
+
+[[door]]
+effect = "net.dns"
+module = "socket"
+names = [
+  "getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr",
+  "getnameinfo", "getfqdn",
+]
+
+[[door]]
+effect = "net.raw"
+module = "ssl"
+names = ["wrap_socket", "get_server_certificate"]
+
+[[door]]
+effect = "net.raw"
+module = "socketserver"
+names = [
+  "TCPServer", "UDPServer", "ThreadingTCPServer", "ThreadingUDPServer",
+  "ForkingTCPServer", "ForkingUDPServer", "UnixStreamServer",
+  "UnixDatagramServer",
+]
+
+[[door]]
+effect = "net.raw"
+module = "asyncio"
+names = [
+  "open_connection", "start_server", "open_unix_connection",
+  "start_unix_server",
+]
+
+[[door]]
+effect = "net.http"
+module = "http.client"
+names = ["HTTPConnection", "HTTPSConnection"]
+
+[[door]]
+effect = "net.http"
+module = "urllib.request"
+names = [
+  "urlopen", "urlretrieve", "build_opener", "OpenerDirector", "URLopener",
+  "FancyURLopener",
+]
+
+[[door]]
+effect = "net.http"
+module = "http.server"
+names = ["HTTPServer", "ThreadingHTTPServer"]
+
+[[door]]
+effect = "net.http"
+module = "xmlrpc.client"
+names = ["ServerProxy"]
+
+[[door]]
+effect = "net.smtp"
+module = "smtplib"
+names = ["SMTP", "SMTP_SSL", "LMTP"]
+
+[[door]]
+effect = "net.raw"
+module = "ftplib"
+names = ["FTP", "FTP_TLS"]
+
+[[door]]
+effect = "net.raw"
+module = "poplib"
+names = ["POP3", "POP3_SSL"]
+
+[[door]]
+effect = "net.raw"
+module = "imaplib"
+names = ["IMAP4", "IMAP4_SSL", "IMAP4_stream"]
+
+[[door]]
+effect = "net.raw"
+module = "telnetlib"
+names = ["Telnet"]
+
+[[door]]
+effect = "net.raw"
+module = "nntplib"
+names = ["NNTP", "NNTP_SSL"]
+
+# ---- fs ----
+
+# `open` is read here whatever mode it is handed: which it is handed
+# is not looked at.
+[[door]]
+effect = "fs.read"
+module = ""
+names = ["open"]
+
+[[door]]
+effect = "fs.read"
+module = "builtins"
+names = ["open"]
+
+[[door]]
+effect = "fs.read"
+module = "io"
+names = ["open", "open_code", "FileIO"]
+
+[[door]]
+effect = "fs.read"
+module = "os"
+names = [
+  "open", "listdir", "scandir", "walk", "fwalk", "stat", "lstat", "readlink",
+  "access",
+]
+
+[[door]]
+effect = "fs.read"
+module = "os.path"
+names = [
+  "exists", "lexists", "isfile", "isdir", "islink", "ismount", "getsize",
+  "getmtime", "getatime", "getctime", "samefile",
+]
+
+[[door]]
+effect = "fs.read"
+module = "glob"
+names = ["glob", "iglob"]
+
+[[door]]
+effect = "fs.read"
+module = "fileinput"
+names = ["input", "FileInput"]
+
+[[door]]
+effect = "fs.read"
+module = "linecache"
+names = ["getline", "getlines"]
+
+[[door]]
+effect = "fs.read"
+module = "shutil"
+names = ["disk_usage", "which"]
+
+[[door]]
+effect = "fs.write"
+module = "os"
+names = [
+  "remove", "unlink", "rename", "renames", "replace", "mkdir", "makedirs",
+  "rmdir", "removedirs", "chmod", "chown", "lchown", "link", "symlink",
+  "truncate", "utime", "mkfifo", "mknod",
+]
+
+[[door]]
+effect = "fs.write"
+module = "shutil"
+names = [
+  "copy", "copy2", "copyfile", "copymode", "copystat", "copytree", "move",
+  "rmtree", "chown", "make_archive", "unpack_archive",
+]
+
+[[door]]
+effect = "fs.write"
+module = "tempfile"
+names = [
+  "TemporaryFile", "NamedTemporaryFile", "SpooledTemporaryFile",
+  "TemporaryDirectory", "mkstemp", "mkdtemp", "mktemp",
+]
+
+# ---- env ----
+
+[[door]]
+effect = "env"
+module = "os"
+names = ["environ", "environb"]
+uses = true
+
+[[door]]
+effect = "env"
+module = "os"
+names = ["getenv", "getenvb"]
+
+[[door]]
+effect = "env"
+module = "os.path"
+names = ["expandvars"]
+
+[[door]]
+effect = "env.write"
+module = "os"
+names = ["putenv", "unsetenv"]
+
+# ---- proc ----
+
+[[door]]
+effect = "proc"
+module = "subprocess"
+names = [
+  "Popen", "run", "call", "check_call", "check_output", "getoutput",
+  "getstatusoutput",
+]
+
+[[door]]
+effect = "proc"
+module = "os"
+names = [
+  "system", "popen", "fork", "forkpty", "startfile", "posix_spawn",
+  "posix_spawnp", "execl", "execle", "execlp", "execlpe", "execv", "execve",
+  "execvp", "execvpe", "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv",
+  "spawnve", "spawnvp", "spawnvpe",
+]
+
+[[door]]
+effect = "proc"
+module = "asyncio"
+names = ["create_subprocess_exec", "create_subprocess_shell"]
+
+[[door]]
+effect = "proc"
+module = "multiprocessing"
+names = ["Process", "Pool"]
+
+[[door]]
+effect = "proc"
+module = "concurrent.futures"
+names = ["ProcessPoolExecutor"]
+
+[[door]]
+effect = "proc"
+module = "pty"
+names = ["spawn", "fork"]
+
+# ---- clock ----
+
+# `time.localtime`, `gmtime`, `ctime` and `strftime` read the clock
+# only when they are handed no time, which is not looked at: left out.
+
+[[door]]
+effect = "clock"
+module = "time"
+names = [
+  "time", "time_ns", "monotonic", "monotonic_ns", "perf_counter",
+  "perf_counter_ns", "process_time", "process_time_ns",
+]
+
+[[door]]
+effect = "clock"
+module = "datetime"
+names = ["datetime.now", "datetime.utcnow", "datetime.today", "date.today"]
+
+[[door]]
+effect = "clock.sleep"
+module = "time"
+names = ["sleep"]
+
+[[door]]
+effect = "clock.sleep"
+module = "asyncio"
+names = ["sleep"]
+
+# ---- random ----
+
+[[door]]
+effect = "random"
+module = "random"
+names = ["*"]
+
+[[door]]
+effect = "random.secure"
+module = "random"
+names = ["SystemRandom"]
+
+[[door]]
+effect = "random.secure"
+module = "secrets"
+names = ["*"]
+
+[[door]]
+effect = "random.secure"
+module = "os"
+names = ["urandom", "getrandom"]
+
+[[door]]
+effect = "random.secure"
+module = "ssl"
+names = ["RAND_bytes"]
+
+[[door]]
+effect = "random.secure"
+module = "uuid"
+names = ["uuid4"]
+
+# ---- crypto ----
+
+[[door]]
+effect = "crypto.digest"
+module = "hashlib"
+names = [
+  "md5", "sha1", "sha224", "sha256", "sha384", "sha512", "sha3_224",
+  "sha3_256", "sha3_384", "sha3_512", "shake_128", "shake_256", "blake2b",
+  "blake2s", "new", "file_digest",
+]
+
+[[door]]
+effect = "crypto.kdf"
+module = "hashlib"
+names = ["pbkdf2_hmac", "scrypt"]
+
+[[door]]
+effect = "crypto.kdf"
+module = "crypt"
+names = ["crypt"]
+
+[[door]]
+effect = "crypto.sign"
+module = "hmac"
+names = ["new", "digest", "HMAC"]
+
+# The runtime's only cipher is the one it speaks TLS with.
+[[door]]
+effect = "crypto.cipher"
+module = "ssl"
+names = ["SSLContext", "create_default_context"]
+
+# ---- db ----
+
+[[door]]
+effect = "db"
+module = "sqlite3"
+names = ["connect", "Connection"]
+
+[[door]]
+effect = "db"
+module = "dbm"
+names = ["open"]
+
+[[door]]
+effect = "db"
+module = "dbm.gnu"
+names = ["open"]
+
+[[door]]
+effect = "db"
+module = "dbm.ndbm"
+names = ["open"]
+
+[[door]]
+effect = "db"
+module = "dbm.dumb"
+names = ["open"]
+
+[[door]]
+effect = "db"
+module = "shelve"
+names = ["open"]
+
+# ---- stream ----
+
+[[door]]
+effect = "stream"
+module = ""
+names = ["print", "input"]
+
+[[door]]
+effect = "stream"
+module = "builtins"
+names = ["print", "input"]
+
+[[door]]
+effect = "stream"
+module = "sys"
+names = ["stdout", "stderr", "__stdout__", "__stderr__"]
+uses = true
+
+# The runtime's logger. `getLogger` makes the value whose methods
+# write, so it is the door; where a logger writes is its handlers'.
+[[door]]
+effect = "stream"
+module = "logging"
+names = [
+  "debug", "info", "warning", "warn", "error", "exception", "critical",
+  "log", "basicConfig", "getLogger", "StreamHandler",
+]
+
+[[door]]
+effect = "fs.write"
+module = "logging"
+names = ["FileHandler"]
+
+[[door]]
+effect = "fs.write"
+module = "logging.handlers"
+names = ["RotatingFileHandler", "TimedRotatingFileHandler", "WatchedFileHandler"]
+
+[[door]]
+effect = "net.raw"
+module = "logging.handlers"
+names = ["SocketHandler", "DatagramHandler", "SysLogHandler"]
+
+[[door]]
+effect = "net.smtp"
+module = "logging.handlers"
+names = ["SMTPHandler"]
+
+[[door]]
+effect = "net.http"
+module = "logging.handlers"
+names = ["HTTPHandler"]
+
+[[door]]
+effect = "stream"
+module = "warnings"
+names = ["warn", "warn_explicit"]
+
+[[door]]
+effect = "stream"
+module = "traceback"
+names = ["print_exc", "print_exception", "print_stack", "print_tb", "print_last"]
+
+[[door]]
+effect = "stream"
+module = "pprint"
+names = ["pprint", "pp"]
+
+# ---- native ----
+
+[[door]]
+effect = "native"
+module = "ctypes"
+names = ["CDLL", "PyDLL", "WinDLL", "OleDLL"]
+
+[[door]]
+effect = "native"
+module = "ctypes"
+names = ["cdll", "pydll", "windll", "oledll", "pythonapi"]
+uses = true
+
+# ---- compiled packages that are the door for crypto and db ----
+
+# cryptography (bindings to OpenSSL).
+[[door]]
+effect = "crypto.cipher"
+module = "cryptography.fernet"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.cipher"
+module = "cryptography.hazmat.primitives.ciphers"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.cipher"
+module = "cryptography.hazmat.primitives.keywrap"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.digest"
+module = "cryptography.hazmat.primitives.hashes"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "cryptography.hazmat.primitives.hmac"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "cryptography.hazmat.primitives.cmac"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "cryptography.hazmat.primitives.poly1305"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "cryptography.hazmat.primitives.asymmetric"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "cryptography.hazmat.primitives.kdf"
+names = ["*"]
+native = true
+
+# PyCryptodome, under either of its names.
+[[door]]
+effect = "crypto.cipher"
+module = "Crypto.Cipher"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.digest"
+module = "Crypto.Hash"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "Crypto.Hash.HMAC"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "Crypto.Hash.CMAC"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "Crypto.Signature"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "Crypto.PublicKey"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "Crypto.Protocol.KDF"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.cipher"
+module = "Cryptodome.Cipher"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.digest"
+module = "Cryptodome.Hash"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "Cryptodome.Hash.HMAC"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "Cryptodome.Hash.CMAC"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "Cryptodome.Signature"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "Cryptodome.PublicKey"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "Cryptodome.Protocol.KDF"
+names = ["*"]
+native = true
+
+# PyNaCl (bindings to libsodium).
+[[door]]
+effect = "crypto.cipher"
+module = "nacl.secret"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.cipher"
+module = "nacl.public"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "nacl.signing"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.digest"
+module = "nacl.hash"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "nacl.pwhash"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "bcrypt"
+names = ["hashpw", "checkpw", "kdf"]
+native = true
+
+# argon2-cffi.
+[[door]]
+effect = "crypto.kdf"
+module = "argon2"
+names = ["PasswordHasher", "hash_password", "hash_password_raw", "verify_password"]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "argon2.low_level"
+names = ["*"]
+native = true
+
+# Database drivers that are compiled. One written in Python (PyMySQL,
+# pg8000) is no door: it is read, and reaches `socket`.
+[[door]]
+effect = "db"
+module = "psycopg2"
+names = ["connect"]
+native = true
+
+[[door]]
+effect = "db"
+module = "psycopg2.pool"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "db"
+module = "psycopg"
+names = ["connect", "Connection.connect", "AsyncConnection.connect"]
+native = true
+
+[[door]]
+effect = "db"
+module = "MySQLdb"
+names = ["connect", "Connect", "Connection"]
+native = true
+
+[[door]]
+effect = "db"
+module = "pyodbc"
+names = ["connect"]
+native = true
+
+[[door]]
+effect = "db"
+module = "cx_Oracle"
+names = ["connect", "Connection", "SessionPool"]
+native = true
+
+[[door]]
+effect = "db"
+module = "pymssql"
+names = ["connect"]
+native = true
+
+[[door]]
+effect = "db"
+module = "duckdb"
+names = ["connect"]
+native = true

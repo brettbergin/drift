@@ -131,7 +131,7 @@ fn method(text: &str, function: &Function, name: &str) -> bool {
 /// Whether the function that is `function` of `text` is handed
 /// something as `name`: it is written where the function starts, up
 /// to its body.
-fn handed(text: &str, function: &Range<usize>, name: &str) -> bool {
+pub(crate) fn handed(text: &str, function: &Range<usize>, name: &str) -> bool {
     let Some(written) = text.get(function.clone()) else {
         return false;
     };

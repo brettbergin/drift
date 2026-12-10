@@ -4,6 +4,7 @@
 use serde::Deserialize;
 
 use crate::config::Look;
+use crate::effects::Door;
 
 /// One kind of source or sink: what it is called, and how its places
 /// are found.
@@ -71,6 +72,13 @@ pub struct Catalog {
     /// followed by its name to a function of the folder's in another
     /// file.
     pub builtins: Vec<String>,
+    /// The query that finds what may be a mention of a door
+    /// (`crate::effects`): a name, or a chain of names, as `@use`, and
+    /// what holds names that are no mention (an import) as `@skip`.
+    pub uses: Option<String>,
+    /// The runtime's doors: what the pack's `effects.toml` says, and
+    /// not its `flow.toml`.
+    pub effects: Vec<Door>,
     /// Where a stranger's data comes in.
     pub sources: Vec<Rule>,
     /// Where it must not reach unchecked.
@@ -246,6 +254,7 @@ struct CatalogFile {
     imports: Option<String>,
     #[serde(default)]
     builtins: Vec<String>,
+    uses: Option<String>,
     #[serde(default, rename = "source")]
     sources: Vec<RuleFile>,
     #[serde(default, rename = "sink")]
@@ -288,7 +297,7 @@ struct ProjectFile {
 
 /// What is wrong with `text` as TOML, in one line: the line it is on,
 /// and what the reader made of it.
-fn said(wrong: &toml::de::Error, text: &str) -> String {
+pub(crate) fn said(wrong: &toml::de::Error, text: &str) -> String {
     let line = wrong.span().map_or(1, |span| {
         text[..span.start.min(text.len())].matches('\n').count() + 1
     });
@@ -372,6 +381,8 @@ impl Catalog {
             calls: file.calls,
             imports: file.imports,
             builtins: file.builtins,
+            uses: file.uses,
+            effects: Vec::new(),
             sources: rules("source", file.sources)?,
             sinks: rules("sink", file.sinks)?,
             marks: rules("mark", file.marks)?,

@@ -5,7 +5,7 @@ use std::fs;
 
 use drift_syntax::Packs;
 
-use crate::{Catalog, Project, Rule};
+use crate::{Catalog, Effects, Project, Rule};
 
 /// Every pack's catalog, each made whole: what it inherits is in it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -16,7 +16,8 @@ pub struct Catalogs {
 
 /// `base`, which is whole, with `own` over it: `own`'s word for what a
 /// function, a call and an import are where it has one, and its rules after
-/// `base`'s, each taking the place of one of the same name.
+/// `base`'s, each taking the place of one of the same name. Its doors
+/// are `base`'s and then its own.
 fn over(base: &Catalog, own: &Catalog) -> Catalog {
     let rules = |base: &[Rule], own: &[Rule]| {
         let mut rules = base.to_vec();
@@ -41,6 +42,17 @@ fn over(base: &Catalog, own: &Catalog) -> Catalog {
             );
             builtins
         },
+        uses: own.uses.clone().or_else(|| base.uses.clone()),
+        effects: {
+            let mut doors = base.effects.clone();
+            doors.extend(
+                own.effects
+                    .iter()
+                    .filter(|door| !base.effects.contains(door))
+                    .cloned(),
+            );
+            doors
+        },
         sources: rules(&base.sources, &own.sources),
         sinks: rules(&base.sinks, &own.sinks),
         marks: rules(&base.marks, &own.marks),
@@ -62,7 +74,17 @@ impl Catalogs {
                 continue;
             };
             match Catalog::parse(&text) {
-                Ok(catalog) => {
+                Ok(mut catalog) => {
+                    // Its doors, from the table beside it.
+                    if let Ok(table) = fs::read_to_string(pack.root.join("effects.toml")) {
+                        let (effects, wrong) = Effects::parse(&table);
+                        catalog.effects = effects.doors;
+                        problems.extend(
+                            wrong
+                                .into_iter()
+                                .map(|why| format!("{name}/effects.toml: {}", why.trim())),
+                        );
+                    }
                     raw.insert(name.to_string(), catalog);
                 }
                 Err(why) => problems.push(format!("{name}/flow.toml: {}", why.trim())),
