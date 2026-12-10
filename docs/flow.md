@@ -1160,22 +1160,27 @@ more is read.
 it is to count for more than being said, and it is asked in one place
 (`EffectSite::holds` in `engine/crates/drift-flow/src/effects.rs`):
 
-    holds = sure and (certain or origin is lock or declared)
+    holds = sure and (certain or origin is declared)
 
 `sure` is that the call is of the name. `certain` is that what the
 package does behind the name was worked out with no link by a name
-alone; every door of a pack's table is certain. So:
+alone; every door of a pack's table is certain. A guess never holds,
+wherever it is written down. So:
 
 - an effect drift derived of a package's name through a link by name
-  (`certain` false), and only read where the package is installed now
-  (`origin` `read`), is said and never holds. It is one machine's
-  guess: another version installed, and it may be another answer;
-- once it is in `.drift/effects.lock` (`origin` `lock`), it holds. A
-  person seals the lock with the other `.drift` files, and the lock is
-  then the record of what that name does on every machine: the same
-  answer wherever the folder is checked, and one a person has read,
-  can change, and can declare otherwise;
+  (`certain` false) is said and never holds, whether it was read
+  where the package is installed now (`origin` `read`) or is in
+  `.drift/effects.lock` (`origin` `lock`). The lock records each
+  effect with its `certain`, as it was read: `drift capabilities
+  sync` and `choose` write what drift worked out, and a guess written
+  down is still a guess;
+- an effect read with every link by an import (`certain` true) holds,
+  read live or from the lock;
 - an entry a person declared (`origin` `declared`) holds, as theirs.
+  A person who knows what a name does, where drift only guessed, makes
+  it hold by declaring it: the package's entry written `how =
+  "declared"`, with the names and effects they say (The effects lock,
+  below), which a rewrite of the lock keeps as written.
 
 The ways of a capability count by this (The census over capabilities,
 below), and what will block is to ask it too (docs/capabilities.md,
@@ -1196,8 +1201,9 @@ and no `db` is found; `click.echo` writes through a value of
 guess, and a class's union is every method, so `redis.Redis()` is
 said to reach what any of its commands may. Every effect of the
 network in `requests`, `httpx`, `urllib3` and `redis` is by name
-somewhere on its way, and so not certain: read live it does not hold,
-and it holds once the lock records it (Whether a site holds, above). An import written inside a
+somewhere on its way, and so not certain: it does not hold, read
+live or recorded in the lock, until a person declares it (Whether a
+site holds, above). An import written inside a
 function is read as one at the top of its file. A person who knows
 better says so in the lock.
 
@@ -1690,6 +1696,12 @@ effects = [{ effect = "env" }]
 
 It stands over what is installed, always, and is kept when the lock
 is written again (its comments are not: the file is written whole).
+It is also how a guess is made to hold. What drift reads of a name
+through a link by a method's name is written `certain = false`, and
+does not hold however long it stays in the lock (Whether a site
+holds); a person who has read the package and knows the name does
+it writes the package's entry as declared, and from then on it holds,
+as theirs.
 
 **How it is used.** For each package the folder's files import:
 
@@ -2780,7 +2792,9 @@ it is doing and the last census stays shown.
   (read where it is installed, as the lock records it, as a person
   declared it), paged like the ways. Then three lists, each with what
   it means: Unrecorded (read where installed and not in the lock: a
-  call through one never blocks until it is recorded), Unknown (in no
+  call through one never blocks until it is recorded, and what was
+  worked out by a name never blocks until a person declares it),
+  Unknown (in no
   lock and not installed here) and Stale (the lock says one thing and
   what is installed is another).
   **Record in the Lock** (`flow.lock_write`) is on only where a dry

@@ -382,7 +382,7 @@ fn take(folder: &Path, lock: Option<&Lock>) -> (Vec<File>, Packages, Left) {
 }
 
 #[test]
-fn a_package_read_by_a_methods_name_is_not_sure_until_the_lock_records_it() {
+fn a_package_read_by_a_methods_name_is_not_sure_until_a_person_declares_it() {
     let tree = Tree::new("lock");
     let requirement = http(&["main.py::sync"]);
     let (files, packages, left) = take(&tree.app(), None);
@@ -418,16 +418,31 @@ fn a_package_read_by_a_methods_name_is_not_sure_until_the_lock_records_it() {
         "{}",
         loose.why
     );
-    // The lock written: it is the record, and the call holds.
-    let lock = packages.lock(None);
+    // The lock written: it records the guess as a guess (`certain =
+    // false`), and a guess never blocks.
+    let mut lock = packages.lock(None);
     let (files, packages, left) = take(&tree.app(), Some(&lock));
     let found = broken_in(&files, &requirement, &shipped(), &packages, &left);
     let Breaks::Capability(loose) = &found[1].breaks else {
         unreachable!()
     };
-    assert_eq!((loose.origin, loose.holds), (Origin::Lock, true));
-    assert!(!found[1].uncertain);
+    assert_eq!((loose.origin, loose.holds), (Origin::Lock, false));
+    assert!(found[1].uncertain);
     assert!(loose.why.contains("(loose 0.3, lock;"), "{}", loose.why);
+    assert!(loose.why.contains("certain = false"), "{}", loose.why);
+    // A person declares what loose does: theirs, and it blocks.
+    for package in &mut lock.packages {
+        if package.name == "loose" {
+            package.how = drift_flow::LockedHow::Declared;
+        }
+    }
+    let (files, packages, left) = take(&tree.app(), Some(&lock));
+    let found = broken_in(&files, &requirement, &shipped(), &packages, &left);
+    let Breaks::Capability(loose) = &found[1].breaks else {
+        unreachable!()
+    };
+    assert_eq!((loose.origin, loose.holds), (Origin::Declared, true));
+    assert!(!found[1].uncertain);
     // What it is known by does not change when the lock records it.
     let (files, packages, left) = take(&tree.app(), None);
     let live = broken_in(&files, &requirement, &shipped(), &packages, &left);

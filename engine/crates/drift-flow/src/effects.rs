@@ -427,20 +427,20 @@ impl EffectSite {
     /// commit, and what the ways of a capability count as sure. It is
     /// sure to be the door, and what the door does is either worked
     /// out with no link by a name alone (`certain`: every door of a
-    /// pack's table is), or is in the folder's effects lock, read
-    /// when the lock was written or declared by a person.
+    /// pack's table is, and of a package what was read so, live or as
+    /// the folder's effects lock records it), or declared by a person
+    /// in the lock.
     ///
-    /// The lock is why the second holds. An effect drift derived of
-    /// a package's name through a link by name, and only read where
-    /// the package is installed now, is said and never blocks: it
-    /// may differ from one machine to the next. Once it is in
-    /// `.drift/effects.lock`, which a person seals with the other
-    /// `.drift` files, the lock is the record of what that name does
-    /// on every machine. Everything that asks whether a site counts
-    /// asks this, and nothing works it out again.
+    /// A guess never holds. An effect drift derived of a package's
+    /// name through a link by name is said and never blocks, read
+    /// live or recorded: the lock writes it `certain = false`, and a
+    /// guess written down is still a guess. A person who knows what
+    /// the name does declares it (`how = "declared"`), and what they
+    /// declare holds, as theirs. Everything that asks whether a site
+    /// counts asks this, and nothing works it out again.
     #[must_use]
     pub fn holds(&self) -> bool {
-        self.sure && (self.certain || matches!(self.origin, Origin::Lock | Origin::Declared))
+        self.sure && (self.certain || self.origin == Origin::Declared)
     }
 }
 

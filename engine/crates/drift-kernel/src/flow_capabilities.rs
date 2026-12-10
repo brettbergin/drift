@@ -558,7 +558,8 @@ const MOST_PLACES: usize = 100;
 struct Would {
     broken: drift_flow::Broken,
     /// Whether it would block: it holds, or will once the lock records
-    /// what was read of its package.
+    /// what was read of its package, certainly (a guess recorded is
+    /// still a guess, and never blocks).
     blocks: bool,
 }
 
@@ -879,7 +880,10 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
             let blocks = match &broken.breaks {
                 drift_flow::Breaks::Capability(carrying) => {
                     carrying.holds
-                        || (recording && carrying.origin == Origin::Read && carrying.sure)
+                        || (recording
+                            && carrying.origin == Origin::Read
+                            && carrying.sure
+                            && carrying.certain)
                 }
                 _ => !broken.uncertain,
             };

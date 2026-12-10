@@ -36,9 +36,10 @@
 //! A site is counted as sure (`sure_sites`, `ways_sure`) where it
 //! holds ([`crate::EffectSite::holds`]): it is sure to be the door,
 //! and what the door does is worked out with no link by a name alone
-//! or is in the folder's effects lock. So a way through a package
-//! whose effect was only read now, through a link by name, is said
-//! and not counted as sure; with the lock written, it is. A site
+//! (read now, or as the folder's effects lock records it) or declared
+//! by a person. So a way through a package whose effect was worked
+//! out through a link by name is said and not counted as sure, read
+//! now or recorded; declared, it is. A site
 //! whose door's package is a file of the folder's own is never
 //! counted ([`crate::Summaries::folders_own`]).
 //!

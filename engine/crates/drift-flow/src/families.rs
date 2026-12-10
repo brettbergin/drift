@@ -29,8 +29,9 @@
 //!
 //! **What is sure.** A mark made here holds as the call's sites hold
 //! (`crate::EffectSite::holds`): the call is sure to be of the door,
-//! and what the door does is the table's, worked out by imports alone,
-//! or recorded in the folder's effects lock. One that does not hold is
+//! and what the door does is the table's, worked out by imports alone
+//! (read now or as the folder's effects lock records it), or declared
+//! there by a person. One that does not hold is
 //! said, and never blocks (`uncertain`), where a pack's list blocked
 //! on the name alone.
 //!

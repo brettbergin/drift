@@ -1,8 +1,8 @@
 //! Ways through packages: a call of a name of a package a folder
 //! imports is a site of a capability as a call of the runtime's own
 //! door is, its way goes through the package, and whether it counts
-//! as sure is what `EffectSite::holds` says: certain, or recorded in
-//! the folder's effects lock. The packages are those of
+//! as sure is what `EffectSite::holds` says: certain (as read, or as
+//! the folder's effects lock records it), or declared by a person. The packages are those of
 //! `tests/apps/packages`, with one more written here whose only
 //! reach of the network is by a method's name. And what a folder
 //! leaves out of its ways (`ignore`, and code kept for others).
@@ -277,7 +277,7 @@ fn a_call_of_a_packages_name_is_a_way_through_that_package() {
 }
 
 #[test]
-fn what_is_by_name_inside_a_package_counts_once_the_lock_records_it() {
+fn what_is_by_name_inside_a_package_counts_only_once_a_person_declares_it() {
     let tree = Tree::packages("lock");
     // Read where it is installed: said, never counted.
     let live = take(&tree.app(), None);
@@ -294,24 +294,45 @@ fn what_is_by_name_inside_a_package_counts_once_the_lock_records_it() {
     let workers = way(found(&before, "subprocess"), "main.py::workers");
     assert_eq!((workers.sites, workers.sure_sites), (1, 0));
 
-    // The lock written, the folder read by it: the lock is the record
-    // of what the name does, and the site holds.
-    let lock = live.packages.lock(None);
+    // The lock written, the folder read by it: the lock records that
+    // what the name does was worked out by a method's name
+    // (`certain = false`), and a guess recorded is still a guess. It
+    // is said, and does not count.
+    let mut lock = live.packages.lock(None);
     let locked = take(&tree.app(), Some(&lock));
     let after = census(&locked);
     let http = found(&after, "http");
     let pull = way(http, "more.py::pull");
-    assert_eq!((pull.sites, pull.sure_sites, pull.sure), (1, 1, true));
-    assert!(!pull.unsure_only());
+    assert_eq!((pull.sites, pull.sure_sites, pull.sure), (1, 0, false));
+    assert!(pull.unsure_only());
     let site = &pull.shown[0];
     assert_eq!(
         (site.sure, site.origin, site.certain, site.holds),
-        (true, Origin::Lock, Some(false), Some(true))
+        (true, Origin::Lock, Some(false), Some(false))
     );
     assert_eq!(site.package.as_ref().unwrap().how, "lock");
-    assert_eq!((http.ways_total, http.ways_sure), (3, 3));
+    assert_eq!((http.ways_total, http.ways_sure), (3, 2));
     let workers = way(found(&after, "subprocess"), "main.py::workers");
-    assert_eq!((workers.sites, workers.sure_sites), (1, 1));
+    assert_eq!((workers.sites, workers.sure_sites), (1, 0));
+
+    // A person who knows what `loose` does declares it: theirs, and
+    // it counts.
+    for package in &mut lock.packages {
+        if package.name == "loose" {
+            package.how = drift_flow::LockedHow::Declared;
+        }
+    }
+    let declared = take(&tree.app(), Some(&lock));
+    let after = census(&declared);
+    let http = found(&after, "http");
+    let pull = way(http, "more.py::pull");
+    assert_eq!((pull.sites, pull.sure_sites, pull.sure), (1, 1, true));
+    let site = &pull.shown[0];
+    assert_eq!(
+        (site.sure, site.origin, site.holds),
+        (true, Origin::Declared, Some(true))
+    );
+    assert_eq!((http.ways_total, http.ways_sure), (3, 3));
 
     // The summary's own rule for a chain inside the folder is not the
     // lock's to change: what `pull` reaches is still not sure there.
@@ -335,7 +356,7 @@ fn what_is_by_name_inside_a_package_counts_once_the_lock_records_it() {
 }
 
 #[test]
-fn a_site_holds_where_it_is_sure_and_certain_or_recorded() {
+fn a_site_holds_where_it_is_sure_and_certain_or_declared() {
     let tree = Tree::packages("holds");
     let live = take(&tree.app(), None);
     let site = |taken: &Taken, file: &str, name: &str| {
@@ -368,14 +389,27 @@ fn a_site_holds_where_it_is_sure_and_certain_or_recorded() {
         (fetch.origin, fetch.certain, fetch.holds()),
         (Origin::Read, false, false)
     );
-    // By the lock, or declared: recorded, certain or not; never where
-    // the call is not sure to be of the name.
-    for origin in [Origin::Lock, Origin::Declared] {
-        let recorded = drift_flow::EffectSite {
-            origin,
-            ..fetch.clone()
-        };
-        assert!(recorded.holds());
+    // By the lock: as the lock records it. What was worked out by a
+    // method's name is recorded as not certain, and a guess recorded
+    // is still a guess; what was certain when it was read holds.
+    let locked = drift_flow::EffectSite {
+        origin: Origin::Lock,
+        ..fetch.clone()
+    };
+    assert!(!locked.holds());
+    let certain = drift_flow::EffectSite {
+        certain: true,
+        ..locked.clone()
+    };
+    assert!(certain.holds());
+    // Declared by a person: theirs, certain or not.
+    let declared = drift_flow::EffectSite {
+        origin: Origin::Declared,
+        ..fetch.clone()
+    };
+    assert!(declared.holds());
+    // Never where the call is not sure to be of the name.
+    for recorded in [certain, declared] {
         assert!(
             !drift_flow::EffectSite {
                 sure: false,

@@ -624,10 +624,15 @@ fn why(
         ));
     } else if !sure {
         said.push_str("; the call is not sure to be of it");
-    } else if !certain && !matches!(site.origin, Origin::Lock | Origin::Declared) {
+    } else if !certain && site.origin == Origin::Lock {
+        said.push_str(
+            "; by a method's name inside the package, as .drift/effects.lock records it \
+             (certain = false): a guess, not sure until a person declares it",
+        );
+    } else if !certain && site.origin != Origin::Declared {
         said.push_str(
             "; by a method's name inside the package, and read only where it is installed: \
-             not sure until .drift/effects.lock records it (drift capabilities sync)",
+             a guess, not sure until a person declares it in .drift/effects.lock",
         );
     }
     said

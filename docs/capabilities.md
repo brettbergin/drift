@@ -264,17 +264,20 @@ Of a package, one more thing decides, and it is decided once
 drift reads of a package is certain where every call between the name
 and the runtime's door was worked out by an import, and not certain
 where one was by a method's name alone, as it is somewhere inside
-every real HTTP library. So:
+every real HTTP library. A guess never blocks. So:
 
 - An effect of a package's name that drift derived through a link by
-  name, and only read where the package is installed now, is said
-  and never blocks. It is a guess, and one machine's.
-- The same effect in `.drift/effects.lock` counts as recorded. The
-  lock is sealed by a person with the other `.drift` files, and is
-  then the record of what that name does on every machine. A person
-  who reads `requests.get: net.http` in the lock and seals it has said
-  so; one who knows better declares otherwise, and that stands.
-- An entry a person declared counts as recorded, as theirs.
+  name is said and never blocks: read where the package is installed
+  now, and just the same once `.drift/effects.lock` records it. The
+  lock records each effect with its `certain` as it was read
+  (`drift capabilities sync` and `choose` write it so), and a guess
+  written down is still a guess.
+- An effect drift read with every link by an import blocks, read now
+  or from the lock.
+- An entry a person declared counts as recorded, as theirs. A person
+  who knows what a guessed name does makes it hold by declaring it:
+  the package's entry in the lock written `how = "declared"`, which
+  is theirs and is kept when the lock is written again.
 - The call of the name must still be sure. A lock makes no guess
   about which function is called into a fact.
 
@@ -347,7 +350,7 @@ and Ruby.
 |---|---|
 | C1 | done for Python, JavaScript, TypeScript, TSX, Go, Rust and Ruby (`packs/<language>/effects.toml`, `flow.effects`; docs/flow.md "Effects"): a file's own sites, with `env.write` told from `env` and `fs.write` from `fs.read` where the file says; Go's methods of a type (`client.Do`) are said and never sure until types are known |
 | C2 | done (`flow.summary_start`, `flow.summary_poll`, `flow.why`; docs/flow.md "Effect summaries"), for every language with a table. A link between files is sure only where Flow's calls are resolved by imports (Python, the JavaScript family), by Go's packages, by Rust's paths and `use`s, by the constant a call is sent to in Ruby, or by a language server; a method of a value is by name in each, so what it reaches is said and not sure |
-| C3 | done for Python, JavaScript, TypeScript, Go, Rust and Ruby (see docs/flow.md "Dependencies" for what each misses; `flow.packages_start`, `flow.packages_poll`, `flow.lock_write`, `flow.lock_read`; docs/flow.md "Dependencies" and "The effects lock"): packages found where each language installs them (a virtualenv or `$VIRTUAL_ENV`, `node_modules`, Go's module cache, cargo's registry, installed gems) or in `[dependencies]` of `.drift/flow.toml`, read as files and kept by content; each name a folder calls is an effect site with `origin` and `certain`; `.drift/effects.lock` written the same every time, read first, with a person's `declared` entries kept; compiled modules are `native`. Every effect of the network in the real HTTP libraries is by a method's name somewhere and so not `certain`: read live it is said and does not count, and it counts once the lock records it ("What blocks, exactly", above). What a package does by data is missed (`boto3.client`, `sqlalchemy.create_engine`). |
+| C3 | done for Python, JavaScript, TypeScript, Go, Rust and Ruby (see docs/flow.md "Dependencies" for what each misses; `flow.packages_start`, `flow.packages_poll`, `flow.lock_write`, `flow.lock_read`; docs/flow.md "Dependencies" and "The effects lock"): packages found where each language installs them (a virtualenv or `$VIRTUAL_ENV`, `node_modules`, Go's module cache, cargo's registry, installed gems) or in `[dependencies]` of `.drift/flow.toml`, read as files and kept by content; each name a folder calls is an effect site with `origin` and `certain`; `.drift/effects.lock` written the same every time, read first, with a person's `declared` entries kept; compiled modules are `native`. Every effect of the network in the real HTTP libraries is by a method's name somewhere and so not `certain`: it is said and does not count, read live or recorded in the lock, until a person declares it ("What blocks, exactly", above). What a package does by data is missed (`boto3.client`, `sqlalchemy.create_engine`). |
 | C4 | done (engine: `packs/capabilities.toml`, `[[capability]]` in `.drift/flow.toml`, `flow.capabilities_start`, `flow.capabilities_poll`; docs/flow.md "Capabilities" and "The census over capabilities"; commands only, no window yet): ways are a function's own sites through the runtime's doors and through the packages C3 reads (`via` the package, `from` `package`, counted as sure where the site holds); what is not the folder's own code is left out (`ignore`, `node_modules`, `vendor`, `third_party`, `thirdparty`); a drift from before this refuses a `.drift/flow.toml` that has a `[[capability]]` |
 | C5 | done (`flow.capability_point`, `flow.capability_lookalikes`, `flow.capability_define`; `confirm` and `dismiss` of `flow.config_edit`; a capability's `fingerprint` and `dismissed`; look-alikes in `flow.capabilities_poll` and `drift capabilities`, `drift capabilities point FILE:LINE`; `capability =` over a capability with no effects holds the calls of its `functions`; docs/flow.md "Fingerprints and look-alikes"). Read by hand at 0.6 and over on flask, sqlmap, juice-shop and a gitlab checkout: of 50, 37 are other ways and 13 near enough to show, none noise; the index takes 2 s on the gitlab checkout (51,543 functions) and a look 0.3 ms |
 | C6 | done (`capability =` requirements in drift-flow, checked by `arch.*` with the others; `flow.capabilities_propose`, `flow.capabilities_promote`, `flow.capabilities_demote`; `drift check` saying `breaks:`, `why:` and `use:`; `drift capabilities` with `explain`, `sync` and `choose`; `drift gate init --capability`; the seal over `.drift/effects.lock`; `no_unrecorded`; `weight` and a folder's `packages` and `claims`). On flask, sqlmap, juice-shop and a gitlab checkout, the three widest capabilities each promoted to their most called way: no new break blocks, and 82 accepted sites that block read by hand (all of flask's 7, 25 of each other) carried what they were said to; the one to argue with is Ruby's `OpenSSL::HMAC.digest`, which the Ruby table makes a digest (hashing) where Python's makes `hmac` a signature. A check of what is staged reads every file while a capability is required (the narrow check by changed files is for `calls =` alone): about 9 s on the gitlab checkout (8,464 files, three requirements, 982 accepted) |
