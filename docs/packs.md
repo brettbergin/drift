@@ -122,6 +122,19 @@ over the pack's grammar, each a key:
 | `spaces` | What functions are written in, each all of it as `@space`: by its `@name` and as `@module` (Rust's `mod name { }`, Ruby's `class` and `module`), as `@type` (Rust's `impl` and trait, a Go method), or as `@own` (Ruby's `class << self` and `def self.name`); and the package a file says it is of, as `@package` (Go). Optional. Calls between files in Go, Rust and Ruby are worked out from it: without it they are found by name alone |
 | `uses` | What may be a mention of a door whose mention is its effect (effects.toml, below) |
 
+Its marks are what places are for, to be passed or to be held to one
+place: a pack ships few. The lists of libraries it once shipped as
+families (`cipher`, `http-client`, and the rest) are retired into
+capabilities: what makes a call one of a family is the effect it has
+(effects.toml, and capabilities.toml, below), and `calls = "cipher"`
+is read as the capability `encryption` (docs/flow.md, "Families, read
+as capabilities"). The engine keeps one table of the names those rules
+had, family and language to rule name, so that a break accepted under
+one is known by it still; it names no library, and nothing is added to
+it. `deserialize` (`pickle.loads`, `yaml.load`, `Marshal.load`) stays a
+mark of the Python, JavaScript and Ruby packs: unsafe loading is a
+property of an interface, not an effect.
+
 ## Its runtime's doors: effects.toml
 
 `effects.toml` is the pack's boundary table: the names of the
@@ -185,6 +198,12 @@ effect = "net.http"
 module = "net/http"
 names = ["Client.Do"]
 typed = true               # a method of a type: said, and never sure
+
+[[door]]
+effect = "fs.write"
+module = "std::fs"
+names = ["OpenOptions::new"]
+unsure = true              # what it opens for is said after it: never sure
 ```
 
 - `effect` is one of `net`, `net.http`, `net.smtp`, `net.dns`,
@@ -246,6 +265,13 @@ typed = true               # a method of a type: said, and never sure
   imports the module, is a site that is not sure, and in any other
   file nothing. It is never sure. A member of a name of the module's
   own (`DefaultClient.Do`) is not typed: it is written out.
+- `unsure = true` says a call of the door may as well have another
+  effect, decided by what is done after it rather than by what it is
+  handed (which `mode` reads): Rust's `OpenOptions::new` opens for
+  whatever `.read(true)` or `.write(true)` says on what it makes, and
+  `libc::open` for its flags. A site of it is said with the door's
+  effect and is never sure, so it never blocks; inside a package, what
+  is reached through it is not certain.
 - `native = true` is for a third-party package that is compiled code,
   which drift cannot read, and is itself the door. Only a door of
   `crypto.*`, `random.secure` or `db` may be one.
@@ -303,16 +329,40 @@ does = "open a connection that is not HTTP"   # after "one way to"
 effects = ["net"]                # these, and every effect under them
 except = ["net.http"]            # but not these, or what is under them
 quiet = false                    # true: said after every other
+weight = 90                      # which a call of a package carries
 ```
 
-- `name`, `title`, `does` and `effects` are required; `except` and
-  `quiet` are not. An effect is one of those `effects.toml` may name.
+and, of a capability a library written in the language itself may do,
+its `words`:
+
+```toml
+[[capability]]
+name = "database"
+title = "Database access"
+does = "reach the database"
+effects = ["db"]
+weight = 100
+words = ["query", "sql", "execute", "transaction", "cursor"]
+```
+
+- `name`, `title`, `does` and `effects` are required; `except`,
+  `quiet`, `weight` and `words` are not. `weight` (50 left out) decides
+  which capabilities a call of a package's name carries where its
+  effects fit several: only the heaviest (docs/flow.md, Capabilities). An effect is one of those `effects.toml` may name.
 - A place carries the capability if its effect is one of `effects` or
   under one, and is not one of `except` or under one.
 - `quiet = true` is for what a program does everywhere by its nature
   (reading a file, reading the clock, printing): the census counts it
   as any other and says it last. It is a flag and not a rank: among
   the quiet, and among the rest, the order is by what the folder does.
+- `words` are words, in lower case, that a package's own names use
+  for this kind of work (`query` for `database`, `encrypt` for
+  `encryption`). They tell nothing by themselves and no call carries a
+  capability by them: the census suggests a package whose calls carry
+  no capability but other network, or none, as one a folder might
+  claim for each capability whose words its names say (docs/flow.md,
+  "Unclaimed packages"). They are words of a kind of work, never names
+  of libraries.
 - An entry that is wrong is left out and said (a name that is not
   lower-case words with hyphens, an effect that is none, no effects,
   something excepted that is under none of them, a second of one
@@ -321,8 +371,16 @@ quiet = false                    # true: said after every other
   nothing else orders them.
 
 A folder's own `.drift/flow.toml` takes the same keys in its
-`[[capability]]` tables, with `sanctioned` and `functions`, over
-these (docs/flow.md, Capabilities).
+`[[capability]]` tables, with `sanctioned`, `functions`, `packages`
+and `dismissed_packages`, over these (docs/flow.md, Capabilities).
+
+A family that was retired is read as one of these, and some of an
+effect of it (docs/flow.md, "Families, read as capabilities"):
+`cipher` is `encryption`, `password-hash` and `hash` are `hashing` by
+`crypto.kdf` and `crypto.digest`, `token` is `signing`, `random` is
+`random`, `sql-connect` is `database`, `http-client` is `http`, and
+`subprocess` is `subprocess`. A name of these that a family's mapping
+uses is not to be changed.
 
 ## What macOS calls its files
 

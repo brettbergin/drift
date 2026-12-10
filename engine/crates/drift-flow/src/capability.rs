@@ -15,9 +15,9 @@
 //! lists or is under one (`net.http` under `net`), and is not one it
 //! excepts or under one of those ([`Capability::carries`]).
 //!
-//! What a function looks like (its shape, its body) is not part of a
-//! capability yet: a fingerprint is to be a key of its own beside
-//! `functions`, and nothing here reads one.
+//! What the function a person pointed at looked like then is kept as
+//! `fingerprint` (`crate::Fingerprint::id`), and the look-alikes they
+//! dismissed for good as `dismissed` (`crate::lookalike`).
 
 use std::fs;
 
@@ -71,6 +71,27 @@ pub struct Capability {
     /// `net.http`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub claims: Vec<String>,
+    /// What the sanctioned function looked like when a person pointed
+    /// at it ([`crate::Fingerprint::id`]): a later read tells by it
+    /// whether it changed. A folder's own only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// The look-alikes a person dismissed for good, each
+    /// `file::function`. A folder's own only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dismissed: Vec<String>,
+    /// Words a package's own names use for this kind of work
+    /// (`query`, `encrypt`): where the names of a package no capability
+    /// carries use them, it is suggested as one that may do this
+    /// ([`crate::unclaimed_packages`]). Nothing else reads them, and
+    /// they are not said where the capabilities are (`flow.config`).
+    #[serde(skip)]
+    pub words: Vec<String>,
+    /// The packages a person said are not this capability's, by the
+    /// name they are imported by: never suggested for it again. A
+    /// folder's own only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dismissed_packages: Vec<String>,
 }
 
 /// The weight of a capability a folder adds and says none of.
@@ -149,6 +170,21 @@ pub struct CapabilityEntry {
     /// The effects a call of one of `packages` is claimed by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claims: Option<Vec<String>>,
+    /// What the function pointed at looked like then
+    /// ([`crate::Fingerprint::id`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// The look-alikes dismissed for good, each `file::function`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dismissed: Vec<String>,
+    /// Words a package's own names use for this kind of work
+    /// (`Capability::words`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<Vec<String>>,
+    /// The packages dismissed for good as this capability's
+    /// (`Capability::dismissed_packages`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dismissed_packages: Vec<String>,
 }
 
 /// Whether `name` is lower-case words and numbers with hyphens
@@ -161,6 +197,22 @@ fn kebab(name: &str) -> bool {
                     .chars()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         })
+}
+
+/// Whether `said` is a fingerprint as drift writes one
+/// ([`crate::Fingerprint::id`]): its recipe's version, `f` and a
+/// number, then `-` and twelve hexadecimal digits.
+fn fingerprint_written(said: &str) -> bool {
+    let Some((recipe, number)) = said.split_once('-') else {
+        return false;
+    };
+    recipe.len() > 1
+        && recipe.starts_with('f')
+        && recipe[1..].chars().all(|c| c.is_ascii_digit())
+        && number.len() == 12
+        && number
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
 /// What is wrong with `entry` on its own, if anything is.
@@ -207,6 +259,7 @@ fn wrong(entry: &CapabilityEntry) -> Option<String> {
     for (key, places) in [
         ("functions", &entry.functions),
         ("sanctioned", &entry.sanctioned),
+        ("dismissed", &entry.dismissed),
     ] {
         if places.iter().any(|place| place.trim().is_empty()) {
             return Some(format!(
@@ -214,13 +267,29 @@ fn wrong(entry: &CapabilityEntry) -> Option<String> {
             ));
         }
     }
-    if let Some(package) = entry.packages.iter().find(|package| {
-        let package = package.trim();
-        package.is_empty() || package.contains(char::is_whitespace)
+    for (key, packages) in [
+        ("packages", &entry.packages),
+        ("dismissed_packages", &entry.dismissed_packages),
+    ] {
+        if let Some(package) = packages.iter().find(|package| {
+            let package = package.trim();
+            package.is_empty() || package.contains(char::is_whitespace)
+        }) {
+            return Some(format!(
+                "the capability \"{name}\" has \"{package}\" among its {key}: a package is the \
+                 name it is imported by (\"httpx\")"
+            ));
+        }
+    }
+    if let Some(word) = entry.words.iter().flatten().find(|word| {
+        word.is_empty()
+            || !word
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
     }) {
         return Some(format!(
-            "the capability \"{name}\" has \"{package}\" among its packages: a package is the \
-             name it is imported by (\"httpx\")"
+            "the capability \"{name}\" has \"{word}\" among its words: a word is lower-case \
+             letters and numbers (\"query\")"
         ));
     }
     if entry.claims.is_some() && entry.packages.is_empty() {
@@ -233,6 +302,14 @@ fn wrong(entry: &CapabilityEntry) -> Option<String> {
         return Some(format!(
             "the capability \"{name}\" claims no effect: leave claims out for the roots of its \
              effects"
+        ));
+    }
+    if let Some(said) = &entry.fingerprint
+        && !fingerprint_written(said)
+    {
+        return Some(format!(
+            "the capability \"{name}\" has the fingerprint \"{said}\": a fingerprint is what drift \
+             wrote when the function was pointed at (\"f1-\" and twelve hexadecimal digits)"
         ));
     }
     if entry.weight == Some(0) {
@@ -276,6 +353,8 @@ struct ShippedEntry {
     quiet: bool,
     #[serde(default)]
     weight: Option<u32>,
+    #[serde(default)]
+    words: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -312,6 +391,7 @@ impl Capabilities {
                 effects: Some(entry.effects.clone()),
                 except: Some(entry.except.clone()),
                 weight: entry.weight,
+                words: Some(entry.words.clone()),
                 ..CapabilityEntry::default()
             };
             if let Some(why) = wrong(&as_entry) {
@@ -345,6 +425,10 @@ impl Capabilities {
                 weight: entry.weight.unwrap_or(USUAL_WEIGHT),
                 packages: Vec::new(),
                 claims: Vec::new(),
+                fingerprint: None,
+                dismissed: Vec::new(),
+                words: entry.words,
+                dismissed_packages: Vec::new(),
             });
         }
         (Self { all }, problems)
@@ -371,7 +455,8 @@ impl Capabilities {
 
     /// These with `project`'s own over them, and what of the folder's
     /// could not be used. An entry of a name these have changes the
-    /// keys it writes (`title`, `does`, `effects`, `except`, `quiet`)
+    /// keys it writes (`title`, `does`, `effects`, `except`, `quiet`,
+    /// `weight`, `words`)
     /// and keeps the rest, where it stands; one of a new name is added
     /// after them, called by its name where it gives no title, and is
     /// left out and said if it has neither effects nor functions.
@@ -410,6 +495,9 @@ impl Capabilities {
             if let Some(weight) = entry.weight {
                 made.weight = weight;
             }
+            if let Some(words) = &entry.words {
+                made.words.clone_from(words);
+            }
             made.functions.clone_from(&entry.functions);
             made.sanctioned.clone_from(&entry.sanctioned);
             made.packages = entry
@@ -418,6 +506,13 @@ impl Capabilities {
                 .map(|package| package.trim().to_string())
                 .collect();
             made.claims = entry.claims.clone().unwrap_or_default();
+            made.fingerprint.clone_from(&entry.fingerprint);
+            made.dismissed.clone_from(&entry.dismissed);
+            made.dismissed_packages = entry
+                .dismissed_packages
+                .iter()
+                .map(|package| package.trim().to_string())
+                .collect();
             made.folder = true;
             if made.effects.is_empty() && made.functions.is_empty() {
                 problems.push(format!(
@@ -467,14 +562,27 @@ impl Capabilities {
     /// (`requests.get` reads the environment and the clock on its way
     /// to the network), so it carries only the heaviest of the
     /// capabilities its effects fit, all of them where they weigh the
-    /// same: one call is one kind of work. A capability that names the
+    /// same: one call is one kind of work. Where any of its effects
+    /// that fits a capability is `certain`, only those decide and
+    /// carry: an effect reached through a link by a method's name
+    /// beside them is a guess, not the call's work (`send_file` reads
+    /// a file; that an ETag might be a digest is a guess). A call
+    /// whose every effect is a guess carries the heaviest of them,
+    /// and never holds ([`crate::EffectSite::holds`]): it is said. An
+    /// environment read the package uses only inside itself (`inside`:
+    /// a debug switch) is not certain, is weighed only where nothing
+    /// else fits, and never outweighs what is certain. A
+    /// certain effect with a heavier guess beside it carries its own
+    /// capability and does not hold either ([`CarriedBy::outweighed`]):
+    /// which of the two is the call's work cannot be told. A
+    /// capability that names the
     /// package among its `packages` claims a call of it whose effects
     /// include one it `claims` (`net`, for `http`): the call then
     /// carries that capability and no other, whatever weighs more.
     /// This is the one place that is decided; the census and a
     /// requirement over a capability both ask it.
     #[must_use]
-    pub fn carried(&self, sites: &[crate::EffectSite]) -> Vec<Vec<usize>> {
+    pub fn carried(&self, sites: &[crate::EffectSite]) -> CarriedBy {
         let fits = |effect: &str| -> Vec<usize> {
             self.all
                 .iter()
@@ -484,6 +592,7 @@ impl Capabilities {
                 .collect()
         };
         let mut carried: Vec<Vec<usize>> = vec![Vec::new(); sites.len()];
+        let mut outweighed: Vec<bool> = vec![false; sites.len()];
         // The sites of one call of a package's name, together.
         let mut calls: std::collections::BTreeMap<(usize, usize, &str, &str), Vec<usize>> =
             std::collections::BTreeMap::new();
@@ -545,19 +654,93 @@ impl Capabilities {
                 .iter()
                 .map(|index| fits(&sites[*index].effect))
                 .collect();
-            let heaviest = fitting
+            // What the call certainly does decides, where it certainly
+            // does something a capability is: a guess beside it is
+            // not the call's work.
+            let certain = indices
                 .iter()
-                .flatten()
+                .zip(&fitting)
+                .any(|(index, fit)| sites[*index].certain && !fit.is_empty());
+            // What the package reads only for itself (`inside`) is no
+            // work of the call's: it is weighed only where nothing
+            // else is.
+            let plain = indices
+                .iter()
+                .zip(&fitting)
+                .any(|(index, fit)| !sites[*index].inside && !fit.is_empty());
+            let counts = |index: usize| {
+                if certain {
+                    sites[index].certain
+                } else {
+                    !plain || !sites[index].inside
+                }
+            };
+            let heaviest = indices
+                .iter()
+                .zip(&fitting)
+                .filter(|(index, _)| counts(**index))
+                .flat_map(|(_, fit)| fit)
+                .map(|at| self.all[*at].weight)
+                .max()
+                .unwrap_or(0);
+            // A guess heavier than what is certain may be the call's
+            // work, and what is certain incidental to it. What is
+            // read inside is known not to be.
+            let guessed = indices
+                .iter()
+                .zip(&fitting)
+                .filter(|(index, _)| !sites[**index].certain && !sites[**index].inside)
+                .flat_map(|(_, fit)| fit)
                 .map(|at| self.all[*at].weight)
                 .max()
                 .unwrap_or(0);
             for (index, fit) in indices.iter().zip(fitting) {
+                if !counts(*index) {
+                    continue;
+                }
                 carried[*index] = fit
                     .into_iter()
                     .filter(|at| self.all[*at].weight == heaviest)
                     .collect();
+                outweighed[*index] = certain && guessed > heaviest;
             }
         }
-        carried
+        CarriedBy {
+            by: carried,
+            outweighed,
+        }
+    }
+}
+
+/// Which capabilities each site of a file carries
+/// ([`Capabilities::carried`]), by its place in the file's sites.
+#[derive(Clone, Debug, Default)]
+pub struct CarriedBy {
+    /// For each site, the capabilities it carries, by their place in
+    /// [`Capabilities::all`].
+    pub by: Vec<Vec<usize>>,
+    /// For each site, whether a heavier effect reached only by a guess
+    /// sits beside it on the same call: what the site certainly does
+    /// may then be incidental to the call's work (`requests.get`
+    /// reads `HTTP_PROXY` on its way to the network, which it reaches
+    /// by a method's name), and it does not hold whatever it is.
+    pub outweighed: Vec<bool>,
+}
+
+impl CarriedBy {
+    /// Whether the site at `index` of `sites` holds as what it
+    /// carries: it holds ([`crate::EffectSite::holds`]) and is not
+    /// outweighed by a guess.
+    #[must_use]
+    pub fn holds(&self, sites: &[crate::EffectSite], index: usize) -> bool {
+        sites[index].holds() && !self.outweighed.get(index).copied().unwrap_or(false)
+    }
+}
+
+impl std::ops::Index<usize> for CarriedBy {
+    type Output = Vec<usize>;
+
+    fn index(&self, index: usize) -> &Vec<usize> {
+        &self.by[index]
     }
 }

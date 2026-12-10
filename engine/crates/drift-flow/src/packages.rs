@@ -69,7 +69,7 @@ mod javascript;
 
 /// What changes what [`PackageRead`] holds: kept ones of another
 /// number are read again.
-const READ: u32 = 1;
+const READ: u32 = 2;
 
 /// What a locator is told of where drift runs. Nothing here is read
 /// from the process by this crate: whoever asks says.
@@ -488,6 +488,11 @@ pub enum StepHow {
     Value,
     /// By the method's name alone.
     Name,
+    /// As one of the methods of the type a constructor gives back
+    /// (Go's `func New() *Client`, Rust's `fn new() -> Self`): the
+    /// value is used somewhere, and which of its methods are called
+    /// on it is not followed, so not certainly.
+    Made,
 }
 
 impl StepHow {
@@ -523,6 +528,12 @@ pub struct Got {
     /// Where the place has it itself: the door (`http.client.
     /// HTTPConnection`) or what is called, and its line from 0.
     pub door: Option<(String, u32)>,
+    /// Of an effect a package's configuration is told by (`env`), or a
+    /// name of another package: that every call on the way is certain,
+    /// and what the door gives back is used inside, not handed out of
+    /// the place ([`handed`]). Never with `certain` false.
+    #[serde(default)]
+    pub inside: bool,
 }
 
 /// A function of a package, or the top of one of its modules, or a
@@ -968,6 +979,76 @@ struct Edge {
     line: u32,
     callee: String,
     how: StepHow,
+    /// Where the call is written, to tell whether what it gives back
+    /// is handed out of `from`. None: it is.
+    within: Option<Within>,
+}
+
+/// Where a door or a call is written in a file of a package.
+#[derive(Clone, Debug)]
+struct Within {
+    /// Which file, by its place in [`Handing`]'s.
+    file: u32,
+    /// The door or the call, as bytes of the file.
+    bytes: Range<usize>,
+    /// The function it is in, as bytes of the file.
+    scope: Range<usize>,
+}
+
+/// Whether `what` is an effect configuration is told by: reading the
+/// environment (`config`, docs/capabilities.md). Of these, what a
+/// package reads for itself and does not hand out of the name called
+/// is not configuration ([`handed`]).
+pub(crate) fn configures(what: &str) -> bool {
+    what == "env" || (what.starts_with("env.") && what != "env.write")
+}
+
+/// The files of one package, to tell whether what a door or a call
+/// gives back is handed out of the function it is in
+/// ([`crate::link::handed_out`]): asked only of a call on a certain
+/// way to the environment, and kept once asked.
+struct Handing<'a> {
+    texts: Vec<&'a str>,
+    statements: Vec<std::cell::OnceCell<crate::link::Statements>>,
+    selves: &'a [&'a str],
+    implicit: bool,
+}
+
+impl<'a> Handing<'a> {
+    fn new(texts: Vec<&'a str>, selves: &'a [&'a str], implicit: bool) -> Self {
+        let statements = texts.iter().map(|_| std::cell::OnceCell::new()).collect();
+        Self {
+            texts,
+            statements,
+            selves,
+            implicit,
+        }
+    }
+
+    /// Whether what is written at `within` is handed out of its
+    /// function. None, at a module's top or where it is not known: it
+    /// is.
+    fn handed(&self, within: Option<&Within>) -> bool {
+        let Some(within) = within else {
+            return true;
+        };
+        let Some(text) = self.texts.get(within.file as usize) else {
+            return true;
+        };
+        if within.scope.end > text.len() || within.bytes.end > text.len() {
+            return true;
+        }
+        let statements =
+            self.statements[within.file as usize].get_or_init(|| crate::link::Statements::of(text));
+        crate::link::handed_out(
+            text,
+            statements,
+            &within.scope,
+            &within.bytes,
+            self.selves,
+            self.implicit,
+        )
+    }
 }
 
 /// What a place has itself: an effect or an outside name, whether
@@ -979,6 +1060,9 @@ struct Seed {
     door: String,
     line: u32,
     outside: bool,
+    /// Where the door or the call is written. None: what it gives
+    /// back is handed out.
+    within: Option<Within>,
 }
 
 /// One file of a package as it is being read.
@@ -1505,11 +1589,12 @@ fn build(
                 door,
                 line,
                 outside: false,
+                within: None,
             }
         })
         .collect();
     let mut dropped = 0usize;
-    for reading in &readings {
+    for (file_index, reading) in readings.iter().enumerate() {
         let facts = &reading.file.facts;
         let text: &str = &facts.text;
         let functions = &facts.functions;
@@ -1534,6 +1619,27 @@ fn build(
                     .map_or(reading.top, |(_, place)| *place),
             }
         };
+        // Where a door or a call at `bytes` is written: in the
+        // outermost function round it that is of its place.
+        let within_of = |bytes: &Range<usize>| -> Option<Within> {
+            let at = bytes.start;
+            let owner = reading.owner[around(at)?];
+            let scope = functions
+                .iter()
+                .enumerate()
+                .filter(|(index, function)| {
+                    function.bytes.start <= at
+                        && at < function.bytes.end
+                        && reading.owner[*index] == owner
+                })
+                .min_by_key(|(_, function)| function.bytes.start)
+                .map(|(_, function)| function.bytes.clone())?;
+            Some(Within {
+                file: file_index as u32,
+                bytes: bytes.clone(),
+                scope,
+            })
+        };
         // What the file's own sites are.
         let mut own_doors: HashSet<usize> = HashSet::new();
         for site in &facts.effects {
@@ -1555,6 +1661,7 @@ fn build(
                 door,
                 line: site.at.line,
                 outside: false,
+                within: within_of(&site.bytes),
             });
         }
         for call in &facts.calls {
@@ -1564,6 +1671,7 @@ fn build(
             }
             let at = call.bytes.start;
             let from = place_of(at);
+            let within = within_of(&call.bytes);
             let inner = around(at);
             // The named function round it, and the class that is a
             // method of.
@@ -1673,6 +1781,7 @@ fn build(
                                 line: call.at.line,
                                 callee: callee.clone(),
                                 how: StepHow::Import,
+                                within: within.clone(),
                             });
                         }
                         continue;
@@ -1723,6 +1832,7 @@ fn build(
                             line,
                             callee: callee.clone(),
                             how,
+                            within: within.clone(),
                         });
                     }
                 };
@@ -1740,6 +1850,7 @@ fn build(
                                 door: of,
                                 line,
                                 outside: false,
+                                within: within.clone(),
                             });
                         }
                         return;
@@ -1752,6 +1863,7 @@ fn build(
                             door: callee.clone(),
                             line,
                             outside: true,
+                            within: within.clone(),
                         });
                     }
                 };
@@ -1818,6 +1930,7 @@ fn build(
                         door: native,
                         line,
                         outside: false,
+                        within: within.clone(),
                     }),
                     Target::Module(..) | Target::Missing => {}
                 }
@@ -1868,39 +1981,86 @@ fn build(
                         line,
                         callee: callee.clone(),
                         how: StepHow::Name,
+                        within: within.clone(),
                     });
                 }
             }
         }
     }
-    // Each thing up the calls: by certain calls from certain seeds,
-    // then by any.
+    let texts: Vec<&str> = readings
+        .iter()
+        .map(|reading| &reading.file.facts.text[..])
+        .collect();
+    let handing = Handing::new(texts, locator.selves(), false);
+    spread(&mut read, &edges, &seeds, &handing);
+    if !read.natives.is_empty() {
+        reaches.insert("native".to_string());
+    }
+    read.reaches = reaches.into_iter().collect();
+    read.imports = imports.into_iter().collect();
+    read.dropped = dropped;
+    read
+}
+
+/// What reaches what, up the calls `edges` from what places have
+/// themselves (`seeds`): by certain calls from certain seeds first,
+/// then by any. Each place of `read` gets each effect and each
+/// outside name it reaches, with the call towards it. Of an effect
+/// configuration is told by ([`configures`]), and of a name of
+/// another package, a way on which what each door and call gives back
+/// is handed out of its place ([`Handing`]) is taken before one on
+/// which it is used inside: a place reached certainly only by the
+/// second has the effect `inside`.
+fn spread(read: &mut PackageRead, edges: &[Edge], seeds: &[Seed], handing: &Handing<'_>) {
     let count = read.places.len();
     let mut into: Vec<Vec<u32>> = vec![Vec::new(); count];
     for (index, edge) in edges.iter().enumerate() {
         into[edge.to as usize].push(index as u32);
     }
     let mut by_what: BTreeMap<(bool, &str), Vec<&Seed>> = BTreeMap::new();
-    for seed in &seeds {
+    for seed in seeds {
         by_what
             .entry((seed.outside, seed.what.as_str()))
             .or_default()
             .push(seed);
     }
+    // Whether what each edge's call gives back is handed out, once
+    // asked.
+    let handed_edges: RefCell<HashMap<u32, bool>> = RefCell::default();
+    let edge_handed = |index: u32| -> bool {
+        if let Some(known) = handed_edges.borrow().get(&index) {
+            return *known;
+        }
+        let handed = handing.handed(edges[index as usize].within.as_ref());
+        handed_edges.borrow_mut().insert(index, handed);
+        handed
+    };
     let mut effects: Vec<Vec<Got>> = vec![Vec::new(); count];
     let mut refs: Vec<Vec<Got>> = vec![Vec::new(); count];
     let mut reached: Vec<u8> = vec![0; count];
     for ((outside, what), seeds) in &by_what {
+        let care = *outside || configures(what);
+        // Each way: whether it is certain, and whether what is given
+        // back is handed out all along it.
+        let tiers: &[(bool, bool)] = if care {
+            &[(true, true), (true, false), (false, false)]
+        } else {
+            &[(true, false), (false, false)]
+        };
         let mut touched: Vec<u32> = Vec::new();
         let mut found: HashMap<u32, Got> = HashMap::new();
-        for certain in [true, false] {
+        for (tier, &(certain, handed)) in tiers.iter().enumerate() {
+            let mark = 1u8 << tier;
+            let inside = care && certain && !handed;
             let mut queue: VecDeque<u32> = VecDeque::new();
             for seed in seeds {
                 if certain && !seed.certain {
                     continue;
                 }
-                let mark = if certain { 1 } else { 2 };
                 if reached[seed.place as usize] & mark != 0 {
+                    continue;
+                }
+                if handed && !handing.handed(seed.within.as_ref()) {
                     continue;
                 }
                 reached[seed.place as usize] |= mark;
@@ -1911,6 +2071,7 @@ fn build(
                     certain: certain && seed.certain,
                     step: None,
                     door: Some((seed.door.clone(), seed.line)),
+                    inside,
                 });
             }
             while let Some(at) = queue.pop_front() {
@@ -1919,8 +2080,10 @@ fn build(
                     if certain && !edge.how.certain() {
                         continue;
                     }
-                    let mark = if certain { 1 } else { 2 };
                     if reached[edge.from as usize] & mark != 0 {
+                        continue;
+                    }
+                    if handed && !edge_handed(index) {
                         continue;
                     }
                     reached[edge.from as usize] |= mark;
@@ -1936,6 +2099,7 @@ fn build(
                             how: edge.how,
                         }),
                         door: None,
+                        inside,
                     });
                 }
             }
@@ -1957,13 +2121,6 @@ fn build(
         read.places[place].effects = effects;
         read.places[place].refs = refs;
     }
-    if !read.natives.is_empty() {
-        reaches.insert("native".to_string());
-    }
-    read.reaches = reaches.into_iter().collect();
-    read.imports = imports.into_iter().collect();
-    read.dropped = dropped;
-    read
 }
 
 // ---- What a name reaches, across the packages read ----
@@ -1981,6 +2138,13 @@ pub struct NameEffect {
     /// The calls from the name to the door, a line each, to show.
     /// Empty where the lock says the effect.
     pub chain: Vec<String>,
+    /// Of an effect configuration is told by ([`configures`]): every
+    /// call on the way is certain, and the package uses what it read
+    /// inside and does not hand it out of the name (a debug switch).
+    /// Then `certain` is false: it is not configuration the name
+    /// gives, and never holds.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub inside: bool,
 }
 
 /// What names reach, worked out over every package read.
@@ -2066,6 +2230,7 @@ impl<'a> Linker<'a> {
                     let how = match step.how {
                         StepHow::Name => " (by name, not sure)",
                         StepHow::Value => " (a value, not sure)",
+                        StepHow::Made => " (not sure)",
                         _ => "",
                     };
                     lines.push(format!(
@@ -2123,9 +2288,10 @@ impl<'a> Linker<'a> {
                 &mut all,
                 [NameEffect {
                     effect: got.what.clone(),
-                    certain: got.certain,
+                    certain: got.certain && !got.inside,
                     via: door,
                     chain,
+                    inside: got.inside,
                 }],
             );
         }
@@ -2148,11 +2314,16 @@ impl<'a> Linker<'a> {
                 reached.iter().map(|one| {
                     let mut lines = chain.clone();
                     lines.extend(one.chain.iter().cloned());
+                    // Certain all the way, but what is read is
+                    // used inside on one side or the other.
+                    let way = got.certain && (one.certain || one.inside);
+                    let inside = way && configures(&one.effect) && (got.inside || one.inside);
                     NameEffect {
                         effect: one.effect.clone(),
-                        certain: got.certain && one.certain,
+                        certain: way && !inside,
                         via: one.via.clone(),
                         chain: lines,
+                        inside,
                     }
                 }),
             );
@@ -2189,6 +2360,7 @@ impl<'a> Linker<'a> {
                 all = self.place(package, place, depth);
                 for one in &mut all {
                     one.certain = false;
+                    one.inside = false;
                 }
                 if let Some(class) = class
                     && depth < self.bounds.depth
@@ -2201,6 +2373,7 @@ impl<'a> Linker<'a> {
                 certain: true,
                 via: native.clone(),
                 chain: vec![format!("{native} is compiled: what it does is not read")],
+                inside: false,
             }),
             // One of the runtime's doors, had through a name of the
             // package's.
@@ -2211,6 +2384,7 @@ impl<'a> Linker<'a> {
                         certain: true,
                         chain: vec![format!("{name} is {outside}: {effect}")],
                         via: outside,
+                        inside: false,
                     });
                 }
             }
@@ -2368,6 +2542,73 @@ pub struct Packages {
     /// says `no_unrecorded` is about.
     #[serde(skip)]
     pub unrecorded_calls: Vec<UnrecordedCall>,
+    /// Every call of a name of a package the folder's own files import,
+    /// whatever it reaches: how far a package has spread, and what a
+    /// claim of one that reaches no door is made of
+    /// ([`Packages::claim`]).
+    #[serde(skip)]
+    pub called: Vec<PackageCall>,
+    /// The names each package read where it is installed defines
+    /// (its functions, methods and classes, as `Client.query`), by
+    /// its language and name: what the words of a suggestion are
+    /// looked for in ([`crate::unclaimed_packages`]).
+    #[serde(skip)]
+    pub exported: BTreeMap<(String, String), Vec<String>>,
+}
+
+/// One call of a name of a package, in the folder's own code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackageCall {
+    /// Which of the files read it is in.
+    pub file: usize,
+    /// Which of that file's calls it is.
+    pub call: usize,
+    /// The language whose files import the package.
+    pub language: String,
+    /// The package, by the name it is imported by.
+    pub package: String,
+    /// The name, written out from its package: `pg.Client`.
+    pub name: String,
+    /// Whether the call is sure to be of the name.
+    pub sure: bool,
+}
+
+/// Where `calls`, each package's names and where each is called, are
+/// called: what [`Packages::called`] keeps.
+pub(crate) fn record_calls(
+    all: &mut Packages,
+    language: &str,
+    calls: &BTreeMap<String, BTreeMap<String, Vec<CallOf>>>,
+) {
+    for (package, names) in calls {
+        for (name, of) in names {
+            all.called.extend(of.iter().map(|call| PackageCall {
+                file: call.file,
+                call: call.call,
+                language: language.to_string(),
+                package: package.clone(),
+                name: name.clone(),
+                sure: call.sure,
+            }));
+        }
+    }
+}
+
+/// The names `places` and `more` (classes, modules) define, each once
+/// and in order: the evidence a package's own code gives of what it
+/// does.
+pub(crate) fn exported<'a>(
+    places: &'a [PlaceRead],
+    more: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    let names: BTreeSet<String> = places
+        .iter()
+        .map(|place| place.name.as_str())
+        .chain(more)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    names.into_iter().collect()
 }
 
 /// A call of a name of a package the folder's lock does not name.
@@ -2613,7 +2854,7 @@ fn package_named(packages: &BTreeSet<String>, name: &str) -> Option<String> {
 }
 
 /// Where one call of a name is.
-struct CallOf {
+pub(crate) struct CallOf {
     file: usize,
     call: usize,
     sure: bool,
@@ -2701,6 +2942,7 @@ fn read_language(
             }
         }
     }
+    record_calls(all, language, &calls);
     let read_as = |said: &str| -> String {
         as_read
             .get(said)
@@ -2813,6 +3055,17 @@ fn read_language(
         live.insert(package, read);
     }
     all.problems.extend(readers.take_problems());
+    for (package, found) in &live {
+        if imported.contains(package) {
+            all.exported.insert(
+                (language.to_string(), package.clone()),
+                exported(
+                    &found.read.places,
+                    found.read.classes.iter().map(|class| class.name.as_str()),
+                ),
+            );
+        }
+    }
     let world = World {
         packages: live
             .iter()
@@ -2865,6 +3118,7 @@ fn read_language(
                         "{package} was not all read (it was cut): what all of it reaches, \
                          {said} may"
                     )],
+                    inside: false,
                 });
             }
             effects.sort_by(|a, b| a.effect.cmp(&b.effect));
@@ -2903,6 +3157,7 @@ fn read_language(
                 native: effect.effect == "native",
                 origin,
                 certain: effect.certain,
+                inside: effect.inside,
             },
         ));
     };
@@ -2972,6 +3227,7 @@ fn read_language(
                                 certain: effect.certain,
                                 via: effect.via.clone(),
                                 chain: Vec::new(),
+                                inside: effect.inside,
                             })
                             .collect(),
                         origin,
@@ -2989,6 +3245,7 @@ fn read_language(
                                 certain: true,
                                 via: String::new(),
                                 chain: Vec::new(),
+                                inside: false,
                             })
                             .collect(),
                         origin,
@@ -3208,6 +3465,99 @@ impl Packages {
         }
     }
 
+    /// Makes each call of a name of a package that one of
+    /// `capabilities` claims (`packages`), where the call is a site of
+    /// nothing, a site of that capability's own effect: the first of
+    /// its effects that its claims cover (`crypto.cipher` of
+    /// `encryption`). It is declared, as what a person says of a
+    /// package is, so it holds where the call is sure to be of the
+    /// name. This is how a package that reaches no door (a cipher
+    /// written in the language itself) is held at all: no effect says
+    /// what it does, and the folder does. A call that already reaches
+    /// an effect is claimed by its effects ([`Capabilities::carried`]),
+    /// and is left as it is. `files` are the files this was read
+    /// from; it is to be done before [`Packages::apply`].
+    pub fn claim(&mut self, files: &[File], capabilities: &crate::Capabilities) {
+        let mut made: Vec<(usize, EffectSite)> = Vec::new();
+        for called in &self.called {
+            let Some(file) = files.get(called.file) else {
+                continue;
+            };
+            let Some(call) = file.facts.calls.get(called.call) else {
+                continue;
+            };
+            let at_call = |site: &EffectSite| site.call && site.bytes.start == call.bytes.start;
+            if file.facts.effects.iter().any(at_call)
+                || self
+                    .sites
+                    .iter()
+                    .any(|(index, site)| *index == called.file && at_call(site))
+            {
+                continue;
+            }
+            for capability in capabilities.all() {
+                let named = capability.packages.iter().any(|named| {
+                    *named == called.package
+                        || called
+                            .package
+                            .strip_prefix(named.as_str())
+                            .is_some_and(|rest| rest.starts_with(['.', '/']))
+                });
+                if !named {
+                    continue;
+                }
+                let claimed = capability.claimed();
+                let Some(effect) = capability.effects.iter().find(|effect| {
+                    capability.carries(effect)
+                        && claimed.iter().any(|claim| {
+                            *effect == claim
+                                || effect
+                                    .strip_prefix(claim.as_str())
+                                    .is_some_and(|rest| rest.starts_with('.'))
+                        })
+                }) else {
+                    continue;
+                };
+                let (module, last) = called
+                    .name
+                    .rsplit_once('.')
+                    .unwrap_or(("", called.name.as_str()));
+                let (text, indent) = line_of(&file.facts.text, call.at.line);
+                made.push((
+                    called.file,
+                    EffectSite {
+                        effect: effect.clone(),
+                        module: module.to_string(),
+                        name: last.to_string(),
+                        bytes: call.bytes.clone(),
+                        at: call.at,
+                        text,
+                        indent,
+                        sure: called.sure,
+                        how: EffectHow::Import,
+                        call: true,
+                        native: false,
+                        origin: Origin::Declared,
+                        certain: true,
+                        inside: false,
+                    },
+                ));
+            }
+        }
+        self.sites.extend(made);
+        self.sites
+            .sort_by_key(|(file, site)| (*file, site.bytes.start));
+    }
+
+    /// The effect sites this makes in the file at `file` of those it
+    /// was read from, in the order they were made.
+    pub fn sites_in(&self, file: usize) -> impl Iterator<Item = &EffectSite> {
+        self.sites
+            .iter()
+            .filter(move |(at, _)| *at == file)
+            .map(|(_, site)| site)
+    }
+
     /// How many effect sites this makes.
     #[must_use]
     pub fn sites(&self) -> usize {
@@ -3309,6 +3659,7 @@ impl Packages {
                             effect: effect.effect.clone(),
                             certain: effect.certain,
                             via: effect.via.clone(),
+                            inside: effect.inside,
                         })
                         .collect(),
                     unresolved: name.unresolved,

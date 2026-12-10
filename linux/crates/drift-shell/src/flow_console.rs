@@ -111,6 +111,10 @@ pub struct Rule {
     pub on: bool,
     #[serde(default)]
     pub overridden: bool,
+    /// Of a family the packs once listed and no pack's rule is of any
+    /// more: the capability it is read as. It has no symbols.
+    #[serde(default)]
+    pub capability: Option<String>,
 }
 
 impl Rule {
@@ -140,7 +144,9 @@ impl Rule {
         if self.builds {
             parts.push("builds".to_owned());
         }
-        if !self.symbols.is_empty() {
+        if let Some(capability) = &self.capability {
+            parts.push(format!("read as the capability {capability}"));
+        } else if !self.symbols.is_empty() {
             parts.push(self.symbols.join(", "));
         } else if self.query.is_some() {
             parts.push("by a query".to_owned());
@@ -208,6 +214,13 @@ pub struct Requirement {
     /// What it names that nothing is: it could never be broken.
     #[serde(default)]
     pub unknown: Vec<String>,
+    /// The capability it holds to its places (`capability =`), if it is
+    /// one over a capability: then it has no ends and no `calls`.
+    #[serde(default)]
+    pub capability: Option<String>,
+    /// Whether a call of a package the lock does not name breaks it too.
+    #[serde(default)]
+    pub no_unrecorded: bool,
 }
 
 impl Requirement {
@@ -224,9 +237,13 @@ impl Requirement {
     }
 
     /// It, as a sentence: "Paths from request to sql pass auth"
-    /// ([`assertions::sentence`]).
+    /// ([`assertions::sentence`]); one over a capability, "Calls that
+    /// carry http are made only in app/net/client.py::request".
     #[must_use]
     pub fn sentence(&self) -> String {
+        if let Some(capability) = &self.capability {
+            return crate::capabilities::held_sentence(capability, &self.only_in);
+        }
         assertions::sentence(
             &self.from,
             &self.to,
@@ -320,6 +337,10 @@ pub struct Config {
     pub rules: Vec<Rule>,
     #[serde(default)]
     pub requirements: Vec<Requirement>,
+    /// The capabilities the folder goes by: drift's, with the folder's
+    /// own over them.
+    #[serde(default)]
+    pub capabilities: Vec<crate::capabilities::Defined>,
     #[serde(default)]
     pub reviews: Reviews,
     #[serde(default)]
@@ -332,16 +353,18 @@ pub enum Section {
     Overview,
     Rules,
     Requirements,
+    Capabilities,
     Reviews,
     Look,
 }
 
 impl Section {
     /// Every section, in the order the side lists them.
-    pub const ALL: [Section; 5] = [
+    pub const ALL: [Section; 6] = [
         Section::Overview,
         Section::Rules,
         Section::Requirements,
+        Section::Capabilities,
         Section::Reviews,
         Section::Look,
     ];
@@ -353,6 +376,7 @@ impl Section {
             Section::Overview => "Overview",
             Section::Rules => "Sources & Sinks",
             Section::Requirements => "Assertions",
+            Section::Capabilities => "Capabilities",
             Section::Reviews => "Reviews",
             Section::Look => "Look",
         }
@@ -638,6 +662,7 @@ pub fn count(config: &Config, section: Section, checked: Option<&arch::Progress>
             }
         }
         Section::Requirements => assertions::side_count(config, checked),
+        Section::Capabilities => crate::capabilities::side_count(config),
         Section::Reviews => config.reviews.paths.len().to_string(),
         Section::Look => {
             if config.look_set.is_empty() && !config.tests {

@@ -2,7 +2,9 @@
 //! required of it.
 //!
 //! A family is the marks of one kind: `cipher`, `password-hash`, and
-//! the rest the packs ship, and whatever marks a folder adds. For each
+//! the rest the packs once listed, which are made now of the calls
+//! that carry each one's capability (`crate::families`), `deserialize`,
+//! which the packs still ship, and whatever marks a folder adds. For each
 //! family with a call in the folder, [`census`] says every **way** the
 //! folder does it: each function that calls the family itself, with
 //! the calls it makes and how many calls there are of *it* elsewhere
@@ -44,8 +46,9 @@ pub const SANCTIONED: &str = "sanctioned";
 const MOST_DIRECT: usize = 20;
 const MOST_CALLERS: usize = 5;
 
-/// The families the packs ship, in the order they are said: its kind,
-/// what a person calls it, and what it is to do, after "one way to".
+/// The families (those made of capabilities, and `deserialize`, which
+/// the packs ship), in the order they are said: its kind, what a
+/// person calls it, and what it is to do, after "one way to".
 const FAMILIES: [(&str, &str, &str); 9] = [
     ("cipher", "Encryption", "encrypt"),
     ("password-hash", "Password hashing", "hash a password"),
@@ -186,6 +189,10 @@ pub struct Family {
     pub kind: String,
     /// What a person calls it: "Encryption".
     pub title: String,
+    /// The capability a family the packs once listed is read as now
+    /// (`encryption`, `crate::families`); none for a mark's own kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capability: Option<String>,
     /// How many calls of the family itself the folder makes.
     pub calls: usize,
     /// How many places the folder does it: the calls of each wrapper,
@@ -387,6 +394,7 @@ fn family(files: &[File], map: &Map, kind: &str, group: Group) -> Family {
     Family {
         kind: kind.to_string(),
         title: family_title(kind),
+        capability: crate::families::retired(kind).map(|family| family.capability.to_string()),
         calls: ways.iter().map(|way| way.calls).sum(),
         uses: ways
             .iter()

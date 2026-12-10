@@ -63,6 +63,7 @@ mod effects;
 mod every;
 mod export;
 mod facts;
+pub mod families;
 mod graph;
 mod held;
 pub mod lasting;
@@ -70,6 +71,7 @@ mod layout;
 mod left;
 mod link;
 mod lock;
+mod lookalike;
 mod only;
 mod own;
 mod packages;
@@ -77,12 +79,16 @@ mod readers;
 mod resolve;
 mod review;
 mod rust_names;
+mod shape;
 mod summary;
+mod unclaimed;
 mod value;
 mod ways;
 
 pub use ask::{Asked, AskedOf, ask, function_at, function_named};
-pub use capability::{CAPABILITIES_FILE, Capabilities, Capability, CapabilityEntry, USUAL_WEIGHT};
+pub use capability::{
+    CAPABILITIES_FILE, Capabilities, Capability, CapabilityEntry, CarriedBy, USUAL_WEIGHT,
+};
 pub use catalog::{By, Catalog, Defined, Project, Requirement, Rule, names, names_rule};
 pub use catalogs::Catalogs;
 pub use census::{
@@ -93,7 +99,9 @@ pub use check::{Breaks, Broken, Checked, check};
 pub use config::{As, Bound, Edit, Look, RequirementEntry, RuleEntry, edit};
 pub use effects::{Door, EFFECTS, EffectHow, EffectSite, Effects, Origin, Use};
 pub use export::{markdown, sarif};
-pub use facts::{Call, Facts, Function, Import, Place, Reader, Scanned, Site, indent, shown};
+pub use facts::{
+    Call, Derived, Facts, Function, Import, Place, Reader, Scanned, Site, indent, shown,
+};
 pub use graph::{
     Bounds, Changed, End, File, Found, Hop, HopKind, Known, MANIFEST, Path, Resolved, Spot,
     manifest_of, paths, paths_with,
@@ -101,20 +109,30 @@ pub use graph::{
 pub use held::{Carrying, Holding, SanctionedWay, check_capabilities};
 pub use lasting::Lasting;
 pub use layout::{Layout, Said, Space, SpaceKind};
-pub use left::{KEPT_FOR_OTHERS, Left};
+pub use left::{KEPT_FOR_OTHERS, LISTED_LAST, Left, LeftIn};
 pub use lock::{LOCK, Lock, LockChanges, Locked, LockedEffect, LockedHow, LockedName};
+pub use lookalike::{
+    BANDS, BODY_WEIGHT, CALLEES_WEIGHT, CapabilityLookalikes, EFFECTS_WEIGHT, HASHES,
+    Index as LookalikeIndex, LEAST_BODY, LEAST_BODY_OF_CONSTRUCTORS, LEAST_BODY_WITHOUT_CALLS,
+    Lookalike, MOST_TRIVIAL, ROWS, SHAPE_WEIGHT, THRESHOLD, capability_lookalikes, score,
+};
 pub use packages::{
     Asked as PackagesAsked, Binding, ClassOutline, ClassRead, Environment, Got, Held, Located,
-    Locator, ModuleRead, NameEffect, Outline, PackageBounds, PackageRead, Packages, PlaceRead,
-    Source, Sources, Stale, Step, StepHow, Typed, UnrecordedCall, Used, UsedName, ValueOutline,
-    locators, read as read_packages,
+    Locator, ModuleRead, NameEffect, Outline, PackageBounds, PackageCall, PackageRead, Packages,
+    PlaceRead, Source, Sources, Stale, Step, StepHow, Typed, UnrecordedCall, Used, UsedName,
+    ValueOutline, locators, read as read_packages,
 };
 pub use readers::{Kept, Read, Readers};
 pub use review::{Review, Reviews, Verdict, shape};
+pub use shape::{
+    Callee as FingerprintCallee, Fingerprint, K, RECIPE, Shape, fingerprint, fingerprints, grams,
+    words,
+};
 pub use summary::{
     Arrival, Carried, Count, Crossing, Link, Reach, Reached, Scope, Summaries, Summary, Users,
     summaries,
 };
+pub use unclaimed::{Claimable, FirstCall, Reaches, Unclaimed, unclaimed_packages};
 pub use ways::{
     CapabilityCensus, CapabilityWay, CapabilityWays, ViaFrom, ViaGroup, WayPackage, WaySite,
     WaysPage, capability_census, capability_census_of,

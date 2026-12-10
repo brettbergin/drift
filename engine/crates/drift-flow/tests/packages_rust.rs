@@ -122,7 +122,13 @@ fn told(packages: &Packages) -> Vec<String> {
                     "{}: {} ({}) via {}",
                     name.name,
                     effect.effect,
-                    if effect.certain { "certain" } else { "by name" },
+                    if effect.inside {
+                        "used inside"
+                    } else if effect.certain {
+                        "certain"
+                    } else {
+                        "by name"
+                    },
                     effect.via
                 ));
             }
@@ -142,9 +148,11 @@ fn each_name_a_rust_program_calls_has_what_its_crate_reaches() {
             "absent.call: not found",
             // The version the app's lock says it uses, of the two.
             "dual.stamp: clock (certain) via std::time::SystemTime::now",
-            // A constructor: the client it gives back, all of it.
+            // A constructor: the client it gives back, all of it. What
+            // its own body does is certain; what only a method of the
+            // type does is not.
             "fakehttp.Client.new: env (certain) via std::env::var",
-            "fakehttp.Client.new: net.raw (certain) via std::net::TcpStream::connect",
+            "fakehttp.Client.new: net.raw (by name) via std::net::TcpStream::connect",
             // A module that hands on to the crate's own function.
             "fakehttp.blocking.get: env (certain) via std::env::var",
             "fakehttp.blocking.get: net.raw (certain) via std::net::TcpStream::connect",
@@ -162,7 +170,7 @@ fn each_name_a_rust_program_calls_has_what_its_crate_reaches() {
             // Declared in `extern \"C\"`.
             "ffi.abs: native (certain) via ffi::sys::c_abs",
             // Through a macro of its own that calls `libc::$fn`.
-            "ffi.open_it: fs.write (certain) via libc::open (in syscall!)",
+            "ffi.open_it: fs.write (by name) via libc::open (in syscall!)",
             "ffi.slow: nothing",
             // From git: not looked for.
             "gitdep.call: not found",
@@ -171,10 +179,15 @@ fn each_name_a_rust_program_calls_has_what_its_crate_reaches() {
             // `links`: compiled.
             "native_thing.fast: native (certain) via native_thing.fast",
             // The package `upper-case`, written `renamed`.
-            "renamed.upper: env (certain) via std::env::var",
+            // `let _ = std::env::var("LANG")`: read and dropped, and
+            // no configuration of the name's (docs/flow.md, "Handed
+            // out").
+            "renamed.upper: env (used inside) via std::env::var",
             // Through a crate that uses another.
-            "wrap.fetch: env (certain) via std::env::var",
-            "wrap.fetch: net.raw (certain) via std::net::TcpStream::connect",
+            // The proxy `Client::new` reads is used inside `fetch`,
+            // which hands back a status.
+            "wrap.fetch: env (used inside) via std::env::var",
+            "wrap.fetch: net.raw (by name) via std::net::TcpStream::connect",
             "wrap.label: nothing",
         ]
     );
@@ -205,7 +218,7 @@ fn a_crate_is_found_with_its_version_and_what_it_reaches() {
             "rust absent - unknown []",
             "rust dual 1.0.0 read [clock]",
             "rust fakehttp 1.2.0 read [env fs.read net.raw]",
-            "rust ffi 0.1.0 read native [fs.write native]",
+            "rust ffi 0.1.0 read native [native]",
             "rust gitdep - unknown []",
             "rust local - read [fs.read]",
             "rust native_thing 0.3.0 read native [native]",
@@ -250,7 +263,13 @@ fn sites(taken: &Taken) -> Vec<String> {
                 site.name,
                 site.origin.word(),
                 if site.sure { "" } else { " unsure" },
-                if site.certain { "" } else { " by-name" },
+                if site.inside {
+                    " inside"
+                } else if site.certain {
+                    ""
+                } else {
+                    " by-name"
+                },
             )
         })
         .collect()
@@ -263,20 +282,20 @@ fn a_call_of_a_crate_is_a_site_where_it_is_written() {
         sites(&taken),
         vec![
             "7: env fakehttp.Client.new read",
-            "7: net.raw fakehttp.Client.new read",
+            "7: net.raw fakehttp.Client.new read by-name",
             "9: env fakehttp.get read",
             "9: net.raw fakehttp.get read",
             "10: env fakehttp.blocking.get read",
             "10: net.raw fakehttp.blocking.get read",
             "11: net.raw fakehttp.notify read by-name",
             "14: fs.read fakehttp.hostname read",
-            "15: env wrap.fetch read",
-            "15: net.raw wrap.fetch read",
+            "15: env wrap.fetch read inside",
+            "15: net.raw wrap.fetch read by-name",
             "17: native native_thing.fast read",
             "18: native ffi.abs read",
-            "20: fs.write ffi.open_it read",
+            "20: fs.write ffi.open_it read by-name",
             "21: clock dual.stamp read",
-            "22: env renamed.upper read",
+            "22: env renamed.upper read inside",
             "25: fs.read local.read read",
             "28: stream .println! table",
         ]
@@ -292,7 +311,7 @@ fn a_call_of_a_crate_is_a_site_where_it_is_written() {
         raw.chain,
         vec![
             "fakehttp-1.2.0/src/client.rs:19  Client::new calls Client::connect (of the Client \
-             it gives back)",
+             it gives back) (not sure)",
             "fakehttp-1.2.0/src/client.rs:36  Client::connect reaches \
              std::net::TcpStream::connect: net.raw",
         ]
@@ -436,7 +455,7 @@ fn with_a_rust_lock_and_no_registry_the_answer_is_the_same() {
     let fakehttp = vendored.packages.package("fakehttp").unwrap();
     assert_eq!(fakehttp.version.as_deref(), Some("1.2.0"));
     assert!(told(&vendored.packages).contains(
-        &"fakehttp.Client.new: net.raw (certain) via std::net::TcpStream::connect".to_string()
+        &"fakehttp.Client.new: net.raw (by name) via std::net::TcpStream::connect".to_string()
     ));
     let _ = std::fs::remove_dir_all(&elsewhere);
     let _ = std::fs::remove_dir_all(&home);

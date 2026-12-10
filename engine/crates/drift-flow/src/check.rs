@@ -70,6 +70,12 @@ pub struct Broken {
     /// mark, the file, the functions it is in, and what is called. Not
     /// where any of it is, so that it stays the same while lines move.
     pub fingerprint: String,
+    /// What else it was known by: a call of a family the packs once
+    /// listed, by each other rule of that family in its language
+    /// (`crate::families`). What was accepted under any of these is
+    /// accepted. Empty for everything else.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     /// What breaks it. For a requirement with no sources, a path whose
     /// source is where what the sink is handed is from, with no rule.
     pub breaks: Breaks,
@@ -81,6 +87,12 @@ pub struct Broken {
 }
 
 impl Broken {
+    /// Whether it is known by `fingerprint`: its own, or one of `also`.
+    #[must_use]
+    pub fn known_by(&self, fingerprint: &str) -> bool {
+        self.fingerprint == fingerprint || self.also.iter().any(|also| also == fingerprint)
+    }
+
     /// The path that breaks it, if a path does.
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
@@ -228,8 +240,9 @@ pub fn check(
                             through: None,
                             message: requirement.message.clone(),
                             fingerprint: outside.fingerprint,
+                            also: outside.also,
                             by: By::Call,
-                            uncertain: false,
+                            uncertain: outside.uncertain,
                             breaks: Breaks::Call {
                                 site: outside.site,
                                 calls: requirement.calls.clone().unwrap_or_default(),
@@ -275,6 +288,7 @@ pub fn check(
                 "{:016x}",
                 crate::review::fnv(&format!("{}\n{}", requirement.name, path.fingerprint))
             ),
+            also: Vec::new(),
             breaks: Breaks::Path(path),
             by: requirement.by,
             uncertain,
@@ -286,11 +300,13 @@ pub fn check(
             let made = sealed(&kept, bounds, known, requirement.by == By::Call);
             let (written, truncated) = every_write(&made.files, &kept, &made.spans, bounds, known);
             checked.truncated |= truncated;
+            let from = checked.broken.len();
             checked.broken.extend(
                 written
                     .into_iter()
                     .map(|written| broken(written.path, written.uncertain)),
             );
+            turned_unsure(&mut checked.broken[from..], &requirement.name);
             continue;
         }
         if kept.iter().all(|file| file.facts.sources.is_empty()) {
@@ -309,4 +325,34 @@ pub fn check(
             .extend(found.paths.into_iter().map(|path| broken(path, false)));
     }
     checked
+}
+
+/// Gives each write drift cannot tell of after the first that is known
+/// as another (`breaks`, one requirement's, in their order) its turn,
+/// as a call of Only Here has its turn among such calls in one
+/// function (`crate::only`): two such writes in one function are two
+/// breaks, and a second is new. A write that blocks is known as it
+/// always was, and is at most one of its kind (`every_write` keeps one
+/// of a fingerprint); a write not sure of beside it is turned after it.
+fn turned_unsure(breaks: &mut [Broken], requirement: &str) {
+    let blocking: std::collections::HashSet<String> = breaks
+        .iter()
+        .filter(|one| !one.uncertain)
+        .map(|one| one.fingerprint.clone())
+        .collect();
+    let mut seen: Vec<String> = Vec::new();
+    for one in breaks.iter_mut().filter(|one| one.uncertain) {
+        let Breaks::Path(path) = &one.breaks else {
+            continue;
+        };
+        let turn = seen.iter().filter(|had| **had == one.fingerprint).count()
+            + usize::from(blocking.contains(&one.fingerprint));
+        seen.push(one.fingerprint.clone());
+        if turn > 0 {
+            one.fingerprint = format!(
+                "{:016x}",
+                crate::review::fnv(&format!("{requirement}\n{}\n#{turn}", path.fingerprint))
+            );
+        }
+    }
 }

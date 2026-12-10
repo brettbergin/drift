@@ -86,16 +86,26 @@ extension FlowConsoleTab {
         if stands.broken > 0 { standing.textColor = .systemRed }
         register(standing, "\(key).standing")
         let open = formKey == requirement.name
-        var views: [NSView] = [row([
-            name, standing,
-            button(open ? "Close" : "Edit", "\(key).edit") { [weak self] in
+        // One over a capability is chosen, added to, and let go of
+        // under Capabilities: here it is read, not edited.
+        let action: NSButton
+        if let capability = requirement.capability {
+            action = button("Show in Capabilities", "\(key).capability") { [weak self] in self?.showCapability(capability) }
+        } else {
+            action = button(open ? "Close" : "Edit", "\(key).edit") { [weak self] in
                 guard let self else { return }
                 if open { closeForm() } else { openForm(requirement.name, Assertions.Draft(requirement)) }
-            },
-        ])]
+            }
+        }
+        var views: [NSView] = [row([name, standing, action])]
         let sentence = wrapping(requirement.sentence)
         register(sentence, "\(key).sentence")
         views.append(sentence)
+        if requirement.capability != nil {
+            let held = small("Held over a capability: chosen, added to, and let go of under Capabilities")
+            register(held, "\(key).held")
+            views.append(held)
+        }
         if let message = requirement.message, !message.isEmpty { views.append(small("Says: \(message)")) }
         if open, let draft { views += form(draft, config: config, was: requirement.name) }
         let rows = Assertions.breakRows(checked, name: requirement.name)
@@ -414,7 +424,7 @@ extension FlowConsoleTab {
     // MARK: Accepting
 
     /// Who accepts: git's name in the folder, or the login name.
-    private var who: String {
+    var who: String {
         Assertions.who(gitName: gitName, login: NSUserName())
     }
 
@@ -505,7 +515,7 @@ extension FlowConsoleTab {
 
     /// What ends a list not all shown: what is left, and a button that
     /// shows more where the list is.
-    private func more(_ more: Assertions.More, _ name: String, _ ask: @escaping () -> Void) -> NSView {
+    func more(_ more: Assertions.More, _ name: String, _ ask: @escaping () -> Void) -> NSView {
         let said = small(more.said)
         register(said, "\(name).said")
         return row([said, button(more.label, name) { [weak self] in
@@ -515,7 +525,7 @@ extension FlowConsoleTab {
     }
 
     /// Small text that wraps at the console's width, or at `width`.
-    private func smallWrapping(_ text: String, width: CGFloat? = nil) -> NSTextField {
+    func smallWrapping(_ text: String, width: CGFloat? = nil) -> NSTextField {
         let label = wrapping(text)
         if let width {
             label.preferredMaxLayoutWidth = width
@@ -528,7 +538,7 @@ extension FlowConsoleTab {
 
     /// Lets `view` give way, its text cut short at the end, so that a
     /// long line does not push its row past the console's edge.
-    private func shrinks(_ view: NSControl) {
+    func shrinks(_ view: NSControl) {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.cell?.lineBreakMode = .byTruncatingTail
         view.cell?.truncatesLastVisibleLine = true
@@ -536,7 +546,7 @@ extension FlowConsoleTab {
     }
 
     /// A row of a title, what is said of it under, and a button.
-    private func row2(_ title: NSView, _ detail: NSView, _ action: NSView) -> NSView {
+    func row2(_ title: NSView, _ detail: NSView, _ action: NSView) -> NSView {
         let column = NSStackView(views: [title, detail])
         column.orientation = .vertical
         column.alignment = .leading
@@ -621,6 +631,7 @@ extension FlowConsoleTab {
     /// Lets go of the census, and of what is read off the main thread:
     /// the tab is going.
     func stop() {
+        stopCapabilities()
         stopCensusTimer()
         afterCensus = []
         if let censusID { workspace.cancelCensus(censusID) }
@@ -687,7 +698,7 @@ extension FlowConsoleTab {
             }
             title.isBordered = false
             title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-            let counts = smallWrapping(Assertions.soft("\(family.counts)\(Assertions.dot)calls \(family.called)"), width: contentWidth - 260)
+            let counts = smallWrapping(Assertions.soft("\(family.countsReadAs)\(Assertions.dot)calls \(family.called)"), width: contentWidth - 260)
             register(counts, "\(key).counts")
             views.append(row([title, counts]))
             guard open else { return views }
@@ -717,7 +728,7 @@ extension FlowConsoleTab {
     }
 
     /// Views one under another, close.
-    private func column(_ views: [NSView]) -> NSStackView {
+    func column(_ views: [NSView]) -> NSStackView {
         let column = NSStackView(views: views)
         column.orientation = .vertical
         column.alignment = .leading

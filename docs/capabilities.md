@@ -7,30 +7,32 @@ error, authenticating, encrypting, reaching the database), finds
 where it is done several ways today, and refuses a commit that adds
 another. It works out what code does from the effects it has at the
 edge of the language's runtime, followed up the call graph, and not
-from lists of libraries. This is the plan for it; docs/assertions.md
-is the gate it stands on.
+from lists of libraries. This says what it does and how, with the
+milestones it was built in kept as history (Milestones, Status);
+docs/assertions.md is the gate it stands on.
 
 ## Why this, and why not families
 
 An agent without the whole codebase in view writes a second HTTP
 client, a third way to read configuration, a fourth logger. Each
-change reads well alone. The gate (docs/assertions.md) already
-refuses a commit that breaks an assertion, and Only Here is the
-assertion that holds "one way". What it holds today is too narrow
-and too literal:
+change reads well alone. The gate (docs/assertions.md) refuses a
+commit that breaks an assertion, and Only Here is the assertion that
+holds "one way". What it held first, the families, was too narrow and
+too literal:
 
-- **Families are lists of library names.** `http-client` is
+- **Families were lists of library names.** `http-client` was
   `requests.get`, `httpx.Client`, and forty more, per language, kept
   by hand in each pack. A library written next year, an alias, or a
   folder's own wrapper round `socket` is not on the list. The list is
   a grep with a table behind it.
-- **Families are security plumbing.** Ciphers, tokens, password
+- **Families were security plumbing.** Ciphers, tokens, password
   hashes. Encryption was an example of the foundation, not the
   foundation: the things a codebase wants done one way are mostly
   ordinary (HTTP, logging, configuration, the clock).
 
-So the unit becomes the **capability**, and what makes a call one is
-what it does.
+So the unit is the **capability**, and what makes a call one is what
+it does. The families are retired into it (C10): `calls = "cipher"` is
+read as the capability `encryption` (Definition, below).
 
 ## The model
 
@@ -93,8 +95,7 @@ only where the folder asserts `no_unrecorded = true`.
 
 **Capabilities.** A capability is a name for a kind of work, defined
 by a **fingerprint**: the effects a function has, and its shape (what
-it takes, what it hands back, and whether what it is handed is what
-reaches the effect, by the names Flow already follows). drift ships a
+it takes, what it hands back, whether it is async). drift ships a
 short, language-neutral list of capabilities that effects alone tell
 apart (`packs/capabilities.toml`):
 
@@ -128,8 +129,10 @@ sanctioned way.
 
 ## Discovery: the census
 
-The census (`flow.census_*`, `drift gate init`, the console) is taken
-over capabilities instead of families. For each capability with a way
+The census (`flow.capabilities_*`, `drift capabilities`, `drift gate
+init`, the console) is taken over capabilities. The family census
+(`flow.census_*`) answers in its old shape for the windows that read
+it, each retired family read as its capability. For each capability with a way
 in the folder: every way, how many calls there are of it, the files
 that use it, the chain that makes it one, and how sure drift is.
 Capabilities are ranked by **spread** (how many separate ways, over
@@ -138,12 +141,27 @@ before "the clock is read in one place". It is a query over what the
 Flow cache already holds for each file (functions, calls, imports),
 with effect summaries kept the same way: nothing is parsed again.
 
-**Look-alikes.** For a capability a person pointed at, and for
-functions with no effect at all, drift also lists functions shaped
+**Look-alikes.** For a capability a person pointed at or sanctioned
+a function of (docs/flow.md, "Fingerprints and look-alikes"), drift
+also lists functions shaped
 like the sanctioned one (the same normalized body or nearly, the same
 callees, the same parameters). They are suggestions: shown with what
 matched, never counted as ways, never blocking, and a person can turn
 one into a way by confirming it or dismiss it for good.
+
+**Unclaimed packages.** A library written in the language itself is
+outside what effects say: a database driver of that kind reaches only
+a socket (other network), and a cipher of that kind reaches no door.
+The census suggests claiming such packages (docs/flow.md, "Unclaimed
+packages"): those the folder's own code calls whose calls carry no
+capability but other network, or none, ranked by whether their own
+names say a capability's words (`words` in `packs/capabilities.toml`:
+`query`, `encrypt`, never a library's name) and then by spread, each
+with what drift knows of it and what it could be claimed for.
+Suggestions as look-alikes are: never counted, never blocking. A
+person claims one (`packages`, and `claims` for a socket), and its
+calls carry the capability from then on, held as any way is; or
+dismisses it for a capability (`dismissed_packages`).
 
 ## Definition: choosing the way
 
@@ -180,16 +198,53 @@ where it is installed, `.drift/effects.lock`, so that they hold.
 carry the capability across the folder's edge: it goes alone (no
 `calls`, `from`, `to`, `through` or `by`), and `only_in` is required.
 Choosing the same capability again adds its places to the one
-requirement. `calls = "<family>"` keeps working, unchanged, for
-folders that have it.
+requirement.
+
+**The families, retired.** A folder that wrote `calls = "<family>"`
+before capabilities keeps it: it is read as Only Here over the calls
+that carry the family's capability with one of its effects, and the
+break of a call is known by the fingerprint it had, so debt accepted
+under the lists is accepted still:
+
+| Family | Capability | Effects |
+|---|---|---|
+| `cipher` | `encryption` | `crypto.cipher` |
+| `password-hash` | `hashing` | `crypto.kdf` |
+| `hash` | `hashing` | `crypto.digest` |
+| `token` | `signing` | `crypto.sign` |
+| `random` | `random` | `random` |
+| `sql-connect` | `database` | `db` |
+| `http-client` | `http` | `net.http` |
+| `subprocess` | `subprocess` | `proc` |
+
+`hashing` stays one capability, as shipped; the two families that
+were in it are told apart by the effect (a key derivation is a
+password's). `deserialize` is not retired: loading what is unsafe to
+load is a property of an interface, not an effect, and the packs keep
+its marks. What a list found that a capability does not (a package
+not read, a library that does its work in the language itself, a
+declaration such as `attr_encrypted`) is no longer found, and what a
+capability finds that a list did not is: docs/flow.md, "Families, read
+as capabilities", has both, and a folder that wants a call held that
+no effect tells writes its own mark, as ever.
 
 **Which capability a package's call carries.** A call of a name of a
 package carries only the heaviest capabilities whose effects it has
 (`weight` in `packs/capabilities.toml`: HTTP 100, other network 90,
-database 100, config 50, ...), so `requests.get`, which reads the
-environment and opens a socket on its way to HTTP, is HTTP and not
-also configuration and other network. A folder can say outright that
-a package does a capability and nothing else it claims:
+database 100, config 50, ...), so a call that reads the environment
+and opens a socket on its way to HTTP, all of it worked out by
+imports, is HTTP and not also configuration and other network. What a call does certainly
+decides before a guess: where any of its effects that fits a
+capability was read with every link by an import, only those are
+weighed, so werkzeug's `send_file`, which reads a file and reaches a
+digest only through a method's name, reads files and is no way to
+hash. A call whose every effect is a guess carries the heaviest of
+them and never blocks. And a certain effect with a heavier guess
+beside it (`requests.get` reads `HTTP_PROXY` for certain and reaches
+the network by a method's name) carries its own capability and does
+not block either: which of the two is the call's work cannot be told.
+A folder can say outright that a package does a capability and
+nothing else it claims:
 
 ```toml
 [[capability]]
@@ -233,17 +288,20 @@ Of a package, one more thing decides, and it is decided once
 drift reads of a package is certain where every call between the name
 and the runtime's door was worked out by an import, and not certain
 where one was by a method's name alone, as it is somewhere inside
-every real HTTP library. So:
+every real HTTP library. A guess never blocks. So:
 
 - An effect of a package's name that drift derived through a link by
-  name, and only read where the package is installed now, is said
-  and never blocks. It is a guess, and one machine's.
-- The same effect in `.drift/effects.lock` counts as recorded. The
-  lock is sealed by a person with the other `.drift` files, and is
-  then the record of what that name does on every machine. A person
-  who reads `requests.get: net.http` in the lock and seals it has said
-  so; one who knows better declares otherwise, and that stands.
-- An entry a person declared counts as recorded, as theirs.
+  name is said and never blocks: read where the package is installed
+  now, and just the same once `.drift/effects.lock` records it. The
+  lock records each effect with its `certain` as it was read
+  (`drift capabilities sync` and `choose` write it so), and a guess
+  written down is still a guess.
+- An effect drift read with every link by an import blocks, read now
+  or from the lock.
+- An entry a person declared counts as recorded, as theirs. A person
+  who knows what a guessed name does makes it hold by declaring it:
+  the package's entry in the lock written `how = "declared"`, which
+  is theirs and is kept when the lock is written again.
 - The call of the name must still be sure. A lock makes no guess
   about which function is called into a fact.
 
@@ -295,7 +353,7 @@ changes), released after it merges.
 | C7 | Linux: the console's Capabilities (census, ways, chain, promote, debt, look-alikes), Make This the Sanctioned Way by pointing, why a call is what it is | linux |
 | C8 | The Mac: the same | Sources |
 | C9 | Proof: the four corpora and more, zero false blocks, the census read by hand for what it gets wrong, timings, an agent stopped from adding a second HTTP client and a second config reader (`make gate-e2e`) | tests, docs/capabilities-proof.md |
-| C10 | The families retired into the boundary tables (the library lists removed from the packs, `calls = "<family>"` read as its capability); README and docs say what drift is for | packs, docs |
+| C10 | The families retired into capabilities (the library lists out of the packs, `calls = "<family>"` read as its capability, debt accepted under them kept); README and docs say what drift is for | drift-flow, drift-kernel, drift-gate, packs, docs |
 
 ## How it is built
 
@@ -308,18 +366,19 @@ touches Swift or what Swift tests read from the engine.
 
 ## Status
 
-C1 stands for Python, JavaScript, TypeScript, TSX, Go, Rust and Ruby.
-This table is kept as each lands.
+What stands of each milestone, kept as each lands. Effects, summaries
+and packages stand for Python, JavaScript, TypeScript, TSX, Go, Rust
+and Ruby.
 
 | | Stands |
 |---|---|
 | C1 | done for Python, JavaScript, TypeScript, TSX, Go, Rust and Ruby (`packs/<language>/effects.toml`, `flow.effects`; docs/flow.md "Effects"): a file's own sites, with `env.write` told from `env` and `fs.write` from `fs.read` where the file says; Go's methods of a type (`client.Do`) are said and never sure until types are known |
 | C2 | done (`flow.summary_start`, `flow.summary_poll`, `flow.why`; docs/flow.md "Effect summaries"), for every language with a table. A link between files is sure only where Flow's calls are resolved by imports (Python, the JavaScript family), by Go's packages, by Rust's paths and `use`s, by the constant a call is sent to in Ruby, or by a language server; a method of a value is by name in each, so what it reaches is said and not sure |
-| C3 | done for Python, JavaScript, TypeScript, Go, Rust and Ruby (see docs/flow.md "Dependencies" for what each misses; `flow.packages_start`, `flow.packages_poll`, `flow.lock_write`, `flow.lock_read`; docs/flow.md "Dependencies" and "The effects lock"): packages found where each language installs them (a virtualenv or `$VIRTUAL_ENV`, `node_modules`, Go's module cache, cargo's registry, installed gems) or in `[dependencies]` of `.drift/flow.toml`, read as files and kept by content; each name a folder calls is an effect site with `origin` and `certain`; `.drift/effects.lock` written the same every time, read first, with a person's `declared` entries kept; compiled modules are `native`. Every effect of the network in the real HTTP libraries is by a method's name somewhere and so not `certain`: read live it is said and does not count, and it counts once the lock records it ("What blocks, exactly", above). What a package does by data is missed (`boto3.client`, `sqlalchemy.create_engine`). |
-| C4 | done (engine: `packs/capabilities.toml`, `[[capability]]` in `.drift/flow.toml`, `flow.capabilities_start`, `flow.capabilities_poll`; docs/flow.md "Capabilities" and "The census over capabilities"; commands only, no window yet): ways are a function's own sites through the runtime's doors and through the packages C3 reads (`via` the package, `from` `package`, counted as sure where the site holds); what is not the folder's own code is left out (`ignore`, `node_modules`, `vendor`, `third_party`, `thirdparty`); a drift from before this refuses a `.drift/flow.toml` that has a `[[capability]]` |
-| C5 | not started |
+| C3 | done for Python, JavaScript, TypeScript, Go, Rust and Ruby (see docs/flow.md "Dependencies" for what each misses; `flow.packages_start`, `flow.packages_poll`, `flow.lock_write`, `flow.lock_read`; docs/flow.md "Dependencies" and "The effects lock"): packages found where each language installs them (a virtualenv or `$VIRTUAL_ENV`, `node_modules`, Go's module cache, cargo's registry, installed gems) or in `[dependencies]` of `.drift/flow.toml`, read as files and kept by content; each name a folder calls is an effect site with `origin` and `certain`; `.drift/effects.lock` written the same every time, read first, with a person's `declared` entries kept; compiled modules are `native`. Every effect of the network in the real HTTP libraries is by a method's name somewhere and so not `certain`: it is said and does not count, read live or recorded in the lock, until a person declares it ("What blocks, exactly", above). What a package does by data is missed (`boto3.client`, `sqlalchemy.create_engine`). |
+| C4 | done (engine: `packs/capabilities.toml`, `[[capability]]` in `.drift/flow.toml`, `flow.capabilities_start`, `flow.capabilities_poll`; docs/flow.md "Capabilities" and "The census over capabilities"; commands only, no window yet): ways are a function's own sites through the runtime's doors and through the packages C3 reads (`via` the package, `from` `package`, counted as sure where the site holds); what is not the folder's own code is left out (`ignore`, `node_modules`, `vendor`, `third_party`, `thirdparty`), and so is its tooling (`.github`, `benches`, `benchsuite`) and what a Rust file writes for its tests (`#[cfg(test)]`, `mod tests`); a drift from before this refuses a `.drift/flow.toml` that has a `[[capability]]` |
+| C5 | done (`flow.capability_point`, `flow.capability_lookalikes`, `flow.capability_define`; `confirm` and `dismiss` of `flow.config_edit`; a capability's `fingerprint` and `dismissed`; look-alikes in `flow.capabilities_poll` and `drift capabilities`, `drift capabilities point FILE:LINE`; `capability =` over a capability with no effects holds the calls of its `functions`; docs/flow.md "Fingerprints and look-alikes"). Read by hand at 0.6 and over on flask, sqlmap, juice-shop and a gitlab checkout: of 50, 37 are other ways and 13 near enough to show, none noise; the index takes 2 s on the gitlab checkout (51,543 functions) and a look 0.3 ms. Since the library lists left the packs, unclaimed packages too (`flow.capabilities_unclaimed`, `flow.capabilities_claim`, `dismiss_package` of `flow.config_edit`; `unclaimed` in `flow.capabilities_poll`; `drift capabilities claim` and `dismiss`; Unclaimed Packages in the Flow Console on Linux and the Mac; docs/flow.md "Unclaimed packages"): a package whose calls carry no capability but other network, or none, suggested by spread and by the `words` of a capability its own names say, and a claim of one that reaches no door made a declared site of the capability's effect |
 | C6 | done (`capability =` requirements in drift-flow, checked by `arch.*` with the others; `flow.capabilities_propose`, `flow.capabilities_promote`, `flow.capabilities_demote`; `drift check` saying `breaks:`, `why:` and `use:`; `drift capabilities` with `explain`, `sync` and `choose`; `drift gate init --capability`; the seal over `.drift/effects.lock`; `no_unrecorded`; `weight` and a folder's `packages` and `claims`). On flask, sqlmap, juice-shop and a gitlab checkout, the three widest capabilities each promoted to their most called way: no new break blocks, and 82 accepted sites that block read by hand (all of flask's 7, 25 of each other) carried what they were said to; the one to argue with is Ruby's `OpenSSL::HMAC.digest`, which the Ruby table makes a digest (hashing) where Python's makes `hmac` a signature. A check of what is staged reads every file while a capability is required (the narrow check by changed files is for `calls =` alone): about 9 s on the gitlab checkout (8,464 files, three requirements, 982 accepted) |
-| C7 | not started |
-| C8 | not started |
-| C9 | not started |
-| C10 | not started |
+| C7 | done on Linux (`drift-shell::capabilities`, `drift-gtk/src/flow/console/capabilities.rs`, `flow/why.rs`; docs/flow.md "Capabilities" under The Flow Console, docs/linux.md): the Flow Console's Capabilities, the census ranked with the quiet ones folded, ways grouped by `via` and paged by the engine, Why by `chains`; Make This the One Way, Add a Sanctioned Place, Stop Holding and Approve; the packages with Record in the Lock; a capability break's hover with `breaks:`, `why:` and `use:`; Why Is This a Capability? (`flow.why_capability`, naming a package's call too once the folder's packages are read: `flow.effects`) and Capabilities (`flow.capabilities`); with C5, Looks Like under a capability (Confirm, Dismiss) and Make This the Sanctioned Way... (`flow.point_capability`: `drift-shell::lookalikes`, `flow/point.rs`). On a GitLab checkout (debug build) the census paints 0.41 s after the engine answers and a capability opens in 0.64 s |
+| C8 | written; waits for a Mac make check (`CapabilitiesConsole` in DriftCore, with drift for Linux's tests; `FlowConsoleTab+Capabilities.swift`, `EditorWindowController+Capabilities.swift`): the Flow Console's Capabilities as on Linux, Why Is This a Capability? in a popover, Make This the Sanctioned Way... (`flow.point_capability`), a capability break's hover and problem with `breaks:`, `why:` and `use:`, and under Assertions a requirement over a capability read with Show in Capabilities |
+| C9 | done: docs/capabilities-proof.md. After the fixes, 22 of the 23 false sites no longer block, and none is refused as a new commit. The one left is `md2man.Render`, a certain but incidental `os.Getenv` in the package. The miss through type names is closed: such a commit is refused in Go, Python and TypeScript. The agent is refused and the sanctioned way passes in all six repositories |
+| C10 | done in the engine (`drift_flow::families`; docs/flow.md "Families, read as capabilities"): `calls = "<family>"` is Only Here over the calls that carry the family's capability, by `arch.*`, `flow.census_*` and `drift gate init`; a break is known by the fingerprint the packs' list gave it (the rule's name kept per family and language, and every rule of a family that had several, `also`), so accepted debt stays accepted: a folder adopted with 0.1.60 has every break accepted and nothing new with no list in the packs (drift-gate/tests/families.rs); `drift gate init` leads with capabilities and takes a capability's name to `--choose`; `flow.census_*` answer in their old shape (with `capability`), so the windows read them unchanged. Read on flask, sqlmap, juice-shop and a gitlab checkout against 0.1.60: the families found by both are the same calls; what the lists found and effects do not is packages not installed there, Ruby's encrypted-attribute declarations and Devise, and libraries in the language itself; what effects find and the lists did not is right where read (other doors, other drivers), and Python's HMAC moves from `hash` to `token`. README and AGENTS.md say what drift is for |

@@ -1,0 +1,34 @@
+[[require]]
+name = "One way to encrypt"
+calls = "cipher"
+only_in = ["app/security/crypto.py"]
+
+[[require]]
+name = "One way to hash a password"
+calls = "password-hash"
+only_in = ["app/security/crypto.py"]
+
+[[require]]
+name = "One way to hash"
+calls = "hash"
+only_in = ["app/security/crypto.py"]
+
+[[require]]
+name = "One way to get randomness"
+calls = "random"
+only_in = ["app/security/crypto.py"]
+
+[[require]]
+name = "One way to connect to the database"
+calls = "sql-connect"
+only_in = ["app/security/crypto.py"]
+
+[[require]]
+name = "One way to call out over HTTP"
+calls = "http-client"
+only_in = ["app/security/crypto.py"]
+
+[[require]]
+name = "One way to run another program"
+calls = "subprocess"
+only_in = ["app/security/crypto.py"]

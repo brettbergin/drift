@@ -144,7 +144,7 @@ extension EditorWindowController {
 
     private func show(_ problem: LanguageServers.Diagnostic) {
         goTo(problem.position)
-        say(problem.said)
+        say(problemSaid(problem, separator: "  "))
     }
 
     /// Goes to the next thing that is wrong after the caret, and round

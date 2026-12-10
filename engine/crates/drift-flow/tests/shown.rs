@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::real;
+use common::{installed, real};
 use drift_flow::{Bounds, Breaks, Requirement, census, check};
 
 const RUBY: &str = "class Vault
@@ -20,6 +20,25 @@ const RUBY: &str = "class Vault
 end
 ";
 
+/// `RUBY` in a folder with Lockbox installed, which makes an OpenSSL
+/// cipher, as the real gem does.
+fn vault() -> Vec<drift_flow::File> {
+    installed(
+        "shown-vault",
+        &[
+            ("app/lib/vault.rb", RUBY),
+            (
+                "app/Gemfile.lock",
+                "GEM\n  remote: https://rubygems.org/\n  specs:\n    lockbox (1.3.0)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  lockbox\n\nBUNDLED WITH\n   2.5.0\n",
+            ),
+            (
+                "app/vendor/bundle/ruby/3.3.0/gems/lockbox-1.3.0/lib/lockbox.rb",
+                "require \"openssl\"\n\nclass Lockbox\n  def self.new(key:)\n    OpenSSL::Cipher.new(\"aes-256-gcm\")\n  end\nend\n",
+            ),
+        ],
+    )
+}
+
 fn only() -> Requirement {
     Requirement {
         name: "One way to encrypt".to_string(),
@@ -31,7 +50,7 @@ fn only() -> Requirement {
 
 #[test]
 fn a_ruby_call_is_shown_with_what_it_is_sent_to() {
-    let files = real(&[("lib/vault.rb", RUBY)]);
+    let files = vault();
     let found = census(&files, &Bounds::default(), &[], None);
     let family = found
         .families
@@ -62,7 +81,7 @@ fn a_ruby_call_is_shown_with_what_it_is_sent_to() {
 
 #[test]
 fn a_break_says_what_is_called_in_full_and_is_known_as_it_was() {
-    let files = real(&[("lib/vault.rb", RUBY)]);
+    let files = vault();
     let checked = check(&files, &[only()], &Bounds::default(), &[]);
     let broken: Vec<(String, String, String, String)> = checked
         .broken

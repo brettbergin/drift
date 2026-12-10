@@ -1081,9 +1081,25 @@ pub struct Family {
     pub libraries: Vec<String>,
     #[serde(default)]
     pub callees: Vec<Callee>,
+    /// Of a family read as a capability: its name (`encryption`).
+    #[serde(default)]
+    pub capability: Option<String>,
 }
 
 impl Family {
+    /// "4 ways, 10 uses", and the capability it is read as where it is
+    /// one.
+    #[must_use]
+    pub fn counts_read_as(&self) -> String {
+        match &self.capability {
+            Some(capability) => format!(
+                "{}  \u{b7}  read as the capability {capability}",
+                self.counts()
+            ),
+            None => self.counts(),
+        }
+    }
+
     /// "Encryption (cipher)"; a folder's own family is its kind alone.
     #[must_use]
     pub fn heading(&self) -> String {

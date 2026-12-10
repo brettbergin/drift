@@ -24,6 +24,14 @@
 #   capability its effects fit, all of the heaviest where they weigh
 #   the same. A door of the runtime's own has one effect, and weight
 #   does not matter to it. Left out, 50.
+# - `words` are words a package's own names use for this kind of work
+#   (`query`, `encrypt`), in lower case. They tell nothing by
+#   themselves: the census suggests a package whose calls carry no
+#   capability but other network, or none (a driver or a cipher written
+#   in the language itself), as one a folder might claim for each
+#   capability whose words its names say (docs/flow.md, "Unclaimed
+#   packages"). A word is said by a name's word that is it, or it with
+#   a number or an ending after it (`sha256`, `encrypted`).
 #
 # A folder changes one of these, or adds its own, in a [[capability]]
 # of its `.drift/flow.toml`: there too `sanctioned`, the ways the
@@ -37,6 +45,7 @@ title = "HTTP calls"
 does = "call out over HTTP"
 effects = ["net.http"]
 weight = 100
+words = ["http", "https", "fetch", "request", "header", "url"]
 
 # Every socket whose door does not say HTTP: TCP, TLS, mail, DNS. A
 # package that speaks HTTP over a socket of its own reaches both: it
@@ -55,6 +64,7 @@ title = "Database access"
 does = "reach the database"
 effects = ["db"]
 weight = 100
+words = ["query", "queries", "sql", "execute", "transaction", "commit", "rollback", "cursor", "statement", "row", "rows"]
 
 # The environment read. One written (`env.write`) is nobody's
 # configuration read, and is in no capability.
@@ -81,6 +91,7 @@ title = "Randomness"
 does = "get randomness"
 effects = ["random"]
 weight = 40
+words = ["random", "rand", "nonce"]
 
 [[capability]]
 name = "encryption"
@@ -88,6 +99,7 @@ title = "Encryption"
 does = "encrypt"
 effects = ["crypto.cipher"]
 weight = 70
+words = ["encrypt", "decrypt", "cipher", "decipher", "aes", "chacha"]
 
 [[capability]]
 name = "hashing"
@@ -95,6 +107,7 @@ title = "Hashing"
 does = "hash"
 effects = ["crypto.digest", "crypto.kdf"]
 weight = 70
+words = ["hash", "digest", "sha", "md5", "pbkdf2", "scrypt", "argon2", "bcrypt", "blake"]
 
 [[capability]]
 name = "signing"
@@ -102,6 +115,7 @@ title = "Signing"
 does = "sign"
 effects = ["crypto.sign"]
 weight = 70
+words = ["sign", "signature", "verify", "hmac", "jwt"]
 
 [[capability]]
 name = "files-write"

@@ -12,24 +12,49 @@
 
 ## What drift is for
 
-AI agents write code without the whole codebase in view, so they make
-up what they are missing. Ask for a feature that checks a token and you
-get a fourth way to check a token. Ask to store a field and it gets
-encrypted with a library nothing else uses. Each change looks fine on
-its own, and the codebase drifts: three ways to log in, four ways to
-encrypt.
+drift is an editor (Mac and Linux) and a commit gate that hold a
+codebase's foundations still while agents change what is around them.
+It keeps one sanctioned way to do each common thing (call out over
+HTTP, read configuration and secrets, log, read the clock, run a
+program, encrypt, reach the database), finds where it is done several
+ways today, and refuses a commit that adds another. The gate is drift's
+own and provider-neutral: whatever made the change, a person, a script,
+or any agent, meets the same check.
 
-drift stops that. You mark the places that hold your codebase up (the
-one `encrypt`, the one login check, the data layer) and state what must
-stay true over them:
+Why: an agent without the whole codebase in view makes up what it is
+missing. Ask for a feature that calls an API and you get a second HTTP
+client; ask to store a field and it is encrypted with a library nothing
+else uses. Each change looks fine on its own, and the codebase drifts:
+four ways to read configuration, three ways to encrypt.
 
-> Every path from a request to the database goes through `require_login`.
-> Data-layer input passes through our one `encrypt` method.
+How:
 
-drift checks those assertions as you type and as an agent edits, and
-underlines the exact line where one breaks. Its commit gate refuses a
-commit that breaks an assertion, no matter who or what made it, on
-your machine and again in CI (see [Install](#install)).
+- **Found from effects, not from lists.** drift works out what code
+  does from the doors of the language's runtime it reaches (a socket,
+  a file, the environment, a process, the clock, a cipher, a database
+  driver), followed up the call graph and into the packages the folder
+  imports, read where they are installed and recorded in
+  `.drift/effects.lock`. A library written next year, or a folder's own
+  wrapper round `socket`, is found because of what it does.
+- **The census.** `drift capabilities` (and the console in the editor)
+  says, for each capability, every way the folder does it today, ranked
+  by how far each has spread.
+- **Held by the gate.** Choose the sanctioned way (`drift capabilities
+  choose http=app/net/client.py::request`, or Make This the Sanctioned
+  Way in the editor) and drift writes the rule, accepts what is there
+  today as debt, and from then on refuses a commit that adds a call
+  carrying that capability anywhere else, with what to use instead. It
+  blocks only on what it is sure of; a guess is said, never enforced.
+- **Sealed by its owners.** The rules and the accepted debt in `.drift/`
+  count only once an owner signs them with their SSH key, so an agent
+  cannot loosen what holds it.
+
+drift also holds paths: you mark the places that hold your codebase up
+(the one `encrypt`, the one login check, the data layer) and state what
+must stay true over them, and drift underlines the exact line where an
+assertion breaks as you type and as an agent edits. The design is in
+[docs/capabilities.md](docs/capabilities.md) and
+[docs/assertions.md](docs/assertions.md).
 
 ![Find Flows on a small Flask app, then F9 walking one path from request.args through two calls to cursor.execute](docs/images/demo.gif)
 
@@ -149,6 +174,7 @@ before contributing.
 
 | | |
 |---|---|
+| [docs/capabilities.md](docs/capabilities.md) | Capabilities: one way to do each common thing, found from effects |
 | [docs/assertions.md](docs/assertions.md) | Assertions and the commit gate: the design |
 | [docs/gate.md](docs/gate.md) | `drift check` and `drift gate`: the commit gate |
 | [docs/flow.md](docs/flow.md) | Flow: paths, catalogs, a folder's rules, the console |

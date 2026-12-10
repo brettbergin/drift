@@ -941,8 +941,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
   breaks broken, not sure and accepted, and a form for each kind;
   Find the Ways, the census, with Make This the One Way; and Accepted
   Breaks. Two commands: Gate Status (`flow.gate_status`) and Make
-  This the Sanctioned Way... (`flow.sanction`, in the editor's menu
-  too).
+  This the Sanctioned Way of a Family... (`flow.sanction`, in the
+  editor's menu too).
   - It answers at once on a large folder (B1, measured on GitLab's
     `app/` and `lib/`, 15,031 files read, 820 ways in 9 families, a
     release build under Xvfb at 2560x1440, scale 2). Before, each
@@ -988,6 +988,48 @@ Each is usable on its own; screenshots go in the PR that lands it.
     askpass only with no terminal, which is so here.
   - libadwaita 1.5 crashes measuring an `AdwAlertDialog` whose content
     width is set: the dialogs here ask the width of their content.
+
+- Capabilities in the Flow Console (C7 of docs/capabilities.md): done
+  on Linux, ahead of the Mac (`drift-gtk/src/flow/console/capabilities.rs`
+  and `flow/why.rs`; the model, with every word shown, in
+  `drift-shell::capabilities`; what it does is in docs/flow.md,
+  "Capabilities" under The Flow Console). The census ranked, the quiet
+  ones folded; a capability's ways grouped by what they go through,
+  ten at first and fifty more at a time from the engine, each with
+  Why; Make This the One Way, Add a Sanctioned Place and Stop
+  Holding, and Approve where the change waits for a seal; the
+  folder's packages with the unrecorded, unknown and stale, and
+  Record in the Lock. In the editor, a capability break's hover and
+  problem say `breaks:`, `why:` and `use:` (the engine's diagnostic
+  has the first; the rest is the last check's `capability`, kept by
+  the window), and Why Is This a Capability? shows the chain in a
+  popover. Two commands: Capabilities (`flow.capabilities`) and Why
+  Is This a Capability? (`flow.why_capability`, in the editor's menu
+  too, named for the capability the line carries). Under a capability
+  whose sanctioned way is a function of the folder's, after its ways
+  and apart from them, Looks Like: the functions shaped like it (C5),
+  each with where it is, how alike and what they share, and Confirm
+  (`confirm` of `flow.config_edit`) and Dismiss (`dismiss`), after
+  which the census is taken again; a suggestion is never counted.
+  Make This the Sanctioned Way... (`flow.point_capability`, in the
+  editor's menu) points at the function the caret is in
+  (`flow.capability_point`, taking a census first if there is none),
+  shows what it looks like and its look-alikes first, then makes it
+  the sanctioned way (`flow.capability_define`) of the capability its
+  effects fit, or of a capability of the folder's own named in words,
+  or holds the capability it fits to it through Make This the One
+  Way. The model is `drift-shell::lookalikes`; the dialog is
+  `drift-gtk/src/flow/point.rs`.
+  - Measured on a copy of a GitLab checkout (8,464 files read, 9
+    capabilities, Configuration and secrets 275 ways in 211 files), a
+    debug build under Xvfb at 2880x1800, scale 2: the census is
+    painted 0.41 s after the engine answers, and a capability opened
+    0.61 to 0.64 s after its click (`DRIFT_CONSOLE_TIMES=1` says
+    both). The census itself is the engine's, about two minutes in
+    that debug build.
+  - flow.config says `capability` and `no_unrecorded` of a
+    requirement over a capability, so that Assertions does not take
+    it for one of calls and write it back without them.
 
 ## Parity gaps (audit of 2026-12-08)
 

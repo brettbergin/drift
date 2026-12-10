@@ -93,11 +93,39 @@ fn run() {
             "11 env std::env:var import",
             "12 fs.read std::fs:read import",
             "13 fs.read std::fs:File::open import",
-            "14 fs.write std::fs:OpenOptions::new import",
+            "14 fs.write std::fs:OpenOptions::new import unsure",
             "15 net.raw std::net:TcpStream::connect import",
             "16 clock.sleep std::thread:sleep import",
             "17 clock std::time:Instant::now import",
             "18 stream std::io:stdout import",
+        ]
+    );
+}
+
+/// What `OpenOptions::new`, `File::options` and `libc::open` open a
+/// file for is said by what is done after (`.read(true)`, the flags):
+/// a door that may read or write is said as the write, and is never
+/// sure (`unsure = true` in the table): `same_file::Handle::from_path`
+/// opens to read.
+#[test]
+fn a_door_that_may_read_or_write_is_never_sure() {
+    let source = "\
+use std::fs::{File, OpenOptions};
+
+fn open(path: &str) {
+    OpenOptions::new().read(true).open(path);
+    File::options().write(true).open(path);
+    unsafe { libc::open(path.as_ptr(), 0) };
+    File::create(path);
+}
+";
+    assert_eq!(
+        found(source),
+        [
+            "4 fs.write std::fs:OpenOptions::new import unsure",
+            "5 fs.write std::fs:File::options import unsure",
+            "6 fs.write libc:open import unsure",
+            "7 fs.write std::fs:File::create import",
         ]
     );
 }
@@ -234,6 +262,37 @@ fn c() {
 }
 ";
     assert_eq!(found(source), ["11 clock.sleep std::thread:sleep import"]);
+}
+
+/// A path is never what a function is handed: `env::var` is the
+/// module's whatever a parameter is called, and a type in the header
+/// (`e: env::VarError`, `-> fs::File`) hides nothing.
+#[test]
+fn a_type_in_a_functions_header_is_not_a_name_it_is_handed() {
+    let source = "\
+use std::{env, fs};
+
+fn g<P: AsRef<fs::File>>(p: P, e: env::VarError) -> fs::File {
+    env::var(\"A\");
+    fs::File::create(\"a\")
+}
+
+fn h(env: &Settings, mut fs: Fake) {
+    env::var(\"B\");
+    fs::write(\"b\", \"\");
+}
+
+pub(crate) fn k(&self, x: u8) -> env::Args {
+    let f = |fs: Fake| fs::write(\"c\", \"\");
+    env::var(\"C\")
+}
+";
+    let lines = found(source);
+    let at: Vec<&str> = lines
+        .iter()
+        .map(|line| line.split(' ').next().unwrap_or(""))
+        .collect();
+    assert_eq!(at, ["4", "5", "9", "10", "14", "15"], "{lines:?}");
 }
 
 #[test]

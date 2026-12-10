@@ -147,9 +147,12 @@ fn each_name_a_go_program_calls_has_what_its_module_reaches() {
             // A function that uses a client of its own.
             "fake.example/fakehttp.Get: env (certain) via os.Getenv",
             "fake.example/fakehttp.Get: net.http (certain) via net/http.Client.Do",
-            // A constructor: the client it gives back, all of it.
+            // A constructor: the client it gives back, all of it. What
+            // its own body does is certain; what only a method of the
+            // type does is not: which are called on the value is not
+            // followed.
             "fake.example/fakehttp.New: env (certain) via os.Getenv",
-            "fake.example/fakehttp.New: net.http (certain) via net/http.Client.Do",
+            "fake.example/fakehttp.New: net.http (by name) via net/http.Client.Do",
             // By an interface's method: by name.
             "fake.example/fakehttp.Notify: net.smtp (by name) via net/smtp.SendMail",
             // Built for Linux, and not for Windows or a browser.
@@ -242,7 +245,7 @@ fn a_call_of_a_module_is_a_site_where_it_is_written() {
         sites(&taken),
         vec![
             "19: env fake.example/fakehttp.New read",
-            "19: net.http fake.example/fakehttp.New read",
+            "19: net.http fake.example/fakehttp.New read by-name",
             "21: env fake.example/fakehttp.Get read",
             "21: net.http fake.example/fakehttp.Get read",
             "22: net.smtp fake.example/fakehttp.Notify read by-name",
@@ -270,7 +273,7 @@ fn a_call_of_a_module_is_a_site_where_it_is_written() {
         http.chain,
         vec![
             "fake.example/fakehttp@v1.2.0/client.go:15  New calls Client.send (of the Client it \
-             gives back)",
+             gives back) (not sure)",
             "fake.example/fakehttp@v1.2.0/client.go:26  Client.send reaches net/http.Client.Do: \
              net.http",
         ]
@@ -399,7 +402,7 @@ fn with_a_go_lock_and_no_module_cache_the_answer_is_the_same() {
     let fakehttp = vendored.packages.package("fake.example/fakehttp").unwrap();
     assert_eq!(fakehttp.version.as_deref(), Some("v1.2.0"));
     assert!(told(&vendored.packages).contains(
-        &"fake.example/fakehttp.New: net.http (certain) via net/http.Client.Do".to_string()
+        &"fake.example/fakehttp.New: net.http (by name) via net/http.Client.Do".to_string()
     ));
     let _ = std::fs::remove_dir_all(&elsewhere);
     let _ = std::fs::remove_dir_all(&gopath);

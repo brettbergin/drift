@@ -37,7 +37,7 @@ engine/target/release/drift-check --staged --base HEAD
 ```
 drift check [PATH] [--staged | --commit REV] [--base REV | --no-base]
             [--files FILE...] [--format text|json|sarif] [--strict]
-            [--whole] [--verbose] [--owners FILE] [--packs DIR]
+            [--whole] [--all] [--verbose] [--owners FILE] [--packs DIR]
             [--grammars DIR]
 drift gate install | uninstall | status | check-unchecked
 drift gate seal [PATH] [--init] [--key FILE] [--yes] ...
@@ -120,6 +120,12 @@ drift gate accept FINGERPRINT... --why REASON
 - `--format`: `text`, the default (What the text says, below); `json`
   (`--json`) and `sarif` (`--sarif`) for programs. What is wrong is
   said on standard error; the report alone on standard output.
+- `--all`: against a base, the text lists only what the change
+  brings: the breaks that block, in full, and what drift is not sure
+  of that was not so at the base. Breaks accepted or broken before are
+  counted on one line, and what was not sure at the base too. `--all`
+  lists every one of them, as a check with no base always does. JSON
+  and SARIF always have everything.
 - `--verbose` says on standard error how long each part took.
 - `--owners FILE` (or `DRIFT_OWNERS`) pins the owners whose seal
   counts (The seal, below). `gate seal` and `gate accept` are there
@@ -516,8 +522,14 @@ drift gate init [PATH] [--choose KIND=PLACE]... [--dry-run]
                       [--all] [--json] [--packs DIR] [--grammars DIR]
 ```
 
-It takes the engine's census (`flow.census_start`, docs/flow.md, The
-census): for each family, every function that calls it, the most
+It leads with the capabilities the folder does (calling out over HTTP,
+reading configuration, encrypting: docs/capabilities.md), a line each.
+Then it takes the engine's census by family (`flow.census_start`,
+docs/flow.md, The census), as older assertions name them, each read
+now as its capability (`cipher` is `encryption`, `password-hash` and
+`hash` are `hashing`, `token` is `signing`, `sql-connect` is
+`database`, `http-client` is `http`; docs/flow.md, "Families, read as
+capabilities"): for each, every function that does it, the most
 called first.
 
 ```
@@ -542,10 +554,12 @@ Encryption (cipher): 4 ways, 10 uses
   glob of files (`cipher=app/security`), several with commas between,
   and `--choose` again for another family. A family done one way can
   be chosen too, which keeps a second way from appearing.
-- **Capabilities** are listed after the families, a line each with how
-  many ways and files (`drift capabilities` lists the ways), and
-  `--capability http=app/net/client.py::request` makes one the only
-  way, as `drift capabilities choose` does (below). `--json` has them
+- **Capabilities** are listed first, a line each with how many ways
+  and files (`drift capabilities` lists the ways), and `--capability
+  http=app/net/client.py::request` makes one the only way, as `drift
+  capabilities choose` does (below). `--choose` with a capability's
+  name (`--choose encryption=...`) is the same as `--capability`; with
+  a family's kind it writes `calls = "<family>"`, as it always did. `--json` has them
   as `capabilities`, and what was chosen as `capabilities_chosen`.
 - **What is written.** Into `.drift/flow.toml`, by the engine's
   `flow.config_edit`, so that comments and every other line stay: a
@@ -589,16 +603,48 @@ and choosing one way of one. The same program as the gate:
 ```
 drift capabilities [PATH] [--capability NAME] [--all] [--json]
 drift capabilities explain FILE:LINE [PATH] [--json]
-drift capabilities sync [PATH] [--check] [--live] [--json]
+drift capabilities point FILE:LINE [PATH] [--all] [--json]
+drift capabilities sync [PATH] [--check] [--live] [--accept] [--json]
 drift capabilities choose CAP=PLACE[,PLACE] [PATH] [--package NAME]...
                    [--no-accept] [--no-unrecorded] [--dry-run] [--json]
+drift capabilities claim PACKAGE CAPABILITY [PATH] [--json]
+drift capabilities dismiss PACKAGE [CAPABILITY] [PATH] [--json]
 ```
 
 - With no word, the census (`flow.capabilities_poll`): the
   capabilities ranked by spread, the quiet ones (logging, the clock)
   only with `--all`, each with its ways grouped by what they go
   through, each way `sure` or `not sure`, the sanctioned first; the
-  first 10 of each, every one with `--all`.
+  first 10 of each, every one with `--all`. Under a capability whose
+  `functions` or `sanctioned` name functions of the folder, the
+  functions shaped like those are said as `looks like:` lines, the
+  first five with how many more: the place, the score from 0 to 1,
+  and what they share ("bodies 73% alike; both call `quantize`").
+  They are suggestions: counted in no number above, never a break
+  (docs/flow.md, "Fingerprints and look-alikes"). After the
+  capabilities, Unclaimed packages: the first five packages the folder
+  calls whose calls carry no capability but other network (a database
+  driver written in the language reaches only a socket) or none (a
+  cipher written in the language reaches no door), each with what
+  drift knows of it, how many files and calls, and what it could be
+  claimed for with the words of each its names say ("could be:
+  database (query)"). Suggestions too (docs/flow.md, "Unclaimed
+  packages"); `--json` lists every one under `unclaimed`.
+- `claim pg database` writes the package among the capability's
+  `packages` in `.drift/flow.toml` (`flow.capabilities_claim`), with
+  `claims` where its calls reach a socket, so that they carry the
+  capability from then on and a requirement over it holds them;
+  `dismiss pg database` writes it among the capability's
+  `dismissed_packages`, and it is not suggested for it again (with no
+  capability: for none it was suggested for). Either waits for a seal
+  where the folder is sealed.
+- `point app/money.py:4` says what the function written on that line
+  looks like (`flow.capability_point`): the effects it reaches, sure
+  and not; what it takes, whether it hands a value back, whether it
+  is async; what it calls; its fingerprint; the capabilities its
+  effects fit with their first ways; and the functions shaped like
+  it, best first (the first 10, 200 with `--all`). Making it the
+  sanctioned way is `flow.capability_define`, from an editor.
 - `explain app/billing/ping.py:5` says what the line carries, by which
   door or package (and how the package's effect is known), the chain
   of calls to the door (`flow.why`), and what a requirement says
@@ -608,7 +654,17 @@ drift capabilities choose CAP=PLACE[,PLACE] [PATH] [--package NAME]...
   packages (`flow.lock_write`): what the lock lacks is added, and with
   `--live` every installed package is read again. It says each change.
   `--check` writes nothing and exits 1 if the lock would change, for
-  CI. What it writes waits for a seal, as any change to `.drift` does.
+  CI; a folder with no lock and no package to record is as its
+  packages are (exit 0), and `sync` writes no lock for it. What it
+  writes waits for a seal, as any change to `.drift` does. Recording
+  a package can make calls already in the folder hold, and break a
+  held capability (written where the package was not installed, or
+  before the capability was held): `sync` lists each such call that
+  blocks and is not accepted, with its requirement and its why, and
+  says they block as anything new would. `--accept` accepts them in
+  `.drift/accepted.toml` as debt (`there when drift capabilities sync
+  recorded its package`), waiting for a seal where the folder is
+  sealed.
 - `choose http=app/net/client.py::request` promotes
   (`flow.capabilities_promote`): the capability's `sanctioned` and the
   requirement `one way to <does>` (`capability`, `only_in`, a message
@@ -621,6 +677,11 @@ drift capabilities choose CAP=PLACE[,PLACE] [PATH] [--package NAME]...
   `--no-unrecorded` writes `no_unrecorded = true`; `--dry-run` writes
   nothing (`flow.capabilities_propose`). A place where nothing carries
   the capability is refused, exit 2.
+
+`--json` says what the engine answers, with every place (`line`,
+`column`, `end_line`, `end_column`) counted from 1, as `drift check
+--json` counts; the engine's own answers (`flow.capabilities_poll`)
+count from 0.
 
 Exit status: 0 done; 1 `sync --check` found the lock would change; 2
 the folder or what was asked cannot be read.
@@ -917,7 +978,7 @@ drift gate check-unchecked [PATH] [--json]
 
 | Hook | When git runs it | What drift does |
 |---|---|---|
-| `pre-commit` | `git commit`, before the message | `drift check --staged --base HEAD`. Says what is wrong early: assertions that are not sealed first, then what is broken. `--no-verify` skips it. |
+| `pre-commit` | `git commit`, before the message | `drift check --staged --base HEAD`. Says what is wrong early: assertions that are not sealed first, then what is broken, and of what drift is not sure of only what the change brings (the rest counted). When it lets the commit through it says a line for each thing the change brings that drift is not sure of, and one line that sums up ("drift gate (pre-commit): passed; 1 not sure in this change"). `--no-verify` skips it. |
 | `reference-transaction` | Whenever refs are about to change, whatever asked | **The hold.** Holds each branch about to move to the seal, and checks a commit the gate has not let through. Nothing on a command line skips it. |
 | `pre-push` | `git push`, before anything leaves | Checks what is about to leave that the gate never checked, its seal first. `git push --no-verify` skips it. |
 

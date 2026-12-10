@@ -36,9 +36,10 @@
 //! A site is counted as sure (`sure_sites`, `ways_sure`) where it
 //! holds ([`crate::EffectSite::holds`]): it is sure to be the door,
 //! and what the door does is worked out with no link by a name alone
-//! or is in the folder's effects lock. So a way through a package
-//! whose effect was only read now, through a link by name, is said
-//! and not counted as sure; with the lock written, it is. A site
+//! (read now, or as the folder's effects lock records it) or declared
+//! by a person. So a way through a package whose effect was worked
+//! out through a link by name is said and not counted as sure, read
+//! now or recorded; declared, it is. A site
 //! whose door's package is a file of the folder's own is never
 //! counted ([`crate::Summaries::folders_own`]).
 //!
@@ -129,6 +130,11 @@ pub struct WaySite {
     /// out for a door of a pack's table.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub certain: Option<bool>,
+    /// Of a name of a package: what it reads of the environment the
+    /// package uses inside and does not hand out of the name
+    /// (docs/flow.md, "Handed out"). Written out only where so.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub inside: bool,
     /// Of a name of a package: whether the site counts as sure
     /// ([`crate::EffectSite::holds`]): `sure`, and `certain` or by
     /// the lock. A door of a pack's table counts where it is `sure`,
@@ -361,7 +367,7 @@ struct Counted {
 }
 
 /// The one function `place` (`file::function`) names in `files`.
-fn pointed_at(files: &[File], all: &Summaries, place: &str) -> Option<Scope> {
+pub(crate) fn pointed_at(files: &[File], all: &Summaries, place: &str) -> Option<Scope> {
     let (path, function) = place.split_once("::")?;
     let index = files.iter().position(|file| file.path == path.trim())?;
     let file = &files[index];
@@ -428,6 +434,7 @@ fn way_site(site: &EffectSite, sure: bool, holds: bool, packages: &Packages) -> 
     WaySite {
         origin: site.origin,
         certain: of_package.then_some(site.certain),
+        inside: site.inside,
         holds: of_package.then_some(holds),
         package: of_package
             .then(|| {
@@ -489,10 +496,19 @@ pub fn capability_census_of(
     // Which capabilities each site of a file carries, worked out once
     // for each file ([`Capabilities::carried`]: a call of a package's
     // name carries only the heaviest it fits).
-    let mut carried: HashMap<usize, Vec<Vec<usize>>> = HashMap::new();
+    let mut carried: HashMap<usize, crate::CarriedBy> = HashMap::new();
+    let mut left_in: HashMap<usize, crate::left::LeftIn> = HashMap::new();
     for scope in all.scopes() {
         let own = all.sites(scope);
-        if own.is_empty() || left.out(&files[scope.file].path) {
+        if own.is_empty() {
+            continue;
+        }
+        // What the folder leaves out: a file, or what a Rust file
+        // writes for its tests.
+        let out = left_in.entry(scope.file).or_insert_with(|| {
+            left.in_file(&files[scope.file].path, &files[scope.file].facts.text)
+        });
+        if out.all() {
             continue;
         }
         let effects = &files[scope.file].facts.effects;
@@ -501,6 +517,9 @@ pub fn capability_census_of(
             .or_insert_with(|| capabilities.carried(effects));
         for (index, _) in own {
             let site = &effects[*index as usize];
+            if out.at(site.bytes.start) {
+                continue;
+            }
             let by = &of_file[*index as usize];
             if by.is_empty() {
                 continue;
@@ -522,7 +541,7 @@ pub fn capability_census_of(
             // where the folder has a file of the package's name.
             let folders_own = all.folders_own(scope.file, *index);
             let sure = site.sure && !folders_own;
-            let holds = site.holds() && !folders_own;
+            let holds = of_file.holds(effects, *index as usize) && !folders_own;
             let from = if site.origin != Origin::Table {
                 ViaFrom::Package
             } else if site.native {
@@ -662,9 +681,10 @@ pub fn capability_census_of(
                 }
             })
             .collect();
+        // Tooling folders are listed last, after the program's own.
         ways.sort_by(|a, b| {
-            (!a.sanctioned, a.unsure_only())
-                .cmp(&(!b.sanctioned, b.unsure_only()))
+            (!a.sanctioned, left.listed_last(&a.file), a.unsure_only())
+                .cmp(&(!b.sanctioned, left.listed_last(&b.file), b.unsure_only()))
                 .then_with(|| b.sure_caller_files.cmp(&a.sure_caller_files))
                 .then_with(|| (b.callers - b.unsure_callers).cmp(&(a.callers - a.unsure_callers)))
                 .then_with(|| b.callers.cmp(&a.callers))

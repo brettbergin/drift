@@ -59,11 +59,11 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::go::{blank, closing, is_word, spread};
+use super::go::{blank, closing, is_word};
 use super::{
-    Binding, Called, ClassRead, Edge, Environment, File, Held, Located, Locator, ModuleRead,
-    Outline, PackageBounds, PackageRead, PlaceRead, Seed, Source, Sources, StepHow, Target, Typed,
-    World,
+    Binding, Called, ClassRead, Edge, Environment, File, Handing, Held, Located, Locator,
+    ModuleRead, Outline, PackageBounds, PackageRead, PlaceRead, Seed, Source, Sources, StepHow,
+    Target, Typed, Within, World, spread,
 };
 use crate::SpaceKind;
 use crate::rust_names::{Bound, Said, path as rust_path};
@@ -2700,20 +2700,33 @@ fn read_crate(
                     door.module == *path
                         && door.names.iter().any(|name| name == &called || name == "*")
                 }) {
-                    reaches.insert(door.effect.clone());
+                    // A door that may be another effect is never sure.
+                    if !door.unsure {
+                        reaches.insert(door.effect.clone());
+                    }
                     for place in places_at(at).1 {
                         seeds.push(Seed {
                             place,
                             what: door.effect.clone(),
-                            certain: true,
+                            certain: !door.unsure,
                             door: format!("{path}::{called} (in {macro_name}!)"),
                             line,
                             outside: false,
+                            within: None,
                         });
                     }
                 }
             }
         }
+        // Where a door or a call is written, in the function it is in.
+        let within_of = |func: Option<usize>, bytes: &std::ops::Range<usize>| -> Option<Within> {
+            let func = func?;
+            Some(Within {
+                file: index as u32,
+                bytes: bytes.clone(),
+                scope: facts.functions[krate.fns[func].function].bytes.clone(),
+            })
+        };
         let mut own_doors: HashSet<(usize, usize)> = HashSet::new();
         for site in &facts.effects {
             if left_out(site.bytes.start) {
@@ -2730,7 +2743,9 @@ fn read_crate(
             } else {
                 format!("{}::{}", site.module, site.name)
             };
-            for place in places_at(site.bytes.start).1 {
+            let (func, places) = places_at(site.bytes.start);
+            let within = within_of(func, &site.bytes);
+            for place in places {
                 seeds.push(Seed {
                     place,
                     what: site.effect.clone(),
@@ -2738,6 +2753,7 @@ fn read_crate(
                     door: door.clone(),
                     line: site.at.line,
                     outside: false,
+                    within: within.clone(),
                 });
             }
         }
@@ -2749,6 +2765,7 @@ fn read_crate(
             let (func, from) = places_at(at);
             let line = call.at.line;
             let callee: String = call.callee.chars().filter(|c| !c.is_whitespace()).collect();
+            let within = within_of(func, &call.bytes);
             let edge = |to: u32, how: StepHow, edges: &mut Vec<Edge>| {
                 let to = krate.real.get(&to).copied().unwrap_or(to);
                 for &from in &from {
@@ -2759,6 +2776,7 @@ fn read_crate(
                             line,
                             callee: callee.clone(),
                             how,
+                            within: within.clone(),
                         });
                     }
                 }
@@ -2776,6 +2794,7 @@ fn read_crate(
                         door: door.clone(),
                         line,
                         outside,
+                        within: within.clone(),
                     });
                 }
             };
@@ -2916,7 +2935,8 @@ fn read_crate(
                 to: krate.fns[one].place,
                 line,
                 callee: format!("{type_name}::{method} (of the {type_name} it gives back)"),
-                how: StepHow::Typed,
+                how: StepHow::Made,
+                within: None,
             });
         }
         // What the function itself does.
@@ -2926,9 +2946,16 @@ fn read_crate(
             line,
             callee: "itself".to_string(),
             how: StepHow::Import,
+            within: None,
         });
     }
-    spread(&mut read, &edges, &seeds);
+    let texts: Vec<&str> = krate
+        .files
+        .iter()
+        .map(|reading| &reading.file.facts.text[..])
+        .collect();
+    let handout = Handing::new(texts, &["self"], true);
+    spread(&mut read, &edges, &seeds, &handout);
     forget_unreached(&mut read);
     if !read.natives.is_empty() {
         reaches.insert("native".to_string());

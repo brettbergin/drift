@@ -744,7 +744,8 @@ And nowhere else:
   the site.
 - A library is no door of a table's: `requests.get(url)`,
   `axios.get(url)` have no effect in a file read alone
-  (`flow.effects`). In a folder a call of a package's name is a site
+  (`flow.effects` with no read of the folder's packages done). In a
+  folder a call of a package's name is a site
   by what the package was read to reach (Dependencies, below), for
   Python, JavaScript, TypeScript, Go, Rust and Ruby.
 - A name handed to the function it is used in is that function's
@@ -1148,28 +1149,38 @@ the calls with the rest (`flow.summary_start`, `flow.why`), and an
 effect reached only through a door that is not certain is not sure.
 Where a table's door and a package's name are the same call, the
 table's stands. A file read alone (`flow.effects`) has the table's
-sites only: a lone file has no folder to say where its packages are.
+sites only (`table_only`): a lone file has no folder to say where its
+packages are. A file of an open folder whose read of its packages
+(`flow.packages_start`) is done, and that is as it was read, has the
+package sites that read made too, each with its `origin`, `certain`
+and `package` (`{name, version, how}`): the read is used, and nothing
+more is read.
 
 **Whether a site holds.** One question is asked of a site wherever
 it is to count for more than being said, and it is asked in one place
 (`EffectSite::holds` in `engine/crates/drift-flow/src/effects.rs`):
 
-    holds = sure and (certain or origin is lock or declared)
+    holds = sure and (certain or origin is declared)
 
 `sure` is that the call is of the name. `certain` is that what the
 package does behind the name was worked out with no link by a name
-alone; every door of a pack's table is certain. So:
+alone; every door of a pack's table is certain. A guess never holds,
+wherever it is written down. So:
 
 - an effect drift derived of a package's name through a link by name
-  (`certain` false), and only read where the package is installed now
-  (`origin` `read`), is said and never holds. It is one machine's
-  guess: another version installed, and it may be another answer;
-- once it is in `.drift/effects.lock` (`origin` `lock`), it holds. A
-  person seals the lock with the other `.drift` files, and the lock is
-  then the record of what that name does on every machine: the same
-  answer wherever the folder is checked, and one a person has read,
-  can change, and can declare otherwise;
+  (`certain` false) is said and never holds, whether it was read
+  where the package is installed now (`origin` `read`) or is in
+  `.drift/effects.lock` (`origin` `lock`). The lock records each
+  effect with its `certain`, as it was read: `drift capabilities
+  sync` and `choose` write what drift worked out, and a guess written
+  down is still a guess;
+- an effect read with every link by an import (`certain` true) holds,
+  read live or from the lock;
 - an entry a person declared (`origin` `declared`) holds, as theirs.
+  A person who knows what a name does, where drift only guessed, makes
+  it hold by declaring it: the package's entry written `how =
+  "declared"`, with the names and effects they say (The effects lock,
+  below), which a rewrite of the lock keeps as written.
 
 The ways of a capability count by this (The census over capabilities,
 below), and what will block is to ask it too (docs/capabilities.md,
@@ -1182,6 +1193,37 @@ Nothing of a file's own facts changes, so nothing kept of a file is
 read through again because a package was read, and no path changes:
 a path is worked out as it was.
 
+**Handed out.** A package's read of the environment is configuration
+only where the package hands what it read out of the name the folder
+calls. Most packages read the environment for themselves: go-md2man's
+`Render` reads `MD2MAN_DEBUG` to decide whether to wrap what renders,
+semver reads `NODE_DEBUG` to decide whether to log. Neither gives the
+folder configuration, and a second config reader they are not. So of
+an `env` effect (and any under it but `env.write`) the read of a
+package keeps, at the door and at each call on the way from the name
+to it, whether what the door or the call gives back is handed out of
+the function it is in, by the names Flow follows (`link.rs`): it is in
+what a `return` hands back; or it is put in a member of what the
+function calls its own or is handed (`self.home = os.environ["X"]`,
+`this.home = process.env.X`, `s.Home = os.Getenv("X")` with `s`
+returned), or in a value written out with a brace that is returned or
+put in a name (`return &Config{Home: os.Getenv("X")}`); or the
+function's body is a value (`lambda: ...`, `(n) => ...`); or, in Rust,
+the function ends with it. What is only tested (`if
+os.Getenv("X") != ""`), or put in a name that is only tested, is used
+inside. An effect reached by certain calls only where something on
+the way is used inside is `certain = false` with `inside = true`, in
+the read and in the lock (`{ effect = "env", certain = false, via =
+"os.Getenv", inside = true }`): said with the reason "used inside, not
+handed out", and it never holds. In weighing which capability a call
+carries (Capabilities, `weight`), such an effect is weighed only where
+nothing else fits, and never outweighs what the call certainly does.
+It is by names, roughly, as all of Flow is: a function that hands back
+an error it got from a call that read the environment is taken to hand
+the read out. The folder's own read of the environment
+(`os.environ["X"]` in its files) is a door of the table and is
+configuration as before.
+
 **What is missed.** What a package does only when a value says so:
 `boto3.client("s3")` builds its client from data, and no network is
 found; `sqlalchemy.create_engine(url)` picks its driver by the URL,
@@ -1190,8 +1232,9 @@ and no `db` is found; `click.echo` writes through a value of
 guess, and a class's union is every method, so `redis.Redis()` is
 said to reach what any of its commands may. Every effect of the
 network in `requests`, `httpx`, `urllib3` and `redis` is by name
-somewhere on its way, and so not certain: read live it does not hold,
-and it holds once the lock records it (Whether a site holds, above). An import written inside a
+somewhere on its way, and so not certain: it does not hold, read
+live or recorded in the lock, until a person declares it (Whether a
+site holds, above). An import written inside a
 function is read as one at the top of its file. A person who knows
 better says so in the lock.
 
@@ -1470,14 +1513,18 @@ packages do. Then:
 **Constructors.** A function the folder calls that gives back one of
 its module's types (`func New() *Client`, `func Default() *Engine`,
 `func Connect(..) (*Conn, error)`) has the effects of that type too:
-all of its methods and of what it embeds in the module, certain as
-each is, as a class the folder calls has in Python. Go code calls
-methods on values (`c := resty.New(); c.R().Get(url)`), which are no
-sites in the folder; the call of `resty.New` is the one there is, and
-it carries what the client can do. The chain says so:
+all of its methods and of what it embeds in the module, as a class the
+folder calls has in Python. Go code calls methods on values (`c :=
+resty.New(); c.R().Get(url)`), which are no sites in the folder; the
+call of `resty.New` is the one there is, and it carries what the
+client can do. Which of those methods are called on the value is not
+followed, so what the constructor reaches only through them is not
+certain (a guess: `huh.NewInput` would otherwise be a sure way to run
+a program, by its external editor's method); what its own body does
+is certain as each is. The chain says so:
 
 ```text
-fake.example/fakehttp@v1.2.0/client.go:15  New calls Client.send (of the Client it gives back)
+fake.example/fakehttp@v1.2.0/client.go:15  New calls Client.send (of the Client it gives back) (not sure)
 fake.example/fakehttp@v1.2.0/client.go:26  Client.send reaches net/http.Client.Do: net.http
 ```
 
@@ -1495,8 +1542,9 @@ methods a type gets from a type of another module it embeds; type
 parameters; what a method value or a closure passed in does; anything
 done by reflection or by `go:linkname`. What can be wrong the other
 way: a constructor's type is all of its methods (`gin.Default` is
-every method of `Engine`, `RunQUIC` and its ciphers too), and a value
-of the module's own with a door's method name is taken by name.
+every method of `Engine`, `RunQUIC` and its ciphers too), said and
+never holding since it is not certain, and a value of the module's
+own with a door's method name is taken by name.
 
 ### Rust
 
@@ -1592,10 +1640,11 @@ that crate's name (`tokio_postgres.Config.connect`). Then:
 back a type of its crate (`fn new() -> Self`, `fn open(..) ->
 RedisResult<Client>`, `fn get(url) -> Request`) has the effects of
 every method of the type's own `impl`s (not of the traits it
-implements), certain as each is. The chain says so:
+implements), not certainly, and what its own body does, certain as
+each is. The chain says so:
 
 ```text
-fakehttp-1.2.0/src/client.rs:19  Client::new calls Client::connect (of the Client it gives back)
+fakehttp-1.2.0/src/client.rs:19  Client::new calls Client::connect (of the Client it gives back) (not sure)
 fakehttp-1.2.0/src/client.rs:36  Client::connect reaches std::net::TcpStream::connect: net.raw
 ```
 
@@ -1684,6 +1733,12 @@ effects = [{ effect = "env" }]
 
 It stands over what is installed, always, and is kept when the lock
 is written again (its comments are not: the file is written whole).
+It is also how a guess is made to hold. What drift reads of a name
+through a link by a method's name is written `certain = false`, and
+does not hold however long it stays in the lock (Whether a site
+holds); a person who has read the package and knows the name does
+it writes the package's entry as declared, and from then on it holds,
+as theirs.
 
 **How it is used.** For each package the folder's files import:
 
@@ -1766,18 +1821,25 @@ names it; if it is under a directory called `node_modules`, `vendor`,
 `third_party` or `thirdparty`, at any depth. drift takes a directory
 of one of those four names to hold someone else's code unless the
 folder says it is its own, and that holds with no `ignore` written and
-with no `.drift/flow.toml` at all.
+with no `.drift/flow.toml` at all. So is a path under a directory
+called `.github`, `benches` or `benchsuite`: what builds, checks or
+measures the program and is not the program, as its tests are not.
+And of a Rust file, the census over capabilities leaves out what is
+written for its tests inside it: an item marked `#[cfg(test)]` and a
+`mod tests` (or `mod test`) block, whole. A `!` entry that names the
+file keeps them.
 
-What is left out is left out of three things and no more: the census
+What is left out is left out of four things and no more: the census
 over capabilities (such a file is no way, and is counted in no
-capability), the functions an effect summary lists and counts
+capability), a requirement over a capability (the same places: a call
+there breaks nothing), the functions an effect summary lists and counts
 (`flow.summary_poll`, which says how many files as `left_out`; a
 `file` asked for by name is answered all the same), and the finding
 of the packages a folder imports (what only a vendored copy imports
 is not read, and is in no lock). It is still read. A look follows
 data into it and out of it as before, a call into it is a call and
-counts among a way's callers, and a requirement is checked in it as
-anywhere: the gate does not go by `ignore`, and what a requirement
+counts among a way's callers, and any other requirement is checked in
+it as anywhere: the gate does not go by `ignore`, and what a requirement
 leaves alone it says itself (`only_in`). `flow.config` says the list.
 A drift from before this refuses a `.drift/flow.toml` that has
 `ignore`, as it does any key it does not know.
@@ -1874,7 +1936,11 @@ by = "value"          # optional: "call" (the usual) or "value"
   (`db.save(key, encrypt(row))`: which of the two the requirement is
   about the sink's `argument` says, and without it drift cannot tell):
   the sink is said as uncertain (`uncertain: true`), as information
-  and not a warning, and is not counted as broken.
+  and not a warning, and is not counted as broken. Two such sinks in
+  one function are two, each known by its turn among them (after a
+  write of that function that breaks the requirement, if there is
+  one), as two calls of Only Here in one function are: a second is
+  new in a change.
 - **What breaks a requirement** is a path that does not. They are
   looked for as they are, not picked out of what Find Flows lists:
   ways that pass the mark are not taken, so a way that does not is
@@ -1955,9 +2021,9 @@ message = "encrypt with app.security.crypto.encrypt"   # optional
 ```
 
 - **`calls`** names marks as `through` does: the folder's own, or a
-  family the packs ship (below), so `calls = "cipher"` works in any
-  folder without a mark written. One that no mark is called or is of
-  is said, as an unknown `through` is.
+  family (below), so `calls = "cipher"` works in any folder without a
+  mark written. One that no mark is called or is of, and that is no
+  family, is said, as an unknown `through` is.
 - **`only_in`** lists the places, at least one. A place is a glob of
   files from the folder (`*` is any of one name, `?` one character,
   `**` any names; a folder is all that is in it), or one function of
@@ -2011,8 +2077,22 @@ no_unrecorded = true   # optional: a package the lock does not name breaks it to
   package the folder imports that the lock does not name breaks it
   too: "unrecorded package loose: run drift capabilities sync", not
   sure where the call is not.
-- A file the folder leaves out (`ignore`, `node_modules`, ...) is not
-  the folder's edge, and breaks nothing.
+- Of a capability no effect tells (one with `functions` and no
+  `effects`: `money`, pointed at), what is held is the calls of its
+  `functions` (those pointed at, and the look-alikes confirmed): each
+  call worked out to be to one of them outside `only_in` breaks it, as
+  a call of a mark does under `calls`. One that is sure (by an import,
+  or the one function of the name in its file: Effect summaries, "A
+  sure call") blocks; one worked out by its name alone is said and
+  not counted. `only_in` is where they may be called from
+  (`app/billing/**`), so naming only the sanctioned function there
+  would leave every call of it outside. A look-alike that was not
+  confirmed is none of its functions and never breaks it.
+- A file the folder leaves out (`ignore`, `node_modules`, ...), and
+  what a Rust file writes for its tests (`#[cfg(test)]`, `mod tests`),
+  is not the folder's edge, and breaks nothing: a requirement over a
+  capability leaves out what the census leaves out, asked in one
+  place (`Left::in_file`).
 - Its fingerprint is of the requirement, the capability, the file,
   the functions the call is in, and what is called, with its turn for
   a second such call in one function: lines moving do not change it,
@@ -2031,44 +2111,90 @@ requirement out and keeps the capability, and says the accepted
 entries it leaves behind (orphaned). `drift capabilities choose` is the
 same at the command line (docs/gate.md).
 
-**Families** are marks the packs ship, of kinds a person need not
-write: `cipher`, `password-hash`, `hash`, `token`, `random`,
-`sql-connect`, `http-client`, `subprocess`, and `deserialize`, for Python,
-JavaScript (and TypeScript and TSX), Go, Rust, and Ruby. Each names a
-library's own calls as they are written (`Fernet`, `AES.new`,
-`crypto.createCipheriv`, `aes.NewCipher`, `OpenSSL::Cipher.new`), so
-that a program's own `encrypt` or `connect` is not one. A name a file
-imports from a library is the library's whatever the file calls it, in
-Python and JavaScript, whose imports are read: `import JWT from
-"jsonwebtoken"` makes `JWT.decode` a token call, and `from subprocess
-import Popen` makes `Popen` a subprocess. A bare name a pack lists
-(`fetch`, `execSync`, `urlopen`) is not the library's where the file
-makes that name itself: a function it defines, a name a function the
-call is in is handed, a name something is put in (`const { fetch } =
-props`), or one imported from a file beside it. That errs toward not
-finding: a call missed blocks nothing, and one wrongly found stops a
-commit. Ruby's are found by what a call is sent to, as it is written:
-`Encryptor.encrypt` and `::OpenSSL::Digest.new` are the libraries',
-and `Gitlab::Encryptor.encrypt` is not. A model that declares an
-encrypted column (`attr_encrypted :token`, Rails' `encrypts :token`,
-Lockbox's `has_encrypted :token`) is a `cipher` call where it is
-declared, and `has_secure_password` a `password-hash`: only sent to
-nothing, in the body of a class or of a concern's `included do`, and,
-for the three that encrypt, first handed a symbol, so a method's own
-`encrypts(value)` is not one. A folder's own mark means what the
-folder says, its own functions too. In Go and Rust a library imported under another name is
-not found. `hash` is a digest or a keyed digest of anything
-(`hashlib.sha256`, `hmac.new`, `crypto.createHash`, `sha256.Sum256`,
-`Sha256::digest`, `Digest::SHA256.hexdigest`): hashing a password
-with a library made for that is `password-hash`, and no call is both.
-JavaScript's `createHash` and `createHmac` alone are found only where
-the file takes them out of `node:crypto`. `random` is randomness for
-secrets and randomness that is not, each its own rule so the name says
-which (`Python random module (not for secrets)`); Go's `rand` is both
-packages, as the file imports. Go and Rust have no `deserialize`: what
-is unsafe to load is not told by a call there. A family is switched off
-by its rule's name as any rule is, and a folder adds its own families
-as marks.
+**Families, read as capabilities.** A family was a mark the packs
+shipped, of a kind a person need not write, that listed the libraries
+each language uses most. They are retired into capabilities
+(docs/capabilities.md): a call is one of a family because of what it
+does at the edge of the language's runtime, read from the runtime's
+table (`packs/<language>/effects.toml`) and from the packages the folder
+imports (Dependencies, above), and not because its name is on a list.
+`calls = "<family>"` works in any folder, with no mark written, and
+means the calls that carry the family's capability with one of its
+effects:
+
+| Family | Capability | Its effects |
+|---|---|---|
+| `cipher` | `encryption` | `crypto.cipher` |
+| `password-hash` | `hashing` | `crypto.kdf` |
+| `hash` | `hashing` | `crypto.digest` |
+| `token` | `signing` | `crypto.sign` |
+| `random` | `random` | `random`, `random.secure` |
+| `sql-connect` | `database` | `db` |
+| `http-client` | `http` | `net.http` |
+| `subprocess` | `subprocess` | `proc` |
+
+- **Which calls.** A call carries the capability as a requirement over
+  the capability says (`Capabilities::carried`: a door of the table by
+  its effect, a call of a package's name by the heaviest capability its
+  effects fit), and is the family's if an effect of the family's is
+  among them. Of `hashing`, a call with a key derivation is
+  `password-hash` and not also `hash`. Each such call is a mark of the
+  family's kind, at the call, made after the folder's packages
+  (`drift_flow::families`, done by `arch.*` and `flow.census_*`), and
+  Only Here, the census and what choosing a way would break go on over
+  it as they did over the lists.
+- **What it is known by.** A break of Only Here is known by the
+  requirement, the rule's name, the file, the functions it is in, and
+  what is called. A mark made of a capability is given the name the
+  pack's rule of its family and language had (`Python cipher
+  (cryptography, PyCryptodome, PyNaCl)`), so a call the list found and
+  the capability finds has the fingerprint it had, and what was
+  accepted of it still is. Where a language had two or three rules of
+  one family, the effect picks one (`random.secure` is the one for
+  secrets), and the break is known by the others too: `arch.poll` says
+  it accepted under any of them, by the fingerprint it was accepted
+  under. That table is of rule names alone, no library is in it. A
+  language that had no rule of a family gives the family's own name.
+- **What blocks.** A mark made of a capability holds as its call does
+  (Whether a site holds): sure to be the door, and the door's effect
+  the table's, worked out by imports alone, or recorded in
+  `.drift/effects.lock`. One that does not hold is said and never
+  blocks (`uncertain`). A list blocked on a name alone; a capability
+  does not.
+- **What a list found that a capability does not.** A package drift
+  has not read (not installed where the check runs, and not in the
+  lock) does nothing drift can see: install it and run `drift
+  capabilities sync`, and its calls are the family's again. A library
+  that does its work in the language itself (`crypto-js`), a
+  declaration that makes a model encrypt later (`attr_encrypted`,
+  `has_secure_password`), and a name a file uses without importing it
+  are no effect at all; a folder that wants those held writes its own
+  mark of the family's kind, which counts as it always did. So is a
+  door bound to a name of the file's own by an assignment (`urlopen =
+  urllib.request.urlopen`): an assignment is no import, and is not
+  followed. A database driver or an HTTP client written in the
+  language itself (pg, mysql2, pgx, sqlx, reqwest) reaches a socket,
+  which is `network`, not `database` or `http`; Rust's std has no HTTP
+  door, so `http-client` finds nothing in Rust. A request made and not
+  yet sent (`http.NewRequest`, `Net::HTTP::Post.new`) is no door.
+- **What a capability finds that a list did not.** A library no list
+  named (`pymssql`), another door of the runtime (`build_opener`,
+  `uuid4`, `crypt`, `Process.fork`, RbNaCl's `SimpleBox`), and HMAC,
+  which Python's table makes `crypto.sign` (`token`) where the list
+  made it `hash` (the other languages' tables keep it a digest, and
+  ActiveSupport's MessageVerifier, an HMAC, is `hash` where the Ruby
+  list made it `token`). Compared with
+  a base, as the gate's hooks and CI compare, a call that was there
+  before is not new whichever finds it.
+- **Packs that still have the lists** (a pack from before, or a folder
+  that keeps its own copy) still make their marks: one at a call a
+  capability finds gives way to the mark made of it, which takes its
+  rule's name, and one no capability finds stays as the list made it.
+- `deserialize` is not retired: loading what is unsafe to load is a
+  property of an interface, not an effect at the runtime's edge, and
+  the packs still ship its marks (`pickle.loads`, `yaml.load`,
+  `Marshal.load`). A family is switched off by its rule's name as any
+  rule is, and a folder adds its own families as marks.
 
 A program outside drift asks the same (`arch.start`, `arch.poll`
 over the socket, docs/extending.md): an agent that has edited a file
@@ -2079,9 +2205,13 @@ yet on the answer.
 ## The census
 
 `flow.census_start` says how a folder does each thing today, before
-anything is required of it: for each family (the marks of one kind,
-`cipher`, a pack's or the folder's own) with a call in the folder,
-every way it is done, the most called first. It is what adopting the
+anything is required of it: for each family (the marks of one kind:
+`cipher`, read now as its capability, `deserialize`, or the folder's
+own) with a call in the folder, every way it is done, the most called
+first. It is the census over capabilities (below) in the shape the
+family census always had, which the windows read: a family read as a
+capability says it (`capability`), and its `libraries` are the rule
+names its calls are known by. It is what adopting the
 gate starts from (docs/gate.md, `drift gate init`): "encryption is done
 four ways" is four entries to read, and one to choose.
 
@@ -2208,9 +2338,15 @@ functions = ["app/money.py::add", "app/money.py::Money.round"]
   `http` 100, `network` 90, `database` 100, `subprocess` 80,
   `encryption`, `hashing` and `signing` 70, `files-write` 60, `config`
   50, `random` 40, `files-read` 30, `clock` 20, `logging` 10; 50 where
-  none is said). `requests.get` reads the environment and opens a
-  socket on its way to HTTP: it is `http` alone. A call of a door of
-  the runtime carries every capability it fits.
+  none is said). A call that reads the environment and opens a socket
+  on its way to HTTP, all of it certain, is `http` alone. What a call does
+  certainly is weighed before a guess: where any of its effects that
+  fits a capability is `certain`, only those are weighed and carry,
+  and a certain one with a heavier guess beside it does not hold
+  (`CarriedBy::outweighed`: which is the call's work cannot be told);
+  a call whose every effect is a guess carries the heaviest of them,
+  and never holds. A call of a door of the runtime carries every
+  capability it fits.
 - **`packages`** are packages, by the name they are imported by
   (`httpx`, `@scope/pkg`, Go's whole path `github.com/go-resty/resty/v2`),
   whose calls are this capability and no other of what it **`claims`**
@@ -2220,9 +2356,24 @@ functions = ["app/money.py::add", "app/money.py::Money.round"]
   refused. The census and a requirement decide this one way
   (`Capabilities::carried`).
 - **`functions`** are the functions a person pointed at, each
-  `file::function`. They are ways of the capability whatever they do.
-  What a function looks like (a fingerprint) is not read yet and will
-  be a key of its own.
+  `file::function`, and the look-alikes they confirmed. They are ways
+  of the capability whatever they do.
+- **`fingerprint`** is what the function pointed at looked like when
+  it was (`f1-` and twelve hexadecimal digits: Fingerprints and
+  look-alikes, below), written by `flow.capability_define`. The census
+  says whether it has changed since; anything else is refused.
+- **`dismissed`** are look-alikes a person said are not ways of it,
+  each `file::function`: never suggested again, wherever their lines
+  move.
+- **`dismissed_packages`** are packages, by the name they are imported
+  by, that a person said are not this capability's: never suggested
+  for it again (Unclaimed packages, below).
+- **`words`** are words a package's own names use for this kind of
+  work (shipped: `query`, `sql`, `execute`, ... for `database`;
+  `encrypt`, `decrypt`, `cipher`, ... for `encryption`; `hash`,
+  `digest`, `sha`, ... for `hashing`): what Unclaimed packages, below,
+  looks for, and nothing else. Of a name drift ships, a folder's take
+  the place of drift's.
 - A capability that is wrong refuses the file, as any entry does: a
   name that is not such a name, two of one name, an effect that is
   none, something excepted that is under none of the effects, an empty
@@ -2243,14 +2394,20 @@ the last one, or changes the one called `was`; `uncapability` takes
 one out; `sanction` sets the sanctioned ways of one and leaves the
 rest of it, making a table with only the name for a capability drift
 ships that the folder has said nothing of, and taking the line out
-(and such a table with it) when handed no places.
+(and such a table with it) when handed no places; `confirm` puts a
+look-alike among a capability's `functions` (once) and out of its
+`dismissed`, and `dismiss` puts one among its `dismissed` (once);
+`claim` puts a package among a capability's `packages` (once), out of
+its `dismissed_packages`, and what it is handed among its `claims`, and
+`dismiss_package` puts one among its `dismissed_packages` (once).
 
 ## The census over capabilities
 
 `flow.capabilities_start` says every way a folder does each capability
 today. It is the census (above) taken over capabilities instead of
 families, and what choosing a sanctioned way will start from; the
-family census and its commands are as they were.
+family census and its commands answer as they did, each retired family
+read as its capability (Only here, "Families, read as capabilities").
 
 - **A way** is a function of the folder's, or the top of a file, with
   a site of its own that carries the capability: its own call of a
@@ -2313,7 +2470,13 @@ family census and its commands are as they were.
   `packs/capabilities.toml`. The quiet ones come after all the others,
   in the same order among themselves.
 - **The order of ways** in one capability: the sanctioned ones; then
-  the ways with a sure site, by how many files have a sure call of
+  the program's own ways, and after them, in the same order among
+  themselves, those under a tooling folder at the folder's top
+  (`script/`, `scripts/`, `tools/`, Go's `hack/`; not where the
+  folder's `ignore` says the directory is its own): tooling folders
+  are listed last, and are left out of nothing, so a call there is
+  still a way and still breaks a requirement. Within each: the ways
+  with a sure site, by how many files have a sure call of
   each, then by how many sure calls there are of each, then by all
   calls, by users, and by sites; and last the ways none of whose sites
   is sure, however many call them. Files come before calls because a
@@ -2333,8 +2496,10 @@ family census and its commands are as they were.
   summary read.
 - **What is left out.** A file that is not the folder's own code
   (`ignore`, and a directory called `node_modules`, `vendor`,
-  `third_party` or `thirdparty`: A folder's own rules, above) is no
-  way and is counted in no capability. It is read, and a call from it
+  `third_party`, `thirdparty`, `.github`, `benches` or `benchsuite`:
+  A folder's own rules, above) is no way and is counted in no
+  capability, nor is what a Rust file writes for its tests
+  (`#[cfg(test)]`, `mod tests`). It is read, and a call from it
   to a way is one of the way's callers.
 - **`phase`** is `reading`, then `packages` while a package is read,
   then `counting` (the effects summed up, then the ways), then `done`,
@@ -2353,8 +2518,9 @@ that checkout:
   a locator (Dependencies, "Other languages"). sqlmap reaches
   `urllib` through a module of its own (`thirdparty.six.moves`), so
   its HTTP is four ways, none sure.
-- **Code that is not the program's.** `scripts/` and `examples/` are
-  counted as the program is. Vendored code under a directory of one
+- **Code that is not the program's.** `examples/` is counted as the
+  program is, and `scripts/` (with `script/`, `tools/`, `hack/`) is
+  counted and listed last. Vendored code under a directory of one
   of the four names is left out, and so are JavaScript's `test/` and
   `tests/` folders, which the pack now calls tests; a copy kept under
   another name needs an `ignore`.
@@ -2362,6 +2528,264 @@ that checkout:
 - **Configuration is everywhere.** The environment is read in many
   functions that are each called once; the count is true, and the
   ways worth reading are the first few.
+
+## Fingerprints and look-alikes
+
+Some kinds of work have no effect to tell them by: money arithmetic,
+validation, a feature-flag check, authentication in one framework, a
+retry loop, paging. A person points at the function that is the way
+(`flow.capability_point`, then `flow.capability_define`), and drift
+takes its fingerprint and finds the functions shaped like it. Those
+are **look-alikes**: suggestions, and nothing more. A look-alike is
+never a way of a capability, never counted in `ways_total` or
+`ways_sure`, never a break of any requirement, and never blocks. The
+same finds a second retry loop written round another HTTP client:
+it is a look-alike of the sanctioned way even though it is no wrapper
+of it.
+
+**A fingerprint** is worked out from what the read of a file already
+holds (its functions, calls, imports and text) and from the effect
+summaries: nothing is parsed again, and nothing more is kept in the
+Flow cache. It has four parts.
+
+- **Effects**: each effect the function reaches (Effect summaries,
+  above), the sure ones and the rest apart.
+- **Shape**: its parameters, without a receiver (`self`, `cls`,
+  `this`), each name in lower-case words joined by `_` (`maxRetries`
+  and `max_retries` are both `max_retries`); whether it hands a value
+  back (`return` and something after it on its line; a JavaScript
+  arrow whose body is no block; Rust's `->`; what Go writes after its
+  parameters; every Ruby method); whether it is `async`.
+- **Callees**: the functions of the folder its calls are surely worked
+  out to be to, by place, and the name each of its calls ends in, in
+  lower case, with the package where the file imports what the call
+  starts with (`requests.get` is `get` of `requests`).
+- **A normalised body**: the function's text as tokens. Comments and
+  space are dropped, and a Python docstring; a string is `S` and a
+  number `N`; keywords, operators and brackets are kept as written;
+  each name the function is handed or puts a value in (its
+  parameters, and a name written to: `x =`, `a, b =`, `let x`, `for x
+  in`, `as x`, `|x|`, `x =>`, `catch (e)`) is `$1`, `$2`, ... in the
+  order each is first used; its own name is `F`; a module the file
+  imports whole, where a name is taken from it (`requests` of
+  `requests.get`), is `M`; and every other name (what it calls, a
+  member after `.`, a type) is kept. The tokens come from a small
+  reader of each family of languages (what a comment and a string
+  are, its keywords), not from the tree. From them, the set of the
+  body's **k-grams**: each 5 tokens in a row, hashed with its `$n`
+  numbered again from 1 inside the window, so that one more local
+  early on does not change every window after it.
+
+A body under 24 tokens is **trivial** (a getter, a one-line
+delegation): it is not compared, has no look-alikes, and is none.
+Every number is fixed arithmetic on the text (FNV-1a of each token,
+SplitMix64's finish to mix a window, a fixed MinHash), so a
+fingerprint is the same in every run and on every machine, and after
+a file's scan is written to the cache and read back. Its `id`, `f1-`
+and twelve hexadecimal digits, is the number of the normalised body,
+the count of parameters, and whether it returns and is async: renamed
+copies have one `id`, and `flow.capability_define` keeps it as
+`fingerprint`, so a later census can say the function changed shape.
+The `f1` is the recipe; a change to it changes the version.
+
+**The score** of two functions, from 0 to 1, weighs four parts:
+
+| Part | Weight | What it is |
+|---|---|---|
+| Body | 0.55 | the k-grams both have, over those either has |
+| Callees | 0.2 | the names called and functions surely called by both, over either |
+| Effects | 0.1 | the effects both reach, over either |
+| Shape | 0.15 | the mean of: as many parameters (a half for one more or less), how alike the words of their names are, both or neither return, both or neither async |
+
+A part neither function has (no calls, no effects) is left out and the
+rest weigh as much between them. A function is **suggested** where it
+scores at least 0.6 and their bodies are at least 0.3 alike; at least
+0.8 where neither calls anything, and 0.9 where either is a
+constructor (`__init__`, `initialize`, `constructor`): constructors
+that keep what they are handed are alike by their nature. Each comes
+with what they share, in words: "the same normalised body" or "bodies
+73% alike", "both loop", "both catch an error", "both call `get`,
+`sleep`", "both reach net.http", "the same 3 parameters (url,
+attempts, delay)", "both return a value".
+
+**What is never suggested**: the function itself, a function it is
+written in or that is written in it, one that calls it (a caller is a
+user of the way, not another way of it), a trivial one, what the
+folder leaves out of its ways (`ignore`, `node_modules`, `vendor`, and
+the like), test files where the census leaves them out, and of a
+capability, its own `functions`, `sanctioned` and `dismissed`.
+
+**Fast.** The census over capabilities takes every function's
+fingerprint once, as it counts, with a MinHash of its k-grams in 64
+numbers put in 32 bands of 2: a function that shares a band with the
+one asked about is a candidate, and only candidates are scored
+exactly. On the GitLab checkout (8,462 files, 51,543 functions) that
+takes 2 s once the folder is read and summed up, and a look for one
+function's look-alikes about 0.3 ms; on sqlmap 0.3 s
+and 0.15 ms (a release build, on a machine shared with other work).
+
+**In the census.** A capability whose `functions` or `sanctioned` name
+functions of the folder has, in `flow.capabilities_poll`, its first
+five look-alikes (`lookalikes`, each `suggested: true`) and how many
+more (`lookalikes_more`), left out where it has none; and, where the
+folder keeps a `fingerprint`, `fingerprint` as `{stored, now,
+changed}`. A person confirms one (`confirm` of `flow.config_edit`: it
+is put among the capability's `functions`, and is a way pointed at
+from then on) or dismisses it for good (`dismiss`: it is put in
+`dismissed`, by place, so a line moving keeps it dismissed).
+
+**Pointing.** `flow.capability_point` takes a place and answers the
+function round it: its fingerprint, the capabilities its effects fit
+(by the rule a call of a door carries a capability by: Capabilities,
+above; quiet ones last, then those reached surely, then the heaviest)
+with their first ways, the capabilities that name it already, and its
+look-alikes, a page at a time (`flow.capability_lookalikes`). It
+answers from a census that is done and reads nothing again: handed a
+`workspace` with none, it sets one going and answers with its number.
+`flow.capability_define` makes the function the sanctioned way: of
+the heaviest capability its effects fit that is not quiet, as
+`sanction` writes it; or, where none fits or it is asked (`new`), a
+`[[capability]]` of the name given with the function as its
+`functions` and `sanctioned` and its `fingerprint`. It says which it
+did (`sanctioned`, `defined`, or `pointed` where the folder had a
+capability of that name). `drift capabilities point FILE:LINE` says
+the same at the command line (docs/gate.md).
+
+What it gets wrong, read by hand on flask, sqlmap, juice-shop and the
+GitLab checkout (64 suggestions, at 0.6 and over):
+
+- **Families of small functions match each other**, rightly: Flask's
+  `Scaffold.get` and `post`, sqlmap's `_u8` and `_u16` in four files,
+  juice-shop's Angular services' `get` and `getById`. They are look-
+  alikes; whether they are other ways of one thing is the person's to
+  say, and dismissing is for that.
+- **Ruby's methods all return**, so shape says little between them.
+- **A constructor or a predicate with no call** was the noise before
+  the floors for bodies with nothing called and for constructors.
+- **What tells a local is what is written to it**, by the text: a
+  name bound some other way (a pattern in a `match`, a `with` in
+  Ruby) is kept by its name, and a renamed copy then looks less alike
+  than it is.
+
+## Unclaimed packages
+
+Some libraries are written in the language itself, and no effect puts
+them in their capability. A database driver of that kind (a pure `pg`,
+`mysql`, Go's `pgx`, Rust's `sqlx`) reaches only a socket, so its calls
+are other network; a cipher of that kind (`crypto-js`, RustCrypto, Go's
+`x/crypto`) reaches no door at all, so its calls are nothing. A folder
+says what such a package does by claiming it (`packages` of a
+`[[capability]]`, Capabilities, above), and the census says which
+packages might want a claim: **unclaimed packages**. Like look-alikes,
+they are suggestions and nothing more: never a way, never counted in
+`ways_total` or `ways_sure`, never a break, never blocking.
+
+**Which are suggested.** A package the folder's own code imports and
+calls (code left out of the ways is not counted), read where it is
+installed or recorded in the effects lock, whose calls, weighed as the
+census weighs a call of a package (`Capabilities::carried`), carry
+either
+
+- no capability but those under `net` and not `net.http`: it
+  **reaches only a socket** ("reaches only a socket", or "...through a
+  call worked out by a method's name" where no link to the socket is
+  sure); or
+- no capability that is not quiet: it **reaches no door** ("reaches no
+  door: code of its own").
+
+Not one a capability already claims, one whose calls carry another
+capability (an HTTP client is HTTP already), one a person declared in
+the lock, a compiled one, one known by no lock and not installed, nor
+one whose every name the folder calls was not found in it. A file of
+the folder's own is no package, and never suggested.
+
+**What it could be claimed for.** Each capability that is not quiet,
+told by an effect, not one the package's calls carry already (nor,
+for a socket, another under `net`; nor, for what reaches no door, one
+of the network, HTTP or other: what calls out reaches a socket, and
+drift would have read it), and not one that has the package among its
+`dismissed_packages`, is looked for in what the package
+says of itself: the names its own code defines as drift read it (its
+functions, methods and classes: `Client.query`, `AES.encrypt`), and
+the names of it the folder calls. Each name is split into lower-case
+words (`queryStream` is `query` and `stream`, `HmacSHA256` is `hmac`
+and `sha256`), and a capability's word is said by a word that is it,
+or it with a number after it (`sha256` of `sha`) or one of a few
+endings (`s`, `es`, `ed`, `er`, `ers`, `ing`, `ion`, `ions`, `or`,
+`ors`: `encrypted`, `signer`; not `signal`). The words are the
+capability's `words` (Capabilities, above), kinds of work and never
+names of libraries. A capability any of whose words a name says is
+offered (of a package that reaches no door, where two of its names or
+more say them: one word alone is too little), the one most of its
+names say first, then the heaviest.
+Where its names say none: a package that reaches only a socket is
+offered every capability as heavy as other network or heavier (HTTP,
+database) with no words, as a guess; one that reaches no door is not
+suggested, as nothing says what it could be.
+
+**The order** is: those whose names say a capability's words before
+those that say none; among them, one that reaches no door and is
+called from one file only after the rest; then by how many files call
+it, then how many calls there are, then how many of its names say the
+words, then the language and the name. So a cipher of its own called
+from one file does not rank high, and a driver called from twenty files
+does.
+
+**Claiming.** `flow.capabilities_claim` writes the package among the
+capability's `packages`. Where the census read that its calls reach a
+socket, it writes `claims` too: the capability's own (the roots of its
+effects, `db` of `database`, or what it claims already) and the
+socket's (`net`), so that its calls carry the capability and not other
+network. A package that reaches no door has no effect to claim it by,
+so a claim of one stands for the capability's own effect: each call of
+a name of it that is a site of nothing is made a site of the first of
+the capability's effects its claims cover (`crypto.cipher` of
+`encryption`), declared, as what a person says of a package is
+(`Packages::claim`, done wherever the folder's packages are made sites
+of its files: a summary, the census, and a check). It holds where the
+call is sure to be of the name, and a requirement over the capability
+holds it as any other way; it needs the package neither installed nor in
+the lock where a call of it is known by the file's imports (Ruby's
+gems are known only where installed or locked). A package
+claimed by two capabilities (a cipher and a digest in one) makes each
+call of it a site of both.
+
+**Dismissing** writes the package among a capability's
+`dismissed_packages` (`dismiss_package` of `flow.config_edit`); it is
+not suggested for that capability again, and not at all once every
+capability it was suggested for has it.
+
+`flow.capabilities_poll`, asked of all capabilities, says the first
+five (`unclaimed`, each `suggested: true`) and how many more
+(`unclaimed_more`), left out where there are none;
+`flow.capabilities_unclaimed` pages through all of them. Each says
+`{language, package, version, how, reaches, known, effects, certain,
+files, calls, names, first, could}`, and each of `could`
+`{capability, title, words, names, claims}`.
+
+Read on juice-shop with its packages installed (`npm install
+--omit=dev`, 586 packages, the first 200 read): 13 suggested, from 22
+before what reaches no door was kept from the network's capabilities
+and held to two names. Right, or near enough to show: `jsonwebtoken`,
+`jws` and `otplib` as signing, `sequelize` and `marsdb` as database
+(sequelize reaches its driver by data), `proxy-agent` (a socket) as
+HTTP, `unzipper` as encryption (it decrypts zips). To dismiss:
+`ethers` offered database first (127 of its names say `transaction`
+or `query`), `prom-client`, `zod`, `ai` and `winston`, whose names say
+`hash`, `sha`, `execute` or `query` in passing, and `socket.io` (a
+socket, offered HTTP).
+
+What it gets wrong:
+
+- **Words are evidence, not proof.** A package whose names say
+  `query` may query anything; one that says `sign` may sign in a user.
+  The person claiming decides.
+- **A package with many names says many words.** Its own code read
+  whole, a large framework says a little of everything; what the
+  folder calls is in it too, and its spread decides the order before
+  the words do.
+- **What reaches no door reaches no door.** A helper library that
+  says no capability's words is not suggested, whatever it does.
 
 ## The configuration as one thing
 
@@ -2403,7 +2827,7 @@ wrong) says why.
 
 Flow > Flow Console (Cmd+Opt+Shift+F) opens this as a tab of the
 folder's, one per folder: Overview, Sources & Sinks, Assertions,
-Reviews, and Look, each
+Capabilities, Reviews, and Look, each
 with a count at the side. What it shows comes
 only from `flow.config`, read again when the folder's files change and
 when a look or a check ends; every change goes through
@@ -2513,14 +2937,131 @@ as much to lay out, and a census of GitLab (820 ways) drawn that way,
 whole, on every change, held the window for half a minute after each
 action (docs/linux.md).
 
-**Make This the Sanctioned Way...** (`flow.sanction`, in Flow and in
-the editor's menu) starts from a function: with the caret on or in
+**Make This the Sanctioned Way of a Family...** (`flow.sanction`, in
+Flow and in the editor's menu) starts from a function: with the caret on or in
 its definition, it asks what the function is the one way to do. A
 family the function calls itself, found by a census, is offered
 first and leads to the same confirmation as Make This the One Way.
 Words of your own ("check the login") write only a mark tied to the
 definition, of a kind made from the words, and open Assertions on a
 new assertion through that mark for you to finish: none is guessed.
+
+
+#### Capabilities
+
+The console has a sixth section, Capabilities, the same on the Mac
+and on Linux (C7 and C8 of docs/capabilities.md). Flow > Capabilities
+(`flow.capabilities`) opens the console there; the count at the side
+is how many capabilities the folder holds. It runs the census over
+capabilities (The census over capabilities, above) when opened, and
+**Take It Again** runs it again; while it runs, the section says what
+it is doing and the last census stays shown.
+
+- **The census, ranked.** Each capability done in the folder, the
+  most spread first, as "HTTP calls: 4 ways in 3 files", then how
+  many of its ways are sure and how many not, and through how many
+  things (`vias`). Under that, whether it is held: "Held: only in
+  shop/net/client.py::request. 3 accepted as debt, 1 broken, 2 not
+  sure" (from the last check), or "Not held: nothing stops another
+  way". The quiet ones (files read, logging, the clock) are folded
+  under Everywhere by Nature, hidden until **Show**: they are counted
+  like the rest, and are seldom what to hold to one way. A
+  capability whose sanctioned place no longer names a function says
+  so.
+- **A capability opened** shows its ways grouped by what they go
+  through: "through requests 2.31.0 (a package): 3 ways", "through
+  urllib (python's runtime): 2 ways", "python's own names", "pointed
+  at by a person". The first ten ways come with the census; **Show N
+  More** asks the engine for the next fifty (`offset`, `limit`), the
+  ways in rank order. A way is its function, then where it is,
+  whether it is a wrapper, its callers and who reaches it, its first
+  three sites each a link to the line, and "not sure" with why where
+  drift is not. Choosing a way goes to it. **Why** asks the census
+  for that way's chains (`chains`) and shows how each site gets to
+  the runtime, each step a link. Nothing of a capability's ways is
+  built until it is opened, and an opened one is drawn again alone.
+- **Make This the One Way to <does>** on a way
+  (`flow.capabilities_propose`, nothing written) shows what would be
+  written: the TOML for `.drift/flow.toml`, the lock entries the
+  requirement needs, how many calls are there today and so accepted
+  as debt, which of those are not sure (said apart, as they do not
+  block), and the count by file. **Write and Accept N**
+  (`flow.capabilities_promote`, accepted under your git `user.name`)
+  writes it, says in words what was written, and takes the census
+  again. Where the folder is sealed it says the change waits for a
+  seal and offers **Approve**, which signs it as Assertions does.
+- **A held capability** offers **Add a Sanctioned Place** on each of
+  its other ways (the same confirmation, the place added to
+  `only_in`) and **Stop Holding** (`flow.capabilities_demote`), which
+  asks first and says how much accepted debt the requirement leaves
+  behind.
+- **Packages** the folder uses, read after the census
+  (`flow.packages_start`): each with its version and how it is known
+  (read where it is installed, as the lock records it, as a person
+  declared it), paged like the ways. Then three lists, each with what
+  it means: Unrecorded (read where installed and not in the lock: a
+  call through one never blocks until it is recorded, and what was
+  worked out by a name never blocks until a person declares it),
+  Unknown (in no
+  lock and not installed here) and Stale (the lock says one thing and
+  what is installed is another).
+  **Record in the Lock** (`flow.lock_write`) is on only where a dry
+  run says the lock differs, and says in words what it changed.
+
+- **Looks like.** Under a capability whose sanctioned way is a
+  function of the folder's, after its ways and apart from them, the
+  functions shaped like it (`lookalikes`, Fingerprints and
+  look-alikes, above), each with where it is, how alike, and what
+  they share: suggestions, counted in nothing and never blocking.
+  **Confirm** makes one a way of the capability, pointed at
+  (`confirm` of `flow.config_edit`); **Dismiss** says it is not one,
+  and it is not suggested again (`dismiss`). Either takes the census
+  again. Where the function pointed at changed shape since, it says
+  so.
+- **Unclaimed packages.** After the capabilities and apart from
+  them, the packages the census suggests claiming (Unclaimed packages,
+  above), each with what drift knows of it, how many files and calls,
+  and what it could be: suggestions, counted in nothing and never
+  blocking. **Claim** writes it among the capability picked beside it
+  (`flow.capabilities_claim`); **Dismiss** writes it among the
+  `dismissed_packages` of each capability it was suggested for
+  (`dismiss_package` of `flow.config_edit`), and it is not suggested
+  again. Either takes the census again. Choosing one goes to where it
+  is first called. On Linux; the Mac does not show them yet.
+- **Make This the Sanctioned Way...** (`flow.point_capability`, in
+  the editor's menu) points at the function the caret is in
+  (`flow.capability_point`; a census is taken first if the folder
+  has none done) and shows what it looks like (its parameters,
+  whether it hands a value back, what it reaches) and, first, its
+  look-alikes, each going to where it is. Then: **Sanction in <the
+  capability its effects fit>** and **Hold <it> to It...** (the
+  console's Make This the One Way, with what it would write and
+  break), where its effects fit one that is not quiet; and always
+  **Make a Capability of It**, from words (money rounding: a
+  capability `money-rounding` of the folder's own, by
+  `flow.capability_define`, kept by the function's fingerprint).
+  This is how a kind of work with no effect (money arithmetic,
+  validation, a feature-flag check) gets a sanctioned way.
+
+Assertions shows a requirement over a capability as its sentence
+("Calls that carry HTTP calls are made only in ...") with how it
+stands and **Show in Capabilities**; it has no form there, since the
+form is for the requirements of paths and calls.
+
+In the editor, a break of a requirement over a capability says, in
+its hover and as the next problem, the lines `drift check` says:
+`breaks:`, `why:` and `use:`. **Why Is This a Capability?**
+(`flow.why_capability`, in Flow and the editor's menu) sums the
+folder up if it has not (`flow.summary_start`) and asks `flow.why` of
+the caret: a popover under it shows what the call there reaches (or,
+on a line with no call, what the function round it reaches from that
+line), each effect with the capability it carries, sure or not, and
+its chain of calls, each step of the folder's own a link to its line.
+Where the line's own sites (`flow.effects`) carry a capability, the
+menu names it: Why Is This Configuration and Secrets? Once the
+folder's packages are read (the console's Packages, under
+Capabilities), a call of a package's name counts too: Why Is This
+HTTP Calls? on `requests.get(url)`.
 
 ## Commands
 
@@ -2533,7 +3074,7 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.mark`    | `workspace`, `name`, `as` (`source`, `sink`, or `mark`), `kind?` (for a mark: what it is for), `defined?` (`{file, line}`) | `{path, changed, defined}` |
 | `flow.review`  | `workspace`, `fingerprint`, `verdict?` (`fine` or `fix`; left out takes it back), `note?`, `title?` | `{path, changed}` |
 | `flow.catalog` | `workspace`                                       | `{languages, disabled, requirements, problems}`: for each language, its family and the rules in force, its `marks` among them; each rule the folder switches off, as `{name, language, kind, framework, as}`; and what the folder requires |
-| `flow.effects` | `doc`, or `path` and `text?` (left out: the file is read) | `{language, effects, problems}`: each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native}` (Effects, above) |
+| `flow.effects` | `doc`, or `path` and `text?` (left out: the file is read) | `{language, effects, table_only, problems}`: each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native, origin, certain}`, `inside: true` where a package reads the environment for itself (Dependencies, "Handed out"), and `package` for a name of a package (Effects, above; Dependencies) |
 | `flow.packages_start` | `workspace`, `live?`                       | `{packages, listing}`: a number for a read of the folder's packages (Dependencies, above). `live`: read what is installed whatever the lock says. A folder has one at a time |
 | `flow.packages_poll` | `packages`, `chains?`                       | `{done, cancelled, phase, files, read, package, packages_read, packages_wanted, problems, lock}`, and once done `{locked, live, roots, packages, unrecorded, unrecorded_names, unknown, stale, parsed, sites, truncated}`: each package as `{language, name, direct, version, distribution, found, how, digest, reaches, names, native, imports, not_found, files, parsed, cached, millis, cut, dropped}`, each name as `{name, effects, origin, calls, unresolved, recorded}`, each effect `{effect, certain, via}` and its `chain` if asked |
 | `flow.packages_cancel` | `packages`                                | Calls it off and forgets it |
@@ -2546,15 +3087,20 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.summary_cancel` | `summary`                                  | Calls it off and forgets it |
 | `flow.summary_wait` | `summary`                                    | For tests: does not answer until the summaries are done |
 | `flow.config`  | `workspace`                                       | Everything that sets what is looked for, as one thing (above) |
-| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire`, `capability`, `uncapability`, `sanction` |
+| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire`, `capability`, `uncapability`, `sanction`, `confirm`, `dismiss`, `claim`, `dismiss_package` |
 | `flow.config_try` | `workspace`, `as`, `language`, `query?`, `symbols?` | `{places, truncated, problem}`: where the rule would find its places, nothing written |
 | `flow.capabilities_start` | `workspace`, `summary?`, `depth?`      | `{capabilities, listing}`: a number for the census over capabilities (above). A folder has one at a time |
 | `flow.capabilities_poll` | `capabilities`, and any of `capability`, `offset`, `limit`, `chains` | `{done, cancelled, phase, files, read, tests_left_out, problems, truncated, unfinished, total, capabilities}`: each capability as `{name, title, does, effects, except, quiet, folder, ways_total, ways_sure, vias, files, sanctioned, sanctioned_missing, offset, more, groups}`, each group `{via, language, from, total, ways}` |
 | `flow.capabilities_cancel` | `capabilities`                        | Calls it off and forgets it |
+| `flow.capabilities_unclaimed` | `capabilities`, `offset?`, `limit?` | `{offset, unclaimed, more}`: a page of the packages the census suggests claiming (Unclaimed packages, above) |
+| `flow.capabilities_claim` | `capabilities`, `package`, `capability` | `{capability, package, claims, edits, path, written, waits_for_seal}`: writes the package among the capability's `packages`, and `claims` where its calls reach a socket |
 | `flow.capabilities_propose` | `capabilities`, `capability`, `sanctioned`, `packages?`, `no_unrecorded?` | `{capability, title, entry, requirement, edits, written, path, allowed, blocking, not_sure, files, lock, lock_changes, already, problems}`: what making the places the capability's one way would write and break (Only here, above), nothing written |
 | `flow.capabilities_promote` | as propose, and `accept?`, `by?`      | What propose says, and `{wrote, accepted, waits_for_seal}`: writes the rules, the lock where needed, and what breaks it today as accepted |
 | `flow.capabilities_demote` | `workspace`, `capability`             | `{capability, removed, edits, orphaned, path, waits_for_seal}`: takes the requirement over the capability out, keeps the capability, says its accepted entries orphaned |
 | `flow.capabilities_wait` | `capabilities`                          | For tests: does not answer until the census is over |
+| `flow.capability_point` | `capabilities` or `workspace`, `file`, `line`, `column`, `limit?` | `{capabilities, done, function, fingerprint, trivial, fits, named_by, lookalikes, more}`, or `{capabilities, done: false, started}` while the census is going (Fingerprints and look-alikes, above) |
+| `flow.capability_lookalikes` | `capabilities`, `place`, `offset?`, `limit?` | `{place, offset, lookalikes, more}`: a page of a function's look-alikes |
+| `flow.capability_define` | `workspace`, `capabilities?`, `name`, `title?`, `does?`, `file`, `function`, `new?` | `{did, capability, place, fingerprint, edits, path, written, waits_for_seal}`: `did` is `sanctioned`, `defined` or `pointed` |
 | `flow.census_start` | `workspace`, `kinds?`                        | `{census, listing}`: a number for the census. A folder has one at a time |
 | `flow.census_poll` | `census`                                      | `{done, cancelled, phase, files, read, tests_left_out, families, problems}`: `phase` is what it is doing (`reading`, `counting`, `done`, `cancelled`); each family as `{kind, title, calls, uses, ways, libraries, callees}`, and each way as `{kind, function, file, place, at, calls, direct, callers, unsure, caller_sites}` (The census, above) |
 | `flow.census_propose` | `census`, `kind`, `places`                 | `{kind, requirement, mark, edits, written, allowed, breaks, already, path, problem}`: what choosing would write and would break, nothing written |

@@ -1,0 +1,226 @@
+# What broke the assertions when they were written, as drift 0.1.60
+# (32f2934, the packs' lists of libraries) knew each call.
+
+[[accepted]]
+fingerprint = "2fe116b962cdecfc"
+requirement = "One way to encrypt"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "app/legacy.py:15"
+
+[[accepted]]
+fingerprint = "5ca0cef4b61ca847"
+requirement = "One way to encrypt"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "app/legacy.py:19"
+
+[[accepted]]
+fingerprint = "467e6ea325efa9f7"
+requirement = "One way to encrypt"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "app/legacy.py:20"
+
+[[accepted]]
+fingerprint = "eb0c6e786ede3b87"
+requirement = "One way to encrypt"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "go/legacy.go:13"
+
+[[accepted]]
+fingerprint = "0cc25c6940f6cdc8"
+requirement = "One way to encrypt"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "lib/legacy.rb:8"
+
+[[accepted]]
+fingerprint = "5a759f8664c66eb4"
+requirement = "One way to encrypt"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "web/legacy.js:7"
+
+[[accepted]]
+fingerprint = "4b4db4db2f087e6f"
+requirement = "One way to hash a password"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "app/legacy.py:25"
+
+[[accepted]]
+fingerprint = "805d8630c34914bd"
+requirement = "One way to hash a password"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "app/legacy.py:29"
+
+[[accepted]]
+fingerprint = "56f2f19d09bfcd9b"
+requirement = "One way to hash"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "app/legacy.py:33"
+
+[[accepted]]
+fingerprint = "343dc964ccf1ef2c"
+requirement = "One way to hash"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "go/legacy.go:17"
+
+[[accepted]]
+fingerprint = "8cfcef2b4d218d8e"
+requirement = "One way to hash"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "lib/legacy.rb:12"
+
+[[accepted]]
+fingerprint = "6842457a195498e8"
+requirement = "One way to hash"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "web/legacy.js:11"
+
+[[accepted]]
+fingerprint = "e5e30709ee05c3b0"
+requirement = "One way to get randomness"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "app/legacy.py:37"
+
+[[accepted]]
+fingerprint = "3bf1cfc35948d0f0"
+requirement = "One way to get randomness"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "app/legacy.py:37"
+
+[[accepted]]
+fingerprint = "ce018b76b75904b2"
+requirement = "One way to get randomness"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "app/legacy.py:41"
+
+[[accepted]]
+fingerprint = "de84d997c3e0ebb6"
+requirement = "One way to get randomness"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "go/legacy.go:21"
+
+[[accepted]]
+fingerprint = "5d72072d598fdcff"
+requirement = "One way to get randomness"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "lib/legacy.rb:16"
+
+[[accepted]]
+fingerprint = "67fa580df7aefc3c"
+requirement = "One way to get randomness"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "web/legacy.js:15"
+
+[[accepted]]
+fingerprint = "0e2eb1be992704d8"
+requirement = "One way to connect to the database"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "app/legacy.py:45"
+
+[[accepted]]
+fingerprint = "b4b8ce2b888e9274"
+requirement = "One way to call out over HTTP"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "app/legacy.py:49"
+
+[[accepted]]
+fingerprint = "4a839b1bf1592997"
+requirement = "One way to call out over HTTP"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "go/legacy.go:25"
+
+[[accepted]]
+fingerprint = "7f94abc049622432"
+requirement = "One way to call out over HTTP"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "lib/legacy.rb:20"
+
+[[accepted]]
+fingerprint = "b45e506145e7b31d"
+requirement = "One way to call out over HTTP"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "web/legacy.js:23"
+
+[[accepted]]
+fingerprint = "ae641e892fb4ac32"
+requirement = "One way to run another program"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "app/legacy.py:53"
+
+[[accepted]]
+fingerprint = "2221e118ff5193bb"
+requirement = "One way to run another program"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "go/legacy.go:29"
+
+[[accepted]]
+fingerprint = "054c469411022dc4"
+requirement = "One way to run another program"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "lib/legacy.rb:24"
+
+[[accepted]]
+fingerprint = "0ede749ca603f039"
+requirement = "One way to run another program"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "src/legacy.rs:5"
+
+[[accepted]]
+fingerprint = "968e2e794d188d0f"
+requirement = "One way to run another program"
+by = "Ada"
+at = "2026-12-10T00:00:00Z"
+why = "there before the assertion (gate init)"
+where = "web/legacy.js:19"

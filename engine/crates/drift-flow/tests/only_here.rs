@@ -317,27 +317,61 @@ fn calls_of_what_no_mark_is_is_said() {
     assert!(said[0].contains("\"cypher\"") && said[0].contains("no mark"));
 }
 
-/// The families each pack ships: a call that is one, as the rule's
-/// name and the line from 1, and a lookalike that is not.
-fn families_in(pack: &str, source: &str) -> Vec<(String, u32)> {
-    let languages = common::languages();
-    let (catalogs, problems) = Catalogs::load(languages.packs());
-    assert!(problems.is_empty(), "{problems:?}");
-    let catalog = catalogs.get(pack).expect("the pack has a catalog").clone();
-    let mut languages = common::languages();
-    let loaded = languages.get(pack).expect("the pack loads");
-    let (reader, problems) = Reader::new(&loaded, &catalog);
-    assert!(problems.is_empty(), "{problems:?}");
-    read_with(&reader, pack, source)
+/// The file a test of `pack`'s families is written in.
+fn file_of(pack: &str) -> &'static str {
+    match pack {
+        "python" => "app/f.py",
+        "javascript" => "app/f.js",
+        "typescript" => "app/f.ts",
+        "tsx" => "app/f.tsx",
+        "go" => "app/f.go",
+        "rust" => "app/src/main.rs",
+        "ruby" => "app/f.rb",
+        other => panic!("no file for {other}"),
+    }
+}
+
+/// The marks of `source`, in `pack`'s language, as the engine makes
+/// them with `packages` installed beside it (`common::installed`): the
+/// packs' own (`deserialize`), and the families, made of the calls that
+/// carry their capabilities. Each is its kind and its line from 1; the
+/// kind of a mark that does not hold, which is said and never blocks
+/// (a method of a value of a type drift does not know, matched by its
+/// name alone), ends with `?`.
+fn families_in(pack: &str, source: &str, packages: &[(&str, &str)]) -> Vec<(String, u32)> {
+    let file = file_of(pack);
+    let mut written = vec![(file, source)];
+    written.extend_from_slice(packages);
+    let files = common::installed(&format!("only-here-{pack}"), &written);
+    let path = file.strip_prefix("app/").expect("under app");
+    files
+        .iter()
+        .find(|read| read.path == path)
+        .unwrap_or_else(|| panic!("{path} is not read"))
+        .facts
         .marks
         .iter()
-        .map(|site| (site.kind.clone(), site.at.line + 1))
+        .map(|site| {
+            let holds = site.derived.as_ref().is_none_or(|derived| derived.holds);
+            let kind = if holds {
+                site.kind.clone()
+            } else {
+                format!("{}?", site.kind)
+            };
+            (kind, site.at.line + 1)
+        })
         .collect()
 }
 
 /// Each line of `source` that ends with `# kind` or `// kind` is to be
-/// found as that family, and every other line is to be found as none.
+/// found as that family (`kind?`: found and not holding), and every
+/// other line is to be found as none.
 fn holds(pack: &str, source: &str, comment: &str) {
+    holds_with(pack, source, comment, &[]);
+}
+
+/// As [`holds`], with `packages` installed beside the file.
+fn holds_with(pack: &str, source: &str, comment: &str, packages: &[(&str, &str)]) {
     let wanted: Vec<(String, u32)> = source
         .lines()
         .enumerate()
@@ -348,16 +382,111 @@ fn holds(pack: &str, source: &str, comment: &str) {
                 .then(|| (kind.to_string(), u32::try_from(at).unwrap_or(0) + 1))
         })
         .collect();
-    let mut found = families_in(pack, source);
+    let mut found = families_in(pack, source, packages);
     found.sort_by_key(|(kind, line)| (*line, kind.clone()));
     assert_eq!(found, wanted, "{pack}");
 }
 
+/// Python packages installed for the families' tests, each a sketch
+/// of what the real one does at the runtime's edge: what it does
+/// there, and not its name, is what makes a call of it a family's.
+const PYTHON_PACKAGES: &[(&str, &str)] = &[
+    (
+        "app/.drift/flow.toml",
+        "[dependencies]\npython = [\"../site-packages\"]\n",
+    ),
+    (
+        "site-packages/requests-2.32.0.dist-info/METADATA",
+        "Metadata-Version: 2.1\nName: requests\nVersion: 2.32.0\n",
+    ),
+    (
+        "site-packages/requests/__init__.py",
+        "from requests.api import get\n",
+    ),
+    (
+        "site-packages/requests/api.py",
+        "import http.client\n\n\ndef get(url):\n    return http.client.HTTPSConnection(url)\n",
+    ),
+    (
+        "site-packages/httpx-0.27.2.dist-info/METADATA",
+        "Metadata-Version: 2.1\nName: httpx\nVersion: 0.27.2\n",
+    ),
+    (
+        "site-packages/httpx/__init__.py",
+        "import http.client\n\n\ndef AsyncClient():\n    return http.client.HTTPSConnection('host')\n",
+    ),
+    (
+        "site-packages/aiohttp-3.9.0.dist-info/METADATA",
+        "Metadata-Version: 2.1\nName: aiohttp\nVersion: 3.9.0\n",
+    ),
+    (
+        "site-packages/aiohttp/__init__.py",
+        "import http.client\n\n\ndef ClientSession():\n    return http.client.HTTPConnection('host')\n",
+    ),
+    (
+        "site-packages/PyJWT-2.8.0.dist-info/METADATA",
+        "Metadata-Version: 2.1\nName: PyJWT\nVersion: 2.8.0\n",
+    ),
+    ("site-packages/PyJWT-2.8.0.dist-info/top_level.txt", "jwt\n"),
+    (
+        "site-packages/jwt/__init__.py",
+        "import hmac\n\n\ndef encode(claims, key):\n    return hmac.new(key, claims, 'sha256')\n\n\ndef decode(token, key):\n    return hmac.digest(key, token, 'sha256')\n",
+    ),
+    (
+        "site-packages/itsdangerous-2.1.0.dist-info/METADATA",
+        "Metadata-Version: 2.1\nName: itsdangerous\nVersion: 2.1.0\n",
+    ),
+    (
+        "site-packages/itsdangerous/__init__.py",
+        "import hmac\n\n\ndef URLSafeTimedSerializer(key):\n    return hmac.new(key, b'', 'sha1')\n",
+    ),
+    (
+        "site-packages/Werkzeug-3.0.0.dist-info/METADATA",
+        "Metadata-Version: 2.1\nName: Werkzeug\nVersion: 3.0.0\n",
+    ),
+    (
+        "site-packages/Werkzeug-3.0.0.dist-info/top_level.txt",
+        "werkzeug\n",
+    ),
+    ("site-packages/werkzeug/__init__.py", ""),
+    (
+        "site-packages/werkzeug/security.py",
+        "import hashlib\n\n\ndef generate_password_hash(password):\n    return hashlib.scrypt(password, salt=b'', n=2, r=8, p=1)\n",
+    ),
+];
+
 #[test]
 fn the_python_families_find_the_libraries_and_not_lookalikes() {
-    holds(
+    // What a call does decides, not its name: the runtime's doors and
+    // the compiled packages the table names by their imports, the
+    // packages written in Python as they are installed. `hmac` signs
+    // (`crypto.sign`), so it is `token`, where the list said `hash`.
+    holds_with(
         "python",
         "\
+import bcrypt
+import hashlib
+import hmac
+import os
+import random
+import secrets
+import sqlite3
+import subprocess
+import urllib.request
+
+import aiohttp
+import httpx
+import jwt
+import nacl.secret
+import psycopg2
+import requests
+from argon2 import PasswordHasher
+from Crypto.Cipher import AES
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from itsdangerous import URLSafeTimedSerializer
+from werkzeug.security import generate_password_hash
+
 def f(key, data, pw, url, cmd, blob):
     Fernet(key) # cipher
     AES.new(key, AES.MODE_GCM) # cipher
@@ -371,8 +500,8 @@ def f(key, data, pw, url, cmd, blob):
     hashlib.md5(data).hexdigest() # hash
     hashlib.new('sha1', data) # hash
     hashlib.blake2b(data) # hash
-    hmac.new(key, data, 'sha256') # hash
-    hmac.digest(key, data, 'sha256') # hash
+    hmac.new(key, data, 'sha256') # token
+    hmac.digest(key, data, 'sha256') # token
     jwt.encode(claims, key) # token
     jwt.decode(token, key) # token
     URLSafeTimedSerializer(key) # token
@@ -380,7 +509,6 @@ def f(key, data, pw, url, cmd, blob):
     os.urandom(16) # random
     random.randint(1, 6) # random
     sqlite3.connect(path) # sql-connect
-    create_engine(url) # sql-connect
     psycopg2.connect(url) # sql-connect
     requests.get(url) # http-client
     httpx.AsyncClient() # http-client
@@ -414,15 +542,52 @@ def f(key, data, pw, url, cmd, blob):
     zlib.crc32(data)
 ",
         "#",
+        PYTHON_PACKAGES,
     );
 }
 
+/// JavaScript packages installed for the families' tests, sketches
+/// of what the real ones do at the runtime's edge.
+const JAVASCRIPT_PACKAGES: &[(&str, &str)] = &[
+    (
+        "app/node_modules/axios/package.json",
+        "{\"name\": \"axios\", \"version\": \"1.6.0\", \"main\": \"index.js\"}\n",
+    ),
+    (
+        "app/node_modules/axios/index.js",
+        "const https = require('https');\n\nexports.get = function get(url) {\n  return https.request(url);\n};\n",
+    ),
+    (
+        "app/node_modules/jsonwebtoken/package.json",
+        "{\"name\": \"jsonwebtoken\", \"version\": \"9.0.0\", \"main\": \"index.js\"}\n",
+    ),
+    (
+        "app/node_modules/jsonwebtoken/index.js",
+        "const crypto = require('crypto');\n\nexports.sign = function sign(claims, key) {\n  return crypto.createSign('RSA-SHA256');\n};\n\nexports.verify = function verify(token, key) {\n  return crypto.createVerify('RSA-SHA256');\n};\n\nexports.decode = function decode(token) {\n  return crypto.createVerify('RSA-SHA256');\n};\n",
+    ),
+];
+
 #[test]
 fn the_javascript_families_find_the_libraries_and_not_lookalikes() {
+    // Node's own doors and the compiled packages the table names, by
+    // their imports, and packages written in JavaScript as they are
+    // installed. A library that does its work in JavaScript itself
+    // (crypto-js) reaches no door, and a database driver written in
+    // JavaScript (pg, mysql, Sequelize over them) reaches a socket,
+    // which is other network: neither is a family's any more, and the
+    // database is found at the drivers that are compiled.
     let source = "\
+import crypto from 'crypto';
+import https from 'https';
+import child_process, { execSync } from 'child_process';
+import bcrypt from 'bcrypt';
+import argon2 from 'argon2';
+import Database from 'better-sqlite3';
+import sqlite3 from 'sqlite3';
+import axios from 'axios';
+import jwt from 'jsonwebtoken';
 function f(key, iv, pw, url, cmd, blob) {
   crypto.createCipheriv('aes-256-gcm', key, iv); // cipher
-  CryptoJS.AES.encrypt(data, key); // cipher
   crypto.subtle.encrypt(alg, key, data); // cipher
   bcrypt.hash(pw, 10); // password-hash
   crypto.scryptSync(pw, salt, 64); // password-hash
@@ -430,20 +595,20 @@ function f(key, iv, pw, url, cmd, blob) {
   crypto.createHash('sha256').update(blob).digest('hex'); // hash
   crypto.createHmac('sha256', key); // hash
   crypto.subtle.digest('SHA-256', blob); // hash
-  CryptoJS.SHA256(blob); // hash
   jwt.sign(claims, key); // token
   jwt.verify(token, key); // token
   crypto.randomBytes(16); // random
   Math.random(); // random
-  mysql.createConnection(opts); // sql-connect
-  new pg.Pool(opts); // sql-connect
-  new Sequelize(url); // sql-connect
+  new Database(path); // sql-connect
+  new sqlite3.Database(path); // sql-connect
   axios.get(url); // http-client
   fetch(url); // http-client
   https.request(url); // http-client
   child_process.exec(cmd); // subprocess
   execSync(cmd); // subprocess
   serialize.unserialize(blob); // deserialize
+  CryptoJS.AES.encrypt(data, key);
+  CryptoJS.SHA256(blob);
   myObj.encrypt(data);
   this.cipher.encrypt(data);
   user.hash();
@@ -460,24 +625,45 @@ function f(key, iv, pw, url, cmd, blob) {
   sum.digest('hex');
 }
 ";
-    holds("javascript", source, "//");
-    holds("typescript", source, "//");
-    holds("tsx", source, "//");
+    holds_with("javascript", source, "//", JAVASCRIPT_PACKAGES);
+    holds_with("typescript", source, "//", JAVASCRIPT_PACKAGES);
+    holds_with("tsx", source, "//", JAVASCRIPT_PACKAGES);
 }
 
 #[test]
 fn the_go_families_find_the_libraries_and_not_lookalikes() {
-    holds(
+    // The standard library's doors by the file's imports, and a module
+    // written in Go (golang-jwt) as the module cache has it. What does
+    // its work in Go itself (x/crypto's bcrypt, argon2 and chacha20poly1305)
+    // reaches no door; pgx reaches a socket, which is other network;
+    // and `http.NewRequest` sends nothing: none is a family's now.
+    holds_with(
         "go",
         "\
 package main
 
+import (
+	\"crypto/aes\"
+	\"crypto/cipher\"
+	\"crypto/hmac\"
+	\"crypto/md5\"
+	\"crypto/pbkdf2\"
+	\"crypto/rand\"
+	\"crypto/sha1\"
+	\"crypto/sha256\"
+	\"crypto/sha512\"
+	\"database/sql\"
+	mrand \"math/rand\"
+	\"net/http\"
+	\"os/exec\"
+
+	\"github.com/golang-jwt/jwt/v5\"
+)
+
 func f(key []byte, pw []byte, url string) {
 	aes.NewCipher(key) // cipher
 	cipher.NewGCM(block) // cipher
-	chacha20poly1305.New(key) // cipher
-	bcrypt.GenerateFromPassword(pw, 10) // password-hash
-	argon2.IDKey(pw, salt, 1, 64, 4, 32) // password-hash
+	pbkdf2.Key(sha256.New, string(pw), salt, 4096, 32) // password-hash
 	md5.Sum(data) // hash
 	md5.New() // hash
 	sha1.New() // hash
@@ -488,18 +674,19 @@ func f(key []byte, pw []byte, url string) {
 	jwt.NewWithClaims(method, claims) // token
 	jwt.Parse(token, keyFunc) // token
 	rand.Read(buf) // random
-	rand.Intn(6) // random
+	mrand.Intn(6) // random
 	sql.Open(\"postgres\", url) // sql-connect
-	pgxpool.New(ctx, url) // sql-connect
+	sql.OpenDB(connector) // sql-connect
 	http.Get(url) // http-client
-	http.NewRequest(\"GET\", url, nil) // http-client
+	http.Post(url, \"text/plain\", nil) // http-client
 	exec.Command(\"ls\") // subprocess
+	http.NewRequest(\"GET\", url, nil)
 	v.Encrypt(data)
 	s.Seal(data)
 	user.Hash()
 	db.Open()
-	client.Get(url)
-	cmd.Run()
+	client.Get(url) // http-client?
+	cmd.Run() // subprocess?
 	strings.NewReader(url)
 	h.Sum(nil)
 	hasher.New()
@@ -509,37 +696,66 @@ func f(key []byte, pw []byte, url string) {
 }
 ",
         "//",
+        &[
+            (
+                "app/go.mod",
+                "module example.com/app\n\ngo 1.24\n\nrequire github.com/golang-jwt/jwt/v5 v5.2.0\n",
+            ),
+            (
+                "app/.drift/flow.toml",
+                "[dependencies]\ngo = [\"../gomod\"]\n",
+            ),
+            (
+                "gomod/github.com/golang-jwt/jwt/v5@v5.2.0/go.mod",
+                "module github.com/golang-jwt/jwt/v5\n\ngo 1.21\n",
+            ),
+            (
+                "gomod/github.com/golang-jwt/jwt/v5@v5.2.0/token.go",
+                "package jwt\n\nimport (\n\t\"crypto\"\n\t\"crypto/rsa\"\n)\n\n// NewWithClaims makes a token and signs it.\nfunc NewWithClaims(method any, claims any) []byte {\n\tsigned, _ := rsa.SignPKCS1v15(nil, nil, crypto.SHA256, nil)\n\treturn signed\n}\n\n// Parse checks a token's signature.\nfunc Parse(token string, keyFunc any) error {\n\treturn rsa.VerifyPKCS1v15(nil, crypto.SHA256, nil, nil)\n}\n",
+            ),
+        ],
     );
 }
 
 #[test]
 fn the_rust_families_find_the_libraries_and_not_lookalikes() {
-    holds(
+    // std has no cipher, digest, randomness, HTTP or database: a Rust
+    // program's are crates. The compiled ones the table names (ring,
+    // openssl, rusqlite) are doors by the path written; one written in
+    // Rust is read where cargo put it (jsonwebtoken, rand). Crypto
+    // written in Rust itself (RustCrypto's aes-gcm, sha2, hmac, argon2,
+    // bcrypt) reaches no door, and an HTTP client (reqwest) or a
+    // driver written in Rust (sqlx) reaches only a socket, which is
+    // other network: none of those is a family's now, and Rust has no
+    // `http-client` left.
+    holds_with(
         "rust",
         "\
+use openssl::symm::Cipher;
+use ring::{aead, hmac, pbkdf2};
+use rusqlite::Connection;
+use std::process::Command;
 fn f() {
-    Aes256Gcm::new(&key); // cipher
     aead::UnboundKey::new(&aead::AES_256_GCM, &key); // cipher
     Cipher::aes_256_cbc(); // cipher
-    bcrypt::hash(pw, 12); // password-hash
-    Argon2::default(); // password-hash
-    Sha256::new(); // hash
-    Sha256::digest(&data); // hash
-    sha2::Sha512::digest(&data); // hash
-    Md5::new(); // hash
-    Hmac::<Sha256>::new_from_slice(&key); // hash
+    pbkdf2::derive(alg, iterations, &salt, pw, &mut out); // password-hash
+    openssl::pkcs5::pbkdf2_hmac(pw, &salt, 10_000, md, &mut out); // password-hash
     ring::digest::digest(&ring::digest::SHA256, &data); // hash
+    openssl::sha::sha256(&data); // hash
+    hmac::sign(&key, &data); // hash
     jsonwebtoken::encode(&header, &claims, &key); // token
     jsonwebtoken::decode::<Claims>(&token, &key, &validation); // token
     rand::thread_rng(); // random
-    OsRng.fill_bytes(&mut buf); // random
+    ring::rand::SystemRandom::new(); // random
     rusqlite::Connection::open(path); // sql-connect
-    PgPool::connect(url); // sql-connect
-    reqwest::get(url); // http-client
-    reqwest::Client::new(); // http-client
+    Connection::open_in_memory(); // sql-connect
     std::process::Command::new(\"ls\"); // subprocess
     Command::new(\"ls\").arg(\"-l\").output(); // subprocess
-    Command::new(\"app\").arg(arg).get_matches();
+    clap::Command::new(\"app\").arg(arg).get_matches();
+    Aes256Gcm::new(&key);
+    Sha256::digest(&data);
+    Argon2::default();
+    reqwest::get(url);
     vault.encrypt(&data);
     user.hash();
     token.encode();
@@ -556,12 +772,107 @@ fn f() {
 }
 ",
         "//",
+        &[
+            (
+                "app/Cargo.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\njsonwebtoken = \"9\"\nrand = \"0.8\"\n",
+            ),
+            (
+                "app/.drift/flow.toml",
+                "[dependencies]\nrust = [\"../cargo/registry/src/index.example-1\"]\n",
+            ),
+            (
+                "cargo/registry/src/index.example-1/jsonwebtoken-9.2.0/Cargo.toml",
+                "[package]\nname = \"jsonwebtoken\"\nversion = \"9.2.0\"\nedition = \"2021\"\n\n[dependencies]\nring = \"0.17\"\n",
+            ),
+            (
+                "cargo/registry/src/index.example-1/jsonwebtoken-9.2.0/src/lib.rs",
+                "use ring::signature;\n\npub fn encode<H, C, K>(header: &H, claims: &C, key: &K) -> Vec<u8> {\n    signature::RsaKeyPair::from_pkcs8(&[]).sign()\n}\n\npub fn decode<C>(token: &str, key: &[u8], validation: &[u8]) -> bool {\n    signature::UnparsedPublicKey::new(&signature::RSA_PKCS1_2048_8192_SHA256, key).verify()\n}\n",
+            ),
+            (
+                "cargo/registry/src/index.example-1/rand-0.8.5/Cargo.toml",
+                "[package]\nname = \"rand\"\nversion = \"0.8.5\"\nedition = \"2021\"\n\n[dependencies]\nlibc = \"0.2\"\n",
+            ),
+            (
+                "cargo/registry/src/index.example-1/rand-0.8.5/src/lib.rs",
+                "pub struct ThreadRng;\n\npub fn thread_rng() -> ThreadRng {\n    let mut seed = [0u8; 32];\n    unsafe { libc::getrandom(seed.as_mut_ptr().cast(), seed.len(), 0) };\n    ThreadRng\n}\n",
+            ),
+        ],
     );
 }
 
+/// Gems installed for the Ruby families' tests, under the folder's
+/// `vendor/bundle` as bundler leaves them: sketches of what the real
+/// ones do at Ruby's edge (JWT and JOSE make or read a key, Faraday's
+/// adapter is Net::HTTP, ActiveSupport's MessageEncryptor makes an
+/// OpenSSL cipher and its MessageVerifier an HMAC, Devise hashes with
+/// BCrypt), each with a method or two that reaches nothing.
+const RUBY_GEMS: &[(&str, &str)] = &[
+    (
+        "app/Gemfile.lock",
+        "GEM\n  remote: https://rubygems.org/\n  specs:\n    activerecord (7.1.0)\n    activesupport (7.1.0)\n    devise (4.9.0)\n    devise-pbkdf2-encryptable (0.0.3)\n    encryptor (3.0.0)\n    faraday (2.9.0)\n    httpclient (2.8.3)\n    jose (1.2.0)\n    json-jwt (1.16.0)\n    jwt (2.7.0)\n    lockbox (1.3.0)\n    rest-client (2.1.0)\n    typhoeus (1.4.1)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  activerecord\n  activesupport\n  devise\n  devise-pbkdf2-encryptable\n  encryptor\n  faraday\n  httpclient\n  jose\n  json-jwt\n  jwt\n  lockbox\n  rest-client\n  typhoeus\n\nBUNDLED WITH\n   2.5.0\n",
+    ),
+    (
+        "app/vendor/bundle/ruby/3.3.0/gems/activerecord-7.1.0/lib/active_record.rb",
+        "require \"openssl\"\n\nmodule ActiveRecord\n  module Encryption\n    def self.encryptor\n      Encryptor.new\n    end\n\n    def self.config\n      @config\n    end\n\n    class Encryptor\n      def self.new\n        OpenSSL::Cipher.new(\"aes-256-gcm\")\n      end\n    end\n\n    class Key\n      def initialize(secret)\n        @secret = secret\n      end\n    end\n  end\nend\n",
+    ),
+    (
+        "app/vendor/bundle/ruby/3.3.0/gems/activesupport-7.1.0/lib/active_support.rb",
+        "require \"openssl\"\n\nmodule ActiveSupport\n  class MessageEncryptor\n    def self.new(secret, cipher: \"aes-256-gcm\")\n      OpenSSL::Cipher.new(cipher)\n    end\n\n    def self.key_len(cipher)\n      32\n    end\n  end\n\n  class EncryptedFile\n    def self.new(content_path:, key_path:)\n      MessageEncryptor.new(key_path)\n    end\n  end\n\n  class MessageVerifier\n    def self.new(secret)\n      OpenSSL::HMAC.new(secret, \"SHA256\")\n    end\n  end\n\n  module Digest\n    def self.hexdigest(data)\n      OpenSSL::Digest.hexdigest(\"SHA256\", data)\n    end\n\n    def self.hash_digest_class\n      OpenSSL::Digest::SHA256\n    end\n  end\nend\n",
+    ),
+    (
+        "app/vendor/bundle/ruby/3.3.0/gems/devise-4.9.0/lib/devise.rb",
+        "require \"bcrypt\"\n\nmodule Devise\n  def self.friendly_token\n    \"token\"\n  end\n\n  module Encryptor\n    def self.digest(klass, password)\n      BCrypt::Password.create(password)\n    end\n\n    def self.compare(klass, hashed, password)\n      BCrypt::Password.new(hashed)\n    end\n  end\nend\n",
+    ),
+    (
+        "app/vendor/bundle/ruby/3.3.0/gems/devise-pbkdf2-encryptable-0.0.3/lib/devise/pbkdf2_encryptable.rb",
+        "require \"openssl\"\n\nmodule Devise\n  module Pbkdf2Encryptable\n    module Encryptors\n      class Pbkdf2Sha512\n        def self.digest(password, stretches, salt)\n          OpenSSL::PKCS5.pbkdf2_hmac(password, salt, stretches, 64, \"sha512\")\n        end\n\n        def self.compare(encrypted, password)\n          OpenSSL::PKCS5.pbkdf2_hmac(password, \"\", 20_000, 64, \"sha512\")\n        end\n\n        def self.split_digest(hash)\n          hash.split(\"$\")\n        end\n      end\n    end\n  end\nend\n",
+    ),
+    (
+        "app/vendor/bundle/ruby/3.3.0/gems/encryptor-3.0.0/lib/encryptor.rb",
+        "require \"openssl\"\n\nmodule Encryptor\n  def self.default_options\n    {}\n  end\n\n  def self.encrypt(*args)\n    crypt(:encrypt, *args)\n  end\n\n  def self.decrypt(*args)\n    crypt(:decrypt, *args)\n  end\n\n  def self.crypt(cipher_method, *args)\n    OpenSSL::Cipher.new(\"aes-256-gcm\")\n  end\nend\n",
+    ),
+    (
+        "app/vendor/bundle/ruby/3.3.0/gems/faraday-2.9.0/lib/faraday.rb",
+        "require \"net/http\"\n\nmodule Faraday\n  def self.new(url)\n    Net::HTTP.new(url)\n  end\nend\n",
+    ),
+    (
+        "app/vendor/bundle/ruby/3.3.0/gems/httpclient-2.8.3/lib/httpclient.rb",
+        "require \"net/http\"\n\nclass HTTPClient\n  def self.new\n    Net::HTTP.new(\"localhost\")\n  end\nend\n",
+    ),
+    (
+        "app/vendor/bundle/ruby/3.3.0/gems/jose-1.2.0/lib/jose.rb",
+        "require \"openssl\"\n\nmodule JOSE\n  class JWT\n    def self.sign(key, header, claims)\n      OpenSSL::PKey.read(key)\n    end\n  end\nend\n",
+    ),
+    (
+        "app/vendor/bundle/ruby/3.3.0/gems/json-jwt-1.16.0/lib/json/jwt.rb",
+        "require \"openssl\"\n\nmodule JSON\n  class JWT\n    def self.decode(input, key)\n      OpenSSL::PKey.read(key)\n    end\n  end\n\n  class JWK\n    def initialize(key)\n      @key = key\n    end\n  end\nend\n",
+    ),
+    (
+        "app/vendor/bundle/ruby/3.3.0/gems/jwt-2.7.0/lib/jwt.rb",
+        "require \"openssl\"\n\nmodule JWT\n  def self.encode(payload, key, algorithm = \"RS256\")\n    OpenSSL::PKey::RSA.new(key)\n  end\n\n  def self.decode(token, key, verify = true)\n    OpenSSL::PKey::RSA.new(key)\n  end\n\n  class JWK\n    def initialize(key)\n      @key = key\n    end\n  end\nend\n",
+    ),
+    (
+        "app/vendor/bundle/ruby/3.3.0/gems/lockbox-1.3.0/lib/lockbox.rb",
+        "require \"openssl\"\n\nclass Lockbox\n  def self.new(key:, encode: true)\n    OpenSSL::Cipher.new(\"aes-256-gcm\")\n  end\n\n  def self.master_key\n    @master_key\n  end\n\n  class DecryptionError < StandardError\n  end\nend\n",
+    ),
+    (
+        "app/vendor/bundle/ruby/3.3.0/gems/rest-client-2.1.0/lib/restclient.rb",
+        "require \"net/http\"\n\nmodule RestClient\n  class Request\n    def self.execute(args)\n      Net::HTTP.start(args[:url])\n    end\n  end\nend\n",
+    ),
+    (
+        "app/vendor/bundle/ruby/3.3.0/gems/typhoeus-1.4.1/lib/typhoeus.rb",
+        "require \"net/http\"\n\nmodule Typhoeus\n  def self.get(url)\n    Net::HTTP.get(URI(url))\n  end\n\n  class Request\n    def self.new(url)\n      Net::HTTP.new(url)\n    end\n  end\n\n  module Config\n    def self.verbose\n      false\n    end\n  end\nend\n",
+    ),
+];
+
 #[test]
 fn the_ruby_families_find_the_libraries_and_not_lookalikes() {
-    holds(
+    // Ruby's own doors (OpenSSL, Digest, SecureRandom, Net::HTTP,
+    // Kernel's), the compiled gems the table names (bcrypt, pg,
+    // sqlite3), and gems written in Ruby (JWT, Faraday) as bundler
+    // installed them.
+    holds_with(
         "ruby",
         "\
 def f(key, pw, url, cmd, blob)
@@ -603,14 +914,18 @@ def f(key, pw, url, cmd, blob)
 end
 ",
         "#",
+        RUBY_GEMS,
     );
 }
 
 #[test]
 fn a_ruby_library_named_from_the_top_is_the_library() {
     // `::OpenSSL::Digest` is `OpenSSL::Digest` said from the top; a
-    // name that only ends as a library's does is another's.
-    holds(
+    // name that only ends as a library's does is another's. Of the
+    // gems too. ActiveRecord connects by the adapter's name, which is
+    // data, so `establish_connection` is no family's now; PG's own
+    // connection is.
+    holds_with(
         "ruby",
         "\
 def f(key, pw, url, cmd, blob)
@@ -623,7 +938,7 @@ def f(key, pw, url, cmd, blob)
   ::Digest::MD5.file(path) # hash
   ::SecureRandom.hex(16) # random
   ::Kernel.rand(6) # random
-  ::ActiveRecord::Base.establish_connection(url) # sql-connect
+  ::PG.connect(url) # sql-connect
   ::Net::HTTP.start(host) # http-client
   ::Faraday.new(url) # http-client
   ::Open3.capture3(cmd) # subprocess
@@ -638,17 +953,22 @@ def f(key, pw, url, cmd, blob)
   Jobs::Open3.capture3(cmd)
   Store::Marshal.load(blob)
   ::Process.pid
+  ::ActiveRecord::Base.establish_connection(url)
 end
 ",
         "#",
+        RUBY_GEMS,
     );
 }
 
 #[test]
 fn the_ruby_ciphers_real_code_used_are_found_and_not_lookalikes() {
     // What GitLab encrypts with (docs/assertions-proof.md, Ruby
-    // again): the encryptor gem, Rails' own encryption, Lockbox.
-    holds(
+    // again): the encryptor gem, Rails' own encryption, Lockbox, each
+    // read where it is installed, and RbNaCl, compiled. The table
+    // names RbNaCl's `SimpleBox` too, which the list did not. It names
+    // OpenSSL's cipher classes one by one, so the error class is none.
+    holds_with(
         "ruby",
         "\
 def f(key, iv, value, cipher)
@@ -661,7 +981,7 @@ def f(key, iv, value, cipher)
   ActiveRecord::Encryption::Encryptor.new # cipher
   Lockbox.new(key: key, encode: false) # cipher
   RbNaCl::SecretBox.new(key) # cipher
-  RbNaCl::SimpleBox.from_secret_key(key)
+  RbNaCl::SimpleBox.from_secret_key(key) # cipher
   Devise::Encryptor.digest(User, value) # password-hash
   Gitlab::Encryptor.encrypt(value)
   My::Encryptor.decrypt(value)
@@ -679,89 +999,7 @@ def f(key, iv, value, cipher)
 end
 ",
         "#",
-    );
-}
-
-#[test]
-fn a_ruby_model_that_declares_an_encrypted_attribute_calls_a_cipher() {
-    // `attr_encrypted :name`, `encrypts :name`, `has_encrypted :name`:
-    // only as a class says them of itself, a symbol first.
-    holds(
-        "ruby",
-        "\
-class RemoteMirror < ApplicationRecord
-  include Gitlab::EncryptedAttribute
-
-  attr_encrypted :credentials, # cipher
-    key: :db_key_base,
-    mode: :per_attribute_iv
-  attr_encrypted(:token, key: :db_key_base) # cipher
-  encrypts :api_key # cipher
-  encrypts :password, :content_key, deterministic: true # cipher
-  has_encrypted :email # cipher
-  has_secure_password # password-hash
-  has_secure_password :recovery_password, validations: false # password-hash
-  validates :url, presence: true
-  attr_accessor :encrypts
-  encrypts
-  encrypts column_name
-  attr_encrypted attribute, *options
-  self.encrypts :api_key
-  Other.attr_encrypted :token
-
-  def rotate(value)
-    encrypts(value)
-    encrypts :value
-    attr_encrypted :token, key: :other
-    has_encrypted :email
-    has_secure_password
-    helper.encrypts(:value)
-  end
-
-  def self.migrate(attribute, tmp_column_name)
-    attr_encrypted attribute, key: :db_key_base
-    encrypts tmp_column_name
-    encrypts :literal
-  end
-
-  scope :sealed, -> { encrypts :nothing }
-end
-
-module HasVariable
-  extend ActiveSupport::Concern
-
-  included do
-    attr_encrypted :value, # cipher
-      mode: :per_attribute_iv_and_salt,
-      key: :db_key_base
-    encrypts :secret_value # cipher
-    has_secure_password # password-hash
-    encrypts name
-  end
-
-  class_methods do
-    encrypts :not_in_a_class
-  end
-
-  each_setting do
-    encrypts :not_a_class_either
-  end
-
-  encrypts :in_a_module_and_no_class
-
-  def encrypts(value)
-    cipher.update(value)
-  end
-end
-
-encrypts :at_the_top_of_a_file
-attr_encrypted :at_the_top_too
-
-def encrypts(value)
-  value
-end
-",
-        "#",
+        RUBY_GEMS,
     );
 }
 
@@ -769,8 +1007,13 @@ end
 fn the_ruby_libraries_two_rails_apps_used_are_found_and_not_lookalikes() {
     // GitLab and Discourse, read for what the pack missed: Devise's
     // password hashing, Oj where it makes objects, a YAML stream, and
-    // the clients the pack did not name.
-    holds(
+    // the clients the pack did not name, the gems read where they are
+    // installed. ActiveSupport's MessageVerifier makes an HMAC, which
+    // Ruby's table says is a digest: `hash` now, where the list said
+    // `token`. `Process.fork` starts a process, as the table says.
+    // `Random.random_bytes` is not a door of Ruby's table, and is no
+    // family's.
+    holds_with(
         "ruby",
         "\
 def f(pw, kept, url, blob, key, claims, seed)
@@ -782,8 +1025,8 @@ def f(pw, kept, url, blob, key, claims, seed)
   ActiveSupport::Digest.hexdigest(blob) # hash
   JSON::JWT.decode(blob, key) # token
   JOSE::JWT.sign(key, header, claims) # token
-  ActiveSupport::MessageVerifier.new(key) # token
-  Random.random_bytes(8) # random
+  ActiveSupport::MessageVerifier.new(key) # hash
+  Random.random_bytes(8)
   OpenSSL::Random.random_bytes(32) # random
   Random.new_seed # random
   Random.new(seed) # random
@@ -819,7 +1062,7 @@ def f(pw, kept, url, blob, key, claims, seed)
   ActiveSupport::MessageVerifier::InvalidSignature
   Random.new_seed_for(seed)
   OpenSSL::Random.status?
-  Process.fork
+  Process.fork # subprocess
   Process.pid
   Kernel.format('%d', 1)
   Kernel.sleep(1)
@@ -835,20 +1078,26 @@ def f(pw, kept, url, blob, key, claims, seed)
 end
 ",
         "#",
+        RUBY_GEMS,
     );
 }
 
 #[test]
 fn a_python_cipher_real_code_used_is_found_and_not_its_lookalike() {
     // sqlmap's RSA-OAEP. `PKCS1_v1_5` is a cipher in one module of
-    // PyCryptodome and a signature in another, so it is not named.
+    // PyCryptodome and a signature in another: the module the file
+    // imports it from says which, where the list could name neither.
     holds(
         "python",
         "\
+import Crypto.Cipher.PKCS1_OAEP
+from Crypto.Cipher import PKCS1_OAEP
+from Crypto.Signature import PKCS1_v1_5
+
 def f(key, blob):
     PKCS1_OAEP.new(key, hashAlgo=SHA256) # cipher
     Crypto.Cipher.PKCS1_OAEP.new(key) # cipher
-    PKCS1_v1_5.new(key)
+    PKCS1_v1_5.new(key) # token
     PKCS1_OAEP.name
     oaep.new(key)
 ",
@@ -858,7 +1107,8 @@ def f(key, blob):
 
 #[test]
 fn a_pack_family_is_there_in_any_folder_without_a_mark_written() {
-    // `calls = "cipher"` names a mark of each language's pack.
+    // `calls = "cipher"` names a family in any folder: made of the
+    // calls that carry its capability, or a pack's mark (`deserialize`).
     let languages = common::languages();
     let (catalogs, _) = Catalogs::load(languages.packs());
     let every: Vec<&Catalog> = catalogs
@@ -959,16 +1209,21 @@ def f(url, key):
 ",
         "#",
     );
-    // The library's own, put under its own name, is still the library's.
+    // The library's own, put under a name by an assignment, was the
+    // library's by the list's name. A door is a call the file's
+    // imports say is of it, and an assignment is no import: what the
+    // name is bound to is not followed, so this is no family's now.
     holds(
         "python",
-        "try:
+        "import urllib.request
+
+try:
     urlopen = urllib.request.urlopen
 except ImportError:
     urlopen = urllib2.urlopen
 
 def f(url):
-    urlopen(url) # http-client
+    urlopen(url)
 ",
         "#",
     );
@@ -976,7 +1231,9 @@ def f(url):
 
 #[test]
 fn a_name_imported_from_a_library_is_the_librarys_whatever_it_is_called() {
-    holds(
+    // Python's `hmac` signs (`crypto.sign`): `token`, where the list
+    // said `hash`.
+    holds_with(
         "javascript",
         "\
 import JWT from 'jsonwebtoken';
@@ -996,6 +1253,7 @@ function f(token, cmd, key) {
 }
 ",
         "//",
+        JAVASCRIPT_PACKAGES,
     );
     holds(
         "python",
@@ -1010,7 +1268,7 @@ import hmac as mac
 def g(data, key):
     sha256(data) # hash
     fast(data) # hash
-    mac.new(key, data, 'sha256') # hash
+    mac.new(key, data, 'sha256') # token
 
 def f(cmd, pw, salt, key):
     sp.run(cmd) # subprocess
@@ -1038,28 +1296,41 @@ function f(text) {
 
 #[test]
 fn the_calls_real_code_made_that_were_missed_are_found() {
+    // sqlmap's `urlopen` under a name of its own, and a key derivation
+    // imported by its name. sqlmap takes urllib through six's `moves`,
+    // which six makes by data, and Python 2's urllib2 is no module of
+    // the runtime the table is of: neither is a family's now.
     holds(
         "python",
         "\
+import urllib.request as _request
+from hashlib import pbkdf2_hmac
+from thirdparty.six.moves import urllib as _urllib
+
 def f(req, url, pw, salt):
-    _urllib.request.urlopen(req) # http-client
-    urllib2.urlopen(url) # http-client
+    _request.urlopen(req) # http-client
     pbkdf2_hmac('sha256', pw, salt, 1000) # password-hash
+    _urllib.request.urlopen(req)
+    urllib2.urlopen(url)
 ",
         "#",
     );
-    holds(
+    // A request made and not yet sent (`Net::HTTP::Post.new`) is left
+    // out of Ruby's table on purpose: what sends it is the door.
+    holds_with(
         "ruby",
         "\
 def f(uri, payload, key, token)
-  Net::HTTP::Post.new(uri) # http-client
-  Net::HTTP::Get.new(uri) # http-client
   ::JWT.encode(payload, key, 'RS256') # token
   ::JWT.decode(token, key) # token
+  Net::HTTP.start(uri.host) # http-client
+  Net::HTTP::Post.new(uri)
+  Net::HTTP::Get.new(uri)
   Net::HTTPSuccess.new(uri)
 end
 ",
         "#",
+        RUBY_GEMS,
     );
 }
 

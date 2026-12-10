@@ -1,9 +1,13 @@
 //! `drift gate init`: adopting the gate on a codebase that exists
 //! (docs/gate.md, docs/assertions.md).
 //!
-//! It takes the census the engine takes (`flow.census_start`): for
-//! each family, every way the folder does it today, the most called
-//! first, so that "encryption is done four ways" is there to read.
+//! It leads with the capabilities the folder does
+//! (`flow.capabilities_start`), and then takes the census the engine
+//! takes by family (`flow.census_start`): for each, every way the
+//! folder does it today, the most called first, so that "encryption is
+//! done four ways" is there to read. A family the packs once listed is
+//! read now as its capability (`drift_flow::families`), and a
+//! capability's name given to `--choose` is `--capability`.
 //! Choosing one as the sanctioned way, with `--choose` or when asked at
 //! a terminal, writes the assertion that the family is called only
 //! there into `.drift/flow.toml` (by `flow.config_edit`, so what the
@@ -35,23 +39,28 @@ sanctioned way.
 
 Usage: drift gate init [PATH] [options]
 
-For each family (cipher, password-hash, token, random, sql-connect,
-http-client, subprocess, deserialize, and the folder's own marks) it
-lists every way the folder does it: each function that calls it, the
-most called first. Choosing one writes the assertion that the family is
-called only there into .drift/flow.toml, and accepts the calls that
-break it today in .drift/accepted.toml, so that only a new one blocks.
-At a terminal it asks; nothing is written without a choice.
-
-Beside the families it lists the capabilities the folder does (calling
-out over HTTP, reading its configuration, running programs), with how
+It leads with the capabilities the folder does (calling out over HTTP,
+reading its configuration, encrypting, running programs), with how
 many ways each is done; drift capabilities lists the ways, and
 --capability makes one the only way.
+
+Then it lists the same by the families older assertions name: cipher
+(the capability encryption), password-hash and hash (hashing, by a
+key derivation or a digest), token (signing), random, sql-connect
+(database), http-client (http), subprocess, deserialize (still a
+mark the packs ship), and the folder's own marks. Each way is a
+function that does it, the most called first. Choosing one writes the
+assertion that the family is called only there into .drift/flow.toml
+(calls = KIND, held as its capability), and accepts the calls that
+break it today in .drift/accepted.toml, so that only a new one
+blocks. At a terminal it asks; nothing is written without a choice.
 
   --choose KIND=PLACE   the sanctioned way of a family: a function as
                         listed (cipher=app/security/crypto.py::seal),
                         or a file or glob of files; several places with
-                        commas between; may be given more than once
+                        commas between; may be given more than once.
+                        A capability's name (encryption=...) is
+                        --capability
   --capability CAP=PLACE
                         the one way of a capability (http=app/net/client.py::request),
                         as drift capabilities choose makes it; may be
@@ -258,6 +267,38 @@ fn way_said(way: &Value) -> String {
 /// The census as a person reads it at a glance.
 #[must_use]
 pub fn census_text(folder: &str, census: &Value, all: bool) -> String {
+    let mut out = census_head(folder, census);
+    out.push_str(&families_text(census, all));
+    out
+}
+
+/// What `drift gate init` prints before anything is chosen: the
+/// census's first line, the capabilities the folder does, and then the
+/// families as older assertions name them, each read now as its
+/// capability.
+#[must_use]
+pub fn init_text(folder: &str, census: &Value, capabilities: &Value, all: bool) -> String {
+    let mut out = census_head(folder, census);
+    out.push_str(&capabilities_text(capabilities));
+    let families = families_text(census, all);
+    if !each(&census["families"]).is_empty() {
+        let _ = write!(
+            out,
+            "\nBy the families older assertions name, each read now as its capability ({}); \
+             --choose KIND=PLACE writes calls = KIND:\n",
+            drift_flow::families::RETIRED
+                .iter()
+                .map(|family| format!("{} is {}", family.kind, family.capability))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    out.push_str(&families);
+    out
+}
+
+/// The census's first line: the folder, and how many files were read.
+fn census_head(folder: &str, census: &Value) -> String {
     let mut out = String::new();
     let left_out = census["tests_left_out"].as_u64().unwrap_or(0);
     let _ = write!(
@@ -273,11 +314,19 @@ pub fn census_text(folder: &str, census: &Value, all: bool) -> String {
         );
     }
     out.push_str(").\n");
+    out
+}
+
+/// Each family of the census with its ways, the first few unless
+/// `all`.
+fn families_text(census: &Value, all: bool) -> String {
+    let mut out = String::new();
     let families = each(&census["families"]);
     if families.is_empty() {
         out.push_str(
-            "\nNothing here calls a family drift knows (cipher, password-hash, token, random, \
-             sql-connect, http-client, subprocess, deserialize) or a mark of the folder's own.\n",
+            "\nNothing here does what a family is (cipher, password-hash, hash, token, random, \
+             sql-connect, http-client, subprocess, deserialize) or calls a mark of the folder's \
+             own.\n",
         );
         return out;
     }
@@ -628,12 +677,34 @@ pub fn run_init(
         json!({"capabilities": capable, "limit": 1}),
     )?;
     if !options.json {
-        write!(out, "{}", census_text(&folder_said, &census, options.all)).map_err(said)?;
-        write!(out, "{}", capabilities_text(&capabilities)).map_err(said)?;
+        write!(
+            out,
+            "{}",
+            init_text(&folder_said, &census, &capabilities, options.all)
+        )
+        .map_err(said)?;
     }
 
-    let mut choose = options.choose.clone();
-    let asking = interactive && !options.json && choose.is_empty();
+    // A capability's name given to --choose is that capability's one
+    // way (--capability); a family's kind, or a mark's, is an Only Here
+    // of `calls`, as it always was, read now as its capability.
+    let mut choose = Vec::new();
+    let mut by_capability = options.capabilities.clone();
+    for (kind, places) in &options.choose {
+        let a_family = drift_flow::families::retired(kind).is_some()
+            || each(&census["families"])
+                .iter()
+                .any(|family| word(&family["kind"]) == kind);
+        let a_capability = each(&capabilities["capabilities"])
+            .iter()
+            .any(|one| word(&one["name"]) == kind);
+        if !a_family && a_capability {
+            by_capability.push((kind.clone(), places.clone()));
+        } else {
+            choose.push((kind.clone(), places.clone()));
+        }
+    }
+    let asking = interactive && !options.json && options.choose.is_empty();
     if asking {
         choose = ask(&census, options.all, input, out).map_err(said)?;
     }
@@ -651,7 +722,7 @@ pub fn run_init(
         proposals.push(proposal);
     }
     let mut chosen_capabilities = Vec::new();
-    for (capability, places) in &options.capabilities {
+    for (capability, places) in &by_capability {
         let mut args =
             json!({"capabilities": capable, "capability": capability, "sanctioned": places});
         let answer = if options.dry_run {

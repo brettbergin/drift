@@ -316,6 +316,47 @@ pub enum Edit {
         /// The ways, each `file::function` or a file.
         places: Vec<String>,
     },
+    /// Confirms a look-alike as a way of a capability: puts it among
+    /// its `functions` (once), and out of its `dismissed`. A capability
+    /// the folder says nothing of yet is given a table with its name.
+    Confirm {
+        /// The capability's name.
+        capability: String,
+        /// The function, `file::function`.
+        place: String,
+    },
+    /// Dismisses a look-alike of a capability for good: puts it among
+    /// its `dismissed` (once), by place, so that it is not suggested
+    /// again wherever its lines move.
+    Dismiss {
+        /// The capability's name.
+        capability: String,
+        /// The function, `file::function`.
+        place: String,
+    },
+    /// Claims a package for a capability: puts it among its `packages`
+    /// (once) and out of its `dismissed_packages`, and each of `claims`
+    /// among its `claims` (once) where it is said. A capability the
+    /// folder says nothing of yet is given a table with its name.
+    Claim {
+        /// The capability's name.
+        capability: String,
+        /// The package, by the name it is imported by.
+        package: String,
+        /// The effects its calls are claimed by, where the capability's
+        /// own roots would not do (`net`, for a database driver that
+        /// reaches only a socket).
+        #[serde(default)]
+        claims: Vec<String>,
+    },
+    /// Dismisses a package suggested for a capability for good: puts it
+    /// among its `dismissed_packages` (once).
+    DismissPackage {
+        /// The capability's name.
+        capability: String,
+        /// The package, by the name it is imported by.
+        package: String,
+    },
 }
 
 /// `text`, a `.drift/flow.toml`, with `edits` made to it in order.
@@ -388,6 +429,25 @@ fn apply(document: &mut DocumentMut, change: &Edit) -> Result<(), String> {
         Edit::Capability { capability, was } => capable(document, capability, was.as_deref())?,
         Edit::Uncapability { name } => uncapable(document, name)?,
         Edit::Sanction { capability, places } => sanction(document, capability, places)?,
+        Edit::Confirm { capability, place } => listed(document, capability, place, true)?,
+        Edit::Dismiss { capability, place } => listed(document, capability, place, false)?,
+        Edit::Claim {
+            capability,
+            package,
+            claims,
+        } => claimed(document, capability, package, claims)?,
+        Edit::DismissPackage {
+            capability,
+            package,
+        } => {
+            let package = package_named(package)?;
+            let table = capability_table(document, capability)?;
+            let mut list = strings(table, "dismissed_packages");
+            if !list.iter().any(|had| had.trim() == package) {
+                list.push(package.to_string());
+            }
+            set(table, "dismissed_packages", words(&list));
+        }
     }
     Ok(())
 }
@@ -776,6 +836,153 @@ fn capable(
         "claims",
         entry.claims.as_ref().map(|claims| words(claims)),
     );
+    set_or_remove(table, "fingerprint", text(entry.fingerprint.as_ref()));
+    set_or_remove(
+        table,
+        "dismissed",
+        (!entry.dismissed.is_empty()).then(|| words(&entry.dismissed)),
+    );
+    set_or_remove(table, "words", entry.words.as_ref().map(|said| words(said)));
+    set_or_remove(
+        table,
+        "dismissed_packages",
+        (!entry.dismissed_packages.is_empty()).then(|| words(&entry.dismissed_packages)),
+    );
+    Ok(())
+}
+
+/// The table of the capability called `name`, made with its name if
+/// the folder says nothing of it yet.
+fn capability_table<'a>(
+    document: &'a mut DocumentMut,
+    name: &str,
+) -> Result<&'a mut Table, String> {
+    let tables = tables_made(document, CAPABILITY)?;
+    if find(tables, name).is_none() {
+        tables.push(Table::new());
+        let table = tables.iter_mut().last().expect("just pushed");
+        set(table, "name", Value::from(name));
+    }
+    Ok(find(tables, name).expect("there or just made"))
+}
+
+/// The strings of the list `key` of `table`.
+fn strings(table: &Table, key: &str) -> Vec<String> {
+    table
+        .get(key)
+        .and_then(Item::as_array)
+        .map(|array| {
+            array
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `package` trimmed, if it is a package's name as a capability's
+/// `packages` writes one.
+fn package_named(package: &str) -> Result<&str, String> {
+    let package = package.trim();
+    if package.is_empty() || package.contains(char::is_whitespace) {
+        return Err(format!(
+            "\"{package}\" is not a package: a package is the name it is imported by (\"httpx\")"
+        ));
+    }
+    Ok(package)
+}
+
+/// Puts `package` among the `packages` of the capability called
+/// `name` and out of its `dismissed_packages`, and `claims` among its
+/// `claims`.
+fn claimed(
+    document: &mut DocumentMut,
+    name: &str,
+    package: &str,
+    claims: &[String],
+) -> Result<(), String> {
+    let package = package_named(package)?;
+    let table = capability_table(document, name)?;
+    let mut packages = strings(table, "packages");
+    if !packages.iter().any(|had| had.trim() == package) {
+        packages.push(package.to_string());
+    }
+    set(table, "packages", words(&packages));
+    let dismissed: Vec<String> = strings(table, "dismissed_packages")
+        .into_iter()
+        .filter(|had| had.trim() != package)
+        .collect();
+    set_or_remove(
+        table,
+        "dismissed_packages",
+        (!dismissed.is_empty()).then(|| words(&dismissed)),
+    );
+    if !claims.is_empty() {
+        let mut had = strings(table, "claims");
+        for claim in claims {
+            if !had.contains(claim) {
+                had.push(claim.clone());
+            }
+        }
+        set(table, "claims", words(&had));
+    }
+    Ok(())
+}
+
+/// Puts `place` among the `functions` of the capability called `name`
+/// (`confirm`) and out of its `dismissed`, or among its `dismissed`
+/// and out of nothing else.
+fn listed(
+    document: &mut DocumentMut,
+    name: &str,
+    place: &str,
+    confirm: bool,
+) -> Result<(), String> {
+    let place = place.trim();
+    if place.is_empty() || !place.contains("::") {
+        return Err(format!(
+            "\"{place}\" is not a function: a look-alike is written file::function"
+        ));
+    }
+    let tables = tables_made(document, CAPABILITY)?;
+    let table = match find(tables, name) {
+        Some(table) => table,
+        None => {
+            tables.push(Table::new());
+            let table = tables.iter_mut().last().expect("just pushed");
+            set(table, "name", Value::from(name));
+            table
+        }
+    };
+    let read = |table: &Table, key: &str| -> Vec<String> {
+        table
+            .get(key)
+            .and_then(Item::as_array)
+            .map(|array| {
+                array
+                    .iter()
+                    .filter_map(|value| value.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let key = if confirm { "functions" } else { "dismissed" };
+    let mut list = read(table, key);
+    if !list.iter().any(|had| had.trim() == place) {
+        list.push(place.to_string());
+    }
+    set(table, key, words(&list));
+    if confirm {
+        let dismissed: Vec<String> = read(table, "dismissed")
+            .into_iter()
+            .filter(|had| had.trim() != place)
+            .collect();
+        set_or_remove(
+            table,
+            "dismissed",
+            (!dismissed.is_empty()).then(|| words(&dismissed)),
+        );
+    }
     Ok(())
 }
 

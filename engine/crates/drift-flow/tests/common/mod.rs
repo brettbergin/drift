@@ -254,7 +254,7 @@ pub fn real(sources: &[(&str, &str)]) -> Vec<File> {
     let (catalogs, problems) = Catalogs::load(languages.packs());
     assert!(problems.is_empty(), "{problems:?}");
     let mut readers = Readers::new(catalogs);
-    let files = sources
+    let mut files: Vec<File> = sources
         .iter()
         .map(|(path, source)| {
             readers
@@ -263,7 +263,17 @@ pub fn real(sources: &[(&str, &str)]) -> Vec<File> {
         })
         .collect();
     assert_eq!(readers.take_problems(), Vec::<String>::new());
+    families(&mut files);
     files
+}
+
+/// Makes the families in `files`, of the calls that carry their
+/// capabilities (the packs'), as the engine makes them before it
+/// checks or takes a census.
+pub fn families(files: &mut [File]) {
+    let (capabilities, problems) = drift_flow::Capabilities::load(languages().packs());
+    assert!(problems.is_empty(), "{problems:?}");
+    drift_flow::families::apply(files, &capabilities);
 }
 
 /// The paths through `sources`, read by the packs' own catalogs, each
@@ -428,4 +438,129 @@ pub fn called(files: &[File]) -> Vec<String> {
         }
     }
     lines
+}
+
+/// A folder written for a test, gone when it is.
+pub struct Tree(pub PathBuf);
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Tree {
+    /// An empty folder of the test's own, named by `name`, the
+    /// process and a count, so tests that run at once share none.
+    pub fn new(name: &str) -> Self {
+        static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let count = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("drift-flow-{name}-{}-{count}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("a folder of the test's own");
+        Self(path)
+    }
+
+    /// Writes `text` at `path` under the folder.
+    pub fn write(&self, path: &str, text: &str) {
+        let path = self.0.join(path);
+        std::fs::create_dir_all(path.parent().expect("under the folder")).expect("its folder");
+        std::fs::write(path, text).expect("it is written");
+    }
+}
+
+/// Files as the engine takes them in a folder with its packages
+/// installed: each of `written` is put under a folder of the test's
+/// own (`name`), the folder's own code under `app/` and the packages
+/// where their language installs them (`app/node_modules`, a
+/// `site-packages`, a Go module cache, a cargo registry, the gems
+/// under `app/vendor/bundle`, with `app/.drift/flow.toml` saying where
+/// those outside `app/` are). The folder's own files are read by the
+/// packs' catalogs, the packages it imports are read and made sites of
+/// its files (`Packages::apply`), and the families are made of the
+/// calls that carry their capabilities, the folder's own capabilities
+/// over the packs', as the engine does before it checks or takes a
+/// census. Paths are from `app/`.
+pub fn installed(name: &str, written: &[(&str, &str)]) -> Vec<File> {
+    installed_read(name, written).files
+}
+
+/// What [`installed`] reads: the folder's files, its packages, and
+/// its capabilities with its own over the packs'.
+pub struct Installed {
+    pub files: Vec<File>,
+    pub packages: drift_flow::Packages,
+    pub capabilities: drift_flow::Capabilities,
+}
+
+/// As [`installed`], with the packages and the capabilities: a claim
+/// of a package that reaches no door is made a site
+/// (`Packages::claim`) as the engine makes it.
+pub fn installed_read(name: &str, written: &[(&str, &str)]) -> Installed {
+    let tree = Tree::new(name);
+    for (path, text) in written {
+        tree.write(path, text);
+    }
+    let folder = tree.0.join("app");
+    let project = std::fs::read_to_string(folder.join(".drift/flow.toml"))
+        .ok()
+        .map(|text| drift_flow::Project::parse(&text).expect("the folder's rules read"));
+    let listed = project
+        .as_ref()
+        .map(|project| project.dependencies().clone())
+        .unwrap_or_default();
+    let left = drift_flow::Left::of(project.as_ref());
+    let mut languages = languages();
+    let (catalogs, problems) = Catalogs::load(languages.packs());
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut readers = Readers::new(catalogs);
+    let mut files: Vec<File> = under(&folder)
+        .iter()
+        .filter(|(path, _)| {
+            !path.starts_with("vendor/")
+                && !path.starts_with(".drift/")
+                && !path.contains("node_modules")
+        })
+        .filter_map(|(path, text)| readers.read(&mut languages, path, text))
+        .collect();
+    let environment = drift_flow::Environment::default();
+    let asked = drift_flow::PackagesAsked {
+        folder: &folder,
+        listed: &listed,
+        environment: &environment,
+        lock: None,
+        live: false,
+        bounds: drift_flow::PackageBounds::default(),
+        lasting: None,
+        left: &left,
+    };
+    let (catalogs, _) = Catalogs::load(languages.packs());
+    let mut readers = Readers::new(catalogs);
+    let mut packages = drift_flow::read_packages(
+        &asked,
+        &files,
+        &mut languages,
+        &mut readers,
+        &|| true,
+        &|_, _, _| {},
+    );
+    let (capabilities, problems) = drift_flow::Capabilities::load(languages.packs());
+    assert!(problems.is_empty(), "{problems:?}");
+    let capabilities = match &project {
+        Some(project) => {
+            let (over, problems) = capabilities.over(project);
+            assert!(problems.is_empty(), "{problems:?}");
+            over
+        }
+        None => capabilities,
+    };
+    packages.claim(&files, &capabilities);
+    packages.apply(&mut files);
+    drift_flow::families::apply(&mut files, &capabilities);
+    Installed {
+        files,
+        packages,
+        capabilities,
+    }
 }

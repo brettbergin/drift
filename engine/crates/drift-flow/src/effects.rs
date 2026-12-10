@@ -113,6 +113,12 @@ pub struct Door {
     /// call of the method on anything, in a file that imports the
     /// module, is said and is never sure.
     pub typed: bool,
+    /// Whether a call of it may as well have another effect, decided
+    /// by what is done after it and not by what it is handed
+    /// (`OpenOptions::new` opens for whatever `.read(true)` or
+    /// `.write(true)` says after it; `libc::open` by its flags): it is
+    /// said as the door's effect, and is never sure.
+    pub unsure: bool,
 }
 
 /// What a pack's `effects.toml` says.
@@ -146,6 +152,8 @@ struct DoorFile {
     writes: bool,
     #[serde(default)]
     typed: bool,
+    #[serde(default)]
+    unsure: bool,
 }
 
 #[derive(Deserialize)]
@@ -283,6 +291,7 @@ fn checked(door: DoorFile) -> Result<Door, String> {
         mode,
         writes: door.writes,
         typed: door.typed,
+        unsure: door.unsure,
     })
 }
 
@@ -420,6 +429,12 @@ pub struct EffectSite {
     /// True of a table's door.
     #[serde(default = "yes")]
     pub certain: bool,
+    /// Of a door read of a package, of an effect configuration is told
+    /// by (`env`): every call on the way is certain, and the package
+    /// uses what it read inside and does not hand it out of the name
+    /// called (a debug switch). `certain` is then false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inside: bool,
 }
 
 impl EffectSite {
@@ -427,20 +442,20 @@ impl EffectSite {
     /// commit, and what the ways of a capability count as sure. It is
     /// sure to be the door, and what the door does is either worked
     /// out with no link by a name alone (`certain`: every door of a
-    /// pack's table is), or is in the folder's effects lock, read
-    /// when the lock was written or declared by a person.
+    /// pack's table is, and of a package what was read so, live or as
+    /// the folder's effects lock records it), or declared by a person
+    /// in the lock.
     ///
-    /// The lock is why the second holds. An effect drift derived of
-    /// a package's name through a link by name, and only read where
-    /// the package is installed now, is said and never blocks: it
-    /// may differ from one machine to the next. Once it is in
-    /// `.drift/effects.lock`, which a person seals with the other
-    /// `.drift` files, the lock is the record of what that name does
-    /// on every machine. Everything that asks whether a site counts
-    /// asks this, and nothing works it out again.
+    /// A guess never holds. An effect drift derived of a package's
+    /// name through a link by name is said and never blocks, read
+    /// live or recorded: the lock writes it `certain = false`, and a
+    /// guess written down is still a guess. A person who knows what
+    /// the name does declares it (`how = "declared"`), and what they
+    /// declare holds, as theirs. Everything that asks whether a site
+    /// counts asks this, and nothing works it out again.
     #[must_use]
     pub fn holds(&self) -> bool {
-        self.sure && (self.certain || matches!(self.origin, Origin::Lock | Origin::Declared))
+        self.sure && (self.certain || self.origin == Origin::Declared)
     }
 }
 
@@ -475,6 +490,7 @@ struct Named {
     args: Option<usize>,
     mode: Option<Mode>,
     writes: bool,
+    unsure: bool,
 }
 
 /// What kind of place is asked about.
@@ -898,6 +914,7 @@ impl Doors {
                 args: door.args,
                 mode: door.mode.clone(),
                 writes: door.writes,
+                unsure: door.unsure,
             };
             ready.any_uses |= door.uses;
             let module = dotted(&door.module);
@@ -1334,6 +1351,7 @@ impl Doors {
                 native: hit.door.native,
                 origin: Origin::Table,
                 certain: true,
+                inside: false,
             }
         };
         let mut found: Vec<EffectSite> = Vec::new();
@@ -1372,6 +1390,11 @@ impl Doors {
                     }
                 }
             });
+            // A door that may be another effect by what is done after
+            // it is never sure.
+            if hit.door.unsure {
+                hit.sure = false;
+            }
             found.push(site(hit, effect, call.bytes.clone(), call.at, true));
         }
         let called = found.len();
@@ -1383,9 +1406,12 @@ impl Doors {
             {
                 continue;
             }
-            let Some(hit) = self.mention(used, written.imports, Some(written)) else {
+            let Some(mut hit) = self.mention(used, written.imports, Some(written)) else {
                 continue;
             };
+            if hit.door.unsure {
+                hit.sure = false;
+            }
             // As much of it as names the door, where that can be
             // told: what is written has no space in it.
             let mut bytes = used.bytes.clone();

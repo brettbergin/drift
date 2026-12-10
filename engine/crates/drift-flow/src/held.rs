@@ -11,7 +11,9 @@
 //! requirement, at the call: one break a call, however many of its
 //! effects carry it. What a folder leaves out of its ways (`ignore`,
 //! code kept for others: [`Left`]) is not its own code crossing its
-//! edge, and is left out here too.
+//! edge, and is left out here too, as the census leaves it out
+//! ([`Left::in_file`]: a file, or what a Rust file writes for its
+//! tests).
 //!
 //! **What blocks** is what holds ([`crate::EffectSite::holds`]): the
 //! call is sure to be of the door, and what the door does is the
@@ -21,6 +23,16 @@
 //! cannot tell of is, and never blocks. A site whose door's package is
 //! a file of the folder's own (`import random` beside a `random.py`)
 //! is no door, and is not sure.
+//!
+//! A capability no effect tells, whose functions a person pointed at
+//! (`functions`, with the look-alikes they confirmed), is held over
+//! the calls of those functions: each call worked out to be to one of
+//! them outside every place `only_in` lists breaks it, as a call of a
+//! mark does under Only Here. One that is sure (by an import, or by
+//! the one function of its name in its file:
+//! [`crate::Summaries::calls_into`]) blocks; one worked out by its name
+//! alone is said. A look-alike that was not confirmed is none of them,
+//! and never breaks anything.
 //!
 //! With `no_unrecorded`, a call of a name of a package the folder's
 //! lock does not name, where it has a lock, breaks it whatever the
@@ -45,8 +57,9 @@ use crate::graph::{Bounds, End, File, Known, Map};
 use crate::left::Left;
 use crate::only::{callee, enclosing, inside, shown};
 use crate::packages::Packages;
-use crate::summary::{folders_door, folders_packages, package};
+use crate::summary::{Summaries, folders_door, folders_packages, package, summaries};
 use crate::ways::WayPackage;
+use crate::ways::pointed_at;
 use crate::{By, EffectSite, Origin, Place, Requirement, Site};
 
 /// What a requirement over a capability is checked with, beside the
@@ -157,10 +170,23 @@ fn sanctioned_ways(files: &[File], places: &[String]) -> Vec<SanctionedWay> {
         .collect()
 }
 
+/// A call worked out to be to a function a capability's `functions`
+/// lists: which of its file's calls, whether sure, and the function.
+struct PointedCall {
+    call: usize,
+    sure: bool,
+    place: String,
+}
+
 /// The sites of one call, as `facts.effects` holds them.
 struct OneCall<'a> {
     bytes: Range<usize>,
     sites: Vec<&'a EffectSite>,
+    /// Whether a site of it holds as what it carries.
+    holding: bool,
+    /// Whether a heavier guess sits beside what it certainly does
+    /// ([`crate::CarriedBy::outweighed`]).
+    outweighed: bool,
 }
 
 /// What a requirement over a capability is broken by in `files`, and
@@ -185,7 +211,10 @@ pub fn check_capabilities(
                 .map(|part| part.split_once('.').map_or(part, |(stem, _)| stem))
         })
         .collect();
-    let mut carried: BTreeMap<usize, Vec<Vec<usize>>> = BTreeMap::new();
+    let mut carried: BTreeMap<usize, crate::CarriedBy> = BTreeMap::new();
+    // The summaries, worked out only where a capability no effect
+    // tells is required.
+    let mut summed: Option<Summaries> = None;
     for requirement in requirements {
         let Some(name) = &requirement.capability else {
             continue;
@@ -211,16 +240,47 @@ pub fn check_capabilities(
             continue;
         };
         let capability = &holding.capabilities.all()[wanted];
+        // Of a capability no effect tells, the calls of the functions
+        // a person pointed at: each worked out to be to one of them,
+        // by file.
+        let mut pointed: BTreeMap<usize, Vec<PointedCall>> = BTreeMap::new();
+        if capability.effects.is_empty() && !capability.functions.is_empty() {
+            let all = summed.get_or_insert_with(|| summaries(files, known, bounds));
+            for place in &capability.functions {
+                let Some(scope) = pointed_at(files, all, place) else {
+                    continue;
+                };
+                for (from, call, sure) in all.calls_into(scope) {
+                    let calls = pointed.entry(from.file).or_default();
+                    match calls.iter_mut().find(|had| had.call == call) {
+                        // Two functions a call may be to: sure of
+                        // neither.
+                        Some(had) => had.sure = false,
+                        None => calls.push(PointedCall {
+                            call,
+                            sure,
+                            place: place.trim().to_string(),
+                        }),
+                    }
+                }
+            }
+        }
         let ways = if capability.sanctioned.is_empty() {
             sanctioned_ways(files, &requirement.only_in)
         } else {
             sanctioned_ways(files, &capability.sanctioned)
         };
         for (index, file) in files.iter().enumerate() {
-            if holding.left.out(&file.path) {
+            // What the census leaves out: a file, or what a Rust file
+            // writes for its tests.
+            let left_in = holding.left.in_file(&file.path, &file.facts.text);
+            if left_in.all() {
                 continue;
             }
             let outside = |bytes: &Range<usize>, at: Place| {
+                if left_in.at(bytes.start) {
+                    return false;
+                }
                 let site = Site {
                     bytes: bytes.clone(),
                     at,
@@ -265,16 +325,33 @@ pub fn check_capabilities(
                     if unrecorded.iter().any(|(bytes, ..)| *bytes == site.bytes) {
                         continue;
                     }
+                    let holding = of_file.holds(effects, at);
+                    let outweighed = of_file.outweighed[at];
                     match calls.iter_mut().find(|call| call.bytes == site.bytes) {
-                        Some(call) => call.sites.push(site),
+                        Some(call) => {
+                            call.sites.push(site);
+                            call.holding |= holding;
+                            call.outweighed |= outweighed;
+                        }
                         None => calls.push(OneCall {
                             bytes: site.bytes.clone(),
                             sites: vec![site],
+                            holding,
+                            outweighed,
                         }),
                     }
                 }
             }
-            if calls.is_empty() && unrecorded.is_empty() {
+            let pointed_calls: Vec<&PointedCall> = pointed
+                .get(&index)
+                .into_iter()
+                .flatten()
+                .filter(|pointed| {
+                    let call = &file.facts.calls[pointed.call];
+                    outside(&call.bytes, call.at)
+                })
+                .collect();
+            if calls.is_empty() && unrecorded.is_empty() && pointed_calls.is_empty() {
                 continue;
             }
             // Whether a door's package is a file of the folder's.
@@ -335,7 +412,7 @@ pub fn check_capabilities(
                 let first = call.sites[0];
                 let own = call.sites.iter().any(|site| folders_door(&shadowed, site));
                 let sure = call.sites.iter().any(|site| site.sure) && !own;
-                let holds = call.sites.iter().any(|site| site.holds()) && !own;
+                let holds = call.holding && !own;
                 let certain = call.sites.iter().all(|site| site.certain);
                 let effects: Vec<String> = call
                     .sites
@@ -383,7 +460,13 @@ pub fn check_capabilities(
                     indent: first.indent,
                     ..Site::default()
                 };
-                let why = why(&door, &effects, first, used, &via, sure, certain, own);
+                let mut why = why(&door, &effects, first, used, &via, sure, certain, own);
+                if call.outweighed && sure && !own {
+                    why.push_str(
+                        "; and it reaches more by a method's name, which may be its work and this \
+                         incidental to it: not sure",
+                    );
+                }
                 let carrying = Carrying {
                     site: end(file, &site, capability.name.as_str()),
                     capability: capability.name.clone(),
@@ -404,6 +487,46 @@ pub fn check_capabilities(
                     certain,
                     holds,
                     why,
+                    sanctioned: ways.clone(),
+                    unrecorded_package: None,
+                };
+                found.push((call.bytes.start, broken(requirement, file, &site, carrying)));
+            }
+            for pointed in pointed_calls {
+                let call = &file.facts.calls[pointed.call];
+                let site = Site {
+                    rule: capability.name.clone(),
+                    kind: "capability".to_string(),
+                    bytes: call.bytes.clone(),
+                    at: call.at,
+                    ..Site::default()
+                };
+                let called = callee(file, &site);
+                let carrying = Carrying {
+                    site: end(file, &site, capability.name.as_str()),
+                    capability: capability.name.clone(),
+                    title: capability.title.clone(),
+                    shown: shown(file, &site),
+                    only_in: requirement.only_in.clone(),
+                    effects: Vec::new(),
+                    door: pointed.place.clone(),
+                    origin: Origin::Table,
+                    package: None,
+                    via: Vec::new(),
+                    sure: pointed.sure,
+                    certain: true,
+                    holds: pointed.sure,
+                    why: format!(
+                        "{called} is {}, one of the functions {} is pointed at{}",
+                        pointed.place,
+                        capability.name,
+                        if pointed.sure {
+                            ""
+                        } else {
+                            "; the call is not sure to be of it"
+                        }
+                    ),
+                    callee: called,
                     sanctioned: ways.clone(),
                     unrecorded_package: None,
                 };
@@ -478,6 +601,7 @@ fn broken(requirement: &Requirement, file: &File, site: &Site, carrying: Carryin
         message: requirement.message.clone(),
         // The text it is made of: made a number once its turn is known.
         fingerprint: known_by,
+        also: Vec::new(),
         by: By::Call,
         uncertain: !carrying.holds,
         breaks: Breaks::Capability(Box::new(carrying)),
@@ -527,10 +651,21 @@ fn why(
         ));
     } else if !sure {
         said.push_str("; the call is not sure to be of it");
-    } else if !certain && !matches!(site.origin, Origin::Lock | Origin::Declared) {
+    } else if !certain && site.inside && site.origin != Origin::Declared {
+        said.push_str(
+            "; used inside, not handed out: the package reads it for itself (a switch of its \
+             own) and does not hand it out of the name, so it is not configuration and never \
+             holds",
+        );
+    } else if !certain && site.origin == Origin::Lock {
+        said.push_str(
+            "; by a method's name inside the package, as .drift/effects.lock records it \
+             (certain = false): a guess, not sure until a person declares it",
+        );
+    } else if !certain && site.origin != Origin::Declared {
         said.push_str(
             "; by a method's name inside the package, and read only where it is installed: \
-             not sure until .drift/effects.lock records it (drift capabilities sync)",
+             a guess, not sure until a person declares it in .drift/effects.lock",
         );
     }
     said

@@ -382,7 +382,7 @@ fn take(folder: &Path, lock: Option<&Lock>) -> (Vec<File>, Packages, Left) {
 }
 
 #[test]
-fn a_package_read_by_a_methods_name_is_not_sure_until_the_lock_records_it() {
+fn a_package_read_by_a_methods_name_is_not_sure_until_a_person_declares_it() {
     let tree = Tree::new("lock");
     let requirement = http(&["main.py::sync"]);
     let (files, packages, left) = take(&tree.app(), None);
@@ -418,16 +418,31 @@ fn a_package_read_by_a_methods_name_is_not_sure_until_the_lock_records_it() {
         "{}",
         loose.why
     );
-    // The lock written: it is the record, and the call holds.
-    let lock = packages.lock(None);
+    // The lock written: it records the guess as a guess (`certain =
+    // false`), and a guess never blocks.
+    let mut lock = packages.lock(None);
     let (files, packages, left) = take(&tree.app(), Some(&lock));
     let found = broken_in(&files, &requirement, &shipped(), &packages, &left);
     let Breaks::Capability(loose) = &found[1].breaks else {
         unreachable!()
     };
-    assert_eq!((loose.origin, loose.holds), (Origin::Lock, true));
-    assert!(!found[1].uncertain);
+    assert_eq!((loose.origin, loose.holds), (Origin::Lock, false));
+    assert!(found[1].uncertain);
     assert!(loose.why.contains("(loose 0.3, lock;"), "{}", loose.why);
+    assert!(loose.why.contains("certain = false"), "{}", loose.why);
+    // A person declares what loose does: theirs, and it blocks.
+    for package in &mut lock.packages {
+        if package.name == "loose" {
+            package.how = drift_flow::LockedHow::Declared;
+        }
+    }
+    let (files, packages, left) = take(&tree.app(), Some(&lock));
+    let found = broken_in(&files, &requirement, &shipped(), &packages, &left);
+    let Breaks::Capability(loose) = &found[1].breaks else {
+        unreachable!()
+    };
+    assert_eq!((loose.origin, loose.holds), (Origin::Declared, true));
+    assert!(!found[1].uncertain);
     // What it is known by does not change when the lock records it.
     let (files, packages, left) = take(&tree.app(), None);
     let live = broken_in(&files, &requirement, &shipped(), &packages, &left);
@@ -538,6 +553,60 @@ fn what_the_folder_leaves_out_is_not_its_own_code_crossing_its_edge() {
             .iter()
             .any(|broken| broken.place().file == "thirdparty/six.py")
     );
+}
+
+#[test]
+fn what_a_rust_file_writes_for_its_tests_breaks_nothing_as_the_census_leaves_it_out() {
+    // The census leaves out a Rust file's `#[cfg(test)]` items and its
+    // `mod tests` (Left::tests_in); a requirement leaves out the same.
+    let walk = "\
+use std::fs;
+
+pub fn save(path: &str) {
+    fs::write(path, b\"x\").unwrap();
+}
+
+#[cfg(test)]
+fn scratch(path: &str) {
+    fs::write(path, b\"t\").unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    fn helper(path: &str) {
+        fs::write(path, b\"t\").unwrap();
+    }
+}
+";
+    let files = real(&[("src/walk.rs", walk)]);
+    let requirement = Requirement {
+        name: "one way to write a file".to_string(),
+        capability: Some("files-write".to_string()),
+        only_in: vec!["src/store.rs".to_string()],
+        ..Requirement::default()
+    };
+    let left = Left::of(None);
+    let found = broken_in(
+        &files,
+        &requirement,
+        &shipped(),
+        &Packages::default(),
+        &left,
+    );
+    assert_eq!(
+        found
+            .iter()
+            .map(|broken| broken.place().function.clone().unwrap_or_default())
+            .collect::<Vec<_>>(),
+        ["save"],
+        "{:?}",
+        said(&found)
+    );
+    // A folder that leaves nothing out has them all.
+    let found = broken(&files, &requirement);
+    assert_eq!(found.len(), 3, "{:?}", said(&found));
 }
 
 // ---- as a file writes it ----

@@ -111,6 +111,34 @@ fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
             }
         }
     }
+    // A family retired into a capability is there in every folder,
+    // with no list behind it (`drift_flow::families`): one entry for
+    // each that no pack's rule is of, so that a window offers it to
+    // an Only Here by its kind as it always did.
+    for family in &drift_flow::families::RETIRED {
+        let listed = catalogs.packs().into_iter().any(|pack| {
+            catalogs
+                .get(pack)
+                .is_some_and(|catalog| catalog.marks.iter().any(|rule| rule.kind == family.kind))
+        });
+        if listed {
+            continue;
+        }
+        let rule = Rule {
+            name: format!(
+                "{} (the capability {})",
+                drift_flow::family_title(family.kind),
+                family.capability
+            ),
+            kind: family.kind.to_string(),
+            ..Rule::default()
+        };
+        let mut entry = rule_json(&rule, "mark", None, "pack");
+        entry.insert("on".into(), json!(true));
+        entry.insert("overridden".into(), json!(false));
+        entry.insert("capability".into(), json!(family.capability));
+        rules.push(Value::Object(entry));
+    }
     // Then the folder's own, in the order it writes them.
     for (what, language, rule) in project.rules() {
         let mut entry = rule_json(rule, what, language, "folder");
@@ -129,7 +157,7 @@ fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         .requirements()
         .iter()
         .map(|requirement| {
-            json!({
+            let mut said = json!({
                 "name": requirement.name,
                 "from": requirement.from,
                 "to": requirement.to,
@@ -139,7 +167,14 @@ fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
                 "only_in": requirement.only_in,
                 "by": requirement.by,
                 "unknown": requirement.unknown(&every),
-            })
+            });
+            // Said only of one over a capability, so a window does not
+            // take it for a path's.
+            if let Some(capability) = &requirement.capability {
+                said["capability"] = json!(capability);
+                said["no_unrecorded"] = json!(requirement.no_unrecorded);
+            }
+            said
         })
         .collect();
     let look = project.look();

@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{real, root, under};
+use common::{installed, real, root, under};
 use drift_flow::{Bounds, Census, Edit, Family, File, Project, Way, census, edit, propose};
 
 /// The files of the fixture app `name` that are code.
@@ -177,7 +177,7 @@ fn a_small_javascript_app() {
         lines(family(&census, "cipher")),
         [
             "wrapper lib/crypto.js::seal callers=2 unsure=0 crypto.createCipheriv@7",
-            "direct routes/export.js::exportAll callers=0 unsure=0 CryptoJS.AES.encrypt@4",
+            "direct routes/export.js::exportAll callers=0 unsure=0 crypto.subtle.encrypt@4",
         ]
     );
 }
@@ -336,13 +336,18 @@ fn the_sanctioned_way_itself_is_not_a_family() {
     )
     .unwrap();
     let mut readers = drift_flow::Readers::new(catalogs.over(&project));
-    let files: Vec<File> = [
+    let mut files: Vec<File> = [
         ("crypto.py", "from cryptography.fernet import Fernet\n\ndef seal(d):\n    return Fernet(K).encrypt(d)\n"),
         ("app.py", "from crypto import seal\n\ndef save(d):\n    return seal(d)\n"),
     ]
     .iter()
     .map(|(path, text)| readers.read(&mut languages, path, text).unwrap())
     .collect();
+    // The families, made of the calls that carry their capabilities, as
+    // the engine makes them before it takes a census.
+    let (capabilities, problems) = drift_flow::Capabilities::load(languages.packs());
+    assert!(problems.is_empty(), "{problems:?}");
+    drift_flow::families::apply(&mut files, &capabilities);
     let census = taken(&files);
     let kinds: Vec<&str> = census
         .families
@@ -357,20 +362,36 @@ fn the_sanctioned_way_itself_is_not_a_family() {
 
 #[test]
 fn a_call_of_a_module_the_file_imports_is_not_a_call_of_another_files_function() {
-    let files = real(&[
-        (
-            "core/signing.py",
-            "from itsdangerous import TimestampSigner\n\ndef loads(text, key):\n    return TimestampSigner(key).unsign(text)\n",
-        ),
-        (
-            "admin/models.py",
-            "import json\n\ndef message(raw):\n    return json.loads(raw)\n",
-        ),
-        (
-            "sessions/base.py",
-            "from core import signing\n\ndef decode(text, key):\n    return signing.loads(text, key)\n",
-        ),
-    ]);
+    // itsdangerous, installed, signs with `hmac`.
+    let files = installed(
+        "census-signing",
+        &[
+            (
+                "app/core/signing.py",
+                "from itsdangerous import TimestampSigner\n\ndef loads(text, key):\n    return TimestampSigner(key).unsign(text)\n",
+            ),
+            (
+                "app/admin/models.py",
+                "import json\n\ndef message(raw):\n    return json.loads(raw)\n",
+            ),
+            (
+                "app/sessions/base.py",
+                "from core import signing\n\ndef decode(text, key):\n    return signing.loads(text, key)\n",
+            ),
+            (
+                "app/.drift/flow.toml",
+                "[dependencies]\npython = [\"../site-packages\"]\n",
+            ),
+            (
+                "site-packages/itsdangerous-2.1.0.dist-info/METADATA",
+                "Metadata-Version: 2.1\nName: itsdangerous\nVersion: 2.1.0\n",
+            ),
+            (
+                "site-packages/itsdangerous/__init__.py",
+                "import hmac\n\n\ndef TimestampSigner(key):\n    return hmac.new(key, b'', 'sha1')\n",
+            ),
+        ],
+    );
     let census = taken(&files);
     let way = &family(&census, "token").ways[0];
     assert_eq!(way.place, "core/signing.py::loads");
@@ -413,13 +434,16 @@ fn a_way_drift_is_sure_is_called_comes_before_one_matched_by_a_common_name() {
 
 #[test]
 fn a_call_of_another_types_function_of_the_same_name_is_not_a_caller() {
+    // A Rust program's HTTP is a crate that reaches a socket, which is
+    // other network, so the type's `new` opens a database here (the
+    // compiled rusqlite is the door) where it made an HTTP client.
     let files = real(&[(
         "src/api.rs",
-        "pub struct Client;\n\nimpl Client {\n    pub fn new() -> Self {\n        let _http = reqwest::Client::builder();\n        Client\n    }\n}\n\nfn headers() {\n    let _map = HeaderMap::new();\n    let _zero = Zeroizing::new(1);\n}\n\nfn start() {\n    let _client = Client::new();\n}\n",
+        "pub struct Store;\n\nimpl Store {\n    pub fn new() -> Self {\n        let _db = rusqlite::Connection::open_in_memory();\n        Store\n    }\n}\n\nfn headers() {\n    let _map = HeaderMap::new();\n    let _zero = Zeroizing::new(1);\n}\n\nfn start() {\n    let _store = Store::new();\n}\n",
     )]);
     let census = taken(&files);
     assert_eq!(
-        lines(family(&census, "http-client")),
-        ["wrapper src/api.rs::Client.new callers=1 unsure=0 reqwest::Client::builder@5"]
+        lines(family(&census, "sql-connect")),
+        ["wrapper src/api.rs::Store.new callers=1 unsure=0 rusqlite::Connection::open_in_memory@5"]
     );
 }

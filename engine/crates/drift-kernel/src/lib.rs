@@ -29,6 +29,7 @@ mod flow_capabilities;
 mod flow_census;
 mod flow_config;
 mod flow_effects;
+mod flow_lookalikes;
 mod flow_origin;
 mod flow_packages;
 mod flow_servers;
@@ -268,6 +269,7 @@ impl Engine {
             .chain(flow_effects::COMMANDS)
             .chain(flow_accept::COMMANDS)
             .chain(flow_capabilities::COMMANDS)
+            .chain(flow_lookalikes::COMMANDS)
             .chain(flow_census::COMMANDS)
             .chain(flow_summary::COMMANDS)
             .chain(flow_packages::COMMANDS)

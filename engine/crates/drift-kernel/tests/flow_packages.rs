@@ -760,8 +760,9 @@ fn the_census_over_capabilities_counts_a_packages_names_as_ways_through_it() {
     );
     assert_eq!(handed["capabilities"], live["capabilities"]);
 
-    // The lock written: it is the record of what `crowd.pair` does,
-    // and the site holds.
+    // The lock written: it records what `crowd.pair` does as drift
+    // worked it out, by a method's name (`certain = false`), and a
+    // guess recorded is still a guess: the site does not hold.
     let id = packaged(&mut engine, json!({"workspace": workspace}));
     run(
         &mut engine,
@@ -772,7 +773,7 @@ fn the_census_over_capabilities_counts_a_packages_names_as_ways_through_it() {
     let (_, workers) = way(&locked, "subprocess", "main.py::workers");
     assert_eq!(
         (&workers["sites"], &workers["sure_sites"], &workers["sure"]),
-        (&json!(1), &json!(1), &json!(true))
+        (&json!(1), &json!(0), &json!(false))
     );
     let site = &workers["shown"][0];
     assert_eq!(
@@ -782,7 +783,7 @@ fn the_census_over_capabilities_counts_a_packages_names_as_ways_through_it() {
             &site["certain"],
             &site["holds"]
         ),
-        (&json!(true), &json!("lock"), &json!(false), &json!(true))
+        (&json!(true), &json!("lock"), &json!(false), &json!(false))
     );
     assert_eq!(site["package"]["how"], json!("lock"));
     // And with nothing installed, by the lock alone, the same.
@@ -871,4 +872,86 @@ fn what_a_folder_leaves_out_is_listed_in_no_summary_and_is_no_way() {
             .any(|place| place.starts_with("thirdparty/") || place.starts_with("gen/")),
         "{places:?}"
     );
+}
+
+/// What `flow.effects` says of main.py: each site as `effect name
+/// origin line`, the line from 1.
+fn effect_lines(answer: &Value) -> Vec<String> {
+    answer["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|site| {
+            format!(
+                "{} {}.{} {} {}",
+                site["effect"].as_str().unwrap(),
+                site["module"].as_str().unwrap(),
+                site["name"].as_str().unwrap(),
+                site["origin"].as_str().unwrap(),
+                site["at"]["line"].as_u64().unwrap() + 1
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_files_effects_have_its_packages_sites_once_the_folders_read_is_done() {
+    let tree = Tree::new();
+    let (mut engine, workspace) = tree.open();
+    let main = tree.app().join("main.py");
+    let path = main.to_string_lossy().into_owned();
+
+    // No read of the packages: the runtime's own doors, by the table.
+    let before = run(&mut engine, "flow.effects", json!({"path": path}));
+    assert_eq!(before["table_only"], json!(true), "{before}");
+    let table = effect_lines(&before);
+    assert!(
+        table.iter().all(|line| line.contains(" table ")),
+        "{table:?}"
+    );
+    assert!(
+        table.contains(&"env os.getenv table 44".to_owned()),
+        "{table:?}"
+    );
+
+    // The read done: each call of a package's name that reaches a door
+    // is a site, with its package; the table's sites are as they were.
+    packaged(&mut engine, json!({"workspace": workspace}));
+    let after = run(&mut engine, "flow.effects", json!({"path": path}));
+    assert_eq!(after["table_only"], json!(false), "{after}");
+    let lines = effect_lines(&after);
+    for line in &table {
+        assert!(lines.contains(line), "{line} in {lines:?}");
+    }
+    assert!(
+        lines.contains(&"net.http fakehttp.get read 16".to_owned()),
+        "{lines:?}"
+    );
+    let get = after["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|site| site["name"] == json!("get") && site["module"] == json!("fakehttp"))
+        .unwrap();
+    assert_eq!(get["package"]["name"], json!("fakehttp"), "{get}");
+    assert_eq!(get["package"]["how"], json!("read"), "{get}");
+    assert!(get["certain"].is_boolean(), "{get}");
+    // In the order of the file.
+    let starts: Vec<u64> = after["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|site| site["bytes"][0].as_u64().unwrap())
+        .collect();
+    assert!(starts.windows(2).all(|two| two[0] <= two[1]), "{starts:?}");
+
+    // A text that is not what was read: the table alone, as before.
+    let text = fs::read_to_string(&main).unwrap() + "\n\ndef more():\n    return 1\n";
+    let changed = run(
+        &mut engine,
+        "flow.effects",
+        json!({"path": path, "text": text}),
+    );
+    assert_eq!(changed["table_only"], json!(true), "{changed}");
+    assert_eq!(effect_lines(&changed), table);
 }

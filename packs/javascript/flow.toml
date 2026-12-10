@@ -231,120 +231,15 @@ symbols = [
   "document.write", "*.insertAdjacentHTML",
 ]
 
-# Families: what a call is for, so that a folder can say where calls of
-# one may be made (`calls = "cipher"`, docs/flow.md, Architecture
-# rules). A mark is neither a source nor a sink: these change no path.
-# Each names a library's own calls as they are written, so that a
-# program's own `encrypt` or `connect` is not one. A bare name here
-# (`fetch`, `execSync`) is not one where the file makes that name
-# itself, and a name a file imports is what it is imported as: `exec`
-# taken from `child_process` is `child_process.exec`, which is why a
-# bare `exec` is not listed (a test's own step runner is called that).
-
-[[mark]]
-name = "JavaScript cipher (node:crypto, Web Crypto, crypto-js, tweetnacl, libsodium)"
-kind = "cipher"
-symbols = [
-  "crypto.createCipheriv", "crypto.createDecipheriv", "crypto.createCipher",
-  "crypto.createDecipher", "createCipheriv", "createDecipheriv",
-  "crypto.subtle.encrypt", "crypto.subtle.decrypt", "*.crypto.subtle.encrypt",
-  "*.crypto.subtle.decrypt", "subtle.encrypt", "subtle.decrypt",
-  "CryptoJS.AES.encrypt", "CryptoJS.AES.decrypt", "CryptoJS.DES.encrypt",
-  "CryptoJS.DES.decrypt", "CryptoJS.TripleDES.encrypt",
-  "CryptoJS.TripleDES.decrypt", "CryptoJS.Rabbit.encrypt",
-  "CryptoJS.Rabbit.decrypt", "CryptoJS.RC4.encrypt", "CryptoJS.RC4.decrypt",
-  "AES.encrypt", "AES.decrypt", "nacl.secretbox", "nacl.secretbox.open",
-  "nacl.box", "nacl.box.open", "sodium.crypto_secretbox_easy",
-  "sodium.crypto_secretbox_open_easy",
-  "sodium.crypto_aead_xchacha20poly1305_ietf_encrypt",
-  "sodium.crypto_aead_xchacha20poly1305_ietf_decrypt",
-]
-
-[[mark]]
-name = "JavaScript password hashing (bcrypt, argon2, node:crypto scrypt and pbkdf2)"
-kind = "password-hash"
-symbols = [
-  "bcrypt.hash", "bcrypt.hashSync", "bcrypt.compare", "bcrypt.compareSync",
-  "bcryptjs.hash", "bcryptjs.hashSync", "bcryptjs.compare",
-  "bcryptjs.compareSync", "argon2.hash", "argon2.verify",
-  "crypto.scrypt", "crypto.scryptSync", "crypto.pbkdf2", "crypto.pbkdf2Sync",
-  "scryptSync", "pbkdf2Sync",
-]
-
-# A digest or a keyed digest of anything. `createHash` and `createHmac`
-# alone are found where the file takes them out of node:crypto
-# (`import { createHash } from "node:crypto"`), and nowhere else.
-[[mark]]
-name = "JavaScript hashing (node:crypto, Web Crypto, crypto-js)"
-kind = "hash"
-symbols = [
-  "crypto.createHash", "crypto.createHmac", "crypto.hash",
-  "crypto.subtle.digest", "*.crypto.subtle.digest", "subtle.digest",
-  "CryptoJS.MD5", "CryptoJS.SHA1", "CryptoJS.SHA256", "CryptoJS.SHA512",
-  "CryptoJS.SHA3", "CryptoJS.HmacMD5", "CryptoJS.HmacSHA1",
-  "CryptoJS.HmacSHA256", "CryptoJS.HmacSHA512",
-]
-
-[[mark]]
-name = "JavaScript tokens (jsonwebtoken, jose)"
-kind = "token"
-symbols = [
-  "jwt.sign", "jwt.verify", "jwt.decode", "jsonwebtoken.sign",
-  "jsonwebtoken.verify", "jsonwebtoken.decode", "SignJWT", "jose.SignJWT",
-  "jwtVerify", "jose.jwtVerify", "EncryptJWT", "jose.EncryptJWT",
-  "jwtDecrypt", "jose.jwtDecrypt",
-]
-
-[[mark]]
-name = "JavaScript randomness for secrets (node:crypto, Web Crypto)"
-kind = "random"
-symbols = [
-  "crypto.randomBytes", "crypto.randomUUID", "crypto.randomInt",
-  "crypto.getRandomValues", "*.crypto.getRandomValues",
-  "*.crypto.randomUUID", "randomBytes", "randomUUID", "getRandomValues",
-]
-
-[[mark]]
-name = "JavaScript Math.random (not for secrets)"
-kind = "random"
-symbols = ["Math.random"]
-
-[[mark]]
-name = "JavaScript database connections"
-kind = "sql-connect"
-symbols = [
-  "mysql.createConnection", "mysql.createPool", "mysql2.createConnection",
-  "mysql2.createPool", "pg.Pool", "pg.Client", "Sequelize",
-  "sqlite3.Database", "PrismaClient", "oracledb.getConnection",
-  "oracledb.createPool", "mssql.connect",
-]
-
-[[mark]]
-name = "JavaScript HTTP clients (fetch, axios, node:http, got, superagent)"
-kind = "http-client"
-symbols = [
-  "fetch", "window.fetch", "globalThis.fetch", "axios", "axios.get",
-  "axios.post", "axios.put", "axios.patch", "axios.delete", "axios.head",
-  "axios.options", "axios.request", "axios.create", "http.request",
-  "http.get", "https.request", "https.get", "got", "got.get", "got.post",
-  "got.put", "got.patch", "got.delete", "superagent.get", "superagent.post",
-  "XMLHttpRequest", "ky", "ky.get", "ky.post", "undici.request",
-  "undici.fetch",
-]
-
-[[mark]]
-name = "JavaScript subprocesses (child_process, execa, shelljs)"
-kind = "subprocess"
-symbols = [
-  "child_process.exec", "child_process.execSync", "child_process.spawn",
-  "child_process.spawnSync", "child_process.execFile",
-  "child_process.execFileSync", "child_process.fork", "cp.exec",
-  "cp.execSync", "cp.spawn", "cp.spawnSync", "cp.execFile",
-  "cp.execFileSync", "cp.fork", "execSync", "spawnSync",
-  "execFile", "execFileSync", "execa", "execaSync", "execaCommand",
-  "shell.exec",
-]
-
+# Unsafe loading: a call that makes objects, or runs code, out of what
+# it reads, so that a folder can say where it may be made (`calls =
+# "deserialize"`, docs/flow.md, Architecture rules). A mark is neither a
+# source nor a sink: these change no path. It is a property of an
+# interface, not an effect, and so is the one family a pack still lists.
+# The others it listed (cipher, password-hash, hash, token, random,
+# sql-connect, http-client, subprocess) are capabilities now, told by
+# what a call does (effects.toml; docs/flow.md, "Families, read as
+# capabilities").
 [[mark]]
 name = "JavaScript unsafe loading (node-serialize, funcster)"
 kind = "deserialize"

@@ -1,8 +1,9 @@
 //! Only Here: where the calls a mark names may be made.
 //!
 //! A requirement with `calls` and `only_in` says that every call of a
-//! mark (a family a pack ships, `cipher`, or a mark of the folder's
-//! own) is made inside one of the places listed, and nowhere else.
+//! mark (a family, `cipher`, made of the calls that carry its
+//! capability, a pack's mark, or a mark of the folder's own) is made
+//! inside one of the places listed, and nowhere else.
 //! Each call outside them breaks it, at the call. It is not about
 //! paths: a call is there or it is not, whatever reaches it.
 //!
@@ -14,7 +15,7 @@
 //! lines it is indented under name them, innermost last. A Go method's
 //! receiver counts as what it is written in.
 
-use crate::catalog::names_rule;
+use crate::families::names_site;
 use crate::graph::End;
 use crate::{File, Function, Requirement, Site};
 
@@ -28,6 +29,12 @@ pub(crate) struct Outside {
     pub shown: String,
     /// What it is known by from one check to the next, lines apart.
     pub fingerprint: String,
+    /// What else it is known by: of a mark made of a capability
+    /// (`crate::families`), as each other rule of its family was.
+    pub also: Vec<String>,
+    /// Whether it may not block: a mark made of a capability whose
+    /// call does not hold.
+    pub uncertain: bool,
 }
 
 /// The calls of the marks `requirement` names in `files` that are made
@@ -43,7 +50,7 @@ pub(crate) fn outside(files: &[File], requirement: &Requirement) -> Vec<Outside>
         // by its turn.
         let mut seen: Vec<String> = Vec::new();
         for site in &file.facts.marks {
-            if !names_rule(calls, &site.rule, &site.kind) {
+            if !names_site(calls, site) {
                 continue;
             }
             if requirement
@@ -60,21 +67,33 @@ pub(crate) fn outside(files: &[File], requirement: &Requirement) -> Vec<Outside>
                 .iter()
                 .map(|function| function.name.as_str())
                 .collect();
-            let said = format!(
-                "only\n{}\n{}\n{}\n{}\n{}",
-                requirement.name,
-                site.rule,
-                file.path,
-                names.join("/"),
-                callee
-            );
-            let turn = seen.iter().filter(|had| **had == said).count();
-            seen.push(said.clone());
-            let said = if turn == 0 {
-                said
-            } else {
-                format!("{said}\n#{turn}")
+            let known = |rule: &str| {
+                format!(
+                    "only\n{}\n{}\n{}\n{}\n{}",
+                    requirement.name,
+                    rule,
+                    file.path,
+                    names.join("/"),
+                    callee
+                )
             };
+            let mut turned = |said: String| {
+                let turn = seen.iter().filter(|had| **had == said).count();
+                seen.push(said.clone());
+                let said = if turn == 0 {
+                    said
+                } else {
+                    format!("{said}\n#{turn}")
+                };
+                format!("{:016x}", crate::review::fnv(&said))
+            };
+            let fingerprint = turned(known(&site.rule));
+            let also: Vec<String> = site
+                .derived
+                .iter()
+                .flat_map(|derived| &derived.also)
+                .map(|rule| turned(known(rule)))
+                .collect();
             found.push(Outside {
                 site: End {
                     rule: site.rule.clone(),
@@ -88,7 +107,9 @@ pub(crate) fn outside(files: &[File], requirement: &Requirement) -> Vec<Outside>
                 },
                 callee,
                 shown: shown(file, site),
-                fingerprint: format!("{:016x}", crate::review::fnv(&said)),
+                fingerprint,
+                also,
+                uncertain: site.derived.as_ref().is_some_and(|derived| !derived.holds),
             });
         }
     }

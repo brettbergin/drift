@@ -19,7 +19,7 @@ use serde::Deserialize;
 
 /// Where something is in a file. Lines count from 0, and columns are
 /// UTF-16 units.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Hash)]
 pub struct Place {
     pub line: u64,
     pub column: u64,

@@ -2502,6 +2502,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                     certain: certain && seed.certain,
                     step: None,
                     door: Some((seed.door.clone(), seed.line)),
+                    inside: false,
                 });
             }
             while let Some(at) = queue.pop_front() {
@@ -2523,6 +2524,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                             how: edge.how,
                         }),
                         door: None,
+                        inside: false,
                     });
                 }
             }
@@ -2797,6 +2799,7 @@ impl Linker<'_> {
                     let how = match step.how {
                         StepHow::Name => " (by name, not sure)",
                         StepHow::Value => " (what it makes, not sure)",
+                        StepHow::Made => " (not sure)",
                         _ => "",
                     };
                     lines.push(format!(
@@ -2848,6 +2851,7 @@ impl Linker<'_> {
                     certain: got.certain,
                     via: door,
                     chain: lines,
+                    inside: false,
                 }],
             );
         }
@@ -2891,6 +2895,7 @@ impl Linker<'_> {
                             certain: got.certain && sure && one.certain,
                             via: one.via.clone(),
                             chain,
+                            inside: false,
                         }],
                     );
                 }
@@ -2998,6 +3003,7 @@ impl Linker<'_> {
                             chain: vec![format!(
                                 "{name} is not written in Ruby in {gem}, which is compiled: what it does is not read"
                             )],
+                            inside: false,
                         });
                     }
                 }
@@ -3320,6 +3326,7 @@ fn read(
             }
         }
     }
+    super::record_calls(all, language, &calls);
     // Which are the lock's, and which are read.
     let mut from_lock: BTreeMap<String, &Locked> = BTreeMap::new();
     let mut wanted: VecDeque<String> = VecDeque::new();
@@ -3400,6 +3407,17 @@ fn read(
         live.insert(gem, read);
     }
     all.problems.extend(readers.take_problems());
+    for (gem, found) in &live {
+        if calls.contains_key(gem) {
+            all.exported.insert(
+                (language.to_string(), gem.clone()),
+                super::exported(
+                    &found.read.places,
+                    found.read.spaces.keys().map(String::as_str),
+                ),
+            );
+        }
+    }
     let linker = Linker {
         live: &live,
         index: &index,
@@ -3438,6 +3456,7 @@ fn read(
                 native: effect.effect == "native",
                 origin,
                 certain: effect.certain,
+                inside: effect.inside,
             },
         ));
     };
@@ -3512,6 +3531,7 @@ fn read(
                                 certain: effect.certain,
                                 via: effect.via.clone(),
                                 chain: Vec::new(),
+                                inside: effect.inside,
                             })
                             .collect(),
                         origin,
@@ -3529,6 +3549,7 @@ fn read(
                                 certain: true,
                                 via: String::new(),
                                 chain: Vec::new(),
+                                inside: false,
                             })
                             .collect(),
                         origin,

@@ -117,7 +117,11 @@ fn pre_commit() -> i32 {
             EXIT_BAD
         }
         Ok((report, _)) => {
-            if report.exit != EXIT_CLEAN {
+            if report.exit == EXIT_CLEAN {
+                // What the change brings that drift is not sure of, and
+                // nothing of what was there before.
+                eprint!("{}", report.passed("pre-commit"));
+            } else {
                 for problem in &report.problems {
                     eprintln!("drift check: warning: {problem}");
                 }

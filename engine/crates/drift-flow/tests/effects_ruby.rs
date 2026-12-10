@@ -46,6 +46,23 @@ fn found(source: &str) -> Vec<String> {
         .collect()
 }
 
+/// What a method is handed is its parameters' names: a default that
+/// calls a door names no parameter.
+#[test]
+fn a_default_in_a_methods_header_is_not_a_name_it_is_handed() {
+    let source = "\
+def run(cmd = system('true'), *rest, key: 1, &done)
+  system('ls')
+end
+";
+    let lines = found(source);
+    let at: Vec<&str> = lines
+        .iter()
+        .map(|line| line.split(' ').next().unwrap_or(""))
+        .collect();
+    assert_eq!(at, ["1", "2"], "{lines:?}");
+}
+
 #[test]
 fn the_fixture_has_the_sure_sites_it_lists_and_no_others() {
     let folder = root().join("engine/crates/drift-flow/tests/apps/effects/ruby");

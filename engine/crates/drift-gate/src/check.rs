@@ -45,6 +45,10 @@ the current folder is in, or the current folder.
   --grammars DIR      their built grammars (or DRIFT_GRAMMARS)
   --whole             read every file, though only some changed since
                       a base whose breaks are kept
+  --all               against a base, list every break that does not
+                      block and all drift is not sure of; by default
+                      only what the change brings is listed, and the
+                      rest counted
   --verbose           say how long each part took, on standard error
   -h, --help          this
   --version           drift's version
@@ -89,6 +93,9 @@ pub struct Options {
     /// `--whole`: every file is read, though what the base broke is
     /// kept and only some files changed.
     pub whole: bool,
+    /// `--all`: against a base, list every break that does not block
+    /// and all drift is not sure of, not only what the change brings.
+    pub all: bool,
     /// `--help`.
     pub help: bool,
     /// `--version`.
@@ -127,6 +134,7 @@ impl Options {
                 "--commit" => options.commit = Some(value("--commit")?),
                 "--no-base" => options.no_base = true,
                 "--whole" => options.whole = true,
+                "--all" => options.all = true,
                 "--owners" => options.owners = Some(value("--owners")?.into()),
                 "--packs" => options.resources.packs = Some(value("--packs")?.into()),
                 "--grammars" => options.resources.grammars = Some(value("--grammars")?.into()),
@@ -683,6 +691,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             breaks: Vec::new(),
             not_sure: Vec::new(),
             unsure_before: Vec::new(),
+            all: options.all,
             truncated: false,
             problems: Vec::new(),
             notes,
@@ -979,6 +988,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             .as_ref()
             .map(|base| base.unsure.iter().cloned().collect())
             .unwrap_or_default(),
+        all: options.all,
         truncated,
         problems: found.problems,
         notes,

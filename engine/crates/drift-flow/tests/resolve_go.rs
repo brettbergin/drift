@@ -164,7 +164,7 @@ fn a_package_known_by_another_name_than_its_folder_is_called_by_that_name() {
 
 #[test]
 fn a_census_counts_a_call_through_an_import_in_go_as_sure() {
-    let files = folder(&[
+    let mut files = folder(&[
         ("go.mod", "module example.com/app\n"),
         (
             "vault/vault.go",
@@ -175,6 +175,7 @@ fn a_census_counts_a_call_through_an_import_in_go_as_sure() {
             "package main\n\nimport \"example.com/app/vault\"\n\nfunc start(key []byte) {\n\tvault.Seal(key)\n}\n\nfunc other(vault sealer, key []byte) {\n\tvault.Seal(key)\n}\n\ntype sealer interface{ Seal(key []byte) }\n",
         ),
     ]);
+    common::families(&mut files);
     let taken = drift_flow::census(&files, &drift_flow::Bounds::default(), &[], None);
     let family = taken
         .families
