@@ -259,6 +259,19 @@ fn trivial_functions_are_never_suggested() {
 }
 
 #[test]
+fn constructors_that_only_keep_what_they_are_handed_are_not_suggested() {
+    let read = read();
+    let invoice = print(&read, "app/models.py::Invoice.__init__");
+    let shipment = print(&read, "app/models.py::Shipment.__init__");
+    assert!(invoice.tokens >= drift_flow::MOST_TRIVIAL);
+    // Shaped alike enough to score, all the same.
+    let (score, body, _) = drift_flow::score(invoice, shipment);
+    assert!(score >= drift_flow::THRESHOLD, "{score} {body}");
+    assert!(body < drift_flow::LEAST_BODY_OF_CONSTRUCTORS);
+    assert!(like(&read, "app/models.py::Invoice.__init__").is_empty());
+}
+
+#[test]
 fn a_caller_of_the_way_is_no_look_alike_of_it() {
     let read = read();
     let found = like(&read, "app/net/retry.py::get_with_retry");

@@ -14,8 +14,8 @@
 //!   left out), each name in lower-case words joined by `_`
 //!   (`maxRetries` and `max_retries` are both `max_retries`); whether
 //!   it hands a value back; whether it is `async`.
-//! - **Callees**: the functions of the folder its calls are worked out
-//!   to be to, by place, and the name each call of it ends in, in lower
+//! - **Callees**: the functions of the folder its calls are surely
+//!   worked out to be to, by place, and the name each call of it ends in, in lower
 //!   case, with the package it is of where the file imports what the
 //!   call starts with (`requests.get` is `get` of `requests`).
 //! - **A normalised body**: the function's text as tokens, with
@@ -485,8 +485,8 @@ pub struct Fingerprint {
     pub effects_unsure: Vec<String>,
     /// What it takes and hands back.
     pub shape: Shape,
-    /// The functions of the folder its calls are worked out to be to,
-    /// by place.
+    /// The functions of the folder its calls are surely worked out to
+    /// be to, by place.
     pub resolved: Vec<String>,
     /// Its calls, by the name each ends in.
     pub calls: Vec<Callee>,
@@ -1028,8 +1028,12 @@ pub(crate) struct Worked {
 impl Worked {
     pub(crate) fn of(all: &Summaries) -> Self {
         let mut from: HashMap<Scope, Vec<(usize, Scope)>> = HashMap::new();
-        for (scope, call, to, _) in all.calls_worked_out() {
-            from.entry(scope).or_default().push((call, to));
+        // Only the sure ones: a call matched by a name alone says
+        // little of what the function does.
+        for (scope, call, to, sure) in all.calls_worked_out() {
+            if sure {
+                from.entry(scope).or_default().push((call, to));
+            }
         }
         Self {
             from,

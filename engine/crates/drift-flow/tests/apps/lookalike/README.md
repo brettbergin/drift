@@ -16,7 +16,9 @@ started, or imported.
   `app/billing/signup.py::check_signup_email` with one line changed.
 - `app/billing/pay.py::charge` calls `round_money` by its import, and
   `app/billing/totals.py::summed` by its name alone.
-- `app/models.py` has getters, which are too small to be anything.
+- `app/models.py` has getters, which are too small to be anything, and
+  constructors that only keep what they are handed, which are alike by
+  their nature and not suggested.
 - `web/` does the retry in JavaScript twice, beside a loop of another
   kind.
 - `app/settings.py::setting` reads the environment: its effects fit

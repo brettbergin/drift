@@ -45,6 +45,19 @@ pub const THRESHOLD: f64 = 0.6;
 /// whatever else it shares.
 pub const LEAST_BODY: f64 = 0.3;
 
+/// The least a body has to be alike where neither function calls
+/// anything: with nothing else to tell them by, two constructors that
+/// only keep what they are handed look alike, and are not.
+pub const LEAST_BODY_WITHOUT_CALLS: f64 = 0.8;
+
+/// The least a body has to be alike where either function is a
+/// constructor ([`CONSTRUCTORS`]): what one keeps of what it is handed
+/// is its class's, and constructors are alike by their nature.
+pub const LEAST_BODY_OF_CONSTRUCTORS: f64 = 0.9;
+
+/// The names of constructors.
+const CONSTRUCTORS: &[&str] = &["initialize", "__init__", "constructor"];
+
 /// What the body weighs in a score. A part neither function has (no
 /// calls, no effects) is left out, and the rest weigh as much between
 /// them.
@@ -328,12 +341,12 @@ impl Index {
     #[must_use]
     pub fn build(files: &[File], all: &Summaries, left: &Left) -> Self {
         let from = Worked::of(all);
+        // Whoever calls a function, surely or not, is no look-alike of
+        // it.
         let mut callers: HashMap<Scope, Vec<Scope>> = HashMap::new();
-        for (scope, calls) in &from.from {
-            for (_, to) in calls {
-                if to != scope {
-                    callers.entry(*to).or_default().push(*scope);
-                }
+        for (scope, _, to, _) in all.calls_worked_out() {
+            if to != scope {
+                callers.entry(to).or_default().push(scope);
             }
         }
         let prints: Vec<Fingerprint> = all
@@ -430,7 +443,15 @@ impl Index {
                 continue;
             }
             let (total, body, evidence) = score(query, other);
-            if total < THRESHOLD || body < LEAST_BODY {
+            let called = !(query.calls.is_empty() && other.calls.is_empty());
+            let constructor = [query, other].iter().any(|print| {
+                CONSTRUCTORS.contains(&print.function.rsplit('.').next().unwrap_or_default())
+            });
+            if total < THRESHOLD
+                || body < LEAST_BODY
+                || (!called && body < LEAST_BODY_WITHOUT_CALLS)
+                || (constructor && body < LEAST_BODY_OF_CONSTRUCTORS)
+            {
                 continue;
             }
             found.push(Lookalike {

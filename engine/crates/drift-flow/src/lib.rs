@@ -107,8 +107,8 @@ pub use left::{KEPT_FOR_OTHERS, Left};
 pub use lock::{LOCK, Lock, LockChanges, Locked, LockedEffect, LockedHow, LockedName};
 pub use lookalike::{
     BANDS, BODY_WEIGHT, CALLEES_WEIGHT, CapabilityLookalikes, EFFECTS_WEIGHT, HASHES,
-    Index as LookalikeIndex, LEAST_BODY, Lookalike, MOST_TRIVIAL, ROWS, SHAPE_WEIGHT, THRESHOLD,
-    capability_lookalikes, score,
+    Index as LookalikeIndex, LEAST_BODY, LEAST_BODY_OF_CONSTRUCTORS, LEAST_BODY_WITHOUT_CALLS,
+    Lookalike, MOST_TRIVIAL, ROWS, SHAPE_WEIGHT, THRESHOLD, capability_lookalikes, score,
 };
 pub use packages::{
     Asked as PackagesAsked, Binding, ClassOutline, ClassRead, Environment, Got, Held, Located,
