@@ -2522,6 +2522,83 @@ Words of your own ("check the login") write only a mark tied to the
 definition, of a kind made from the words, and open Assertions on a
 new assertion through that mark for you to finish: none is guessed.
 
+
+#### Capabilities
+
+On Linux the console has a sixth section, Capabilities (the Mac's
+comes with C8 of docs/capabilities.md). Flow > Capabilities
+(`flow.capabilities`) opens the console there; the count at the side
+is how many capabilities the folder holds. It runs the census over
+capabilities (The census over capabilities, above) when opened, and
+**Take It Again** runs it again; while it runs, the section says what
+it is doing and the last census stays shown.
+
+- **The census, ranked.** Each capability done in the folder, the
+  most spread first, as "HTTP calls: 4 ways in 3 files", then how
+  many of its ways are sure and how many not, and through how many
+  things (`vias`). Under that, whether it is held: "Held: only in
+  shop/net/client.py::request. 3 accepted as debt, 1 broken, 2 not
+  sure" (from the last check), or "Not held: nothing stops another
+  way". The quiet ones (files read, logging, the clock) are folded
+  under Everywhere by Nature, hidden until **Show**: they are counted
+  like the rest, and are seldom what to hold to one way. A
+  capability whose sanctioned place no longer names a function says
+  so.
+- **A capability opened** shows its ways grouped by what they go
+  through: "through requests 2.31.0 (a package): 3 ways", "through
+  urllib (python's runtime): 2 ways", "python's own names", "pointed
+  at by a person". The first ten ways come with the census; **Show N
+  More** asks the engine for the next fifty (`offset`, `limit`), the
+  ways in rank order. A way is its function, then where it is,
+  whether it is a wrapper, its callers and who reaches it, its first
+  three sites each a link to the line, and "not sure" with why where
+  drift is not. Choosing a way goes to it. **Why** asks the census
+  for that way's chains (`chains`) and shows how each site gets to
+  the runtime, each step a link. Nothing of a capability's ways is
+  built until it is opened, and an opened one is drawn again alone.
+- **Make This the One Way to <does>** on a way
+  (`flow.capabilities_propose`, nothing written) shows what would be
+  written: the TOML for `.drift/flow.toml`, the lock entries the
+  requirement needs, how many calls are there today and so accepted
+  as debt, which of those are not sure (said apart, as they do not
+  block), and the count by file. **Write and Accept N**
+  (`flow.capabilities_promote`, accepted under your git `user.name`)
+  writes it, says in words what was written, and takes the census
+  again. Where the folder is sealed it says the change waits for a
+  seal and offers **Approve**, which signs it as Assertions does.
+- **A held capability** offers **Add a Sanctioned Place** on each of
+  its other ways (the same confirmation, the place added to
+  `only_in`) and **Stop Holding** (`flow.capabilities_demote`), which
+  asks first and says how much accepted debt the requirement leaves
+  behind.
+- **Packages** the folder uses, read after the census
+  (`flow.packages_start`): each with its version and how it is known
+  (read where it is installed, as the lock records it, as a person
+  declared it), paged like the ways. Then three lists, each with what
+  it means: Unrecorded (read where installed and not in the lock: a
+  call through one never blocks until it is recorded), Unknown (in no
+  lock and not installed here) and Stale (the lock says one thing and
+  what is installed is another).
+  **Record in the Lock** (`flow.lock_write`) is on only where a dry
+  run says the lock differs, and says in words what it changed.
+
+Assertions shows a requirement over a capability as its sentence
+("Calls that carry HTTP calls are made only in ...") with how it
+stands and **Show in Capabilities**; it has no form there, since the
+form is for the requirements of paths and calls.
+
+In the editor, a break of a requirement over a capability says, in
+its hover and as the next problem, the lines `drift check` says:
+`breaks:`, `why:` and `use:`. **Why Is This a Capability?**
+(`flow.why_capability`, in Flow and the editor's menu) sums the
+folder up if it has not (`flow.summary_start`) and asks `flow.why` of
+the caret: a popover under it shows what the call there reaches (or,
+on a line with no call, what the function round it reaches from that
+line), each effect with the capability it carries, sure or not, and
+its chain of calls, each step of the folder's own a link to its line.
+Where the line's own sites (`flow.effects`) carry a capability, the
+menu names it: Why Is This Configuration and Secrets?
+
 ## Commands
 
 | Command        | Arguments                                         | Answer |
