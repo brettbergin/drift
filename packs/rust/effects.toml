@@ -236,6 +236,37 @@ effect = "random.secure"
 module = "libc"
 names = ["getrandom", "getentropy", "arc4random_buf"]
 
+# --- rustix ------------------------------------------------------------
+
+# `rustix` is the same boundary without the C library between: system
+# calls made from Rust (or through libc, by how it is built), which
+# crates that go round std call for themselves. Not `native`: it is
+# the door, as `libc` is. Only what plainly has one effect is here.
+
+[[door]]
+effect = "net.raw"
+module = "rustix::net"
+names = [
+  "socket", "socket_with", "socketpair", "connect", "bind", "listen",
+  "accept", "accept_with", "sendto", "recvfrom",
+]
+
+[[door]]
+effect = "fs.read"
+module = "rustix::fs"
+names = ["stat", "lstat", "statat", "readlink", "readlinkat", "access", "accessat"]
+
+# `open` and `openat` are for whatever their flags say: taken as the
+# write, as libc's are.
+[[door]]
+effect = "fs.write"
+module = "rustix::fs"
+names = [
+  "open", "openat", "unlink", "unlinkat", "rename", "renameat", "mkdir",
+  "mkdirat", "rmdir", "chmod", "chmodat", "chown", "chownat", "symlink",
+  "symlinkat", "link", "linkat",
+]
+
 # --- crypto: compiled crates that are the door -------------------------
 
 # Each of these does its work in C or assembly, so drift cannot read
@@ -444,3 +475,29 @@ effect = "db"
 module = "mysqlclient_sys"
 names = ["*"]
 native = true
+
+# needs-format-extensions
+#
+# What follows waits for keys this table's reader does not have yet,
+# and is commented out until it does: take the `#` off each line.
+#
+# `native = true` for random.secure: the compiled crates whose
+# randomness is the operating system's, reached in C.
+#
+# [[door]]
+# effect = "random.secure"
+# module = "ring::rand"
+# names = ["*"]
+# native = true
+#
+# [[door]]
+# effect = "random.secure"
+# module = "aws_lc_rs::rand"
+# names = ["*"]
+# native = true
+#
+# [[door]]
+# effect = "random.secure"
+# module = "openssl::rand"
+# names = ["*"]
+# native = true

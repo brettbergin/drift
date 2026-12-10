@@ -163,11 +163,14 @@ struct Functions {
 }
 
 /// The query that finds calls, and which of its captures is all of a
-/// call and which what is called.
+/// call and which what is called. A call captured as `@macro` too is
+/// a macro's: it is kept apart from the calls ([`Scanned::macros`]),
+/// with the `!` that follows what is called (`println!`).
 struct Calls {
     pattern: Pattern,
     call: usize,
     callee: usize,
+    mark: Option<usize>,
 }
 
 /// The query that finds imports, and which of its captures is the
@@ -222,6 +225,12 @@ pub struct Scanned {
     /// was made with.
     #[serde(default)]
     pub uses: Vec<Use>,
+    /// Its calls of macros, what is called written with its `!`
+    /// (`println!`). They are no calls of functions, so they are kept
+    /// apart from `calls` and no path goes through one: only a door
+    /// can be one (`crate::effects`).
+    #[serde(default)]
+    pub macros: Vec<Call>,
 }
 
 /// A file's text as it is judged: all of it, and as a rope, made only
@@ -415,6 +424,7 @@ impl Reader {
         let calls = catalog.calls.as_deref().and_then(|source| {
             match pattern(language, source, &["call", "callee"]) {
                 Ok((pattern, captures)) => Some(Calls {
+                    mark: pattern.capture("macro"),
                     pattern,
                     call: captures[0],
                     callee: captures[1],
@@ -440,7 +450,7 @@ impl Reader {
                 }
             }
         });
-        let doors = Doors::new(&catalog.effects, &catalog.globals);
+        let doors = Doors::new(&catalog.effects, &catalog.globals).told_as(language.name());
         // Asked of a file only if a door is one by a mention.
         let uses = catalog
             .uses
@@ -520,12 +530,14 @@ impl Reader {
             matched.insert(key.clone(), places);
         }
         let imports = self.imports(syntax, text);
+        let (calls, macros) = self.calls(syntax, text);
         Scanned {
             functions: self.functions(syntax, text),
-            calls: self.calls(syntax, text),
+            calls,
             uses: self.uses(syntax, text, &imports),
             imports,
             matched,
+            macros,
         }
     }
 
@@ -563,6 +575,7 @@ impl Reader {
             imports,
             matched,
             uses,
+            macros,
         } = scanned;
         let (functions, calls, imports) = (functions.clone(), calls.clone(), imports.clone());
         let kept = !functions.is_empty() || !calls.is_empty();
@@ -673,6 +686,7 @@ impl Reader {
         }
         let effects = self.doors.sites(
             &calls,
+            macros,
             uses,
             &Written {
                 functions: &functions,
@@ -828,11 +842,13 @@ impl Reader {
         effects::uses(&self.doors, captured, &skipped, imports, &whole)
     }
 
-    fn calls(&self, syntax: &Syntax, text: &Rope) -> Vec<Call> {
+    /// The calls in `text`, and its calls of macros.
+    fn calls(&self, syntax: &Syntax, text: &Rope) -> (Vec<Call>, Vec<Call>) {
         let Some(calls) = &self.calls else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         let mut found: Vec<Call> = Vec::new();
+        let mut macros: Vec<Call> = Vec::new();
         for matched in syntax.find(&calls.pattern, text) {
             let (Some(bytes), Some(callee)) = (matched.get(calls.call), matched.get(calls.callee))
             else {
@@ -848,16 +864,32 @@ impl Reader {
             while !written.is_char_boundary(kept - callee.start) {
                 kept += 1;
             }
-            let callee_text = written[kept - callee.start..].to_string();
-            found.push(Call {
+            let mut callee_text = written[kept - callee.start..].to_string();
+            let mut handed = callee.end.min(bytes.end);
+            let marked = calls.mark.is_some_and(|mark| matched.get(mark).is_some());
+            if marked {
+                callee_text.push('!');
+                let after = text.slice_to_string(handed..bytes.end);
+                let space = after.len() - after.trim_start().len();
+                if after[space..].starts_with('!') {
+                    handed += space + 1;
+                }
+            }
+            let call = Call {
                 builtin: builtin(&written, &self.builtins),
                 callee: callee_text,
                 at: place(text, &callee),
-                arguments: callee.end.min(bytes.end)..bytes.end,
+                arguments: handed..bytes.end,
                 bytes,
-            });
+            };
+            if marked {
+                macros.push(call);
+            } else {
+                found.push(call);
+            }
         }
         found.sort_by_key(|call| (call.bytes.start, Reverse(call.bytes.end)));
-        found
+        macros.sort_by_key(|call| (call.bytes.start, Reverse(call.bytes.end)));
+        (found, macros)
     }
 }

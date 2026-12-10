@@ -26,6 +26,11 @@ use crate::link;
 use crate::own;
 use crate::{Call, Function, Import, Place};
 
+#[path = "effects_ruby.rs"]
+mod ruby;
+#[path = "effects_rust.rs"]
+mod rust;
+
 /// Every effect a door can have (docs/capabilities.md).
 pub const EFFECTS: &[&str] = &[
     "net",
@@ -453,6 +458,24 @@ pub(crate) struct Doors {
     globals: Vec<String>,
     /// Whether any door is one by a mention.
     any_uses: bool,
+    /// How a call is told to be one.
+    told: Told,
+}
+
+/// What says which door a call of one file is.
+type Own<'a> = Box<dyn Fn(&Call, Kind) -> Option<Hit<'a>> + 'a>;
+
+/// How a language's calls are told to be doors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Told {
+    /// By what the file imports ([`Import`]), and as the language's
+    /// own names.
+    #[default]
+    Imports,
+    /// Rust: a path, written out by the file's `use`s (`rust`).
+    Paths,
+    /// Ruby: by what a call is sent to, as it is written (`ruby`).
+    Receivers,
 }
 
 /// `written` with `::` as a dot: how a chain is told apart into its
@@ -851,6 +874,39 @@ impl Doors {
         ready
     }
 
+    /// These doors, for files of the language whose pack is
+    /// `language`: a call in Rust or in Ruby is told to be a door in
+    /// that language's own way.
+    #[must_use]
+    pub(crate) fn told_as(mut self, language: &str) -> Self {
+        self.told = match language {
+            "rust" => Told::Paths,
+            "ruby" => Told::Receivers,
+            _ => Told::Imports,
+        };
+        self
+    }
+
+    /// What says which door a call in the file that is `written` is,
+    /// where that is not told by imports. None where it is.
+    fn own<'a>(&'a self, written: &'a Written<'a>) -> Option<Own<'a>> {
+        match self.told {
+            Told::Imports => None,
+            Told::Paths => {
+                let file = rust::File::default();
+                Some(Box::new(move |call, kind| {
+                    file.hit(self, call, kind, written)
+                }))
+            }
+            Told::Receivers => {
+                let file = ruby::File::new(written);
+                Some(Box::new(move |call, kind| {
+                    file.hit(self, call, kind, written)
+                }))
+            }
+        }
+    }
+
     /// Whether there is no door at all.
     pub(crate) fn is_empty(&self) -> bool {
         self.imported.is_empty()
@@ -919,6 +975,15 @@ impl Doors {
             };
             Some((named, format!("{said}{between}{one}"), name.to_string()))
         })
+    }
+
+    /// The door that `full` is, a name written out from its module in
+    /// a language that says what is called its own way (Rust's paths,
+    /// what a call is sent to in Ruby), for a place of `kind`: with
+    /// the module and the name the place has.
+    fn sent(&self, full: &str, kind: Kind) -> Option<(&Named, String, String)> {
+        self.by_name(full, kind)
+            .or_else(|| self.of_whole(full, kind))
     }
 
     /// The door `chain`, written at byte `at`, is, for a place of
@@ -1168,12 +1233,14 @@ impl Doors {
         hit(true).or_else(|| (!used.whole).then(|| hit(false)).flatten())
     }
 
-    /// The effect sites among `calls` and `uses`, in the order of the
-    /// file. `place` says where bytes are, and `shown` what the line
-    /// a place starts on is shown as, and its indent.
+    /// The effect sites among `calls`, `macros` (calls of macros) and
+    /// `uses`, in the order of the file. `place` says where bytes are,
+    /// and `shown` what the line a place starts on is shown as, and
+    /// its indent.
     pub(crate) fn sites(
         &self,
         calls: &[Call],
+        macros: &[Call],
         uses: &[Use],
         written: &Written<'_>,
         place: &dyn Fn(&Range<usize>) -> Place,
@@ -1199,7 +1266,8 @@ impl Doors {
             }
         };
         let mut found: Vec<EffectSite> = Vec::new();
-        for call in calls {
+        let own = self.own(written);
+        for call in calls.iter().chain(macros) {
             let handed = written
                 .text
                 .get(call.arguments.clone())
@@ -1211,10 +1279,13 @@ impl Doors {
                     .map(Vec::len),
             };
             let at = call.bytes.start;
-            let hit = chain(&call.callee)
-                .and_then(|chain| self.hit(&chain, at, kind, written.imports, Some(written)))
-                .or_else(|| self.required_hit(&call.callee, at, kind, written))
-                .or_else(|| self.typed_hit(&call.callee, written.imports));
+            let hit = match &own {
+                Some(own) => own(call, kind),
+                None => chain(&call.callee)
+                    .and_then(|chain| self.hit(&chain, at, kind, written.imports, Some(written)))
+                    .or_else(|| self.required_hit(&call.callee, at, kind, written))
+                    .or_else(|| self.typed_hit(&call.callee, written.imports)),
+            };
             let Some(mut hit) = hit else {
                 continue;
             };
