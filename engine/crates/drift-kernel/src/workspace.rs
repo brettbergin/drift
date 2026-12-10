@@ -147,6 +147,9 @@ fn workspace_close(engine: &mut Engine, args: Value) -> Result<Value, CommandErr
     engine
         .summaries
         .retain(|_, summed| summed.workspace != workspace);
+    engine
+        .packages
+        .retain(|_, packaged| packaged.workspace != workspace);
     Ok(Value::Null)
 }
 

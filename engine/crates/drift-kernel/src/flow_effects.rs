@@ -40,6 +40,8 @@ fn site_json(site: &EffectSite) -> Value {
         "how": site.how.word(),
         "call": site.call,
         "native": site.native,
+        "origin": site.origin.word(),
+        "certain": site.certain,
     })
 }
 

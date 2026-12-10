@@ -1713,7 +1713,7 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "flow.effects",
-        about: "The effect sites of one file: each call its imports say is a call of one of its runtime's doors (`packs/<language>/effects.toml`: the network, files, the environment, another program, the clock, randomness, a cipher or digest, a database, standard output, native code), and each mention of a door whose mention is the effect (`os.environ`). Of an open document as it stands, or of a path with its text, or of a file as it is on disk. A library that reaches a door is none: only the runtime's own names are, and a few compiled packages for `crypto.*`, `random.secure` and `db`. Answers at once: one file is read.",
+        about: "The effect sites of one file: each call its imports say is a call of one of its runtime's doors (`packs/<language>/effects.toml`: the network, files, the environment, another program, the clock, randomness, a cipher or digest, a database, standard output, native code), and each mention of a door whose mention is the effect (`os.environ`). Of an open document as it stands, or of a path with its text, or of a file as it is on disk. A library that reaches a door is none here: one file is read by its pack's table alone, with no folder to say where its packages are, so only the runtime's own names are sites, and a few compiled packages for `crypto.*`, `random.secure` and `db`. What a package reaches is among a folder's sites in `flow.summary_poll` and `flow.why`, and is said of each package by `flow.packages_poll`. Answers at once: one file is read.",
         access: "read",
         changes: "nothing",
         params: &[
@@ -1733,7 +1733,7 @@ const ALL: &[Described] = &[
                 "With `path`: the file's text. Left out, the file is read where it is.",
             ),
         ],
-        result: "`{language, effects, problems}`: the language it was read as (null, with no effects, for one with no catalog); each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native}`, in the order of the file: the `effect`, the door's `module` (empty for one of the language's own names) and `name`, where it is as `bytes` (`[start, end]`) and `at` (`{line, column, end_line, end_column}`, from 0, columns in UTF-16 units), the line to show as `text` and where that starts on the line (`indent`), whether it is `sure` (false where the file imports the name from two places, of which the door is one; where what says whether an `open` reads or writes is not written out; and where only the name of a method says so), `how` (`import`, `global`, or `name`: a method of a type, by its name alone in a file that imports the type's module), whether it is a `call` (false: a mention), and whether the door is `native` (a compiled package); and what is wrong with the packs' tables.",
+        result: "`{language, effects, problems}`: the language it was read as (null, with no effects, for one with no catalog); each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native, origin, certain}`, in the order of the file: the `effect`, the door's `module` (empty for one of the language's own names) and `name`, where it is as `bytes` (`[start, end]`) and `at` (`{line, column, end_line, end_column}`, from 0, columns in UTF-16 units), the line to show as `text` and where that starts on the line (`indent`), whether it is `sure` (false where the file imports the name from two places, of which the door is one; where what says whether an `open` reads or writes is not written out; and where only the name of a method says so), `how` (`import`, `global`, or `name`: a method of a type, by its name alone in a file that imports the type's module), whether it is a `call` (false: a mention), whether the door is `native` (a compiled package), and where the door comes from (`origin`: always `table` here, with `certain` true); and what is wrong with the packs' tables.",
     },
     Described {
         name: "flow.export",
@@ -1749,6 +1749,37 @@ const ALL: &[Described] = &[
             req("format", STRING, "`markdown` or `sarif`."),
         ],
         result: "`{text}`: the report, as Markdown or as SARIF.",
+    },
+    Described {
+        name: "flow.lock_read",
+        about: "A folder's effects lock as it is (`.drift/effects.lock`, docs/flow.md \"The effects lock\"): what was read of the packages the folder uses, written down so that the same commit gets the same answer on every machine. Answers at once: one file is read.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{path, exists, packages, problems}`: the file (`.drift/effects.lock`), whether the folder has one, and each package as `{language, name, version, digest, how, reaches, effects, names}`: the `language` whose files import it, the `name` it is imported by, the `version` and a `digest` of the files that were read (null where there is none), `how` it is known (`read` by drift, or `declared` by a person), every effect it `reaches` at all, for a declared package the `effects` of every name of it that is not listed, and the `names` the folder calls, each `{name, effects, unresolved}` with each effect `{effect, certain, via}`: whether no call between the name and the door was worked out by a name alone, and the door. `problems` says what is wrong with the file: an entry that is wrong is left out, and the rest stand.",
+    },
+    Described {
+        name: "flow.lock_write",
+        about: "Writes a folder's effects lock (`.drift/effects.lock`) from a read of its packages that is done (`flow.packages_start`): an entry for each package the folder imports whose effects are known, with the names the folder calls and what each reaches. A read asked for with `live` writes every package that is installed as it is now; one without keeps what the lock had and adds what it lacked. The file is written one way, packages and names in order, with nothing of when or where, so the same packages give the same bytes. An entry a person wrote (`how = \"declared\"`) is kept as it is said, though not its comments. A lock that cannot be read in full is left alone.",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "packages",
+                NUMBER,
+                "The read to write it from, by the number `flow.packages_start` gave it: one of this folder's, and done.",
+            ),
+        ],
+        result: "`{path, written, packages, bytes, changes, unknown, live}`: the file (`.drift/effects.lock`); whether it was `written` (false: it was this already); how many `packages` it has and how many `bytes` it is; what differs from the lock before, as `changes`: `{packages_added, packages_removed, packages_changed, names_added, names_removed, effects_gained, effects_lost, lines}`, the last all of it in words, a line each (`requests was 2.31.0 and is 2.32.3`, `requests.post is added: net.http`, `requests.get gains fs.read`); the packages the folder imports that are still `unknown`, in no lock and not installed here; and whether the read was `live`. Refused as `not_done` while the read is not done; as `bad_arguments` for a read of another folder; as `not_written`, and nothing is written, when the lock as it is cannot be read in full or the file cannot be written.",
     },
     Described {
         name: "flow.mark",
@@ -1828,6 +1859,68 @@ const ALL: &[Described] = &[
             "origin",
             NUMBER,
             "The look, by the number `flow.origin` gave it.",
+        )],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "flow.packages_cancel",
+        about: "Calls a read of a folder's packages off and forgets it.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "packages",
+            NUMBER,
+            "The read, by the number `flow.packages_start` gave it.",
+        )],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "flow.packages_poll",
+        about: "How a read of a folder's packages is getting on, and once it is done what the packages its files import reach (docs/flow.md, Dependencies). A package the folder's lock names is as the lock says, on every machine; one it does not name is read where it is installed, with the reader that reads the folder, and is `unrecorded`; one that is in no lock and not installed is `unknown`, and nothing is known of it. A package is read by its files alone: a call inside it is followed where its imports say what is called, where it is a call on the function's own, where the class of the value is written beside it, and otherwise by the method's name among the package's classes, which makes what it reaches not `certain`. A class the folder calls has the effects of all its methods.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "packages",
+                NUMBER,
+                "The read, by the number `flow.packages_start` gave it.",
+            ),
+            opt(
+                "chains",
+                BOOLEAN,
+                "Whether each effect of each name comes with the calls from the name to its door, as lines to show. Left out, it does not.",
+            ),
+        ],
+        result: "Whether it is `done` or `cancelled`, what it is doing as `phase` (`reading` the folder's files, reading its `packages`, `done`, or `cancelled`), how many `files` the folder has and how many are `read`, the `package` being read, how many are read (`packages_read`) of how many known to be wanted (`packages_wanted`), `problems`, and where the folder's lock is (`lock`). Once it is done: whether the folder has a lock that was used (`locked`) and whether every installed package was read whatever it says (`live`); the folders of packages looked in (`roots`); `packages`, by name, each `{language, name, direct, version, distribution, found, how, digest, reaches, names, native, imports, not_found, files, parsed, cached, millis, cut, dropped}`: whether the folder's own files import it (`direct`; false for one only a package imports), its `version` and what it was installed as (`distribution`), where it was `found` (null if it is not installed here), `how` it is known (`lock`, `declared`, `read`, or `unknown`), the `digest` of its files, every effect a sure site in it or in a package it imports has (`reaches`: what none of its names can go beyond), whether it holds compiled code (`native`), the packages it `imports` that were read and those `not_found`, how many `files` of it were read, how many of those were `parsed` now and whether all of it was had from what is kept (`cached`), how long it took (`millis`), what was left out at a bound (`cut`), and how many calls by name alone were `dropped` for having too many methods they could be to. `names` is each name of it the folder calls, `{name, effects, origin, calls, unresolved, recorded}`: written out from the package (`requests.get`), each effect as `{effect, certain, via}` (and `chain` with `chains`), where that comes from (`origin`: `lock`, `declared`, or `read`), how many `calls` of it the folder has, whether it was not found in the package as read (`unresolved`: its effects are not known), and whether the lock has it (`recorded`). Then `unrecorded` (packages the lock does not name, read where they are), `unrecorded_names` (names of packages it does name that it lacks), `unknown` (in no lock and not installed), `stale` (each `{name, locked, installed, why}`: a lock entry that is not what is installed, used all the same), how many files of packages were `parsed` now, how many effect `sites` the folder's calls of packages make, and whether a bound was met (`truncated`).",
+    },
+    Described {
+        name: "flow.packages_start",
+        about: "Sets a read of a folder's packages going: the packages its files import, each from the folder's lock (`.drift/effects.lock`) if that names it, or read where it is installed: a virtualenv inside the folder, the folders its `.drift/flow.toml` lists (`[dependencies] python = [\"../venv\"]`), and `$VIRTUAL_ENV`. No interpreter is run and nothing is installed. What is read of a package is kept by its content (`flow.store`), so a package read once, by any folder, is not read through again. Python's packages are read; another language's imports are not looked at yet. Whatever read the folder had is called off.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            opt(
+                "live",
+                BOOLEAN,
+                "Read every package that is installed as it is now, whatever the lock says of it: for writing the lock again (`flow.lock_write`). A person's entries in the lock stand, and so does the entry of a package that is not installed here. Left out, the lock stands for every package it names.",
+            ),
+        ],
+        result: "`{packages, listing}`: the read's number, and whether the folder was still being listed.",
+    },
+    Described {
+        name: "flow.packages_wait",
+        about: "Does not answer until a read of a folder's packages is done. For tests: it holds every window up while it waits.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "packages",
+            NUMBER,
+            "The read, by the number `flow.packages_start` gave it.",
         )],
         result: "Nothing: `null`.",
     },
@@ -1963,7 +2056,7 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "flow.summary_poll",
-        about: "How a folder's effect summaries are getting on, and once they are done what each function reaches: its own effect sites (`flow.effects`) and those of the functions it calls, followed up the calls a look follows (imports, a language server's answers, names). An effect is sure for a function when a chain of calls leads from it to a door in which every call is sure (worked out by an import, by a language server, by a bare name only one function of the calling file has, or as a call on its own, `self.run()`, of a method written in the same class) and the door's site is sure; a call matched by its name in another file, a name several functions have, and a method of a value make it not sure, as does a door whose package a file of the folder's could be instead (`import random` beside a `random.py`). A place is a function with a name, or the top of a file; what a lambda or a closure does, the function it is written in does. The answer is a page: the functions that reach something, narrowed by `file`, `effect` and `sure`, from `offset`, at most `limit`.",
+        about: "How a folder's effect summaries are getting on, and once they are done what each function reaches: its own effect sites (`flow.effects`, and each call of a name of a package the folder uses that reaches an effect, by the folder's lock or as the package is installed: `flow.packages_poll`) and those of the functions it calls, followed up the calls a look follows (imports, a language server's answers, names). An effect is sure for a function when a chain of calls leads from it to a door in which every call is sure (worked out by an import, by a language server, by a bare name only one function of the calling file has, or as a call on its own, `self.run()`, of a method written in the same class) and the door's site is sure; a call matched by its name in another file, a name several functions have, and a method of a value make it not sure, as does a door whose package a file of the folder's could be instead (`import random` beside a `random.py`). A place is a function with a name, or the top of a file; what a lambda or a closure does, the function it is written in does. The answer is a page: the functions that reach something, narrowed by `file`, `effect` and `sure`, from `offset`, at most `limit`.",
         access: "read",
         changes: "nothing",
         params: &[
@@ -1995,11 +2088,11 @@ const ALL: &[Described] = &[
             opt("offset", NUMBER, "How many of the functions to pass over first. Left out, none."),
             opt("limit", NUMBER, "The most functions to answer with: 50 if left out, at most 500."),
         ],
-        result: "Whether it is `done` or `cancelled`, what it is doing as `phase` (`reading` the files, `following` the calls once every file is read, `done`, or `cancelled`), how many `files` there are and how many are `read`, how many `tests_left_out`, and `problems`. Once it is done: whether a bound was met (`truncated`: an effect is further from some function than the depth kept, or the work ran out) and the effects the work ran out before following (`unfinished`: of these a function has only what it does itself); how many `places` there are (functions with a name, and the tops of files); `counts`, for each effect with a site in the folder `{effect, sure, unsure}`, how many places reach it surely and how many not; `total`, how many functions the page is of; the `offset` asked; and `functions`, each `{file, function, place, at, effects, crossings, wrapper, callers, unsure_callers}`, in the order of the files. `function` is its name with what it is written in (`Vault.seal`), null at the top of a file, and `at` where its name is; `place` is how a requirement's `only_in` writes it (`file::function`, or the file). An effect is `{effect, sure, depth, cut}`: `depth` how many calls away the door is (0: the function has the site itself), and `cut` whether that is further than the depth kept, in which case it is not sure. With `chains`, also `chain`, `door` and `lines`, as `flow.why` gives them. `crossings` is where the function reaches a door itself, each `{via, effect, sites, sure}`: the package the doors are of (`urllib`; empty for the language's own names), which of the file's effect sites they are (as `flow.effects` lists them), and how many are sure. `wrapper` is whether calls elsewhere in the folder are worked out to be to it, `callers` how many, and `unsure_callers` how many of those are not sure. Lines count from 0.",
+        result: "Whether it is `done` or `cancelled`, what it is doing as `phase` (`reading` the files, reading the `packages` they import, `following` the calls once all is read, `done`, or `cancelled`), how many `files` there are and how many are `read`, how many `tests_left_out`, and `problems`. Once it is done: whether a bound was met (`truncated`: an effect is further from some function than the depth kept, or the work ran out) and the effects the work ran out before following (`unfinished`: of these a function has only what it does itself); how many `places` there are (functions with a name, and the tops of files); `counts`, for each effect with a site in the folder `{effect, sure, unsure}`, how many places reach it surely and how many not; `total`, how many functions the page is of; the `offset` asked; and `functions`, each `{file, function, place, at, effects, crossings, wrapper, callers, unsure_callers}`, in the order of the files. `function` is its name with what it is written in (`Vault.seal`), null at the top of a file, and `at` where its name is; `place` is how a requirement's `only_in` writes it (`file::function`, or the file). An effect is `{effect, sure, depth, cut}`: `depth` how many calls away the door is (0: the function has the site itself), and `cut` whether that is further than the depth kept, in which case it is not sure. With `chains`, also `chain`, `door` and `lines`, as `flow.why` gives them. `crossings` is where the function reaches a door itself, each `{via, effect, sites, sure}`: the package the doors are of (`urllib`, `requests`; empty for the language's own names), which of the file's effect sites they are (the table's as `flow.effects` lists them, and those of packages among them in the order of the file), and how many are sure. `packages` is what the folder's packages came to, `{locked, used, sites, unrecorded, unknown, stale}`, as `flow.packages_poll` says them. `wrapper` is whether calls elsewhere in the folder are worked out to be to it, `callers` how many, and `unsure_callers` how many of those are not sure. Lines count from 0.",
     },
     Described {
         name: "flow.summary_start",
-        about: "Sets the effect summaries of a folder going: what each of its functions reaches through the functions it calls (docs/flow.md, Effect summaries). Whatever summary the folder had is called off. Text that is open and not saved is read as it is; tests are left out unless the folder's own rules say `tests = true`. Nothing is parsed that a look, a census, or a check has read already.",
+        about: "Sets the effect summaries of a folder going: what each of its functions reaches through the functions it calls (docs/flow.md, Effect summaries). Whatever summary the folder had is called off. Text that is open and not saved is read as it is; tests are left out unless the folder's own rules say `tests = true`. The packages the folder's files import are taken from its lock, or read where they are installed (`flow.packages_start`). Nothing is parsed that a look, a census, or a check has read already.",
         access: "read",
         changes: "nothing",
         params: &[
@@ -2085,7 +2178,7 @@ const ALL: &[Described] = &[
                 "Only this effect (`net.http`), or every effect under it (`net`).",
             ),
         ],
-        result: "`{call, function, truncated, unfinished}`. `function` is the function the place is written in (the nearest with a name, or the top of the file), as `flow.summary_poll` gives one, each of its effects with its chain. `call` is null where no call is written at the place, or `{file, function, at, callee, text, indent, door, effects}`: what is called as it is written, its line to show, the effect site it is itself if it is a call of a door (`door`, as below), and each effect it reaches, the chain starting with the call. An effect is `{effect, sure, depth, cut, chain, door, lines}`. `chain` is each call in order, `{file, function, at, callee, text, indent, to_file, to, to_at, resolved, sure}`: where the call is and the function it is in, what is called, its line to show, the function it is worked out to be to and where that is, how it was worked out (`resolved`, as a hop of a path says it: `how` is `import`, `server`, or `name`), and whether it is sure. `door` is the site the chain ends at, `{file, function, effect, module, name, at, text, indent, call, native, sure}`, or null where the chain was cut. `lines` is the chain as lines to show, one a call and one for the door, each starting with its file and line from 1. Refused as `not_done` while the summaries are not done, and as `no_such_place` for a file they did not read or a line it does not have.",
+        result: "`{call, function, truncated, unfinished}`. `function` is the function the place is written in (the nearest with a name, or the top of the file), as `flow.summary_poll` gives one, each of its effects with its chain. `call` is null where no call is written at the place, or `{file, function, at, callee, text, indent, door, effects}`: what is called as it is written, its line to show, the effect site it is itself if it is a call of a door (`door`, as below), and each effect it reaches, the chain starting with the call. An effect is `{effect, sure, depth, cut, chain, door, lines}`. `chain` is each call in order, `{file, function, at, callee, text, indent, to_file, to, to_at, resolved, sure}`: where the call is and the function it is in, what is called, its line to show, the function it is worked out to be to and where that is, how it was worked out (`resolved`, as a hop of a path says it: `how` is `import`, `server`, or `name`), and whether it is sure. `door` is the site the chain ends at, `{file, function, effect, module, name, at, text, indent, call, native, sure}`, or null where the chain was cut. A door that is a call of a package's name has three things more: `origin`, where it comes from (`read`: the package read where it is installed; `lock`: the folder's lock; `declared`: a person's entry in it), `certain`, whether no call between the name and the runtime's door was worked out by a name alone (false makes the effect not sure), and `package`, `{name, version, how, via}`: `via` is the runtime's door it reaches. `lines` is the chain as lines to show, one a call and one for the door, each starting with its file and line from 1; after a door that is a package's name come the calls inside the package from the name to the runtime's door, where it was read now, or one line saying what the lock says. Refused as `not_done` while the summaries are not done, and as `no_such_place` for a file they did not read or a line it does not have.",
     },
     Described {
         name: "fold.all",
