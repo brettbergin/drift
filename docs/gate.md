@@ -589,6 +589,7 @@ and choosing one way of one. The same program as the gate:
 ```
 drift capabilities [PATH] [--capability NAME] [--all] [--json]
 drift capabilities explain FILE:LINE [PATH] [--json]
+drift capabilities point FILE:LINE [PATH] [--all] [--json]
 drift capabilities sync [PATH] [--check] [--live] [--json]
 drift capabilities choose CAP=PLACE[,PLACE] [PATH] [--package NAME]...
                    [--no-accept] [--no-unrecorded] [--dry-run] [--json]
@@ -598,7 +599,20 @@ drift capabilities choose CAP=PLACE[,PLACE] [PATH] [--package NAME]...
   capabilities ranked by spread, the quiet ones (logging, the clock)
   only with `--all`, each with its ways grouped by what they go
   through, each way `sure` or `not sure`, the sanctioned first; the
-  first 10 of each, every one with `--all`.
+  first 10 of each, every one with `--all`. Under a capability whose
+  `functions` or `sanctioned` name functions of the folder, the
+  functions shaped like those are said as `looks like:` lines, the
+  first five with how many more: the place, the score from 0 to 1,
+  and what they share ("bodies 73% alike; both call `quantize`").
+  They are suggestions: counted in no number above, never a break
+  (docs/flow.md, "Fingerprints and look-alikes").
+- `point app/money.py:4` says what the function written on that line
+  looks like (`flow.capability_point`): the effects it reaches, sure
+  and not; what it takes, whether it hands a value back, whether it
+  is async; what it calls; its fingerprint; the capabilities its
+  effects fit with their first ways; and the functions shaped like
+  it, best first (the first 10, 200 with `--all`). Making it the
+  sanctioned way is `flow.capability_define`, from an editor.
 - `explain app/billing/ping.py:5` says what the line carries, by which
   door or package (and how the package's effect is known), the chain
   of calls to the door (`flow.why`), and what a requirement says

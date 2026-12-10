@@ -2011,6 +2011,17 @@ no_unrecorded = true   # optional: a package the lock does not name breaks it to
   package the folder imports that the lock does not name breaks it
   too: "unrecorded package loose: run drift capabilities sync", not
   sure where the call is not.
+- Of a capability no effect tells (one with `functions` and no
+  `effects`: `money`, pointed at), what is held is the calls of its
+  `functions` (those pointed at, and the look-alikes confirmed): each
+  call worked out to be to one of them outside `only_in` breaks it, as
+  a call of a mark does under `calls`. One that is sure (by an import,
+  or the one function of the name in its file: Effect summaries, "A
+  sure call") blocks; one worked out by its name alone is said and
+  not counted. `only_in` is where they may be called from
+  (`app/billing/**`), so naming only the sanctioned function there
+  would leave every call of it outside. A look-alike that was not
+  confirmed is none of its functions and never breaks it.
 - A file the folder leaves out (`ignore`, `node_modules`, ...) is not
   the folder's edge, and breaks nothing.
 - Its fingerprint is of the requirement, the capability, the file,
@@ -2220,9 +2231,15 @@ functions = ["app/money.py::add", "app/money.py::Money.round"]
   refused. The census and a requirement decide this one way
   (`Capabilities::carried`).
 - **`functions`** are the functions a person pointed at, each
-  `file::function`. They are ways of the capability whatever they do.
-  What a function looks like (a fingerprint) is not read yet and will
-  be a key of its own.
+  `file::function`, and the look-alikes they confirmed. They are ways
+  of the capability whatever they do.
+- **`fingerprint`** is what the function pointed at looked like when
+  it was (`f1-` and twelve hexadecimal digits: Fingerprints and
+  look-alikes, below), written by `flow.capability_define`. The census
+  says whether it has changed since; anything else is refused.
+- **`dismissed`** are look-alikes a person said are not ways of it,
+  each `file::function`: never suggested again, wherever their lines
+  move.
 - A capability that is wrong refuses the file, as any entry does: a
   name that is not such a name, two of one name, an effect that is
   none, something excepted that is under none of the effects, an empty
@@ -2243,7 +2260,9 @@ the last one, or changes the one called `was`; `uncapability` takes
 one out; `sanction` sets the sanctioned ways of one and leaves the
 rest of it, making a table with only the name for a capability drift
 ships that the folder has said nothing of, and taking the line out
-(and such a table with it) when handed no places.
+(and such a table with it) when handed no places; `confirm` puts a
+look-alike among a capability's `functions` (once) and out of its
+`dismissed`, and `dismiss` puts one among its `dismissed` (once).
 
 ## The census over capabilities
 
@@ -2362,6 +2381,144 @@ that checkout:
 - **Configuration is everywhere.** The environment is read in many
   functions that are each called once; the count is true, and the
   ways worth reading are the first few.
+
+## Fingerprints and look-alikes
+
+Some kinds of work have no effect to tell them by: money arithmetic,
+validation, a feature-flag check, authentication in one framework, a
+retry loop, paging. A person points at the function that is the way
+(`flow.capability_point`, then `flow.capability_define`), and drift
+takes its fingerprint and finds the functions shaped like it. Those
+are **look-alikes**: suggestions, and nothing more. A look-alike is
+never a way of a capability, never counted in `ways_total` or
+`ways_sure`, never a break of any requirement, and never blocks. The
+same finds a second retry loop written round another HTTP client:
+it is a look-alike of the sanctioned way even though it is no wrapper
+of it.
+
+**A fingerprint** is worked out from what the read of a file already
+holds (its functions, calls, imports and text) and from the effect
+summaries: nothing is parsed again, and nothing more is kept in the
+Flow cache. It has four parts.
+
+- **Effects**: each effect the function reaches (Effect summaries,
+  above), the sure ones and the rest apart.
+- **Shape**: its parameters, without a receiver (`self`, `cls`,
+  `this`), each name in lower-case words joined by `_` (`maxRetries`
+  and `max_retries` are both `max_retries`); whether it hands a value
+  back (`return` and something after it on its line; a JavaScript
+  arrow whose body is no block; Rust's `->`; what Go writes after its
+  parameters; every Ruby method); whether it is `async`.
+- **Callees**: the functions of the folder its calls are surely worked
+  out to be to, by place, and the name each of its calls ends in, in
+  lower case, with the package where the file imports what the call
+  starts with (`requests.get` is `get` of `requests`).
+- **A normalised body**: the function's text as tokens. Comments and
+  space are dropped, and a Python docstring; a string is `S` and a
+  number `N`; keywords, operators and brackets are kept as written;
+  each name the function is handed or puts a value in (its
+  parameters, and a name written to: `x =`, `a, b =`, `let x`, `for x
+  in`, `as x`, `|x|`, `x =>`, `catch (e)`) is `$1`, `$2`, ... in the
+  order each is first used; its own name is `F`; a module the file
+  imports whole, where a name is taken from it (`requests` of
+  `requests.get`), is `M`; and every other name (what it calls, a
+  member after `.`, a type) is kept. The tokens come from a small
+  reader of each family of languages (what a comment and a string
+  are, its keywords), not from the tree. From them, the set of the
+  body's **k-grams**: each 5 tokens in a row, hashed with its `$n`
+  numbered again from 1 inside the window, so that one more local
+  early on does not change every window after it.
+
+A body under 24 tokens is **trivial** (a getter, a one-line
+delegation): it is not compared, has no look-alikes, and is none.
+Every number is fixed arithmetic on the text (FNV-1a of each token,
+SplitMix64's finish to mix a window, a fixed MinHash), so a
+fingerprint is the same in every run and on every machine, and after
+a file's scan is written to the cache and read back. Its `id`, `f1-`
+and twelve hexadecimal digits, is the number of the normalised body,
+the count of parameters, and whether it returns and is async: renamed
+copies have one `id`, and `flow.capability_define` keeps it as
+`fingerprint`, so a later census can say the function changed shape.
+The `f1` is the recipe; a change to it changes the version.
+
+**The score** of two functions, from 0 to 1, weighs four parts:
+
+| Part | Weight | What it is |
+|---|---|---|
+| Body | 0.55 | the k-grams both have, over those either has |
+| Callees | 0.2 | the names called and functions surely called by both, over either |
+| Effects | 0.1 | the effects both reach, over either |
+| Shape | 0.15 | the mean of: as many parameters (a half for one more or less), how alike the words of their names are, both or neither return, both or neither async |
+
+A part neither function has (no calls, no effects) is left out and the
+rest weigh as much between them. A function is **suggested** where it
+scores at least 0.6 and their bodies are at least 0.3 alike; at least
+0.8 where neither calls anything, and 0.9 where either is a
+constructor (`__init__`, `initialize`, `constructor`): constructors
+that keep what they are handed are alike by their nature. Each comes
+with what they share, in words: "the same normalised body" or "bodies
+73% alike", "both loop", "both catch an error", "both call `get`,
+`sleep`", "both reach net.http", "the same 3 parameters (url,
+attempts, delay)", "both return a value".
+
+**What is never suggested**: the function itself, a function it is
+written in or that is written in it, one that calls it (a caller is a
+user of the way, not another way of it), a trivial one, what the
+folder leaves out of its ways (`ignore`, `node_modules`, `vendor`, and
+the like), test files where the census leaves them out, and of a
+capability, its own `functions`, `sanctioned` and `dismissed`.
+
+**Fast.** The census over capabilities takes every function's
+fingerprint once, as it counts, with a MinHash of its k-grams in 64
+numbers put in 32 bands of 2: a function that shares a band with the
+one asked about is a candidate, and only candidates are scored
+exactly. On the GitLab checkout (8,462 files, 51,543 functions) that
+takes 2 s once the folder is read and summed up, and a look for one
+function's look-alikes about 0.3 ms; on sqlmap 0.3 s
+and 0.15 ms (a release build, on a machine shared with other work).
+
+**In the census.** A capability whose `functions` or `sanctioned` name
+functions of the folder has, in `flow.capabilities_poll`, its first
+five look-alikes (`lookalikes`, each `suggested: true`) and how many
+more (`lookalikes_more`), left out where it has none; and, where the
+folder keeps a `fingerprint`, `fingerprint` as `{stored, now,
+changed}`. A person confirms one (`confirm` of `flow.config_edit`: it
+is put among the capability's `functions`, and is a way pointed at
+from then on) or dismisses it for good (`dismiss`: it is put in
+`dismissed`, by place, so a line moving keeps it dismissed).
+
+**Pointing.** `flow.capability_point` takes a place and answers the
+function round it: its fingerprint, the capabilities its effects fit
+(by the rule a call of a door carries a capability by: Capabilities,
+above; quiet ones last, then those reached surely, then the heaviest)
+with their first ways, the capabilities that name it already, and its
+look-alikes, a page at a time (`flow.capability_lookalikes`). It
+answers from a census that is done and reads nothing again: handed a
+`workspace` with none, it sets one going and answers with its number.
+`flow.capability_define` makes the function the sanctioned way: of
+the heaviest capability its effects fit that is not quiet, as
+`sanction` writes it; or, where none fits or it is asked (`new`), a
+`[[capability]]` of the name given with the function as its
+`functions` and `sanctioned` and its `fingerprint`. It says which it
+did (`sanctioned`, `defined`, or `pointed` where the folder had a
+capability of that name). `drift capabilities point FILE:LINE` says
+the same at the command line (docs/gate.md).
+
+What it gets wrong, read by hand on flask, sqlmap, juice-shop and the
+GitLab checkout (64 suggestions, at 0.6 and over):
+
+- **Families of small functions match each other**, rightly: Flask's
+  `Scaffold.get` and `post`, sqlmap's `_u8` and `_u16` in four files,
+  juice-shop's Angular services' `get` and `getById`. They are look-
+  alikes; whether they are other ways of one thing is the person's to
+  say, and dismissing is for that.
+- **Ruby's methods all return**, so shape says little between them.
+- **A constructor or a predicate with no call** was the noise before
+  the floors for bodies with nothing called and for constructors.
+- **What tells a local is what is written to it**, by the text: a
+  name bound some other way (a pattern in a `match`, a `with` in
+  Ruby) is kept by its name, and a renamed copy then looks less alike
+  than it is.
 
 ## The configuration as one thing
 
@@ -2546,7 +2703,7 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.summary_cancel` | `summary`                                  | Calls it off and forgets it |
 | `flow.summary_wait` | `summary`                                    | For tests: does not answer until the summaries are done |
 | `flow.config`  | `workspace`                                       | Everything that sets what is looked for, as one thing (above) |
-| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire`, `capability`, `uncapability`, `sanction` |
+| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire`, `capability`, `uncapability`, `sanction`, `confirm`, `dismiss` |
 | `flow.config_try` | `workspace`, `as`, `language`, `query?`, `symbols?` | `{places, truncated, problem}`: where the rule would find its places, nothing written |
 | `flow.capabilities_start` | `workspace`, `summary?`, `depth?`      | `{capabilities, listing}`: a number for the census over capabilities (above). A folder has one at a time |
 | `flow.capabilities_poll` | `capabilities`, and any of `capability`, `offset`, `limit`, `chains` | `{done, cancelled, phase, files, read, tests_left_out, problems, truncated, unfinished, total, capabilities}`: each capability as `{name, title, does, effects, except, quiet, folder, ways_total, ways_sure, vias, files, sanctioned, sanctioned_missing, offset, more, groups}`, each group `{via, language, from, total, ways}` |
@@ -2555,6 +2712,9 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.capabilities_promote` | as propose, and `accept?`, `by?`      | What propose says, and `{wrote, accepted, waits_for_seal}`: writes the rules, the lock where needed, and what breaks it today as accepted |
 | `flow.capabilities_demote` | `workspace`, `capability`             | `{capability, removed, edits, orphaned, path, waits_for_seal}`: takes the requirement over the capability out, keeps the capability, says its accepted entries orphaned |
 | `flow.capabilities_wait` | `capabilities`                          | For tests: does not answer until the census is over |
+| `flow.capability_point` | `capabilities` or `workspace`, `file`, `line`, `column`, `limit?` | `{capabilities, done, function, fingerprint, trivial, fits, named_by, lookalikes, more}`, or `{capabilities, done: false, started}` while the census is going (Fingerprints and look-alikes, above) |
+| `flow.capability_lookalikes` | `capabilities`, `place`, `offset?`, `limit?` | `{place, offset, lookalikes, more}`: a page of a function's look-alikes |
+| `flow.capability_define` | `workspace`, `capabilities?`, `name`, `title?`, `does?`, `file`, `function`, `new?` | `{did, capability, place, fingerprint, edits, path, written, waits_for_seal}`: `did` is `sanctioned`, `defined` or `pointed` |
 | `flow.census_start` | `workspace`, `kinds?`                        | `{census, listing}`: a number for the census. A folder has one at a time |
 | `flow.census_poll` | `census`                                      | `{done, cancelled, phase, files, read, tests_left_out, families, problems}`: `phase` is what it is doing (`reading`, `counting`, `done`, `cancelled`); each family as `{kind, title, calls, uses, ways, libraries, callees}`, and each way as `{kind, function, file, place, at, calls, direct, callers, unsure, caller_sites}` (The census, above) |
 | `flow.census_propose` | `census`, `kind`, `places`                 | `{kind, requirement, mark, edits, written, allowed, breaks, already, path, problem}`: what choosing would write and would break, nothing written |
