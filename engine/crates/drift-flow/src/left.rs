@@ -33,6 +33,11 @@
 //!    as its tests are not (docs/flow.md, Tests are left out); and of
 //!    a Rust file of the folder's, what is written for its tests
 //!    inside it (`#[cfg(test)]` items, `mod tests`), [`Left::tests_in`].
+//!
+//! Beside these, tooling folders are listed last: a way under
+//! `script/`, `scripts/`, `tools/` or `hack/` at the folder's top is
+//! ranked after the program's own in the census ([`Left::listed_last`]),
+//! and is left out of nothing.
 
 use crate::catalog::Project;
 use crate::only::glob;
@@ -43,6 +48,13 @@ pub const KEPT_FOR_OTHERS: [&str; 4] = ["node_modules", "vendor", "third_party",
 /// The names of directories taken to hold what builds, checks or
 /// measures a program, and is not it.
 pub const TOOLING: [&str; 3] = [".github", "benches", "benchsuite"];
+
+/// The names of directories at the top of a folder taken to hold its
+/// tooling (`script/ghmock`, a mock server for its tests; `scripts/`,
+/// `tools/`, and Go's `hack/`): listed last in the census over
+/// capabilities, after the program's own ways ([`Left::listed_last`]),
+/// and neither left out of it nor of anything else.
+pub const LISTED_LAST: [&str; 4] = ["script", "scripts", "tools", "hack"];
 
 /// What a folder leaves out of its ways. The default leaves nothing
 /// out.
@@ -138,6 +150,19 @@ impl Left {
             from = end.max(start + 1);
         }
         found
+    }
+
+    /// Whether `path`, from the folder, is under one of the tooling
+    /// folders at its top ([`LISTED_LAST`]) and not one the folder
+    /// says is its own: its ways are listed after the program's own.
+    /// Nothing is left out for it.
+    #[must_use]
+    pub fn listed_last(&self, path: &str) -> bool {
+        self.usual
+            && !self.own.iter().any(|pattern| glob(pattern, path))
+            && path
+                .split_once(['/', '\\'])
+                .is_some_and(|(top, _)| LISTED_LAST.contains(&top))
     }
 
     /// Whether anything can be left out.

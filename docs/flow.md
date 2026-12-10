@@ -2448,7 +2448,13 @@ read as its capability (Only here, "Families, read as capabilities").
   `packs/capabilities.toml`. The quiet ones come after all the others,
   in the same order among themselves.
 - **The order of ways** in one capability: the sanctioned ones; then
-  the ways with a sure site, by how many files have a sure call of
+  the program's own ways, and after them, in the same order among
+  themselves, those under a tooling folder at the folder's top
+  (`script/`, `scripts/`, `tools/`, Go's `hack/`; not where the
+  folder's `ignore` says the directory is its own): tooling folders
+  are listed last, and are left out of nothing, so a call there is
+  still a way and still breaks a requirement. Within each: the ways
+  with a sure site, by how many files have a sure call of
   each, then by how many sure calls there are of each, then by all
   calls, by users, and by sites; and last the ways none of whose sites
   is sure, however many call them. Files come before calls because a
@@ -2490,8 +2496,9 @@ that checkout:
   a locator (Dependencies, "Other languages"). sqlmap reaches
   `urllib` through a module of its own (`thirdparty.six.moves`), so
   its HTTP is four ways, none sure.
-- **Code that is not the program's.** `scripts/` and `examples/` are
-  counted as the program is. Vendored code under a directory of one
+- **Code that is not the program's.** `examples/` is counted as the
+  program is, and `scripts/` (with `script/`, `tools/`, `hack/`) is
+  counted and listed last. Vendored code under a directory of one
   of the four names is left out, and so are JavaScript's `test/` and
   `tests/` folders, which the pack now calls tests; a copy kept under
   another name needs an `ignore`.
@@ -2915,7 +2922,7 @@ HTTP Calls? on `requests.get(url)`.
 | `flow.mark`    | `workspace`, `name`, `as` (`source`, `sink`, or `mark`), `kind?` (for a mark: what it is for), `defined?` (`{file, line}`) | `{path, changed, defined}` |
 | `flow.review`  | `workspace`, `fingerprint`, `verdict?` (`fine` or `fix`; left out takes it back), `note?`, `title?` | `{path, changed}` |
 | `flow.catalog` | `workspace`                                       | `{languages, disabled, requirements, problems}`: for each language, its family and the rules in force, its `marks` among them; each rule the folder switches off, as `{name, language, kind, framework, as}`; and what the folder requires |
-| `flow.effects` | `doc`, or `path` and `text?` (left out: the file is read) | `{language, effects, table_only, problems}`: each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native, origin, certain}`, and `package` for a name of a package (Effects, above; Dependencies) |
+| `flow.effects` | `doc`, or `path` and `text?` (left out: the file is read) | `{language, effects, table_only, problems}`: each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native, origin, certain}`, `inside: true` where a package reads the environment for itself (Dependencies, "Handed out"), and `package` for a name of a package (Effects, above; Dependencies) |
 | `flow.packages_start` | `workspace`, `live?`                       | `{packages, listing}`: a number for a read of the folder's packages (Dependencies, above). `live`: read what is installed whatever the lock says. A folder has one at a time |
 | `flow.packages_poll` | `packages`, `chains?`                       | `{done, cancelled, phase, files, read, package, packages_read, packages_wanted, problems, lock}`, and once done `{locked, live, roots, packages, unrecorded, unrecorded_names, unknown, stale, parsed, sites, truncated}`: each package as `{language, name, direct, version, distribution, found, how, digest, reaches, names, native, imports, not_found, files, parsed, cached, millis, cut, dropped}`, each name as `{name, effects, origin, calls, unresolved, recorded}`, each effect `{effect, certain, via}` and its `chain` if asked |
 | `flow.packages_cancel` | `packages`                                | Calls it off and forgets it |

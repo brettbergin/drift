@@ -675,9 +675,10 @@ pub fn capability_census_of(
                 }
             })
             .collect();
+        // Tooling folders are listed last, after the program's own.
         ways.sort_by(|a, b| {
-            (!a.sanctioned, a.unsure_only())
-                .cmp(&(!b.sanctioned, b.unsure_only()))
+            (!a.sanctioned, left.listed_last(&a.file), a.unsure_only())
+                .cmp(&(!b.sanctioned, left.listed_last(&b.file), b.unsure_only()))
                 .then_with(|| b.sure_caller_files.cmp(&a.sure_caller_files))
                 .then_with(|| (b.callers - b.unsure_callers).cmp(&(a.callers - a.unsure_callers)))
                 .then_with(|| b.callers.cmp(&a.callers))
