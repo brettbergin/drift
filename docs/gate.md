@@ -37,7 +37,7 @@ engine/target/release/drift-check --staged --base HEAD
 ```
 drift check [PATH] [--staged | --commit REV] [--base REV | --no-base]
             [--files FILE...] [--format text|json|sarif] [--strict]
-            [--whole] [--verbose] [--owners FILE] [--packs DIR]
+            [--whole] [--all] [--verbose] [--owners FILE] [--packs DIR]
             [--grammars DIR]
 drift gate install | uninstall | status | check-unchecked
 drift gate seal [PATH] [--init] [--key FILE] [--yes] ...
@@ -120,6 +120,12 @@ drift gate accept FINGERPRINT... --why REASON
 - `--format`: `text`, the default (What the text says, below); `json`
   (`--json`) and `sarif` (`--sarif`) for programs. What is wrong is
   said on standard error; the report alone on standard output.
+- `--all`: against a base, the text lists only what the change
+  brings: the breaks that block, in full, and what drift is not sure
+  of that was not so at the base. Breaks accepted or broken before are
+  counted on one line, and what was not sure at the base too. `--all`
+  lists every one of them, as a check with no base always does. JSON
+  and SARIF always have everything.
 - `--verbose` says on standard error how long each part took.
 - `--owners FILE` (or `DRIFT_OWNERS`) pins the owners whose seal
   counts (The seal, below). `gate seal` and `gate accept` are there
@@ -939,7 +945,7 @@ drift gate check-unchecked [PATH] [--json]
 
 | Hook | When git runs it | What drift does |
 |---|---|---|
-| `pre-commit` | `git commit`, before the message | `drift check --staged --base HEAD`. Says what is wrong early: assertions that are not sealed first, then what is broken. `--no-verify` skips it. |
+| `pre-commit` | `git commit`, before the message | `drift check --staged --base HEAD`. Says what is wrong early: assertions that are not sealed first, then what is broken, and of what drift is not sure of only what the change brings (the rest counted). When it lets the commit through it says a line for each thing the change brings that drift is not sure of, and one line that sums up ("drift gate (pre-commit): passed; 1 not sure in this change"). `--no-verify` skips it. |
 | `reference-transaction` | Whenever refs are about to change, whatever asked | **The hold.** Holds each branch about to move to the seal, and checks a commit the gate has not let through. Nothing on a command line skips it. |
 | `pre-push` | `git push`, before anything leaves | Checks what is about to leave that the gate never checked, its seal first. `git push --no-verify` skips it. |
 

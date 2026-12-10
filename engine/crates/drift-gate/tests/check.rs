@@ -640,6 +640,97 @@ fn what_drift_could_not_tell_of_does_not_block_and_is_said_apart() {
     assert!(text.out.contains("Not sure"), "{text:?}");
 }
 
+/// Another write of what drift cannot tell of, in another class.
+const UNSURE_TOO: &str = "
+
+class Queue:
+    def drain(self):
+        db.save(self.waiting)
+";
+
+/// Against a base, what the change brings is said, and what was there
+/// before is counted, not listed: `--all` lists it, and a check with no
+/// base lists everything.
+#[test]
+fn a_check_against_a_base_lists_only_what_the_change_brings_unless_asked_for_all() {
+    let repo = sealed(&format!("{SEALED}{UNSURE}"));
+    repo.write("app.py", &format!("{SEALED}{UNSURE}{UNSURE_TOO}"));
+    let ran = repo.check(&["--base", "HEAD"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(ran.out.contains("app.py:18:9: Encrypted"), "{ran:?}");
+    assert!(!ran.out.contains("app.py:13:9"), "{ran:?}");
+    assert!(
+        ran.out
+            .contains("1 not sure from before this change, not listed (--all lists them)"),
+        "{ran:?}"
+    );
+    for args in [&["--base", "HEAD", "--all"][..], &[][..]] {
+        let ran = repo.check(args);
+        assert_eq!(ran.code, 0, "{ran:?}");
+        assert!(ran.out.contains("app.py:18:9: Encrypted"), "{ran:?}");
+        assert!(ran.out.contains("app.py:13:9: Encrypted"), "{ran:?}");
+        assert!(!ran.out.contains("not listed"), "{ran:?}");
+    }
+}
+
+/// The hook says what the change brings that drift is not sure of,
+/// when it lets a commit through, and only that, with a line that
+/// sums it up; when it refuses, the breaks in full and of what is not
+/// sure only what is new, with a count of the rest.
+#[test]
+fn the_hook_says_what_is_new_and_not_sure_on_a_pass_and_on_a_refusal() {
+    let repo = sealed(&format!("{SEALED}{UNSURE}"));
+    let ran = repo.check(&["gate", "install"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    // Nothing new: one line.
+    repo.write("notes.py", "def notes():\n    return 1\n");
+    repo.git(&["add", "-A"]);
+    let ran = repo.try_git(&["commit", "-q", "-m", "notes"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(!ran.err.contains("app.py:13:9"), "{ran:?}");
+    assert_eq!(
+        ran.err
+            .lines()
+            .filter(|line| line.contains("drift gate (pre-commit): passed"))
+            .count(),
+        1,
+        "{ran:?}"
+    );
+    // A new one: said, and the commit goes in.
+    repo.write("app.py", &format!("{SEALED}{UNSURE}{UNSURE_TOO}"));
+    repo.git(&["add", "-A"]);
+    let ran = repo.try_git(&["commit", "-q", "-m", "queue"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(ran.err.contains("app.py:18:9: Encrypted"), "{ran:?}");
+    assert!(!ran.err.contains("app.py:13:9"), "{ran:?}");
+    assert!(
+        ran.err
+            .contains("drift gate (pre-commit): passed; 1 not sure in this change"),
+        "{ran:?}"
+    );
+    // Refused: the break, and of what is not sure only what is new.
+    let more = UNSURE_TOO
+        .replace("Queue", "Spool")
+        .replace("waiting", "spooled");
+    repo.write("spool.py", &more);
+    repo.write("app.py", &format!("{SEALED}{UNSURE}{UNSURE_TOO}{UNSEALED}"));
+    repo.git(&["add", "-A"]);
+    let ran = repo.try_git(&["commit", "-q", "-m", "update"]);
+    assert_ne!(ran.code, 0, "{ran:?}");
+    assert!(
+        ran.err.contains("Assertion \"Encrypted\" is broken at"),
+        "{ran:?}"
+    );
+    assert!(ran.err.contains("spool.py:5:9: Encrypted"), "{ran:?}");
+    assert!(!ran.err.contains("app.py:13:9"), "{ran:?}");
+    assert!(!ran.err.contains("app.py:18:9"), "{ran:?}");
+    assert!(
+        ran.err
+            .contains("2 not sure from before this change, not listed (--all lists them)"),
+        "{ran:?}"
+    );
+}
+
 #[test]
 fn json_has_a_stable_shape() {
     let repo = committed(APP);

@@ -81,6 +81,10 @@ pub struct Report {
     pub not_sure: Vec<Break>,
     /// The fingerprints of what drift could not tell of at the base.
     pub unsure_before: Vec<String>,
+    /// `--all`: against a base, every break that does not block and
+    /// everything drift could not tell of is listed, and not only what
+    /// the change brings.
+    pub all: bool,
     /// Whether the check, or the base's, stopped at a bound.
     pub truncated: bool,
     /// What the engine said was wrong, that did not stop the check.
@@ -112,6 +116,52 @@ impl Report {
     #[must_use]
     pub fn blocking(&self) -> usize {
         self.count(Status::Blocking)
+    }
+
+    /// Whether only what the change brings is listed: there is a base,
+    /// and `--all` was not asked for.
+    fn change_only(&self) -> bool {
+        self.base.is_some() && !self.all
+    }
+
+    /// What drift could not tell of that the change brings: not so at
+    /// the base. With no base, all of it.
+    #[must_use]
+    pub fn new_not_sure(&self) -> Vec<&Break> {
+        self.not_sure
+            .iter()
+            .filter(|broken| self.base.is_none() || !self.unsure_before(broken))
+            .collect()
+    }
+
+    /// What a hook says of a check that lets a change through: a line
+    /// for each thing drift could not tell of that the change brings,
+    /// and one that sums it up. Nothing of what was there before.
+    #[must_use]
+    pub fn passed(&self, who: &str) -> String {
+        let mut text = String::new();
+        let new = self.new_not_sure();
+        for broken in &new {
+            let _ = writeln!(
+                text,
+                "drift gate: not sure: {}:{}:{}: {}",
+                broken.file, broken.line, broken.column, broken.said
+            );
+            if let Some(carried) = &broken.capability {
+                let _ = writeln!(text, "  why: {}", carried.why);
+            }
+        }
+        let _ = writeln!(
+            text,
+            "drift gate ({who}): passed; {} not sure in this change{}.",
+            new.len(),
+            if new.is_empty() {
+                ""
+            } else {
+                " (said above; it does not block)"
+            }
+        );
+        text
     }
 
     /// The report in `format`.
@@ -297,7 +347,23 @@ impl Report {
             .iter()
             .filter(|broken| broken.status != Status::Blocking)
             .collect();
-        if !others.is_empty() {
+        if !others.is_empty() && self.change_only() {
+            let mut counts = Vec::new();
+            if self.count(Status::Accepted) > 0 {
+                counts.push(format!("{} accepted", self.count(Status::Accepted)));
+            }
+            if self.count(Status::Existing) > 0 {
+                counts.push(format!(
+                    "{} broken before too",
+                    self.count(Status::Existing)
+                ));
+            }
+            let _ = writeln!(
+                text,
+                "Not blocking: {}, not listed (--all lists them).\n",
+                counts.join(", ")
+            );
+        } else if !others.is_empty() {
             let _ = writeln!(text, "Not blocking:");
             for broken in &others {
                 let status = match broken.status {
@@ -312,9 +378,14 @@ impl Report {
             }
             text.push('\n');
         }
-        let (carrying, handed): (Vec<&Break>, Vec<&Break>) = self
-            .not_sure
-            .iter()
+        let listed: Vec<&Break> = if self.change_only() {
+            self.new_not_sure()
+        } else {
+            self.not_sure.iter().collect()
+        };
+        let older = self.not_sure.len() - listed.len();
+        let (carrying, handed): (Vec<&Break>, Vec<&Break>) = listed
+            .into_iter()
             .partition(|broken| broken.capability.is_some());
         if !handed.is_empty() {
             let _ = writeln!(
@@ -347,6 +418,12 @@ impl Report {
                 }
             }
             text.push('\n');
+        }
+        if older > 0 {
+            let _ = writeln!(
+                text,
+                "{older} not sure from before this change, not listed (--all lists them).\n"
+            );
         }
         if let Some(base) = self.base_line() {
             let _ = writeln!(text, "{base}");
