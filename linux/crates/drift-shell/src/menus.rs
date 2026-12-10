@@ -219,6 +219,7 @@ const EDITOR_GROUPS: &[&[(&str, Needs)]] = &[
         ("flow.mark_sink", Needs::Name),
         ("flow.mark_check", Needs::Name),
         ("flow.sanction", Needs::Nothing),
+        ("flow.point_capability", Needs::Nothing),
         ("flow.why_capability", Needs::Nothing),
     ],
     &[
@@ -448,6 +449,8 @@ mod tests {
             .find(|group| group.contains(&"flow.sanction"))
             .unwrap();
         assert_eq!(flow.last(), Some(&"flow.why_capability"));
+        // Make This the Sanctioned Way by pointing, on any line.
+        assert!(flow.contains(&"flow.point_capability"));
         // The going group is gone whole.
         assert_eq!(nothing[0], vec!["code.quick_fix", "code.format"]);
     }

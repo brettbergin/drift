@@ -15,6 +15,7 @@ pub(crate) mod console;
 mod graph;
 pub(crate) mod history;
 mod panel;
+mod point;
 mod rules;
 mod why;
 
@@ -211,6 +212,7 @@ pub fn install(window: &Window) {
     add("flow.mark_check", mark_check);
     add("flow.check_rules", |window| check(window, true));
     add("flow.sanction", adopt::sanction);
+    add("flow.point_capability", point::point_here);
     add("flow.why_capability", why::why_here);
     // Capabilities is a section of the console's.
     add("flow.capabilities", |window| {

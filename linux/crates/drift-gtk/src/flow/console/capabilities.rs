@@ -5,8 +5,10 @@
 //! capability with whether a requirement holds it, and its ways grouped
 //! by what they go through, a page at a time from the engine; on a way,
 //! Why (its chains) and Make This the One Way; on a held one, Add a
-//! Sanctioned Place and Stop Holding; and under it all the packages the
-//! folder uses, with Record in the Lock.
+//! Sanctioned Place and Stop Holding; after its ways, the functions that
+//! look like its sanctioned way, as suggestions with Confirm and Dismiss;
+//! and under it all the packages the folder uses, with Record in the
+//! Lock.
 //!
 //! A census and a read of packages are started and asked after
 //! (`*_start`, `*_poll`) off the window's thread; what is drawn is a
@@ -31,6 +33,7 @@ use drift_shell::capabilities::{
     self as model, Capability, Census, Packages, Proposal, Reached, Way,
 };
 use drift_shell::flow_console::{Config, Requirement, Section};
+use drift_shell::lookalikes;
 
 /// What the section has asked of the engine, and what it answered.
 #[derive(Default)]
@@ -441,6 +444,63 @@ impl Console {
                 self.take_capabilities();
             }
             Err(failure) => self.tell("The lock was not written", &failure.message),
+        }
+    }
+
+    /// The folder's capabilities changed from outside the section (Make
+    /// This the Sanctioned Way...): the census is taken again if one was.
+    pub(crate) fn capabilities_changed(self: &Rc<Self>) {
+        if self.caps.borrow().census.is_some() {
+            self.take_capabilities();
+        }
+    }
+
+    /// Hold `capability` to `place`, from the editor's Make This the
+    /// Sanctioned Way...: what it would write and break, by `census` if
+    /// the section has none done, shown before anything is written.
+    pub(crate) fn hold_to(self: &Rc<Self>, census: u64, capability: &str, place: &str) {
+        {
+            let mut caps = self.caps.borrow_mut();
+            if caps.done.is_none() {
+                caps.done = Some(census);
+            }
+        }
+        self.choose(capability, place);
+    }
+
+    // MARK: Look-alikes
+
+    /// Confirm or Dismiss a look-alike of `capability`: written with
+    /// `flow.config_edit`, then the census is taken again.
+    fn decide(
+        self: &Rc<Self>,
+        capability: &str,
+        called: &str,
+        alike: &str,
+        place: &str,
+        confirm: bool,
+    ) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let Some((workspace, _)) = window.workspace() else {
+            return;
+        };
+        let edit = if confirm {
+            lookalikes::confirm_edit(capability, place)
+        } else {
+            lookalikes::dismiss_edit(capability, place)
+        };
+        match window.engine().run(
+            "flow.config_edit",
+            json!({ "workspace": workspace, "edits": [edit] }),
+        ) {
+            Ok(_) => {
+                self.say(&lookalikes::decided_said(confirm, alike, called));
+                adopt::changed(&window);
+                self.take_capabilities();
+            }
+            Err(failure) => self.tell("Not written", &failure.message),
         }
     }
 
@@ -888,23 +948,8 @@ impl Console {
                 None,
             ));
         }
-        // Looks like (C5): functions shaped like a sanctioned one, as
-        // suggestions. The engine says them as `lookalikes` once it
-        // takes fingerprints; until then there are none, and nothing is
-        // drawn here. Confirming one as a way, and Make This the
-        // Sanctioned Way by pointing (`flow.capability_point`), go here.
-        for alike in &capability.lookalikes {
-            let said = alike
-                .get("place")
-                .or_else(|| alike.get("function"))
-                .and_then(Value::as_str)
-                .unwrap_or("a function");
-            row.add_row(&lines_row(
-                &format!("Looks like the sanctioned way: {said}"),
-                &["A suggestion: never counted as a way, and never blocking."],
-                None,
-                None,
-            ));
+        if let Some(said) = lookalikes::shape_said(capability) {
+            row.add_row(&lines_row(&said, &[], None, None));
         }
         let root = self.root();
         let whys = self.caps.borrow().whys.clone();
@@ -937,6 +982,73 @@ impl Console {
             line.add_suffix(&show);
             row.add_row(&line);
         }
+        // Looks like: functions shaped like a sanctioned one, after the
+        // ways and apart from them; suggestions, never counted.
+        if let Some(looks) = lookalikes::looks_like(capability) {
+            let head = lines_row(&looks.heading, &[&looks.note], None, None);
+            head.add_css_class("drift-caps-group");
+            head.add_css_class("drift-caps-lookalikes");
+            row.add_row(&head);
+            let root = self.root();
+            for alike in &looks.lookalikes {
+                row.add_row(&self.lookalike_row(capability, alike, root.as_deref()));
+            }
+        }
+        row
+    }
+
+    /// A look-alike's row: its function, where it is and how alike, what
+    /// they share; Confirm and Dismiss. Choosing it goes to it.
+    fn lookalike_row(
+        self: &Rc<Self>,
+        capability: &Capability,
+        alike: &lookalikes::Lookalike,
+        root: Option<&std::path::Path>,
+    ) -> adw::PreferencesRow {
+        let evidence = alike.evidence_said();
+        let mark = gtk::Image::from_icon_name("dialog-question-symbolic");
+        mark.set_tooltip_text(Some("A suggestion: not a way, never counted"));
+        mark.add_css_class("dim-label");
+        let row = lines_row(
+            &format!("{}  (looks like)", alike.name()),
+            &[&alike.detail(), &evidence],
+            Some(mark.upcast_ref()),
+            None,
+        );
+        if let Some(column) = row
+            .child()
+            .and_then(|across| across.last_child())
+            .and_downcast::<gtk::Box>()
+        {
+            let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            for (label, confirm) in [("Confirm", true), ("Dismiss", false)] {
+                let decide = button(label, false);
+                decide.set_tooltip_text(Some(if confirm {
+                    "Make it a way of this capability, pointed at"
+                } else {
+                    "Not a way of this capability: never suggested again"
+                }));
+                let weak = Rc::downgrade(self);
+                let (name, called) = (capability.name.clone(), capability.called().to_owned());
+                let (function, place) = (alike.name().to_owned(), alike.place.clone());
+                decide.connect_clicked(move |button| {
+                    button.set_sensitive(false);
+                    if let Some(console) = weak.upgrade() {
+                        console.decide(&name, &called, &function, &place, confirm);
+                    }
+                });
+                buttons.append(&decide);
+            }
+            column.append(&buttons);
+        }
+        let weak = self.window.clone();
+        let path = root.map(|root| root.join(&alike.file));
+        let at = alike.at;
+        goes(&row, move || {
+            if let (Some(window), Some(path)) = (weak.upgrade(), path.as_ref()) {
+                window.go_to(path, at.line, at.column, true);
+            }
+        });
         row
     }
 

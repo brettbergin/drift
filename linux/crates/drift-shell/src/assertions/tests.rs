@@ -1395,3 +1395,97 @@ fn what_is_under_way_is_said_and_its_button_waits() {
         "Checking the assertions: 9000 of 15031 files read..."
     );
 }
+
+/// What `flow.config` and `flow.census_poll` say of a folder once the
+/// families are read as capabilities (docs/capabilities.md, C10): a
+/// family no pack lists any more is a mark of its kind with no symbols
+/// and its `capability`; a requirement over a capability says it; a
+/// family of the census says the capability it is read as.
+#[test]
+fn assertions_read_families_as_capabilities_and_requirements_over_one() {
+    let config: Config = serde_json::from_value(json!({
+        "path": "/f/.drift/flow.toml", "exists": true, "version": "aa",
+        "look": {"depth": 8, "returns": 1, "each": 3, "limit": 500},
+        "usual": {"depth": 8, "returns": 1, "each": 3, "limit": 500},
+        "most": {"depth": 32, "returns": 32, "each": 20, "limit": 5000},
+        "rules": [
+            {"as": "mark", "name": "Python cipher (cryptography, PyCryptodome, PyNaCl)", "kind": "cipher",
+             "framework": null, "language": "python", "symbols": ["Fernet"], "query": null,
+             "defined": null, "argument": null, "builds": false, "from": "pack", "on": true,
+             "overridden": false},
+            {"as": "mark", "name": "Tokens (the capability random)", "kind": "token",
+             "framework": null, "language": null, "symbols": [], "query": null, "defined": null,
+             "argument": null, "builds": false, "from": "pack", "on": true, "overridden": false,
+             "capability": "random"},
+        ],
+        "requirements": [
+            {"name": "One way to encrypt", "from": "", "to": "", "through": null,
+             "message": "use seal", "calls": "cipher", "only_in": ["app/crypto.py::seal"],
+             "by": "call", "unknown": []},
+            {"name": "one way to call out over HTTP", "from": "", "to": "", "through": null,
+             "message": "call app.net.client.request", "calls": null,
+             "only_in": ["app/net/client.py::request"], "by": "call", "unknown": [],
+             "capability": "http", "no_unrecorded": true},
+        ],
+        "capabilities": [],
+    }))
+    .unwrap();
+    // The family is offered by its kind, as it always was.
+    let calls = choices(&config, "calls", "");
+    assert!(
+        calls
+            .iter()
+            .any(|choice| choice.value == "token" && choice.title == "Tokens (token)"),
+        "{calls:?}"
+    );
+    let groups = config.groups("");
+    assert_eq!(groups[0].title, "Every language \u{b7} Marks");
+    let token = &config.rules[groups[0].rules[0]];
+    assert_eq!(
+        token.detail(),
+        "token  \u{b7}  the pack's  \u{b7}  read as the capability random"
+    );
+    assert!(!token.is_folders());
+    // The family's requirement reads as before; the capability's as
+    // what it is, and stands by the check like any other.
+    assert_eq!(
+        config.requirements[0].sentence(),
+        "Calls of cipher are made only in app/crypto.py::seal"
+    );
+    let http = &config.requirements[1];
+    assert_eq!(
+        http.sentence(),
+        "Calls that carry http are made only in app/net/client.py::request"
+    );
+    assert_eq!(
+        standing(http, None).said(),
+        standing(&config.requirements[0], None).said()
+    );
+    assert!(!side_count(&config, None).is_empty());
+
+    let census: Census = serde_json::from_value(json!({
+        "done": true, "cancelled": false, "files": 3, "read": 3, "tests_left_out": 0,
+        "problems": [],
+        "families": [
+            {"kind": "cipher", "title": "Encryption", "capability": "encryption", "calls": 1, "uses": 1,
+             "ways": [{"kind": "direct", "function": "seal", "file": "app/crypto.py",
+                       "place": "app/crypto.py::seal", "at": place(3, 4), "calls": 1,
+                       "direct": [{"callee": "Fernet", "shown": "Fernet",
+                                   "rule": "Python cipher (cryptography, PyCryptodome, PyNaCl)",
+                                   "at": place(4, 11), "text": "return Fernet(KEY).encrypt(data)"}],
+                       "callers": 0, "unsure": 0, "caller_sites": []}],
+             "libraries": ["Python cipher (cryptography, PyCryptodome, PyNaCl)"],
+             "callees": [{"callee": "Fernet", "shown": "Fernet", "calls": 1}]},
+            {"kind": "auth", "title": "auth", "calls": 0, "uses": 0, "ways": [],
+             "libraries": [], "callees": []},
+        ],
+    }))
+    .unwrap();
+    assert_eq!(census.families[0].heading(), "Encryption (cipher)");
+    assert_eq!(
+        census.families[0].counts_read_as(),
+        "1 way, 1 use  \u{b7}  read as the capability encryption"
+    );
+    assert_eq!(census.families[1].counts_read_as(), "0 ways, 0 uses");
+    assert_eq!(census.families[0].called(), "Fernet 1");
+}

@@ -1317,7 +1317,7 @@ impl Console {
             row.set_title(&esc(&family.heading()));
             row.set_subtitle(&esc(&assertions::soft(&format!(
                 "{}  \u{b7}  calls {}",
-                family.counts(),
+                family.counts_read_as(),
                 family.called()
             ))));
             row.set_subtitle_lines(3);

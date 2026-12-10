@@ -2717,8 +2717,8 @@ as much to lay out, and a census of GitLab (820 ways) drawn that way,
 whole, on every change, held the window for half a minute after each
 action (docs/linux.md).
 
-**Make This the Sanctioned Way...** (`flow.sanction`, in Flow and in
-the editor's menu) starts from a function: with the caret on or in
+**Make This the Sanctioned Way of a Family...** (`flow.sanction`, in
+Flow and in the editor's menu) starts from a function: with the caret on or in
 its definition, it asks what the function is the one way to do. A
 family the function calls itself, found by a census, is offered
 first and leads to the same confirmation as Make This the One Way.
@@ -2785,6 +2785,31 @@ it is doing and the last census stays shown.
   what is installed is another).
   **Record in the Lock** (`flow.lock_write`) is on only where a dry
   run says the lock differs, and says in words what it changed.
+
+- **Looks like.** Under a capability whose sanctioned way is a
+  function of the folder's, after its ways and apart from them, the
+  functions shaped like it (`lookalikes`, Fingerprints and
+  look-alikes, above), each with where it is, how alike, and what
+  they share: suggestions, counted in nothing and never blocking.
+  **Confirm** makes one a way of the capability, pointed at
+  (`confirm` of `flow.config_edit`); **Dismiss** says it is not one,
+  and it is not suggested again (`dismiss`). Either takes the census
+  again. Where the function pointed at changed shape since, it says
+  so.
+- **Make This the Sanctioned Way...** (`flow.point_capability`, in
+  the editor's menu) points at the function the caret is in
+  (`flow.capability_point`; a census is taken first if the folder
+  has none done) and shows what it looks like (its parameters,
+  whether it hands a value back, what it reaches) and, first, its
+  look-alikes, each going to where it is. Then: **Sanction in <the
+  capability its effects fit>** and **Hold <it> to It...** (the
+  console's Make This the One Way, with what it would write and
+  break), where its effects fit one that is not quiet; and always
+  **Make a Capability of It**, from words (money rounding: a
+  capability `money-rounding` of the folder's own, by
+  `flow.capability_define`, kept by the function's fingerprint).
+  This is how a kind of work with no effect (money arithmetic,
+  validation, a feature-flag check) gets a sanctioned way.
 
 Assertions shows a requirement over a capability as its sentence
 ("Calls that carry HTTP calls are made only in ...") with how it

@@ -419,7 +419,7 @@ pub(crate) fn accept_asking(window: &Window, breaks: Vec<Value>, what: &str) {
 
 /// The function the caret is on or in, and its file from the folder's
 /// root.
-fn function_here(window: &Window, root: &Path) -> Option<(String, Function)> {
+pub(super) fn function_here(window: &Window, root: &Path) -> Option<(String, Function)> {
     let editor = window.editor()?;
     let file = window
         .documents()

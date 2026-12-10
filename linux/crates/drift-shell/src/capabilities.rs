@@ -598,10 +598,16 @@ pub struct Capability {
     #[serde(default)]
     pub groups: Vec<Group>,
     /// Functions shaped like a sanctioned one (C5, `lookalikes`):
-    /// suggestions, never ways. An engine that does not say them yet
-    /// leaves this empty.
+    /// suggestions, never ways (`crate::lookalikes`).
     #[serde(default)]
     pub lookalikes: Vec<Value>,
+    /// How many more look-alikes there are than those said.
+    #[serde(default)]
+    pub lookalikes_more: u64,
+    /// Whether the function pointed at changed shape since it was,
+    /// where the folder keeps its fingerprint.
+    #[serde(default)]
+    pub fingerprint: Option<crate::lookalikes::ShapeChange>,
 }
 
 impl Capability {

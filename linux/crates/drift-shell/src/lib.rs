@@ -32,6 +32,7 @@ pub mod icons;
 pub mod kept;
 pub mod keys;
 pub mod languages;
+pub mod lookalikes;
 pub mod lsp;
 pub mod markdown;
 pub mod menus;

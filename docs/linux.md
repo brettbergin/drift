@@ -941,8 +941,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
   breaks broken, not sure and accepted, and a form for each kind;
   Find the Ways, the census, with Make This the One Way; and Accepted
   Breaks. Two commands: Gate Status (`flow.gate_status`) and Make
-  This the Sanctioned Way... (`flow.sanction`, in the editor's menu
-  too).
+  This the Sanctioned Way of a Family... (`flow.sanction`, in the
+  editor's menu too).
   - It answers at once on a large folder (B1, measured on GitLab's
     `app/` and `lib/`, 15,031 files read, 820 ways in 9 families, a
     release build under Xvfb at 2560x1440, scale 2). Before, each
@@ -1005,7 +1005,21 @@ Each is usable on its own; screenshots go in the PR that lands it.
   the window), and Why Is This a Capability? shows the chain in a
   popover. Two commands: Capabilities (`flow.capabilities`) and Why
   Is This a Capability? (`flow.why_capability`, in the editor's menu
-  too, named for the capability the line carries).
+  too, named for the capability the line carries). Under a capability
+  whose sanctioned way is a function of the folder's, after its ways
+  and apart from them, Looks Like: the functions shaped like it (C5),
+  each with where it is, how alike and what they share, and Confirm
+  (`confirm` of `flow.config_edit`) and Dismiss (`dismiss`), after
+  which the census is taken again; a suggestion is never counted.
+  Make This the Sanctioned Way... (`flow.point_capability`, in the
+  editor's menu) points at the function the caret is in
+  (`flow.capability_point`, taking a census first if there is none),
+  shows what it looks like and its look-alikes first, then makes it
+  the sanctioned way (`flow.capability_define`) of the capability its
+  effects fit, or of a capability of the folder's own named in words,
+  or holds the capability it fits to it through Make This the One
+  Way. The model is `drift-shell::lookalikes`; the dialog is
+  `drift-gtk/src/flow/point.rs`.
   - Measured on a copy of a GitLab checkout (8,464 files read, 9
     capabilities, Configuration and secrets 275 ways in 211 files), a
     debug build under Xvfb at 2880x1800, scale 2: the census is

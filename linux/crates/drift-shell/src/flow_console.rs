@@ -111,6 +111,10 @@ pub struct Rule {
     pub on: bool,
     #[serde(default)]
     pub overridden: bool,
+    /// Of a family the packs once listed and no pack's rule is of any
+    /// more: the capability it is read as. It has no symbols.
+    #[serde(default)]
+    pub capability: Option<String>,
 }
 
 impl Rule {
@@ -140,7 +144,9 @@ impl Rule {
         if self.builds {
             parts.push("builds".to_owned());
         }
-        if !self.symbols.is_empty() {
+        if let Some(capability) = &self.capability {
+            parts.push(format!("read as the capability {capability}"));
+        } else if !self.symbols.is_empty() {
             parts.push(self.symbols.join(", "));
         } else if self.query.is_some() {
             parts.push("by a query".to_owned());
