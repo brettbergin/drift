@@ -154,3 +154,37 @@ fn the_census_as_json_counts_lines_from_one() {
     assert_eq!(way["place"], "app.py::home", "{report}");
     assert_eq!(way["shown"][0]["at"]["line"], 5, "{way}");
 }
+
+/// `capabilities explain` on a call of go-md2man's kind of name, one
+/// whose package reads the environment only for itself: it says the
+/// package uses what it reads inside, and it is not sure
+/// (docs/flow.md, "Handed out").
+#[test]
+fn explain_says_a_package_reads_the_environment_only_for_itself() {
+    let repo = Repo::new();
+    let fixture = checkout().join("engine/crates/drift-flow/tests/apps/env_handed/go");
+    copy(&fixture.join("gomod"), &repo.beside("gomod"));
+    for file in ["go.mod", "main.go", ".drift/flow.toml"] {
+        repo.write(
+            file,
+            &fs::read_to_string(fixture.join("app").join(file)).unwrap(),
+        );
+    }
+    repo.commit("first");
+    let ran = repo.check(&["capabilities", "explain", "main.go:6"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(
+        ran.out
+            .contains("fake.example/envpkg.Render reaches env (not sure)"),
+        "{ran:?}"
+    );
+    assert!(
+        ran.out.contains("uses inside, and does not hand out"),
+        "{ran:?}"
+    );
+    let ran = repo.check(&["capabilities", "explain", "main.go:7"]);
+    assert!(
+        ran.out.contains("fake.example/envpkg.Token reaches env\n"),
+        "{ran:?}"
+    );
+}

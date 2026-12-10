@@ -130,6 +130,11 @@ pub struct WaySite {
     /// out for a door of a pack's table.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub certain: Option<bool>,
+    /// Of a name of a package: what it reads of the environment the
+    /// package uses inside and does not hand out of the name
+    /// (docs/flow.md, "Handed out"). Written out only where so.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub inside: bool,
     /// Of a name of a package: whether the site counts as sure
     /// ([`crate::EffectSite::holds`]): `sure`, and `certain` or by
     /// the lock. A door of a pack's table counts where it is `sure`,
@@ -429,6 +434,7 @@ fn way_site(site: &EffectSite, sure: bool, holds: bool, packages: &Packages) -> 
     WaySite {
         origin: site.origin,
         certain: of_package.then_some(site.certain),
+        inside: site.inside,
         holds: of_package.then_some(holds),
         package: of_package
             .then(|| {
