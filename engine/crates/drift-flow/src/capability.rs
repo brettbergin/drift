@@ -15,9 +15,9 @@
 //! lists or is under one (`net.http` under `net`), and is not one it
 //! excepts or under one of those ([`Capability::carries`]).
 //!
-//! What a function looks like (its shape, its body) is not part of a
-//! capability yet: a fingerprint is to be a key of its own beside
-//! `functions`, and nothing here reads one.
+//! What the function a person pointed at looked like then is kept as
+//! `fingerprint` (`crate::Fingerprint::id`), and the look-alikes they
+//! dismissed for good as `dismissed` (`crate::lookalike`).
 
 use std::fs;
 
@@ -71,6 +71,15 @@ pub struct Capability {
     /// `net.http`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub claims: Vec<String>,
+    /// What the sanctioned function looked like when a person pointed
+    /// at it ([`crate::Fingerprint::id`]): a later read tells by it
+    /// whether it changed. A folder's own only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// The look-alikes a person dismissed for good, each
+    /// `file::function`. A folder's own only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dismissed: Vec<String>,
 }
 
 /// The weight of a capability a folder adds and says none of.
@@ -149,6 +158,13 @@ pub struct CapabilityEntry {
     /// The effects a call of one of `packages` is claimed by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claims: Option<Vec<String>>,
+    /// What the function pointed at looked like then
+    /// ([`crate::Fingerprint::id`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// The look-alikes dismissed for good, each `file::function`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dismissed: Vec<String>,
 }
 
 /// Whether `name` is lower-case words and numbers with hyphens
@@ -161,6 +177,22 @@ fn kebab(name: &str) -> bool {
                     .chars()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         })
+}
+
+/// Whether `said` is a fingerprint as drift writes one
+/// ([`crate::Fingerprint::id`]): its recipe's version, `f` and a
+/// number, then `-` and twelve hexadecimal digits.
+fn fingerprint_written(said: &str) -> bool {
+    let Some((recipe, number)) = said.split_once('-') else {
+        return false;
+    };
+    recipe.len() > 1
+        && recipe.starts_with('f')
+        && recipe[1..].chars().all(|c| c.is_ascii_digit())
+        && number.len() == 12
+        && number
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
 /// What is wrong with `entry` on its own, if anything is.
@@ -207,6 +239,7 @@ fn wrong(entry: &CapabilityEntry) -> Option<String> {
     for (key, places) in [
         ("functions", &entry.functions),
         ("sanctioned", &entry.sanctioned),
+        ("dismissed", &entry.dismissed),
     ] {
         if places.iter().any(|place| place.trim().is_empty()) {
             return Some(format!(
@@ -233,6 +266,14 @@ fn wrong(entry: &CapabilityEntry) -> Option<String> {
         return Some(format!(
             "the capability \"{name}\" claims no effect: leave claims out for the roots of its \
              effects"
+        ));
+    }
+    if let Some(said) = &entry.fingerprint
+        && !fingerprint_written(said)
+    {
+        return Some(format!(
+            "the capability \"{name}\" has the fingerprint \"{said}\": a fingerprint is what drift \
+             wrote when the function was pointed at (\"f1-\" and twelve hexadecimal digits)"
         ));
     }
     if entry.weight == Some(0) {
@@ -345,6 +386,8 @@ impl Capabilities {
                 weight: entry.weight.unwrap_or(USUAL_WEIGHT),
                 packages: Vec::new(),
                 claims: Vec::new(),
+                fingerprint: None,
+                dismissed: Vec::new(),
             });
         }
         (Self { all }, problems)
@@ -418,6 +461,8 @@ impl Capabilities {
                 .map(|package| package.trim().to_string())
                 .collect();
             made.claims = entry.claims.clone().unwrap_or_default();
+            made.fingerprint.clone_from(&entry.fingerprint);
+            made.dismissed.clone_from(&entry.dismissed);
             made.folder = true;
             if made.effects.is_empty() && made.functions.is_empty() {
                 problems.push(format!(

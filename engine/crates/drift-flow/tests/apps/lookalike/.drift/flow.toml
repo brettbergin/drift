@@ -1,0 +1,7 @@
+# Nothing at the runtime's edge tells money: a person pointed.
+[[capability]]
+name = "money"
+title = "Money arithmetic"
+does = "do arithmetic on money"
+functions = ["app/money.py::round_money"]
+sanctioned = ["app/money.py::round_money"]
