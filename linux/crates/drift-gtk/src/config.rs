@@ -211,6 +211,24 @@ fn changed_elsewhere() -> bool {
     })
 }
 
+/// Says what this shell comes with for `kind`, which the engine does
+/// not know (a command's key): the database keeps it beside what the
+/// person set, so that a key set back to drift's own is drift's again.
+/// Nothing without a database.
+pub fn seed(kind: &str, entries: serde_json::Map<String, Value>) {
+    let engine = LIVE.with(|live| {
+        let live = live.borrow();
+        live.as_ref()?
+            .kept
+            .as_ref()
+            .map(|(engine, _)| engine.clone())
+    });
+    let Some(engine) = engine else { return };
+    if let Err(failure) = engine.run("config.seed", json!({ "kind": kind, "entries": entries })) {
+        crate::log::problem("what drift comes with could not be kept", &failure.message);
+    }
+}
+
 /// Whether the settings are kept in the database.
 pub fn kept() -> bool {
     LIVE.with(|live| {

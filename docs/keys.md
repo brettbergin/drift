@@ -4,7 +4,9 @@ Every menu item in drift is a command with a name, and a key you can
 change in Settings > Keys. The keys you give are kept in drift's
 settings database with the rest of your settings, on the Mac and on
 Linux ([config.md](config.md), The settings database), and every
-window takes a change in at once.
+window takes a change in at once. The keys the commands come with are
+kept there too, as drift's: a key you set back to its command's own is
+drift's again (`drift ctl config.list '{"kind": "key"}'` shows both).
 
 A `keys.toml` is still a way to hand drift keys: put one in drift's
 settings folder, `~/.config/drift` (`$XDG_CONFIG_HOME/drift` when that

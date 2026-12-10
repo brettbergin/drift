@@ -216,33 +216,48 @@ pub fn hooks_dir(repo: &Repo) -> Result<PathBuf, String> {
         .join(repo.git(&["rev-parse", "--git-path", "hooks"])?))
 }
 
-/// When and where the gate was installed: `drift/gate.toml` under git's
+/// When and where the gate was installed: `drift/gate.json` under git's
 /// own folder.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Installed {
     /// When, RFC 3339.
     pub at: String,
     /// The drift that installed it.
+    #[serde(default)]
     pub drift: String,
     /// The commit checked out then, if there was one.
+    #[serde(default)]
     pub commit: Option<String>,
     /// The folder the hooks were written to.
+    #[serde(default)]
     pub hooks: String,
     /// What every branch, here and of a remote, was at then: commits
     /// that were there before the gate, which it is not asked about.
+    #[serde(default)]
     pub heads: Vec<String>,
 }
 
 /// Where the record of the install is, under git's own folder.
 #[must_use]
 pub fn record(git_dir: &Path) -> PathBuf {
+    git_dir.join("drift/gate.json")
+}
+
+/// Where a drift before 0.1.57 wrote the record, as TOML. Read where it
+/// is the only one, and taken away when the gate is installed again or
+/// uninstalled.
+fn record_before(git_dir: &Path) -> PathBuf {
     git_dir.join("drift/gate.toml")
 }
 
 /// The record of the install, if the gate is installed.
 #[must_use]
 pub fn installed(git_dir: &Path) -> Option<Installed> {
-    let table: toml::Table = toml::from_str(&fs::read_to_string(record(git_dir)).ok()?).ok()?;
+    if let Ok(text) = fs::read_to_string(record(git_dir)) {
+        return serde_json::from_str(&text).ok();
+    }
+    let table: toml::Table =
+        toml::from_str(&fs::read_to_string(record_before(git_dir)).ok()?).ok()?;
     let word = |key: &str| table.get(key).and_then(toml::Value::as_str);
     Some(Installed {
         at: word("at")?.to_string(),
@@ -262,7 +277,6 @@ pub fn installed(git_dir: &Path) -> Option<Installed> {
 }
 
 fn write_record(repo: &Repo, git_dir: &Path, hooks: &Path) -> Result<(), String> {
-    let word = |text: &str| toml::Value::String(text.to_string()).to_string();
     let commit = repo.commit_of("HEAD").ok();
     let mut heads: Vec<String> = repo
         .git(&[
@@ -278,23 +292,22 @@ fn write_record(repo: &Repo, git_dir: &Path, hooks: &Path) -> Result<(), String>
         .collect();
     heads.sort();
     heads.dedup();
-    let mut text = String::from(
-        "# drift's gate was installed in this repository (`drift gate install`).\n\
-         # `drift gate status` reads this to say which commits made since were\n\
-         # never checked. `drift gate uninstall` removes it.\n",
-    );
-    text.push_str(&format!("at = {}\n", word(&ledger::now())));
-    text.push_str(&format!("drift = {}\n", word(drift_kernel::version())));
-    text.push_str(&format!(
-        "commit = {}\n",
-        word(commit.as_deref().unwrap_or(""))
-    ));
-    text.push_str(&format!("hooks = {}\n", word(&hooks.to_string_lossy())));
-    text.push_str("heads = [\n");
-    for head in &heads {
-        text.push_str(&format!("  {},\n", word(head)));
-    }
-    text.push_str("]\n");
+    // What `drift gate status` reads to say which commits made since
+    // were never checked, and `drift gate uninstall` removes.
+    let installed = Installed {
+        at: ledger::now(),
+        drift: drift_kernel::version().to_string(),
+        commit,
+        hooks: hooks.to_string_lossy().into_owned(),
+        heads,
+    };
+    keep_record(git_dir, &installed)
+}
+
+/// Writes `installed` as the record of the install.
+fn keep_record(git_dir: &Path, installed: &Installed) -> Result<(), String> {
+    let mut text = serde_json::to_string_pretty(installed).map_err(|why| why.to_string())?;
+    text.push('\n');
     let path = record(git_dir);
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).map_err(|why| format!("{}: {why}", folder.display()))?;
@@ -449,8 +462,15 @@ fn install_in(asked: &Asked) -> Result<String, String> {
         write_program(&path, &wanted)?;
     }
     let git_dir = repo.common_dir()?;
-    if installed(&git_dir).is_none() {
-        write_record(&repo, &git_dir, &dir)?;
+    match installed(&git_dir) {
+        None => write_record(&repo, &git_dir, &dir)?,
+        // A record an earlier drift wrote as TOML is written as it now
+        // is, saying what it said, and the old file taken away.
+        Some(before) if !record(&git_dir).exists() => {
+            keep_record(&git_dir, &before)?;
+            let _ = fs::remove_file(record_before(&git_dir));
+        }
+        Some(_) => {}
     }
     Ok(format!(
         "drift gate: installed in {}\n{said}  they run {program}\n\
@@ -505,6 +525,7 @@ fn uninstall_in(asked: &Asked) -> Result<String, String> {
     }
     // The ledger stays: what was checked was checked.
     let _ = fs::remove_file(record(&git_dir));
+    let _ = fs::remove_file(record_before(&git_dir));
     Ok(format!(
         "drift gate: taken out of {}\n{said}",
         dir.display()

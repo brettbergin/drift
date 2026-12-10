@@ -216,6 +216,49 @@ struct SettingsDatabaseTests: ColorTesting {
         #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("config.toml").path))
     }
 
+    @Test("The commands' default keys are seeded as drift's, not the person's, and a key set to its default is not kept as theirs")
+    func seededKeys() throws {
+        let folder = try scratch("settings-keys")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let defaults = [
+            Keymap.Default(command: "pane.zoom", key: "Shift+Cmd+Return"),
+            Keymap.Default(command: "file.revert", key: nil),
+        ]
+        #expect(KeptSettings.keyEntries(defaults) == [
+            "pane.zoom": .string(KeyChord("Shift+Cmd+Return")?.description ?? ""), "file.revert": .string(""),
+        ])
+        let session = try EngineSession()
+        let database = try EngineSettingsDatabase(session: session, path: folder.appendingPathComponent("drift.sqlite").path)
+        try database.seedKeys(defaults)
+
+        struct Got: Decodable {
+            var origin: String?
+            var value: JSONValue?
+        }
+        struct Name: Encodable {
+            var kind = "key"
+            var name: String
+        }
+        let zoom = try session.run(.configGet, Name(name: "pane.zoom"), as: Got.self)
+        #expect(zoom.origin == "seed")
+        #expect(zoom.value == .string(KeyChord("Shift+Cmd+Return")?.description ?? ""))
+        // Nothing is the person's: the keys read as before.
+        let location = DriftConfigLocation(directory: folder, database: database)
+        #expect(database.entries("key").isEmpty)
+        #expect(location.readKeys() == nil || location.readKeys()?.entries.isEmpty == true)
+
+        // A key set to what the command comes with is drift's again.
+        var draft = SettingsDraft()
+        draft.set("pane.zoom", to: .string(KeyChord("Shift+Cmd+Return")?.description ?? ""), in: .keys)
+        try SettingsStore(location: location).apply(draft)
+        let exported = try session.run(.configExport, JSONValue.object([:]), as: JSONValue.self)
+        #expect(exported["kinds"]?["key"] == nil)
+        // One set to another key is theirs.
+        draft.set("pane.zoom", to: .string("f6"), in: .keys)
+        try SettingsStore(location: location).apply(draft)
+        #expect(database.entries("key").map(\.name) == ["pane.zoom"])
+    }
+
     @Test("What the engine seeds is what the shell comes with: every setting's standard value, and every theme")
     func seed() throws {
         let file = URL(fileURLWithPath: #filePath)

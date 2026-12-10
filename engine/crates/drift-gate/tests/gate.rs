@@ -478,7 +478,7 @@ fn install_is_the_same_done_twice_and_uninstall_leaves_nothing() {
         .iter()
         .map(|name| read(name))
         .collect();
-    let installed = fs::read_to_string(repo.root().join(".git/drift/gate.toml")).unwrap();
+    let installed = fs::read_to_string(repo.root().join(".git/drift/gate.json")).unwrap();
     for script in &first {
         assert!(script.starts_with("#!/bin/sh\n# drift gate\n"), "{script}");
         assert!(
@@ -494,7 +494,7 @@ fn install_is_the_same_done_twice_and_uninstall_leaves_nothing() {
         .collect();
     assert_eq!(first, second);
     assert_eq!(
-        fs::read_to_string(repo.root().join(".git/drift/gate.toml")).unwrap(),
+        fs::read_to_string(repo.root().join(".git/drift/gate.json")).unwrap(),
         installed,
         "when it was installed is not written again"
     );
@@ -565,6 +565,46 @@ fn hook_states(status: &Value) -> Vec<(String, String)> {
             )
         })
         .collect()
+}
+
+#[test]
+fn a_record_an_earlier_drift_wrote_as_toml_is_read_and_written_again_as_json() {
+    let repo = committed(APP_CHECKED);
+    assert_eq!(repo.check(&["gate", "install"]).code, 0);
+    // As drift wrote it up to 0.1.56.
+    let json = repo.root().join(".git/drift/gate.json");
+    let toml = repo.root().join(".git/drift/gate.toml");
+    let commit = head(&repo);
+    fs::remove_file(&json).unwrap();
+    fs::write(
+        &toml,
+        format!(
+            "# drift's gate was installed in this repository (`drift gate install`).\nat = \"2026-12-01T10:00:00Z\"\ndrift = \"0.1.50\"\ncommit = \"{commit}\"\nhooks = \"{}\"\nheads = [\n  \"{commit}\",\n]\n",
+            hooks(&repo).display()
+        ),
+    )
+    .unwrap();
+
+    let ran = repo.check(&["gate", "status", "--json"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let status = ran.json();
+    assert_eq!(status["installed"]["at"], json!("2026-12-01T10:00:00Z"));
+    assert_eq!(status["installed"]["drift"], json!("0.1.50"));
+    assert_eq!(status["installed"]["commit"], json!(commit));
+    assert!(toml.exists(), "reading it changes nothing");
+
+    // Installed again, it says what it said, as JSON, and the old file is gone.
+    assert_eq!(repo.check(&["gate", "install"]).code, 0);
+    assert!(!toml.exists());
+    let kept: Value = serde_json::from_str(&fs::read_to_string(&json).unwrap()).unwrap();
+    assert_eq!(kept["at"], json!("2026-12-01T10:00:00Z"));
+    assert_eq!(kept["drift"], json!("0.1.50"));
+    assert_eq!(kept["heads"], json!([commit]));
+
+    // And uninstalling leaves neither.
+    fs::write(&toml, "at = \"2026-12-01T10:00:00Z\"\n").unwrap();
+    assert_eq!(repo.check(&["gate", "uninstall"]).code, 0);
+    assert!(!toml.exists() && !json.exists());
 }
 
 #[test]
