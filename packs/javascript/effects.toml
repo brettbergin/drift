@@ -18,10 +18,10 @@
 # How it is read:
 #
 # - `module` is the module as a file imports it, and "" is the globals.
-#   A built-in can be imported as "fs" or as "node:fs": each spelling
-#   has its own door, one after the other, with the same names. Change
-#   both. A module that has only the "node:" spelling (node:sqlite) has
-#   one door.
+#   A built-in is written once, bare ("fs"): a file that asks for
+#   "node:fs" gets the same door, and a site says "fs". A module that
+#   has only the "node:" spelling (node:sqlite) is written with it, and
+#   is then a door only for a file that writes it so.
 # - `names` are the names in that module, however the file took them
 #   (require, import of the whole module, of a name, under another
 #   name). A dotted name is a member: "promises.readFile" in "fs" is
@@ -29,6 +29,12 @@
 #   `process.env`.
 # - "default" is the module itself, called or constructed: what
 #   `require("better-sqlite3")` hands back, or the default import.
+# - `args = 0` is a call handed nothing: `new Date()`, not `new Date(0)`.
+# - `mode` says which thing a call is handed tells writing from reading
+#   (`fs.openSync(path, "w")`), and `writes = true` a mention a value
+#   is put in (`process.env.X = "1"`). docs/packs.md has each.
+# - `globalThis.fetch`, `window.fetch` and `self.fetch` are the global
+#   `fetch` (`globals` in flow.toml).
 # - A name is the effect where it is called or constructed (`new`).
 #   With `uses = true` any mention of it is (`process.env.HOME`).
 # - A name a file defines or imports from elsewhere is not the global
@@ -56,27 +62,12 @@ names = ["request", "get"]
 
 [[door]]
 effect = "net.http"
-module = "node:http"
-names = ["request", "get"]
-
-[[door]]
-effect = "net.http"
 module = "https"
 names = ["request", "get"]
 
 [[door]]
 effect = "net.http"
-module = "node:https"
-names = ["request", "get"]
-
-[[door]]
-effect = "net.http"
 module = "http2"
-names = ["connect"]
-
-[[door]]
-effect = "net.http"
-module = "node:http2"
 names = ["connect"]
 
 # The globals every browser has, and Node since 18 (fetch), 22
@@ -95,27 +86,12 @@ names = ["connect", "createConnection", "Socket"]
 
 [[door]]
 effect = "net.raw"
-module = "node:net"
-names = ["connect", "createConnection", "Socket"]
-
-[[door]]
-effect = "net.raw"
 module = "tls"
 names = ["connect"]
 
 [[door]]
 effect = "net.raw"
-module = "node:tls"
-names = ["connect"]
-
-[[door]]
-effect = "net.raw"
 module = "dgram"
-names = ["createSocket"]
-
-[[door]]
-effect = "net.raw"
-module = "node:dgram"
 names = ["createSocket"]
 
 [[door]]
@@ -134,17 +110,7 @@ names = ["createServer"]
 
 [[door]]
 effect = "net"
-module = "node:http"
-names = ["createServer"]
-
-[[door]]
-effect = "net"
 module = "https"
-names = ["createServer"]
-
-[[door]]
-effect = "net"
-module = "node:https"
 names = ["createServer"]
 
 [[door]]
@@ -154,17 +120,7 @@ names = ["createServer", "createSecureServer"]
 
 [[door]]
 effect = "net"
-module = "node:http2"
-names = ["createServer", "createSecureServer"]
-
-[[door]]
-effect = "net"
 module = "net"
-names = ["createServer", "Server"]
-
-[[door]]
-effect = "net"
-module = "node:net"
 names = ["createServer", "Server"]
 
 [[door]]
@@ -172,30 +128,10 @@ effect = "net"
 module = "tls"
 names = ["createServer"]
 
-[[door]]
-effect = "net"
-module = "node:tls"
-names = ["createServer"]
-
 # A name looked up.
 [[door]]
 effect = "net.dns"
 module = "dns"
-names = [
-    "lookup", "lookupService", "resolve", "resolve4", "resolve6",
-    "resolveAny", "resolveCaa", "resolveCname", "resolveMx",
-    "resolveNaptr", "resolveNs", "resolvePtr", "resolveSoa", "resolveSrv",
-    "resolveTxt", "reverse", "promises.lookup", "promises.lookupService",
-    "promises.resolve", "promises.resolve4", "promises.resolve6",
-    "promises.resolveAny", "promises.resolveCaa", "promises.resolveCname",
-    "promises.resolveMx", "promises.resolveNaptr", "promises.resolveNs",
-    "promises.resolvePtr", "promises.resolveSoa", "promises.resolveSrv",
-    "promises.resolveTxt", "promises.reverse",
-]
-
-[[door]]
-effect = "net.dns"
-module = "node:dns"
 names = [
     "lookup", "lookupService", "resolve", "resolve4", "resolve6",
     "resolveAny", "resolveCaa", "resolveCname", "resolveMx",
@@ -218,22 +154,10 @@ names = [
     "resolveTxt", "reverse",
 ]
 
-[[door]]
-effect = "net.dns"
-module = "node:dns/promises"
-names = [
-    "lookup", "lookupService", "resolve", "resolve4", "resolve6",
-    "resolveAny", "resolveCaa", "resolveCname", "resolveMx",
-    "resolveNaptr", "resolveNs", "resolvePtr", "resolveSoa", "resolveSrv",
-    "resolveTxt", "reverse",
-]
-
 # ----------------------------------------------------------------------
 # fs: files
 # ----------------------------------------------------------------------
 
-# `open` is here, under reading, because that is what it does when it
-# is not told otherwise (flags "r"); what it is told is not read.
 [[door]]
 effect = "fs.read"
 module = "fs"
@@ -243,44 +167,35 @@ names = [
     "read", "readSync", "readv", "readvSync", "stat", "statSync", "lstat",
     "lstatSync", "fstat", "fstatSync", "statfs", "statfsSync", "exists",
     "existsSync", "access", "accessSync", "realpath", "realpathSync",
-    "open", "openSync", "openAsBlob", "glob", "globSync",
+    "openAsBlob", "glob", "globSync",
     "promises.readFile", "promises.readdir", "promises.opendir",
     "promises.readlink", "promises.stat", "promises.lstat",
     "promises.statfs", "promises.access", "promises.realpath",
-    "promises.open", "promises.glob",
+    "promises.glob",
 ]
 
+# `open` reads unless the flags it is handed say otherwise: "w", "a",
+# "ax", "r+". Flags that are not written out (a name, a number) leave
+# it unsure.
 [[door]]
 effect = "fs.read"
-module = "node:fs"
-names = [
-    "readFile", "readFileSync", "createReadStream", "readdir",
-    "readdirSync", "opendir", "opendirSync", "readlink", "readlinkSync",
-    "read", "readSync", "readv", "readvSync", "stat", "statSync", "lstat",
-    "lstatSync", "fstat", "fstatSync", "statfs", "statfsSync", "exists",
-    "existsSync", "access", "accessSync", "realpath", "realpathSync",
-    "open", "openSync", "openAsBlob", "glob", "globSync",
-    "promises.readFile", "promises.readdir", "promises.opendir",
-    "promises.readlink", "promises.stat", "promises.lstat",
-    "promises.statfs", "promises.access", "promises.realpath",
-    "promises.open", "promises.glob",
-]
+module = "fs"
+names = ["open", "openSync", "promises.open"]
+mode = { arg = 1, write = "[wax+]" }
 
 [[door]]
 effect = "fs.read"
 module = "fs/promises"
 names = [
     "readFile", "readdir", "opendir", "readlink", "stat", "lstat",
-    "statfs", "access", "realpath", "open", "glob",
+    "statfs", "access", "realpath", "glob",
 ]
 
 [[door]]
 effect = "fs.read"
-module = "node:fs/promises"
-names = [
-    "readFile", "readdir", "opendir", "readlink", "stat", "lstat",
-    "statfs", "access", "realpath", "open", "glob",
-]
+module = "fs/promises"
+names = ["open"]
+mode = { arg = 1, write = "[wax+]" }
 
 # Written, made, removed, renamed, or its mode, owner or times changed.
 [[door]]
@@ -307,38 +222,7 @@ names = [
 
 [[door]]
 effect = "fs.write"
-module = "node:fs"
-names = [
-    "writeFile", "writeFileSync", "appendFile", "appendFileSync",
-    "createWriteStream", "write", "writeSync", "writev", "writevSync",
-    "mkdir", "mkdirSync", "mkdtemp", "mkdtempSync", "rm", "rmSync",
-    "rmdir", "rmdirSync", "unlink", "unlinkSync", "rename", "renameSync",
-    "copyFile", "copyFileSync", "cp", "cpSync", "truncate", "truncateSync",
-    "ftruncate", "ftruncateSync", "chmod", "chmodSync", "fchmod",
-    "fchmodSync", "lchmod", "lchmodSync", "chown", "chownSync", "fchown",
-    "fchownSync", "lchown", "lchownSync", "utimes", "utimesSync",
-    "futimes", "futimesSync", "lutimes", "lutimesSync", "link", "linkSync",
-    "symlink", "symlinkSync", "promises.writeFile", "promises.appendFile",
-    "promises.mkdir", "promises.mkdtemp", "promises.rm", "promises.rmdir",
-    "promises.unlink", "promises.rename", "promises.copyFile",
-    "promises.cp", "promises.truncate", "promises.chmod",
-    "promises.lchmod", "promises.chown", "promises.lchown",
-    "promises.utimes", "promises.lutimes", "promises.link",
-    "promises.symlink",
-]
-
-[[door]]
-effect = "fs.write"
 module = "fs/promises"
-names = [
-    "writeFile", "appendFile", "mkdir", "mkdtemp", "rm", "rmdir", "unlink",
-    "rename", "copyFile", "cp", "truncate", "chmod", "lchmod", "chown",
-    "lchown", "utimes", "lutimes", "link", "symlink",
-]
-
-[[door]]
-effect = "fs.write"
-module = "node:fs/promises"
 names = [
     "writeFile", "appendFile", "mkdir", "mkdtemp", "rm", "rmdir", "unlink",
     "rename", "copyFile", "cp", "truncate", "chmod", "lchmod", "chown",
@@ -350,9 +234,9 @@ names = [
 # ----------------------------------------------------------------------
 
 # Any mention of `process.env` is a read: `process.env.HOME`,
-# `process.env["HOME"]`, `const { HOME } = process.env`. Setting one
-# (`process.env.X = "1"`) is written the same way and is not told
-# apart here.
+# `process.env["HOME"]`, `const { HOME } = process.env`. One a value is
+# put in, or that is deleted, is `env.write`: `process.env.X = "1"`,
+# `delete process.env.X`.
 [[door]]
 effect = "env"
 module = ""
@@ -366,10 +250,18 @@ names = ["env"]
 uses = true
 
 [[door]]
-effect = "env"
-module = "node:process"
+effect = "env.write"
+module = ""
+names = ["process.env"]
+uses = true
+writes = true
+
+[[door]]
+effect = "env.write"
+module = "process"
 names = ["env"]
 uses = true
+writes = true
 
 # ----------------------------------------------------------------------
 # proc: other programs
@@ -387,20 +279,7 @@ names = [
 
 [[door]]
 effect = "proc"
-module = "node:child_process"
-names = [
-    "exec", "execSync", "execFile", "execFileSync", "spawn", "spawnSync",
-    "fork",
-]
-
-[[door]]
-effect = "proc"
 module = "cluster"
-names = ["fork"]
-
-[[door]]
-effect = "proc"
-module = "node:cluster"
 names = ["fork"]
 
 # ----------------------------------------------------------------------
@@ -411,13 +290,19 @@ names = ["fork"]
 # nothing, `new Date()` (and `Date()`, which hands back the time as
 # text). `new Date(0)`, `new Date(text)` and `Date.parse(text)` read
 # no clock. The door is matched where `Date` is constructed or called
-# with no arguments, and nowhere else: not as a type, not as
-# `instanceof Date`.
+# with no arguments (`args = 0`), and nowhere else: not as a type, not
+# as `instanceof Date`.
+[[door]]
+effect = "clock"
+module = ""
+names = ["Date"]
+args = 0
+
 [[door]]
 effect = "clock"
 module = ""
 names = [
-    "Date", "Date.now", "performance.now", "process.hrtime",
+    "Date.now", "performance.now", "process.hrtime",
     "process.hrtime.bigint", "Temporal.Now.instant",
     "Temporal.Now.zonedDateTimeISO", "Temporal.Now.plainDateTimeISO",
     "Temporal.Now.plainDateISO", "Temporal.Now.plainTimeISO",
@@ -430,17 +315,7 @@ names = ["hrtime", "hrtime.bigint"]
 
 [[door]]
 effect = "clock"
-module = "node:process"
-names = ["hrtime", "hrtime.bigint"]
-
-[[door]]
-effect = "clock"
 module = "perf_hooks"
-names = ["performance.now"]
-
-[[door]]
-effect = "clock"
-module = "node:perf_hooks"
 names = ["performance.now"]
 
 # ----------------------------------------------------------------------
@@ -467,15 +342,6 @@ names = [
     "webcrypto.randomUUID",
 ]
 
-[[door]]
-effect = "random.secure"
-module = "node:crypto"
-names = [
-    "randomBytes", "randomFill", "randomFillSync", "randomInt",
-    "randomUUID", "getRandomValues", "webcrypto.getRandomValues",
-    "webcrypto.randomUUID",
-]
-
 # ----------------------------------------------------------------------
 # crypto: the primitives
 # ----------------------------------------------------------------------
@@ -486,18 +352,6 @@ names = [
 [[door]]
 effect = "crypto.cipher"
 module = "crypto"
-names = [
-    "createCipheriv", "createDecipheriv", "createCipher", "createDecipher",
-    "publicEncrypt", "privateDecrypt", "privateEncrypt", "publicDecrypt",
-    "subtle.encrypt", "subtle.decrypt", "subtle.wrapKey",
-    "subtle.unwrapKey", "webcrypto.subtle.encrypt",
-    "webcrypto.subtle.decrypt", "webcrypto.subtle.wrapKey",
-    "webcrypto.subtle.unwrapKey",
-]
-
-[[door]]
-effect = "crypto.cipher"
-module = "node:crypto"
 names = [
     "createCipheriv", "createDecipheriv", "createCipher", "createDecipher",
     "publicEncrypt", "privateDecrypt", "privateEncrypt", "publicDecrypt",
@@ -526,14 +380,6 @@ names = [
 
 [[door]]
 effect = "crypto.digest"
-module = "node:crypto"
-names = [
-    "createHash", "createHmac", "hash", "subtle.digest",
-    "webcrypto.subtle.digest",
-]
-
-[[door]]
-effect = "crypto.digest"
 module = ""
 names = ["crypto.subtle.digest"]
 
@@ -548,14 +394,6 @@ names = [
 
 [[door]]
 effect = "crypto.sign"
-module = "node:crypto"
-names = [
-    "createSign", "createVerify", "sign", "verify", "subtle.sign",
-    "subtle.verify", "webcrypto.subtle.sign", "webcrypto.subtle.verify",
-]
-
-[[door]]
-effect = "crypto.sign"
 module = ""
 names = ["crypto.subtle.sign", "crypto.subtle.verify"]
 
@@ -563,15 +401,6 @@ names = ["crypto.subtle.sign", "crypto.subtle.verify"]
 [[door]]
 effect = "crypto.kdf"
 module = "crypto"
-names = [
-    "pbkdf2", "pbkdf2Sync", "scrypt", "scryptSync", "hkdf", "hkdfSync",
-    "subtle.deriveBits", "subtle.deriveKey", "webcrypto.subtle.deriveBits",
-    "webcrypto.subtle.deriveKey",
-]
-
-[[door]]
-effect = "crypto.kdf"
-module = "node:crypto"
 names = [
     "pbkdf2", "pbkdf2Sync", "scrypt", "scryptSync", "hkdf", "hkdfSync",
     "subtle.deriveBits", "subtle.deriveKey", "webcrypto.subtle.deriveBits",
@@ -616,17 +445,7 @@ names = ["log", "error", "warn", "info", "debug", "trace", "dir", "table"]
 
 [[door]]
 effect = "stream"
-module = "node:console"
-names = ["log", "error", "warn", "info", "debug", "trace", "dir", "table"]
-
-[[door]]
-effect = "stream"
 module = "process"
-names = ["stdout.write", "stderr.write"]
-
-[[door]]
-effect = "stream"
-module = "node:process"
 names = ["stdout.write", "stderr.write"]
 
 # ----------------------------------------------------------------------
@@ -642,11 +461,6 @@ names = ["process.dlopen"]
 [[door]]
 effect = "native"
 module = "process"
-names = ["dlopen"]
-
-[[door]]
-effect = "native"
-module = "node:process"
 names = ["dlopen"]
 
 # ----------------------------------------------------------------------
@@ -796,6 +610,20 @@ effect = "env"
 module = "bun"
 names = ["env"]
 uses = true
+
+[[door]]
+effect = "env.write"
+module = ""
+names = ["Bun.env"]
+uses = true
+writes = true
+
+[[door]]
+effect = "env.write"
+module = "bun"
+names = ["env"]
+uses = true
+writes = true
 
 [[door]]
 effect = "proc"

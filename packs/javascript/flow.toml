@@ -60,6 +60,20 @@ imports = '''
   (#eq? @require "require"))
 '''
 
+# What may be a mention of one of the runtime's doors whose mention is
+# its effect (effects.toml, `uses = true`): `process.env`. A name, or a
+# chain of names, as @use; what holds names that are no mention, as
+# @skip.
+uses = '''
+(member_expression) @use
+(identifier) @use
+(import_statement) @skip
+'''
+
+# The names of the object every global name is a member of too:
+# `window.fetch` and `globalThis.fetch` are the door `fetch` is.
+globals = ["globalThis", "window", "self"]
+
 # The methods the language's own values have. A call of one on
 # something (`parts.join(",")`) is taken to be the language's, and is
 # not followed by its name to a function of the folder's in another

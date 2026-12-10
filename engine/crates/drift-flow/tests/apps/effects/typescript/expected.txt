@@ -23,10 +23,14 @@
 # and each that must not be one in `// not: <reason>`; this file is
 # those, gathered.
 #
-# Two rules here are the table's and not yet the format's (see the
-# comments in packs/javascript/effects.toml): `Date` is the clock only
-# when it is constructed with nothing (`new Date()`), and "default" is
-# the module itself constructed (`new Database()` of better-sqlite3).
+# Two rules here are said by the table (docs/packs.md): `Date` is the
+# clock only when it is constructed with nothing (`args = 0`), and
+# "default" is the module itself constructed (`new Database()` of
+# better-sqlite3).
+#
+# A site says a built-in's module bare ("fs" for a file that wrote
+# "node:fs"): the test takes "node:" off both before it compares, but
+# for node:sqlite, which has no other spelling.
 
 client.ts:16:net.http:node:https:request
 client.ts:23:fs.read:fs/promises:readFile

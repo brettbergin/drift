@@ -19,9 +19,13 @@
 # - `module` is the import path, whatever the file calls the package
 #   (`import mrand "math/rand"`, `import . "os"`). "" is the builtins.
 # - `names` are the package's names. A dotted name is a member:
-#   "Client.Do" in "net/http" is the method `Do` of an `http.Client`,
-#   whatever the value is called; "DefaultClient.Do" is that method
-#   on the package's own variable, as it is written.
+#   "DefaultClient.Do" in "net/http" is that method on the package's
+#   own variable, as it is written.
+# - `typed = true` is for methods of a type: "Client.Do" in "net/http"
+#   is the method `Do` of an `http.Client`, whatever the value is
+#   called. Which type a value has is not known here, so a call of
+#   `.Do` on anything, in a file that imports "net/http", is said as
+#   a site that is not sure, and never more.
 # - A name is the effect where it is called. With `uses = true` any
 #   mention of it is (`os.Stdout`, `rand.Reader`).
 # - A blank import (`import _ "..."`) calls nothing and is no site.
@@ -42,23 +46,35 @@
 effect = "net.http"
 module = "net/http"
 names = [
-    "Get", "Head", "Post", "PostForm", "Client.Do", "Client.Get",
-    "Client.Head", "Client.Post", "Client.PostForm", "DefaultClient.Do",
+    "Get", "Head", "Post", "PostForm", "DefaultClient.Do",
     "DefaultClient.Get", "DefaultClient.Head", "DefaultClient.Post",
-    "DefaultClient.PostForm", "Transport.RoundTrip",
-    "DefaultTransport.RoundTrip",
+    "DefaultClient.PostForm", "DefaultTransport.RoundTrip",
 ]
+
+[[door]]
+effect = "net.http"
+module = "net/http"
+names = [
+    "Client.Do", "Client.Get", "Client.Head", "Client.Post",
+    "Client.PostForm", "Transport.RoundTrip",
+]
+typed = true
 
 # Listening is `net`, whatever is spoken: a server is a socket opened
 # for others, and says nothing of what this program asks of the world.
 [[door]]
 effect = "net"
 module = "net/http"
+names = ["ListenAndServe", "ListenAndServeTLS", "Serve", "ServeTLS"]
+
+[[door]]
+effect = "net"
+module = "net/http"
 names = [
-    "ListenAndServe", "ListenAndServeTLS", "Serve", "ServeTLS",
     "Server.ListenAndServe", "Server.ListenAndServeTLS", "Server.Serve",
     "Server.ServeTLS",
 ]
+typed = true
 
 [[door]]
 effect = "net"
@@ -66,8 +82,13 @@ module = "net"
 names = [
     "Listen", "ListenTCP", "ListenUDP", "ListenIP", "ListenUnix",
     "ListenUnixgram", "ListenPacket", "ListenMulticastUDP",
-    "ListenConfig.Listen", "ListenConfig.ListenPacket",
 ]
+
+[[door]]
+effect = "net"
+module = "net"
+names = ["ListenConfig.Listen", "ListenConfig.ListenPacket"]
+typed = true
 
 [[door]]
 effect = "net"
@@ -77,21 +98,36 @@ names = ["Listen"]
 [[door]]
 effect = "net"
 module = "net/rpc"
-names = ["Accept", "Server.Accept"]
+names = ["Accept"]
+
+[[door]]
+effect = "net"
+module = "net/rpc"
+names = ["Server.Accept"]
+typed = true
 
 # A socket dialed that is not plainly HTTP by its door.
 [[door]]
 effect = "net.raw"
 module = "net"
-names = [
-    "Dial", "DialTimeout", "DialTCP", "DialUDP", "DialIP", "DialUnix",
-    "Dialer.Dial", "Dialer.DialContext",
-]
+names = ["Dial", "DialTimeout", "DialTCP", "DialUDP", "DialIP", "DialUnix"]
+
+[[door]]
+effect = "net.raw"
+module = "net"
+names = ["Dialer.Dial", "Dialer.DialContext"]
+typed = true
 
 [[door]]
 effect = "net.raw"
 module = "crypto/tls"
-names = ["Dial", "DialWithDialer", "Dialer.Dial", "Dialer.DialContext"]
+names = ["Dial", "DialWithDialer"]
+
+[[door]]
+effect = "net.raw"
+module = "crypto/tls"
+names = ["Dialer.Dial", "Dialer.DialContext"]
+typed = true
 
 [[door]]
 effect = "net.raw"
@@ -119,11 +155,19 @@ effect = "net.dns"
 module = "net"
 names = [
     "LookupHost", "LookupIP", "LookupAddr", "LookupCNAME", "LookupMX",
-    "LookupNS", "LookupSRV", "LookupTXT", "Resolver.LookupHost",
-    "Resolver.LookupIP", "Resolver.LookupIPAddr", "Resolver.LookupNetIP",
-    "Resolver.LookupAddr", "Resolver.LookupCNAME", "Resolver.LookupMX",
-    "Resolver.LookupNS", "Resolver.LookupSRV", "Resolver.LookupTXT",
+    "LookupNS", "LookupSRV", "LookupTXT",
 ]
+
+[[door]]
+effect = "net.dns"
+module = "net"
+names = [
+    "Resolver.LookupHost", "Resolver.LookupIP", "Resolver.LookupIPAddr",
+    "Resolver.LookupNetIP", "Resolver.LookupAddr", "Resolver.LookupCNAME",
+    "Resolver.LookupMX", "Resolver.LookupNS", "Resolver.LookupSRV",
+    "Resolver.LookupTXT",
+]
+typed = true
 
 # ----------------------------------------------------------------------
 # fs: files
@@ -197,10 +241,13 @@ names = ["Setenv", "Unsetenv", "Clearenv"]
 [[door]]
 effect = "proc"
 module = "os/exec"
-names = [
-    "Command", "CommandContext", "Cmd.Run", "Cmd.Start", "Cmd.Output",
-    "Cmd.CombinedOutput",
-]
+names = ["Command", "CommandContext"]
+
+[[door]]
+effect = "proc"
+module = "os/exec"
+names = ["Cmd.Run", "Cmd.Start", "Cmd.Output", "Cmd.CombinedOutput"]
+typed = true
 
 [[door]]
 effect = "proc"
@@ -388,17 +435,23 @@ names = ["Key", "Extract", "Expand"]
 [[door]]
 effect = "db"
 module = "database/sql"
+names = ["Open", "OpenDB"]
+
+[[door]]
+effect = "db"
+module = "database/sql"
 names = [
-    "Open", "OpenDB", "DB.Query", "DB.QueryContext", "DB.QueryRow",
-    "DB.QueryRowContext", "DB.Exec", "DB.ExecContext", "DB.Prepare",
-    "DB.PrepareContext", "DB.Begin", "DB.BeginTx", "DB.Ping",
-    "DB.PingContext", "Tx.Query", "Tx.QueryContext", "Tx.QueryRow",
-    "Tx.QueryRowContext", "Tx.Exec", "Tx.ExecContext", "Tx.Prepare",
-    "Tx.PrepareContext", "Stmt.Query", "Stmt.QueryContext", "Stmt.QueryRow",
-    "Stmt.QueryRowContext", "Stmt.Exec", "Stmt.ExecContext",
-    "Conn.QueryContext", "Conn.QueryRowContext", "Conn.ExecContext",
-    "Conn.PrepareContext", "Conn.BeginTx", "Conn.PingContext",
+    "DB.Query", "DB.QueryContext", "DB.QueryRow", "DB.QueryRowContext",
+    "DB.Exec", "DB.ExecContext", "DB.Prepare", "DB.PrepareContext",
+    "DB.Begin", "DB.BeginTx", "DB.Ping", "DB.PingContext", "Tx.Query",
+    "Tx.QueryContext", "Tx.QueryRow", "Tx.QueryRowContext", "Tx.Exec",
+    "Tx.ExecContext", "Tx.Prepare", "Tx.PrepareContext", "Stmt.Query",
+    "Stmt.QueryContext", "Stmt.QueryRow", "Stmt.QueryRowContext",
+    "Stmt.Exec", "Stmt.ExecContext", "Conn.QueryContext",
+    "Conn.QueryRowContext", "Conn.ExecContext", "Conn.PrepareContext",
+    "Conn.BeginTx", "Conn.PingContext",
 ]
+typed = true
 
 # ----------------------------------------------------------------------
 # stream: standard output and error
