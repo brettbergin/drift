@@ -430,7 +430,11 @@ fn way_site(site: &EffectSite, sure: bool, holds: bool, packages: &Packages) -> 
         certain: of_package.then_some(site.certain),
         holds: of_package.then_some(holds),
         package: of_package
-            .then(|| packages.package(package(&site.module)))
+            .then(|| {
+                packages
+                    .owner(&site.module)
+                    .or_else(|| packages.package(package(&site.module)))
+            })
             .flatten()
             .map(|used| WayPackage {
                 name: used.name.clone(),
@@ -504,7 +508,11 @@ pub fn capability_census_of(
             if by.is_empty() {
                 continue;
             }
-            let via = package(&site.module);
+            // Of a package read, its name, which may be a path (Go's).
+            let via = match packages.owner(&site.module) {
+                Some(used) if site.origin != Origin::Table => used.name.as_str(),
+                _ => package(&site.module),
+            };
             // Sure to be the door, and whether it counts: neither
             // where the folder has a file of the package's name.
             let folders_own = all.folders_own(scope.file, *index);

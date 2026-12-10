@@ -225,7 +225,8 @@ fn checked(package: PackageFile) -> Result<Locked, String> {
         let inside = written == name
             || written
                 .strip_prefix(name.as_str())
-                .is_some_and(|rest| rest.starts_with('.'));
+                // A package of Go's is a path: its packages are in it.
+                .is_some_and(|rest| rest.starts_with(['.', '/']));
         if !inside {
             return Err(format!(
                 "{of} has the name \"{written}\", which is not one of its own: a name is written \

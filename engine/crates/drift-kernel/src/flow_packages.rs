@@ -18,7 +18,9 @@
 //! No interpreter is run and nothing is installed: a package is
 //! files, read. Where packages are looked for is the folder's own
 //! virtualenv, what its `.drift/flow.toml` lists (`[dependencies]`),
-//! and `$VIRTUAL_ENV`, which is read here and nowhere deeper.
+//! `$VIRTUAL_ENV`, Go's module cache (`$GOMODCACHE`, `$GOPATH`, the
+//! home folder) and cargo's (`$CARGO_HOME`, the home folder), which
+//! are read here and nowhere deeper.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -39,13 +41,23 @@ use crate::commands::parse;
 use crate::flow::{KeptFiles, PROJECT, Shared, catalogs_for, read_folder, tests_wanted};
 use crate::{CommandError, CommandSpec, Engine};
 
-/// Where drift runs, as far as packages go: `$VIRTUAL_ENV`, if it is
-/// set to something.
+/// Where drift runs, as far as packages go: `$VIRTUAL_ENV`,
+/// `$GOMODCACHE`, the first folder of `$GOPATH`, `$CARGO_HOME` and the
+/// home folder, each if it is set to something.
 pub(crate) fn environment() -> Environment {
-    Environment {
-        virtual_env: std::env::var_os("VIRTUAL_ENV")
+    let path = |name: &str| {
+        std::env::var_os(name)
             .filter(|path| !path.is_empty())
-            .map(PathBuf::from),
+            .map(PathBuf::from)
+    };
+    Environment {
+        virtual_env: path("VIRTUAL_ENV"),
+        go_mod_cache: path("GOMODCACHE"),
+        go_path: std::env::var_os("GOPATH").and_then(|paths| {
+            std::env::split_paths(&paths).find(|path| !path.as_os_str().is_empty())
+        }),
+        cargo_home: path("CARGO_HOME"),
+        home: path("HOME"),
     }
 }
 

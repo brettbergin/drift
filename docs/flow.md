@@ -651,7 +651,7 @@ part of that plan: a file's own sites, by the runtime's names, in
 Python, JavaScript, TypeScript, TSX, Go, Rust and Ruby. What a
 function reaches through the functions it calls is "Effect
 summaries", below; what a package the folder uses reaches is
-"Dependencies", below that, for Python so far.
+"Dependencies", below that, for Python and Go so far.
 Python is shown first; Rust and Ruby say what is called in their own
 ways, below.
 
@@ -745,7 +745,7 @@ And nowhere else:
   `axios.get(url)` have no effect in a file read alone
   (`flow.effects`). In a folder a call of a package's name is a site
   by what the package was read to reach (Dependencies, below), for
-  Python so far.
+  Python and Go so far.
 - A name handed to the function it is used in is that function's
   (`def wait(time): time.sleep(1)`, `func wait(time clock)`), and so
   is one a function declares before it uses it (`http := client()`,
@@ -1199,14 +1199,133 @@ calls followed 12 deep through re-exports; what is left out is said
 
 **Other languages.** A language is given packages by a locator
 (`Locator` in `engine/crates/drift-flow/src/packages.rs`,
-`packages_python.rs` for Python): where its packages are, which
-import is which package, which files of one are read, what a relative
-import is, and the outline of a file (its classes and their bases,
-what is bound at its top). JavaScript needs `node_modules` and each
-package's `package.json` (`main`, `exports`); Go its module cache and
-`go.mod`; Rust `~/.cargo/registry` by `Cargo.lock`; Ruby its gems by
-`Gemfile.lock`. None is written yet: a call of a package in those
-languages is still no site.
+`packages_python.rs` for Python, `packages_go.rs` for Go): where its
+packages are, which import is which package, which files of one are
+read, and either the outline of a file (Python's classes and their
+bases, what is bound at its top) or a reading of its own (Go). A
+locator may know the folder it is for (`for_folder`: Go's `go.mod`),
+say what a file imports and what a call is of in its own way
+(`imports`, `called`), and read a package itself (`read`); each has
+a default, which is Python's way. JavaScript needs `node_modules` and
+each package's `package.json` (`main`, `exports`); Rust
+`~/.cargo/registry` by `Cargo.lock`; Ruby its gems by
+`Gemfile.lock`.
+
+### Go
+
+A Go program's modules are read where Go put them, by the same rules
+of what holds and of the lock as Python's packages. The lock names a
+module by its path, with the version `go.mod` requires (`language =
+"go"`, `name = "github.com/go-resty/resty/v2"`, `version =
+"v2.17.2"`), and a name the folder calls by its import path and its
+name: `github.com/go-resty/resty/v2.New`,
+`golang.org/x/crypto/bcrypt.GenerateFromPassword`.
+
+**Which module.** An import whose first part has a dot and that is
+not under one of the folder's own modules (each `go.mod` in it, a few
+folders deep) is a package of a module: the longest `require` or
+`replace` of the folder's `go.mod` files the path starts with, or,
+with none, the module its host lays out (`github.com/a/b`, and a
+`/vN` after it). Anything else is the standard library's.
+
+**Where it is.** In this order:
+
+1. a `replace` with a folder: that folder (one inside the folder is
+   the folder's own code, and not read as a module); a `replace`
+   with a version is that module at that version, below;
+2. `vendor/<module>` of the folder, with its version from
+   `vendor/modules.txt`;
+3. what `[dependencies] go = [...]` of `.drift/flow.toml` lists, each
+   laid out as `vendor/` or as the module cache;
+4. the module cache: `$GOMODCACHE`, else `$GOPATH/pkg/mod`, else
+   `~/go/pkg/mod`, as drift was started (read once where it starts,
+   never deeper). A module is `<path>@<version>` there, each capital
+   of either written `!` and the small letter
+   (`github.com/!sirupsen/logrus@v1.9.3`).
+
+The version is the one the folder's `go.mod` requires (since Go 1.17
+it lists every module it builds with), else one a module found so far
+requires, else the highest in the cache. Two versions of one module
+in one folder are one: the folder's.
+
+**What is read.** Only the packages (folders) of a module that are
+imported, by the folder or by a module read, and those of the module
+they import, found from each file's imports; all of it where nothing
+says which. Of each, its `.go` files but its tests (`_test.go`), and
+not `testdata`, `vendor`, `examples`, folders that start with `.` or
+`_`, or a module inside the module. A file built only for another
+system is left out, by its name (`_windows.go`, `_js_wasm.go`) or its
+`//go:build` line: what is kept is what is built for Linux or a Mac on
+a 64-bit machine with cgo (`linux`, `darwin`, `unix`, `amd64`,
+`arm64`, `cgo`, any `go1.N`); every other tag is false, so `!purego`
+holds and `appengine` does not. Files for Linux and for a Mac are
+both read, and a function written in each is one name with both
+bodies.
+
+**How it is read.** A module is one package of the lock, and each of
+its folders one module of what it comes to, by import path. A
+function is a place (`Get`), a method is `Type.Method`, and a named
+type is a class with its methods and what it embeds. Go says the type
+of nearly every value, so a call is followed by it, certainly: the
+receiver (`func (c *Client)`), what a function is handed, `x :=
+&T{..}`, `x := T{..}`, `new(T)`, `var x T`, `x := pkg.NewT()` and `a,
+b := f()` by what the function is written to give back, a field of a
+struct (and of what it embeds), and a method's result in a chain
+(`c.R().Get`). A method of one of the standard library's types is the
+table's door when the table names it (`http.Client.Do` on a field
+written `*http.Client`): what is `typed = true` in the table, and
+never sure in a folder's own file, is certain here, since the type is
+written. A call into another package of the module is followed by its
+import; into another module, it goes on in that module, as Python's
+packages do. Then:
+
+- A call on a value whose type is not written anywhere it is read
+  from, or is an interface (`Sender.Send`), is followed by the
+  method's name among the module's types, with Python's safeguards:
+  those of the calling package first, at most three types and sixteen
+  methods, and never a name every value tends to have (`Close`,
+  `Read`, `Write`, `String`, `Get`, ...). What it reaches is not
+  certain.
+- A value at a package's top that a function names (`std.Info(..)`,
+  `NewRandomFromReader(rander)` after `var rander = rand.Reader`) brings in what
+  was done to make it, not certainly.
+- A door handed on and not called (`DialFunc:
+  dialer.DialContext`, `Reader: rand.Reader` where the table names
+  it) is reached by the function that hands it, not certainly: it is
+  called later, by whatever it is handed to.
+- cgo (`import "C"`): every call of `C.name` is `native`, by the
+  table, and so is what reaches it; the module is `native`.
+
+**Constructors.** A function the folder calls that gives back one of
+its module's types (`func New() *Client`, `func Default() *Engine`,
+`func Connect(..) (*Conn, error)`) has the effects of that type too:
+all of its methods and of what it embeds in the module, certain as
+each is, as a class the folder calls has in Python. Go code calls
+methods on values (`c := resty.New(); c.R().Get(url)`), which are no
+sites in the folder; the call of `resty.New` is the one there is, and
+it carries what the client can do. The chain says so:
+
+```text
+fake.example/fakehttp@v1.2.0/client.go:15  New calls Client.send (of the Client it gives back)
+fake.example/fakehttp@v1.2.0/client.go:26  Client.send reaches net/http.Client.Do: net.http
+```
+
+A function that gives back an interface, or a type of another module,
+has its own effects alone. Inside its module, a constructor called is
+the function and no more.
+
+**What is missed.** What is called through a function in a field or a
+variable (`cfg.DialFunc(ctx, ..)`, a handler registered and called
+later), unless the door is handed on where it is read (above); what
+an interface with more than three implementations in the module does
+(`afero.Fs.Open`: `viper.ReadInConfig` reaches no `fs.read`;
+`jwt.SigningMethod.Sign`: `Token.SignedString` no `crypto.sign`);
+methods a type gets from a type of another module it embeds; type
+parameters; what a method value or a closure passed in does; anything
+done by reflection or by `go:linkname`. What can be wrong the other
+way: a constructor's type is all of its methods (`gin.Default` is
+every method of `Engine`, `RunQUIC` and its ciphers too), and a value
+of the module's own with a door's method name is taken by name.
 
 ## The effects lock
 
