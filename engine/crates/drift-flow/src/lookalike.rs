@@ -24,7 +24,7 @@ use crate::Place;
 use crate::capability::Capabilities;
 use crate::graph::File;
 use crate::left::Left;
-use crate::shape::{Fingerprint, calls_from, fingerprint_with, mix};
+use crate::shape::{Fingerprint, Worked, fingerprint_with, mix};
 use crate::summary::{Scope, Summaries};
 use crate::ways::pointed_at;
 
@@ -272,13 +272,29 @@ pub fn score(a: &Fingerprint, b: &Fingerprint) -> (f64, f64, Vec<String>) {
     (hundredths(total), hundredths(body), evidence)
 }
 
-/// The MinHash of `grams`: for each of [`HASHES`] mixes, the least.
+/// The odd multipliers and the additions of the MinHash's
+/// [`HASHES`] functions of a k-gram, `a * gram + b` in 64 bits, its
+/// high half: fixed, from [`mix`].
+fn seeds() -> &'static [(u64, u64); HASHES] {
+    static SEEDS: std::sync::OnceLock<[(u64, u64); HASHES]> = std::sync::OnceLock::new();
+    SEEDS.get_or_init(|| {
+        let mut seeds = [(0u64, 0u64); HASHES];
+        for (at, seed) in seeds.iter_mut().enumerate() {
+            *seed = (mix(2 * at as u64 + 1) | 1, mix(2 * at as u64 + 2));
+        }
+        seeds
+    })
+}
+
+/// The MinHash of `grams`: for each of [`HASHES`] functions, the
+/// least it makes of any of them.
 fn minhash(grams: &[u32]) -> [u32; HASHES] {
     let mut least = [u32::MAX; HASHES];
+    let seeds = seeds();
     for gram in grams {
         let base = u64::from(*gram);
-        for (seed, slot) in least.iter_mut().enumerate() {
-            let value = (mix(base ^ mix(seed as u64 + 1)) >> 32) as u32;
+        for ((times, plus), slot) in seeds.iter().zip(least.iter_mut()) {
+            let value = (base.wrapping_mul(*times).wrapping_add(*plus) >> 32) as u32;
             if value < *slot {
                 *slot = value;
             }
@@ -311,9 +327,9 @@ impl Index {
     /// what `left` leaves out), whose summaries are `all`.
     #[must_use]
     pub fn build(files: &[File], all: &Summaries, left: &Left) -> Self {
-        let from = calls_from(all);
+        let from = Worked::of(all);
         let mut callers: HashMap<Scope, Vec<Scope>> = HashMap::new();
-        for (scope, calls) in &from {
+        for (scope, calls) in &from.from {
             for (_, to) in calls {
                 if to != scope {
                     callers.entry(*to).or_default().push(*scope);

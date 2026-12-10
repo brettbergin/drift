@@ -19,3 +19,5 @@ started, or imported.
 - `app/models.py` has getters, which are too small to be anything.
 - `web/` does the retry in JavaScript twice, beside a loop of another
   kind.
+- `app/settings.py::setting` reads the environment: its effects fit
+  configuration, so pointing at it makes it that capability's way.

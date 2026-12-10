@@ -35,9 +35,10 @@
 //! of languages (what a comment and a string are, and its keywords),
 //! not from the tree: what tells a local from another name is that it
 //! is handed in, or written to (`x = `, `let x`, `for x in`, `as x`,
-//! `|x|`, `x =>`). Every number in a fingerprint is from
-//! [`crate::lasting::stable`] and fixed arithmetic, so it is the same
-//! in every run, on every machine.
+//! `|x|`, `x =>`). Every number in a fingerprint is fixed arithmetic
+//! on its text (FNV-1a of a token, SplitMix64's finish to mix a
+//! window, [`crate::lasting::stable`] for its [`Fingerprint::id`]), so
+//! it is the same in every run, on every machine.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -234,20 +235,21 @@ fn lex(text: &str, family: &str) -> Vec<Token> {
     // (`"`, `'`, `` ` ``, or three of one), counting its lines.
     let to_end = |from: usize, quote: &str, line: &mut u32| -> usize {
         let mut at = from;
+        // Go's raw strings say nothing by a backslash.
+        let escapes = !(quote == "`" && family == "go");
         while at < bytes.len() {
-            if bytes[at] == b'\\' && quote.len() == 1 && quote != "`"
-                || bytes[at] == b'\\' && quote == "`" && family != "go"
-            {
+            if bytes[at] == b'\\' && escapes {
                 at += 2;
                 continue;
             }
-            if text[at..].starts_with(quote) {
+            if bytes[at..].starts_with(quote.as_bytes()) {
                 return at + quote.len();
             }
             if bytes[at] == b'\n' {
                 *line += 1;
-                if quote.len() == 1 && quote != "`" {
-                    // A quote left open ends with its line.
+                if quote.len() == 1 && quote != "`" && !matches!(family, "ruby" | "rust") {
+                    // A quote left open ends with its line, but in the
+                    // languages whose strings go on over lines.
                     return at;
                 }
             }
@@ -629,7 +631,7 @@ pub(crate) fn normalised(
     modules: &HashSet<&str>,
 ) -> Normalised {
     let tokens = lex(text, family);
-    let keywords = keywords(family);
+    let keywords: HashSet<&str> = keywords(family).iter().copied().collect();
     let at = |index: usize| &text[tokens[index].start..tokens[index].end];
     let member = |index: usize| index > 0 && matches!(at(index - 1), "." | "?." | "::" | "&.");
     let parameters = parameters(&tokens, text, family);
@@ -845,12 +847,13 @@ fn returns(tokens: &[Token], text: &str, family: &str) -> bool {
     })
 }
 
-/// A token's number in a window: a name the function is handed (`$n`)
-/// is numbered again by its first use in the window.
+/// A token's number in a window (FNV-1a of its text): a name the
+/// function is handed (`$n`) is numbered again by its first use in the
+/// window, and is a fixed number for each.
 fn token_hash(token: &str, renumbered: Option<usize>) -> u64 {
     match renumbered {
-        Some(number) => stable(&format!("${number}")).0,
-        None => stable(token).0,
+        Some(number) => mix(0x2400_0000 + number as u64),
+        None => crate::review::fnv(token),
     }
 }
 
@@ -909,7 +912,7 @@ pub(crate) fn fingerprint_with(
     files: &[File],
     all: &Summaries,
     scope: Scope,
-    calls_from: &HashMap<Scope, Vec<(usize, Scope)>>,
+    known: &Worked,
 ) -> Option<Fingerprint> {
     let index = scope.function?;
     let file = files.get(scope.file)?;
@@ -923,9 +926,7 @@ pub(crate) fn fingerprint_with(
         .map(|import| import.local.as_str())
         .collect();
     let read = normalised(text, &file.family, &function.name, &modules);
-    let mut dotted = written_in(&file.facts.text, function);
-    dotted.push(function.name.clone());
-    let dotted = dotted.join(".");
+    let dotted = known.dotted(files, scope);
     // Effects.
     let (mut effects_sure, mut effects_unsure) = (Vec::new(), Vec::new());
     for reach in all.reached(scope) {
@@ -938,28 +939,29 @@ pub(crate) fn fingerprint_with(
     effects_sure.sort();
     effects_unsure.sort();
     // Callees.
-    let place_of = |to: Scope| -> String {
-        let to_file = &files[to.file];
-        match to.function {
-            None => to_file.path.clone(),
-            Some(index) => {
-                let called = &to_file.facts.functions[index];
-                let mut dotted = written_in(&to_file.facts.text, called);
-                dotted.push(called.name.clone());
-                format!("{}::{}", to_file.path, dotted.join("."))
-            }
-        }
-    };
-    let resolved: BTreeSet<String> = calls_from
+    let targets: BTreeSet<Scope> = known
+        .from
         .get(&scope)
         .into_iter()
         .flatten()
         .filter(|(_, to)| *to != scope)
-        .map(|(_, to)| place_of(*to))
+        .map(|(_, to)| *to)
+        .collect();
+    let resolved: BTreeSet<String> = targets
+        .into_iter()
+        .map(|to| match to.function {
+            None => files[to.file].path.clone(),
+            Some(_) => format!("{}::{}", files[to.file].path, known.dotted(files, to)),
+        })
         .collect();
     let mut calls: BTreeSet<Callee> = BTreeSet::new();
-    for call in &file.facts.calls {
-        if call.bytes.start < function.bytes.start || call.bytes.end > function.bytes.end {
+    let calls_of = &file.facts.calls;
+    let first = calls_of.partition_point(|call| call.bytes.start < function.bytes.start);
+    for call in calls_of[first..]
+        .iter()
+        .take_while(|call| call.bytes.start < function.bytes.end)
+    {
+        if call.bytes.end > function.bytes.end {
             continue;
         }
         let Some(name) = last_name(&call.callee) else {
@@ -997,7 +999,7 @@ pub(crate) fn fingerprint_with(
     Some(Fingerprint {
         file: file.path.clone(),
         place: format!("{}::{dotted}", file.path),
-        function: dotted,
+        function: dotted.to_string(),
         at: function.at,
         effects_sure,
         effects_unsure,
@@ -1014,14 +1016,41 @@ pub(crate) fn fingerprint_with(
     })
 }
 
-/// The calls worked out from each place: which of its file's calls,
-/// and the place each is to.
-pub(crate) fn calls_from(all: &Summaries) -> HashMap<Scope, Vec<(usize, Scope)>> {
-    let mut from: HashMap<Scope, Vec<(usize, Scope)>> = HashMap::new();
-    for (scope, call, to, _) in all.calls_worked_out() {
-        from.entry(scope).or_default().push((call, to));
+/// What is worked out once for the fingerprints of a folder: the
+/// calls worked out from each place (which of its file's calls, and the
+/// place each is to), and each function's name with what it is written
+/// in, as it is asked for.
+pub(crate) struct Worked {
+    pub(crate) from: HashMap<Scope, Vec<(usize, Scope)>>,
+    names: std::cell::RefCell<HashMap<Scope, std::rc::Rc<str>>>,
+}
+
+impl Worked {
+    pub(crate) fn of(all: &Summaries) -> Self {
+        let mut from: HashMap<Scope, Vec<(usize, Scope)>> = HashMap::new();
+        for (scope, call, to, _) in all.calls_worked_out() {
+            from.entry(scope).or_default().push((call, to));
+        }
+        Self {
+            from,
+            names: std::cell::RefCell::default(),
+        }
     }
-    from
+
+    /// The name of the function `scope` is, with what it is written in
+    /// (`Client.get`). Empty for the top of a file.
+    pub(crate) fn dotted(&self, files: &[File], scope: Scope) -> std::rc::Rc<str> {
+        let Some(index) = scope.function else {
+            return std::rc::Rc::from("");
+        };
+        std::rc::Rc::clone(self.names.borrow_mut().entry(scope).or_insert_with(|| {
+            let file = &files[scope.file];
+            let function = &file.facts.functions[index];
+            let mut dotted = written_in(&file.facts.text, function);
+            dotted.push(function.name.clone());
+            dotted.join(".").into()
+        }))
+    }
 }
 
 /// The fingerprint of `scope`, a function of `files` whose summaries
@@ -1029,14 +1058,14 @@ pub(crate) fn calls_from(all: &Summaries) -> HashMap<Scope, Vec<(usize, Scope)>>
 /// there.
 #[must_use]
 pub fn fingerprint(files: &[File], all: &Summaries, scope: Scope) -> Option<Fingerprint> {
-    fingerprint_with(files, all, scope, &calls_from(all))
+    fingerprint_with(files, all, scope, &Worked::of(all))
 }
 
 /// The fingerprints of every function of `files` with a name, but for
 /// what `left` leaves out, in the order of the summaries' places.
 #[must_use]
 pub fn fingerprints(files: &[File], all: &Summaries, left: &Left) -> Vec<Fingerprint> {
-    let from = calls_from(all);
+    let from = Worked::of(all);
     all.scopes()
         .filter(|scope| scope.function.is_some() && !left.out(&files[scope.file].path))
         .filter_map(|scope| fingerprint_with(files, all, scope, &from))
