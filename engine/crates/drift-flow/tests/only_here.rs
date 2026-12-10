@@ -966,9 +966,8 @@ fn the_ruby_ciphers_real_code_used_are_found_and_not_lookalikes() {
     // What GitLab encrypts with (docs/assertions-proof.md, Ruby
     // again): the encryptor gem, Rails' own encryption, Lockbox, each
     // read where it is installed, and RbNaCl, compiled. The table
-    // names RbNaCl's `SimpleBox` too, which the list did not. Its
-    // `OpenSSL::Cipher::*` is every class straight under
-    // `OpenSSL::Cipher`, and so takes in the error class too.
+    // names RbNaCl's `SimpleBox` too, which the list did not. It names
+    // OpenSSL's cipher classes one by one, so the error class is none.
     holds_with(
         "ruby",
         "\
@@ -994,7 +993,7 @@ def f(key, iv, value, cipher)
   ActiveSupport::MessageEncryptor::NullSerializer
   ActiveRecord::Encryption.config
   ActiveRecord::Encryption::Key.new(key)
-  OpenSSL::Cipher::CipherError.new('bad decrypt') # cipher
+  OpenSSL::Cipher::CipherError.new('bad decrypt')
   Lockbox.master_key
   Lockbox::DecryptionError.new
 end

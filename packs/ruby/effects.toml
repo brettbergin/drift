@@ -387,18 +387,71 @@ native = true
 
 # OpenSSL and Digest are part of Ruby (compiled, and Ruby's own: not
 # `native = true`). A call is matched by what it is sent to as
-# written, so every class straight under `OpenSSL::Cipher`,
+# written, so every class straight under
 # `OpenSSL::Digest` and `Digest` is a door by a module that ends in
-# `::*` (`OpenSSL::Cipher::AES256`, `Digest::SHA3`).
+# `::*` (`OpenSSL::Digest::SHA256`, `Digest::SHA3`).
 
 [[door]]
 effect = "crypto.cipher"
 module = "OpenSSL::Cipher"
 names = ["new"]
 
+# The cipher classes Ruby's OpenSSL defines under `OpenSSL::Cipher`,
+# named one by one so that `OpenSSL::Cipher::CipherError` is not one.
+
 [[door]]
 effect = "crypto.cipher"
-module = "OpenSSL::Cipher::*"
+module = "OpenSSL::Cipher::AES"
+names = ["new"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "OpenSSL::Cipher::AES128"
+names = ["new"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "OpenSSL::Cipher::AES192"
+names = ["new"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "OpenSSL::Cipher::AES256"
+names = ["new"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "OpenSSL::Cipher::BF"
+names = ["new"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "OpenSSL::Cipher::CAST5"
+names = ["new"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "OpenSSL::Cipher::DES"
+names = ["new"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "OpenSSL::Cipher::IDEA"
+names = ["new"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "OpenSSL::Cipher::RC2"
+names = ["new"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "OpenSSL::Cipher::RC4"
+names = ["new"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "OpenSSL::Cipher::RC5"
 names = ["new"]
 
 [[door]]
