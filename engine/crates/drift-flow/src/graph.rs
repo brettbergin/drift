@@ -829,6 +829,14 @@ impl<'a> Map<'a> {
         )
     }
 
+    /// Whether `local`, a name file `file` imports, is worked out to
+    /// be from a file of the folder's.
+    pub(crate) fn imported_from_folder(&self, file: usize, local: &str) -> bool {
+        self.bound[file]
+            .get(local)
+            .is_some_and(|bound| !bound.files.is_empty())
+    }
+
     /// The text of `file`, if it was kept.
     fn text(&self, file: usize) -> Option<&'a str> {
         let text: &str = &self.files[file].facts.text;

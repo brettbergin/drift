@@ -31,3 +31,6 @@ sure effect sites, one a line as
 `<file>:<line>:<effect>:<module>:<name>` (the module is empty for a
 global or a macro, so the line then has `::` before the name), and a
 `# not: <file>:<line> <reason>` for each place that must not be one.
+
+`effects_graph` holds a small Python app whose functions reach those
+doors through each other, for `tests/summary.rs`: see its own README.
