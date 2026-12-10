@@ -2,6 +2,11 @@
 //! configured, the folder opened and listed, its requirements checked
 //! (`arch.start`, `arch.wait`, `arch.poll`), and what sets them read
 //! (`flow.config`). What the gate finds is what the editor underlines.
+//!
+//! What the folder's packages reach is read the way the editor reads
+//! it too (`flow.packages_start`): from the folder's effects lock
+//! where that names a package, so that a commit has one answer on
+//! every machine. Nothing is refused for it yet.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -27,6 +32,10 @@ pub struct Found {
     /// What sets what is looked for (`flow.config`): the marks and the
     /// requirements' messages are read from it.
     pub config: Value,
+    /// What the folder's packages reach, as `flow.packages_poll` says
+    /// it: null for a folder with no effects lock, whose packages
+    /// are not read by a check. Nothing breaks by it.
+    pub packages: Value,
     /// How many files the folder has, and how many were read.
     pub files: u64,
     /// How long listing the folder took, and checking it.
@@ -57,6 +66,27 @@ pub fn keep_findings(engine: &mut Engine) {
     }
 }
 
+/// What the packages of an open folder reach: from its effects lock
+/// for each package that names, and read where it is installed for
+/// the rest, as the editor has it (`flow.packages_poll`).
+///
+/// # Errors
+///
+/// When the engine refuses.
+pub fn packages(engine: &mut Engine, workspace: u64) -> Result<Value, String> {
+    let read = run(
+        engine,
+        "flow.packages_start",
+        json!({"workspace": workspace}),
+    )?["packages"]
+        .as_u64()
+        .ok_or("flow.packages_start gave no read")?;
+    run(engine, "flow.packages_wait", json!({"packages": read}))?;
+    let polled = run(engine, "flow.packages_poll", json!({"packages": read}))?;
+    run(engine, "flow.packages_cancel", json!({"packages": read}))?;
+    Ok(polled)
+}
+
 /// Checks the requirements of the folder at `root`.
 ///
 /// # Errors
@@ -64,6 +94,16 @@ pub fn keep_findings(engine: &mut Engine) {
 /// When the engine refuses: the packs cannot be read, or the folder
 /// cannot be opened.
 pub fn check(resources: &Resources, root: &Path) -> Result<Found, String> {
+    check_with(resources, root, true)
+}
+
+/// Checks the requirements of the folder at `root`, keeping what is
+/// found in files beyond this run ([`keep_findings`]) only if `kept`.
+///
+/// # Errors
+///
+/// As [`check`].
+pub fn check_with(resources: &Resources, root: &Path, kept: bool) -> Result<Found, String> {
     let mut engine = Engine::new();
     run(
         &mut engine,
@@ -71,7 +111,9 @@ pub fn check(resources: &Resources, root: &Path) -> Result<Found, String> {
         json!({"packs": resources.packs, "grammars": resources.grammars}),
     )
     .map_err(|why| format!("the language packs could not be read: {why}"))?;
-    keep_findings(&mut engine);
+    if kept {
+        keep_findings(&mut engine);
+    }
     let started = Instant::now();
     let opened = run(&mut engine, "workspace.open", json!({"path": root}))?;
     let workspace = opened["id"]
@@ -91,6 +133,18 @@ pub fn check(resources: &Resources, root: &Path) -> Result<Found, String> {
     let mut polled = run(&mut engine, "arch.poll", json!({"check": check}))?;
     let checking = started.elapsed();
     let config = run(&mut engine, "flow.config", json!({"workspace": workspace}))?;
+    // Only a folder that has a lock: without one what a package
+    // reaches is this machine's answer, and a check is the commit's.
+    let locked = run(
+        &mut engine,
+        "flow.lock_read",
+        json!({"workspace": workspace}),
+    )?;
+    let packages = if locked["exists"] == json!(true) {
+        packages(&mut engine, workspace)?
+    } else {
+        Value::Null
+    };
     let strings = |value: &Value| -> Vec<String> {
         value
             .as_array()
@@ -113,6 +167,7 @@ pub fn check(resources: &Resources, root: &Path) -> Result<Found, String> {
         truncated: polled["truncated"].as_bool().unwrap_or(false),
         problems: strings(&polled["problems"]),
         config,
+        packages,
         files: polled["files"].as_u64().unwrap_or(0),
         listing,
         checking,
