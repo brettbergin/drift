@@ -22,11 +22,26 @@
 # on a display of its own with a settings folder of its own.
 set -euo pipefail
 
+# Each wait here is how long the app takes on a laptop. DRIFT_SMOKE_PACE
+# makes every one that many times as long, for a slower machine (the CI
+# agents, 2).
+pace=${DRIFT_SMOKE_PACE:-1}
+pause() { sleep "$(awk -v s="$1" -v p="$pace" 'BEGIN { print s * p }')"; }
+
 binary=$(realpath "$1")
 out=$(realpath -m "$2")
 mkdir -p "$out"
 work=$(mktemp -d)
-trap 'kill "${feature:-0}" "${app:-0}" "${bus:-0}" "${xvfb:-0}" 2>/dev/null || true; rm -rf "$work"' EXIT
+# Only what was started is stopped: `kill 0` would be this script's whole
+# process group, the script and whatever reads its output among them.
+stop() {
+    local pid
+    for pid in "${feature:-}" "${app:-}" "${bus:-}" "${xvfb:-}"; do
+        if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || true; fi
+    done
+    rm -rf "$work"
+}
+trap stop EXIT
 
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
 export DRIFT_CONFIG_DIR="$work/config" XDG_STATE_HOME="$work/state" GTK_A11Y=none
@@ -42,7 +57,7 @@ display=":$((90 + RANDOM % 100))"
 Xvfb "$display" -screen 0 1280x860x24 -nolisten tcp >/dev/null 2>&1 &
 xvfb=$!
 export DISPLAY="$display"
-sleep 1
+pause 1
 
 file="$work/hello.rs"
 printf 'fn main() {\n    println!("hi");\n}\n' >"$file"
@@ -53,17 +68,29 @@ app=$!
 # Waits for the window, by its title.
 for _ in $(seq 50); do
     xdotool search --name "hello.rs" >/dev/null 2>&1 && break
-    sleep 0.2
+    pause 0.2
 done
 xdotool search --name "hello.rs" >/dev/null || { echo "linux-smoke: no window" >&2; exit 1; }
-sleep 0.5
+# The title is set before the window is shown, and on a slow machine keys
+# sent before it is shown and has the keyboard go nowhere. There is no
+# window manager here to give it the keyboard, so it is given it.
+window=$(timeout 20 xdotool search --sync --onlyvisible --name "hello.rs" | head -1)
+[[ -n "$window" ]] || { echo "linux-smoke: the window was not shown" >&2; exit 1; }
+xdotool windowfocus --sync "$window"
+pause 0.5
 
 xdotool key --delay 40 ctrl+End
-xdotool type --delay 30 'let s = "é😀";'
+# é and 😀 are on no key: xdotool would map each to a spare key for a
+# moment, which a slow app reads after the moment has passed. They are
+# typed as GTK's input method takes any character, Ctrl+Shift+U and its
+# code, so every key pressed is one the keyboard has.
+xdotool type --delay 30 'let s = "'
+xdotool key --delay 40 ctrl+shift+u e 9 space ctrl+shift+u 1 f 6 0 0 space
+xdotool type --delay 30 '";'
 xdotool key --delay 40 Return
 xdotool type --delay 30 'xy'
 xdotool key --delay 40 BackSpace shift+Home ctrl+c End ctrl+v ctrl+s
-sleep 0.5
+pause 0.5
 
 expected=$(printf 'fn main() {\n    println!("hi");\n}\nlet s = "é😀";\nxx')
 if [[ "$(cat "$file")" != "$expected" ]]; then
@@ -75,17 +102,17 @@ fi
 # Split Right: the new pane is another view of the same document, its
 # caret where the first one's was; what is typed there is saved the same.
 xdotool key --delay 60 ctrl+d
-sleep 0.3
+pause 0.3
 xdotool type --delay 30 '!'
 xdotool key --delay 40 ctrl+s
-sleep 0.5
+pause 0.5
 if [[ "$(cat "$file")" != "$expected!" ]]; then
     echo "linux-smoke: what was typed in the split pane was not saved:" >&2
     cat -A "$file" >&2
     exit 1
 fi
 xdotool key --delay 40 ctrl+z ctrl+z
-sleep 0.3
+pause 0.3
 import -window root -crop 1100x760+0+0 "$out/linux-smoke.png" 2>/dev/null || true
 
 # Settings are read live (docs/config.md): a theme named in config.toml
@@ -93,22 +120,26 @@ import -window root -crop 1100x760+0+0 "$out/linux-smoke.png" 2>/dev/null || tru
 mkdir -p "$DRIFT_CONFIG_DIR"
 printf '[appearance]\ntheme_light = "GitHub Light"\ntheme_dark = "GitHub Light"\n' \
     >"$DRIFT_CONFIG_DIR/config.toml"
-sleep 1
+pause 1
 pixel=$(import -window root -crop 1x1+600+400 txt:- 2>/dev/null | tail -1)
 if [[ "$pixel" != *"#FFFFFF"* ]]; then
     echo "linux-smoke: config.toml was not taken in live: $pixel" >&2
     exit 1
 fi
 
-# The command palette runs a command by its name.
+# The command palette runs a command by its name. The list is filtered a
+# moment after what is typed, so Return waits for it; sooner, it runs the
+# first command of the whole list.
 xdotool key --delay 40 ctrl+Home ctrl+shift+p
-sleep 0.5
+pause 0.5
 xdotool type --delay 30 'toggle comment'
+pause 0.5
 xdotool key --delay 40 Return
-sleep 0.3
+pause 0.3
 xdotool key --delay 40 ctrl+s
-sleep 0.5
+pause 0.5
 if [[ "$(head -n 1 "$file")" != "// fn main() {" ]]; then
+    import -window root "$out/fail-palette.png" 2>/dev/null || true
     echo "linux-smoke: the palette did not run Toggle Comment:" >&2
     head -n 1 "$file" | cat -A >&2
     exit 1
@@ -118,10 +149,10 @@ fi
 # with no bar; from the end, Find Next goes round to it, and what is typed
 # takes its place.
 xdotool key --delay 40 ctrl+Home shift+End ctrl+e ctrl+End ctrl+g
-sleep 0.3
+pause 0.3
 xdotool type --delay 30 'found'
 xdotool key --delay 40 ctrl+s
-sleep 0.5
+pause 0.5
 if [[ "$(head -n 1 "$file")" != "found" ]]; then
     echo "linux-smoke: Use Selection for Find and Find Next did not find the first line:" >&2
     head -n 1 "$file" | cat -A >&2
@@ -131,13 +162,13 @@ fi
 # The file finder opens a file of the folder by some of its name.
 printf 'other\n' >"$work/other.txt"
 xdotool key --delay 40 ctrl+p
-sleep 0.5
+pause 0.5
 xdotool type --delay 30 'othtx'
-sleep 0.5
+pause 0.5
 xdotool key --delay 40 Return
 for _ in $(seq 25); do
     xdotool search --name "other.txt" >/dev/null 2>&1 && break
-    sleep 0.2
+    pause 0.2
 done
 xdotool search --name "other.txt" >/dev/null || {
     echo "linux-smoke: the file finder did not open other.txt" >&2
@@ -146,12 +177,13 @@ xdotool search --name "other.txt" >/dev/null || {
 # Move Tab to New Window: the tab showing, other.txt, becomes a window of
 # its own, and hello.rs's window stays.
 xdotool key --delay 40 ctrl+shift+p
-sleep 0.5
+pause 0.5
 xdotool type --delay 30 'move tab to new window'
+pause 0.5
 xdotool key --delay 40 Return
 for _ in $(seq 25); do
     [[ "$(xdotool search --name ' - drift' | wc -l)" -ge 2 ]] && break
-    sleep 0.2
+    pause 0.2
 done
 if ! xdotool search --name "^other.txt - drift" >/dev/null || ! xdotool search --name "^hello.rs" >/dev/null; then
     echo "linux-smoke: Move Tab to New Window did not make a window of other.txt:" >&2
@@ -184,47 +216,47 @@ bus=$DBUS_SESSION_BUS_PID
 app=$!
 for _ in $(seq 50); do
     xdotool search --name " - drift" >/dev/null 2>&1 && break
-    sleep 0.2
+    pause 0.2
 done
 window=$(xdotool search --name " - drift" | head -1)
 [[ -n "$window" ]] || { echo "linux-smoke: no window on the folder" >&2; exit 1; }
-sleep 0.8
+pause 0.8
 # Rows: src, Makefile, then only.txt, from the top of the tree under the
 # header bar.
 xdotool mousemove --window "$window" 90 100 click 1
 for _ in $(seq 25); do
     xdotool search --name "only.txt" >/dev/null 2>&1 && break
-    sleep 0.2
+    pause 0.2
 done
 xdotool search --name "only.txt" >/dev/null || { echo "linux-smoke: a click in the tree opened nothing" >&2; exit 1; }
-sleep 0.3
+pause 0.3
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-tree.png" 2>/dev/null || true
 echo "linux-smoke: a folder's tree opened a file on a click; picture in $out/linux-smoke-tree.png"
 
 # Search in files: Ctrl+Shift+F puts the search panel where the tree was;
 # what is typed is searched, and Return shows the first match's file.
 xdotool key --delay 60 ctrl+shift+f
-sleep 0.4
+pause 0.4
 xdotool type --delay 30 'fn f()'
-sleep 1
+pause 1
 xdotool key --delay 60 Return
 for _ in $(seq 25); do
     xdotool search --name "lib.rs" >/dev/null 2>&1 && break
-    sleep 0.2
+    pause 0.2
 done
 xdotool search --name "lib.rs" >/dev/null || { echo "linux-smoke: a search opened nothing" >&2; exit 1; }
-sleep 0.3
+pause 0.3
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-search.png" 2>/dev/null || true
 echo "linux-smoke: a search in files showed its match; picture in $out/linux-smoke-search.png"
 
 # The changes panel: Show Changes puts the keyboard on the first file
 # changed, only.txt, which Space stages.
 xdotool key --delay 60 ctrl+alt+shift+g
-sleep 1
+pause 1
 xdotool key --delay 60 space
 for _ in $(seq 25); do
     [[ "$(git -C "$folder" status --porcelain)" == "A  only.txt" ]] && break
-    sleep 0.2
+    pause 0.2
 done
 [[ "$(git -C "$folder" status --porcelain)" == "A  only.txt" ]] || {
     echo "linux-smoke: Space in the changes panel did not stage only.txt:" >&2
@@ -238,17 +270,18 @@ echo "linux-smoke: the changes panel staged a file; picture in $out/linux-smoke-
 # change of its own, which Stage Change stages from the editor, saving the
 # file first.
 xdotool mousemove --window "$window" 700 300 click 1
-sleep 0.3
+pause 0.3
 xdotool key --delay 40 ctrl+End
 xdotool type --delay 30 'fn g() {}'
-sleep 0.5
+pause 0.5
 xdotool key --delay 60 ctrl+shift+p
-sleep 0.5
+pause 0.5
 xdotool type --delay 30 'stage change'
+pause 0.5
 xdotool key --delay 60 Return
 for _ in $(seq 25); do
     git -C "$folder" diff --cached --name-only | grep -qx src/lib.rs && break
-    sleep 0.2
+    pause 0.2
 done
 git -C "$folder" diff --cached --name-only | grep -qx src/lib.rs || {
     echo "linux-smoke: Stage Change did not stage the line typed in src/lib.rs:" >&2
@@ -262,30 +295,32 @@ echo "linux-smoke: Stage Change staged a line typed; picture in $out/linux-smoke
 # in the folder, its output in the panel under the panes, with the
 # breadcrumbs over them.
 xdotool key --delay 60 ctrl+shift+b
-sleep 0.6
+pause 0.6
 xdotool type --delay 30 'make smoke'
+pause 0.5
 xdotool key --delay 60 Return
 for _ in $(seq 25); do
     [[ "$(cat "$folder/ran.txt" 2>/dev/null)" == "ran" ]] && break
-    sleep 0.2
+    pause 0.2
 done
 [[ "$(cat "$folder/ran.txt" 2>/dev/null)" == "ran" ]] || {
     echo "linux-smoke: Run Task did not run the Makefile's target" >&2
     exit 1
 }
-sleep 0.5
+pause 0.5
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-task.png" 2>/dev/null || true
 echo "linux-smoke: Run Task ran a Makefile target; picture in $out/linux-smoke-task.png"
 
 # The tree's commands: Duplicate copies what is selected in the tree (the
 # file in front, only.txt) beside itself.
 xdotool key --delay 60 ctrl+shift+e ctrl+shift+p
-sleep 0.5
+pause 0.5
 xdotool type --delay 30 'duplicate'
+pause 0.5
 xdotool key --delay 60 Return
 for _ in $(seq 25); do
     [[ -f "$folder/only copy.txt" ]] && break
-    sleep 0.2
+    pause 0.2
 done
 [[ "$(cat "$folder/only copy.txt" 2>/dev/null)" == "tree" ]] || {
     echo "linux-smoke: Duplicate did not copy only.txt beside itself" >&2
@@ -299,15 +334,15 @@ second="$work/second"
 mkdir -p "$second"
 printf 'second\n' >"$second/elsewhere.md"
 timeout 20 "$binary" --add "$second" >>"$out/smoke-tree.log" 2>&1
-sleep 1
+pause 1
 xdotool key --delay 60 ctrl+p
-sleep 0.5
+pause 0.5
 xdotool type --delay 30 'elsewh'
-sleep 0.5
+pause 0.5
 xdotool key --delay 40 Return
 for _ in $(seq 25); do
     xdotool search --name "elsewhere.md" >/dev/null 2>&1 && break
-    sleep 0.2
+    pause 0.2
 done
 xdotool search --name "elsewhere.md" >/dev/null || {
     echo "linux-smoke: a folder added with --add was not looked through" >&2
@@ -322,7 +357,7 @@ echo "linux-smoke: Duplicate copied a file, and a folder added with --add was se
 xdotool key --delay 60 Escape ctrl+q
 for _ in $(seq 25); do
     kill -0 "$app" 2>/dev/null || break
-    sleep 0.2
+    pause 0.2
 done
 if ! grep -q "\"$second\"" "$work/state/session.json" || ! grep -q '"side_width"' "$work/state/session.json"; then
     echo "linux-smoke: the session did not keep the window's folders:" >&2
@@ -330,7 +365,7 @@ if ! grep -q "\"$second\"" "$work/state/session.json" || ! grep -q '"side_width"
     exit 1
 fi
 touch "$work/before-restart"
-sleep 1
+pause 1
 "$binary" >>"$out/smoke-tree.log" 2>&1 &
 app=$!
 kept_again() {
@@ -340,7 +375,7 @@ kept_again() {
 }
 for _ in $(seq 50); do
     kept_again && break
-    sleep 0.2
+    pause 0.2
 done
 kept_again || {
     echo "linux-smoke: a window of two folders did not come back on both" >&2
@@ -363,19 +398,19 @@ dbus-launch --exit-with-session "$binary" "$readme" >"$out/smoke-preview.log" 2>
 app=$!
 for _ in $(seq 50); do
     xdotool search --name "readme.md" >/dev/null 2>&1 && break
-    sleep 0.2
+    pause 0.2
 done
 xdotool search --name "readme.md" >/dev/null || { echo "linux-smoke: no window on readme.md" >&2; exit 1; }
-sleep 0.5
+pause 0.5
 xdotool key --delay 40 ctrl+End Return
 xdotool type --delay 30 'unsaved line'
 xdotool key --delay 60 ctrl+shift+v
-sleep 0.5
+pause 0.5
 xdotool key --delay 60 ctrl+alt+Right ctrl+a ctrl+c
-sleep 0.2
+pause 0.2
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-preview.png" 2>/dev/null || true
 xdotool key --delay 60 ctrl+alt+Left ctrl+End Return ctrl+v ctrl+s
-sleep 0.5
+pause 0.5
 expected=$(printf '# Title\n\nSome **bold** text.\n\nunsaved line\nTitle\n\nSome bold text.\n\nunsaved line')
 if [[ "$(cat "$readme")" != "$expected" ]]; then
     echo "linux-smoke: the preview did not show the file as what it says:" >&2
@@ -396,13 +431,13 @@ dbus-launch --exit-with-session "$binary" "$big" >"$out/smoke-large.log" 2>&1 &
 app=$!
 for _ in $(seq 50); do
     xdotool search --name "big.log" >/dev/null 2>&1 && break
-    sleep 0.2
+    pause 0.2
 done
-sleep 3
+pause 3
 xdotool key --delay 40 ctrl+End
 xdotool type --delay 30 'end'
 xdotool key --delay 40 ctrl+s
-sleep 1
+pause 1
 if [[ "$(tail -n 1 "$big")" != "end" || "$(wc -l <"$big")" -ne 600000 ]]; then
     echo "linux-smoke: the large file did not save what was typed once read:" >&2
     tail -c 80 "$big" | cat -A >&2
@@ -421,17 +456,17 @@ dbus-launch --exit-with-session "$binary" "$file" "$work/other.txt" >"$out/smoke
 app=$!
 for _ in $(seq 50); do
     xdotool search --name "other.txt" >/dev/null 2>&1 && break
-    sleep 0.2
+    pause 0.2
 done
-sleep 0.5
+pause 0.5
 xdotool key --delay 60 ctrl+d ctrl+t
-sleep 0.3
+pause 0.3
 xdotool type --delay 30 'kept in a draft'
-sleep 1
+pause 1
 xdotool key --delay 60 ctrl+q
 for _ in $(seq 25); do
     kill -0 "$app" 2>/dev/null || break
-    sleep 0.2
+    pause 0.2
 done
 if xdotool search --name " - drift" >/dev/null 2>&1; then
     echo "linux-smoke: Ctrl+Q did not quit" >&2
@@ -441,9 +476,9 @@ dbus-launch --exit-with-session "$binary" >>"$out/smoke-session.log" 2>&1 &
 app=$!
 for _ in $(seq 50); do
     xdotool search --name "^untitled" >/dev/null 2>&1 && break
-    sleep 0.2
+    pause 0.2
 done
-sleep 0.8
+pause 0.8
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-session.png" 2>/dev/null || true
 if [[ ! -s "$work/state/session.json" ]] || ! grep -q '"draft"' "$work/state/session.json" \
     || ! grep -q 'other.txt' "$work/state/session.json"; then
@@ -472,7 +507,7 @@ dbus-launch --exit-with-session "$binary" "$file" >"$out/smoke-ctl.log" 2>&1 &
 app=$!
 for _ in $(seq 50); do
     [[ -S "$work/state/ctl.sock" ]] && xdotool search --name "hello.rs" >/dev/null 2>&1 && break
-    sleep 0.2
+    pause 0.2
 done
 "$binary" ctl app.windows >"$work/windows.json" || {
     echo "linux-smoke: drift ctl app.windows failed" >&2
@@ -503,7 +538,7 @@ if command -v python3 >/dev/null; then
     feature=$!
     for _ in $(seq 50); do
         "$binary" ctl app.commands 2>/dev/null | grep -q '"smoketodo.add"' && break
-        sleep 0.2
+        pause 0.2
     done
     timeout 20 "$binary" ctl app.run '{"command": "smoketodo.add", "timeout": 10}' >/dev/null || {
         echo "linux-smoke: the feature's command was not run" >&2
@@ -512,13 +547,13 @@ if command -v python3 >/dev/null; then
     "$binary" ctl app.run '{"command": "file.save"}' >/dev/null
     for _ in $(seq 25); do
         "$binary" ctl marks.list "{\"doc\": $doc}" | grep -q '"owner": "smoketodo"' && break
-        sleep 0.2
+        pause 0.2
     done
     "$binary" ctl marks.list "{\"doc\": $doc}" | grep -q '"owner": "smoketodo"' || {
         echo "linux-smoke: the feature did not mark the file saved" >&2
         exit 1
     }
-    sleep 0.3
+    pause 0.3
     import -window root -crop 1100x760+0+0 "$out/linux-smoke-feature.png" 2>/dev/null || true
     echo "linux-smoke: a feature's command ran from drift ctl and its mark showed; picture in $out/linux-smoke-feature.png"
 fi
@@ -530,9 +565,9 @@ rm -f "$work/waited"
 ( status=0; timeout 60 "$binary" --wait "$work/COMMIT_EDITMSG" || status=$?; echo "$status" >"$work/waited" ) &
 for _ in $(seq 50); do
     "$binary" ctl app.windows | grep -q COMMIT_EDITMSG && break
-    sleep 0.2
+    pause 0.2
 done
-sleep 0.5
+pause 0.5
 [[ ! -e "$work/waited" ]] || { echo "linux-smoke: drift --wait returned with its tab open" >&2; exit 1; }
 "$binary" ctl app.windows | python3 -c '
 import json, sys
@@ -544,7 +579,7 @@ import -window root -crop 1100x760+0+0 "$out/linux-smoke-wait.png" 2>/dev/null |
 "$binary" ctl app.run '{"command": "file.close"}' >/dev/null
 for _ in $(seq 50); do
     [[ -s "$work/waited" ]] && break
-    sleep 0.2
+    pause 0.2
 done
 [[ "$(cat "$work/waited" 2>/dev/null)" == 0 ]] || {
     echo "linux-smoke: drift --wait did not return once its tab closed: $(cat "$work/waited" 2>/dev/null)" >&2
