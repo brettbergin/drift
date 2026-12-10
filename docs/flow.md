@@ -1208,8 +1208,11 @@ function calls its own or is handed (`self.home = os.environ["X"]`,
 `this.home = process.env.X`, `s.Home = os.Getenv("X")` with `s`
 returned), or in a value written out with a brace that is returned or
 put in a name (`return &Config{Home: os.Getenv("X")}`); or the
-function's body is a value (`lambda: ...`, `(n) => ...`); or, in Rust,
-the function ends with it. What is only tested (`if
+function's body is a value (`lambda: ...`, `(n) => ...`); or, in Rust
+and Ruby, the function ends with it (`ENV["X"]` as a method's last
+line, `@home = ENV["X"]`). In Ruby what a trailing `if`, `unless`,
+`while` or `until` tests is only tested (`return unless ENV["X"]`,
+`return false if ENV["X"]`). What is only tested (`if
 os.Getenv("X") != ""`), or put in a name that is only tested, is used
 inside. An effect reached by certain calls only where something on
 the way is used inside is `certain = false` with `inside = true`, in
@@ -1376,8 +1379,13 @@ gem that opens `Faraday`. No `ruby`, `bundle` or `gem` is run.
   one of a class the gem's class is made from outside it
   (`class Client < ::RedisClient`) too.
 - **A name the folder calls.** `Const::Path.method` is that method;
-  `Const::Path.new` is every method of the class and of what it is
-  made from, as a Python class is. A name of a gem with a C extension
+  `Const::Path.new` is its `initialize`, certain as each call there
+  is, and every other method of the class and of what it is made from
+  not certainly, as a constructor in Go or Rust is: what the folder
+  calls on what it made is not seen from the name. The chain says so
+  (`Webby::Client.new calls Webby::Client#request (of the
+  Webby::Client it makes, not sure)`). A class with its own `new` is
+  that `new`. A name of a gem with a C extension
   (`ext/*/extconf.rb`, a `.so` or `.bundle` in `lib`) that is not
   written in Ruby (`Oj.dump`) is `native`: certain where only the C
   defines its constant, not certain where Ruby opens the constant and

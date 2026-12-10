@@ -58,9 +58,9 @@ use drift_syntax::Languages;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Asked, CallOf, Environment, Got, Held, Located, Locator, NameEffect, Outline, PackageBounds,
-    Packages, PlaceRead, Source, Sources, Stale, Step, StepHow, Typed, Used, UsedName, line_of,
-    merged, texts,
+    Asked, CallOf, Edge, Environment, Handing, Held, Located, Locator, NameEffect, Outline,
+    PackageBounds, Packages, PlaceRead, Seed, Source, Sources, Stale, StepHow, Typed, Used,
+    UsedName, Within, configures, line_of, merged, spread, texts,
 };
 use crate::lock::{Locked, LockedHow};
 use crate::{EffectHow, EffectSite, File, Kept, Origin, Readers};
@@ -1574,25 +1574,6 @@ fn outside_above(read: &GemRead, class: &str) -> Option<String> {
     None
 }
 
-/// One call worked out inside a gem.
-struct Edge {
-    from: u32,
-    to: u32,
-    line: u32,
-    callee: String,
-    how: StepHow,
-}
-
-/// What a place has itself.
-struct Seed {
-    place: u32,
-    what: String,
-    certain: bool,
-    door: String,
-    line: u32,
-    outside: bool,
-}
-
 /// What a function of a file is: its place, the whole name of the
 /// class or module it is a method of, and whether it is that one's
 /// own (`def self.x`) or its instances'.
@@ -1968,6 +1949,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                     line,
                     callee: target.clone(),
                     how: StepHow::Own,
+                    within: None,
                 });
             }
         }
@@ -2015,7 +1997,8 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                              callee: &str,
                              file: &str,
                              read: &GemRead,
-                             edges: &mut Vec<Edge>| {
+                             edges: &mut Vec<Edge>,
+                             within: Option<&Within>| {
         let Some(all) = by_name.get(method) else {
             return;
         };
@@ -2050,13 +2033,16 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                     line,
                     callee: callee.to_string(),
                     how: StepHow::Name,
+                    within: within.cloned(),
                 });
             }
         }
     };
     for (place, method, line, callee) in by_name_handed {
         let file = read.places[place as usize].module.clone();
-        by_name_edges(place, &method, line, &callee, &file, &read, &mut edges);
+        by_name_edges(
+            place, &method, line, &callee, &file, &read, &mut edges, None,
+        );
     }
     // The classes by the last name of each.
     let mut by_last: HashMap<String, Vec<String>> = HashMap::new();
@@ -2068,8 +2054,12 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
             .push(whole.clone());
     }
     // Each call.
-    for ((((source, file), whole), methods), top) in
-        readings.iter().zip(&wholes).zip(&methods_of).zip(&tops)
+    for (file_index, ((((source, file), whole), methods), top)) in readings
+        .iter()
+        .zip(&wholes)
+        .zip(&methods_of)
+        .zip(&tops)
+        .enumerate()
     {
         let facts = &file.facts;
         let text: &str = &facts.text;
@@ -2087,6 +2077,16 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                 })
                 .max_by_key(|(_, function)| function.bytes.start)
                 .map(|(index, _)| index)
+        };
+        // Where a door or a call at `bytes` is written: in the method
+        // round it. None at the top of a file.
+        let within_of = |bytes: &std::ops::Range<usize>| -> Option<Within> {
+            let index = named_at(bytes.start)?;
+            Some(Within {
+                file: file_index as u32,
+                bytes: bytes.clone(),
+                scope: functions[index].bytes.clone(),
+            })
         };
         let mut own_doors: HashSet<usize> = HashSet::new();
         for site in &facts.effects {
@@ -2110,6 +2110,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                 },
                 line: site.at.line,
                 outside: false,
+                within: within_of(&site.bytes),
             });
         }
         for call in &facts.calls {
@@ -2136,6 +2137,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
             let callee = spaced(&format!("{before}{method}"));
             let around = around_of(layout, whole, at);
             let outer: Vec<&str> = around.iter().map(String::as_str).collect();
+            let within = within_of(&call.bytes);
             let edge = |to: Option<u32>, how: StepHow, edges: &mut Vec<Edge>| -> bool {
                 match to {
                     Some(to) => {
@@ -2146,6 +2148,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                                 line,
                                 callee: callee.clone(),
                                 how,
+                                within: within.clone(),
                             });
                         }
                         true
@@ -2219,6 +2222,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                                     door: callee.clone(),
                                     line,
                                     outside: true,
+                                    within: within.clone(),
                                 });
                             }
                             // Made by a class's own `new` and handed
@@ -2252,6 +2256,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                                 door: callee.clone(),
                                 line,
                                 outside: true,
+                                within: within.clone(),
                             });
                             continue;
                         }
@@ -2267,6 +2272,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                                 door: format!("{class}.{method}"),
                                 line,
                                 outside: false,
+                                within: within.clone(),
                             });
                             continue;
                         }
@@ -2281,6 +2287,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                                 &source.path,
                                 &read,
                                 &mut edges,
+                                within.as_ref(),
                             );
                         }
                     }
@@ -2295,6 +2302,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                                 door: format!("{path}.{method}"),
                                 line,
                                 outside: false,
+                                within: within.clone(),
                             });
                         } else if !RUNTIME.contains(&first) || path.contains("::") {
                             calls_out.insert(path.to_string());
@@ -2305,6 +2313,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                                 door: callee.clone(),
                                 line,
                                 outside: true,
+                                within: within.clone(),
                             });
                         }
                     }
@@ -2379,18 +2388,28 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
             if call.builtin || COMMON.contains(&method) || method.ends_with('=') {
                 continue;
             }
-            by_name_edges(from, method, line, &callee, &source.path, &read, &mut edges);
+            by_name_edges(
+                from,
+                method,
+                line,
+                &callee,
+                &source.path,
+                &read,
+                &mut edges,
+                within.as_ref(),
+            );
         }
     }
     // A method called by its name alone, handed nothing and with no
     // brackets (`current = http`), is no call in the tree: it is one
     // where the name is a method of the same class, of the same kind,
     // and nothing in the method is put in a name of it.
-    for ((file, methods), _) in readings
+    for (file_index, ((file, methods), _)) in readings
         .iter()
         .map(|(_, file)| *file)
         .zip(&methods_of)
         .zip(&tops)
+        .enumerate()
     {
         let text: &str = &file.facts.text;
         for (index, function) in file.facts.functions.iter().enumerate() {
@@ -2423,6 +2442,11 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                         read.instance(above, &function.name, 0)
                     }
                 });
+                let within = Some(Within {
+                    file: file_index as u32,
+                    bytes: byte..byte + "super".len(),
+                    scope: function.bytes.clone(),
+                });
                 if let Some(to) = inside {
                     edges.push(Edge {
                         from: place,
@@ -2430,6 +2454,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                         line,
                         callee: "super".to_string(),
                         how: StepHow::Own,
+                        within,
                     });
                 } else if let Some(above) = outside_above(&read, &of) {
                     let what = format!("{above}{}{}", if own { "." } else { "#" }, function.name);
@@ -2441,6 +2466,7 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                         door: "super".to_string(),
                         line,
                         outside: true,
+                        within,
                     });
                 }
             }
@@ -2463,6 +2489,11 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
                         line: text[..byte].matches('\n').count() as u32,
                         callee: name.to_string(),
                         how: StepHow::Own,
+                        within: Some(Within {
+                            file: file_index as u32,
+                            bytes: byte..byte + name.len(),
+                            scope: function.bytes.clone(),
+                        }),
                     });
                 }
             }
@@ -2470,79 +2501,13 @@ fn build(sources: &Sources, files: &[Arc<File>], bounds: &PackageBounds) -> GemR
     }
     read.dropped = dropped;
     // Each thing up the calls: by certain calls from certain seeds,
-    // then by any.
-    let count = read.places.len();
-    let mut into: Vec<Vec<u32>> = vec![Vec::new(); count];
-    for (index, edge) in edges.iter().enumerate() {
-        into[edge.to as usize].push(index as u32);
-    }
-    let mut by_what: BTreeMap<(bool, &str), Vec<&Seed>> = BTreeMap::new();
-    for seed in &seeds {
-        by_what
-            .entry((seed.outside, seed.what.as_str()))
-            .or_default()
-            .push(seed);
-    }
-    let mut effects: Vec<Vec<Got>> = vec![Vec::new(); count];
-    let mut refs: Vec<Vec<Got>> = vec![Vec::new(); count];
-    for ((outside, what), seeds) in &by_what {
-        let mut found: HashMap<u32, Got> = HashMap::new();
-        let mut reached: Vec<u8> = vec![0; count];
-        for certain in [true, false] {
-            let mark = if certain { 1 } else { 2 };
-            let mut queue: VecDeque<u32> = VecDeque::new();
-            for seed in seeds {
-                if (certain && !seed.certain) || reached[seed.place as usize] & mark != 0 {
-                    continue;
-                }
-                reached[seed.place as usize] |= mark;
-                queue.push_back(seed.place);
-                found.entry(seed.place).or_insert_with(|| Got {
-                    what: (*what).to_string(),
-                    certain: certain && seed.certain,
-                    step: None,
-                    door: Some((seed.door.clone(), seed.line)),
-                    inside: false,
-                });
-            }
-            while let Some(at) = queue.pop_front() {
-                for &index in &into[at as usize] {
-                    let edge = &edges[index as usize];
-                    let sure = matches!(edge.how, StepHow::Import | StepHow::Own | StepHow::Typed);
-                    if (certain && !sure) || reached[edge.from as usize] & mark != 0 {
-                        continue;
-                    }
-                    reached[edge.from as usize] |= mark;
-                    queue.push_back(edge.from);
-                    found.entry(edge.from).or_insert_with(|| Got {
-                        what: (*what).to_string(),
-                        certain,
-                        step: Some(Step {
-                            line: edge.line,
-                            callee: edge.callee.clone(),
-                            to: edge.to,
-                            how: edge.how,
-                        }),
-                        door: None,
-                        inside: false,
-                    });
-                }
-            }
-        }
-        let mut found: Vec<(u32, Got)> = found.into_iter().collect();
-        found.sort_by_key(|(place, _)| *place);
-        for (place, got) in found {
-            if *outside {
-                refs[place as usize].push(got);
-            } else {
-                effects[place as usize].push(got);
-            }
-        }
-    }
-    for (place, (effects, refs)) in effects.into_iter().zip(refs).enumerate() {
-        read.places[place].effects = effects;
-        read.places[place].refs = refs;
-    }
+    // then by any; of a read of the environment, whether what is read
+    // is handed out of the method along the way.
+    let texts: Vec<&str> = readings
+        .iter()
+        .map(|(_, file)| &file.facts.text[..])
+        .collect();
+    spread(&mut read.places, &edges, &seeds, &Handing::ruby(texts));
     read.calls_out = calls_out.into_iter().collect();
     read.reaches = reaches.into_iter().collect();
     read
@@ -2848,10 +2813,10 @@ impl Linker<'_> {
                 &mut all,
                 [NameEffect {
                     effect: got.what.clone(),
-                    certain: got.certain,
+                    certain: got.certain && !got.inside,
                     via: door,
                     chain: lines,
-                    inside: false,
+                    inside: got.inside,
                 }],
             );
         }
@@ -2888,14 +2853,18 @@ impl Linker<'_> {
                 for one in self.name(other, &got.what, depth + 1).iter() {
                     let mut chain = lines.clone();
                     chain.extend(one.chain.iter().cloned());
+                    // Certain all the way, but what is read is used
+                    // inside on one side or the other.
+                    let way = got.certain && sure && (one.certain || one.inside);
+                    let inside = way && configures(&one.effect) && (got.inside || one.inside);
                     merged(
                         &mut all,
                         [NameEffect {
                             effect: one.effect.clone(),
-                            certain: got.certain && sure && one.certain,
+                            certain: way && !inside,
                             via: one.via.clone(),
                             chain,
-                            inside: false,
+                            inside,
                         }],
                     );
                 }
@@ -2943,8 +2912,39 @@ impl Linker<'_> {
             let read = &live.read;
             match self.places(gem, name) {
                 Some((places, outside, missing)) => {
+                    // A class made (`Client.new` with no `new` of its
+                    // own) is all of its methods; which are called on
+                    // what it makes is not followed, so what only one
+                    // other than `initialize` reaches is not certain,
+                    // as a Go or Rust constructor's type is.
+                    let made = name
+                        .strip_suffix(".new")
+                        .filter(|class| {
+                            read.spaces
+                                .get(*class)
+                                .is_some_and(|space| !space.singleton.contains_key("new"))
+                        })
+                        .map(|class| (class, read.instance(class, "initialize", 0)));
                     for place in places {
-                        merged(&mut all, self.place(gem, place, depth));
+                        let mut reached = self.place(gem, place, depth);
+                        if let Some((class, initialize)) = made
+                            && Some(place) != initialize
+                        {
+                            let method = &read.places[place as usize].name;
+                            for one in &mut reached {
+                                if one.certain || one.inside {
+                                    one.chain.insert(
+                                        0,
+                                        format!(
+                                            "{name} calls {method} (of the {class} it makes, not sure)"
+                                        ),
+                                    );
+                                }
+                                one.certain = false;
+                                one.inside = false;
+                            }
+                        }
+                        merged(&mut all, reached);
                     }
                     for above in outside {
                         if let Owner::Gems(owners, sure) = self.index.owner(&above)
@@ -2957,6 +2957,7 @@ impl Linker<'_> {
                                 {
                                     let mut one = one.clone();
                                     one.certain &= sure;
+                                    one.inside &= sure;
                                     merged(&mut all, [one]);
                                 }
                             }
@@ -2978,6 +2979,7 @@ impl Linker<'_> {
                             for (whole, place) in candidates {
                                 for mut one in self.place(gem, place, depth) {
                                     one.certain = false;
+                                    one.inside = false;
                                     one.chain.insert(
                                         0,
                                         format!(

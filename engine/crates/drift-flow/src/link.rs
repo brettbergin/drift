@@ -746,7 +746,10 @@ pub(crate) fn carried(
 /// back what they end with (`implicit`), hands out what its last
 /// statement holds. What is only tested (`if os.Getenv("X") != ""`),
 /// or put in a name that is only tested, is used inside and not
-/// handed out.
+/// handed out. In Ruby (`ruby`) what a statement's trailing `if`,
+/// `unless`, `while` or `until` tests is only tested (`return unless
+/// ENV["X"]`, `return false if ENV["X"] == "0"`), a member is written
+/// `@home`, and a block is closed by `end`, which is no value.
 pub(crate) fn handed_out(
     text: &str,
     statements: &Statements,
@@ -754,6 +757,7 @@ pub(crate) fn handed_out(
     origin: &Range<usize>,
     selves: &[&str],
     implicit: bool,
+    ruby: bool,
 ) -> bool {
     // A value written out with a brace round the door (Go's `return
     // &Config{Home: os.Getenv("X")}`, `c := Config{...}`) is the
@@ -784,9 +788,12 @@ pub(crate) fn handed_out(
     {
         return true;
     }
-    let holds = |statement: &Range<usize>, written: &str| {
-        (statement.start <= origin.start && origin.end <= statement.end)
-            || names(written).any(|name| held.contains(name))
+    // What a part of a statement holds: the origin itself, or a name
+    // that holds it. In Ruby, not what a trailing `if` tests.
+    let holds = |part: Range<usize>| {
+        let part = if ruby { untested(text, part) } else { part };
+        (part.start <= origin.start && origin.end <= part.end)
+            || names(&text[part]).any(|name| held.contains(name))
     };
     let from = statements
         .all
@@ -797,8 +804,18 @@ pub(crate) fn handed_out(
         .iter()
         .take_while(|statement| statement.start < within.end)
     {
+        let whole = &text[statement.clone()];
+        let written = whole.trim_start();
         last = Some(statement);
-        let written = text[statement.clone()].trim_start();
+        let lead = statement.start + (whole.len() - written.len());
+        // A Ruby member (`@home = ENV["HOME"]`) is the object's.
+        if ruby
+            && written.starts_with('@')
+            && let Some((value, _)) = assignment(written)
+            && holds(lead + value.start..statement.end)
+        {
+            return true;
+        }
         let Some(rest) = written.strip_prefix("return") else {
             continue;
         };
@@ -806,7 +823,7 @@ pub(crate) fn handed_out(
             continue;
         }
         any = true;
-        if holds(statement, rest) {
+        if holds(lead + "return".len()..statement.end) {
             return true;
         }
     }
@@ -822,7 +839,87 @@ pub(crate) fn handed_out(
     if valued {
         return true;
     }
-    implicit && last.is_some_and(|last| holds(last, &text[last.clone()]))
+    if ruby {
+        let body: Vec<&Range<usize>> = statements.all[from..]
+            .iter()
+            .take_while(|statement| statement.start < within.end)
+            .collect();
+        return implicit && ruby_last(text, &body).is_some_and(holds);
+    }
+    implicit && last.is_some_and(|last| holds(last.clone()))
+}
+
+/// What a Ruby method ends with, as bytes of `text`, of its
+/// statements `all` (its `def` line first): from the last statement
+/// as far out as any of its body to the end of the body, its `end`s
+/// left out, so that a block a call takes is the call's
+/// (`ENV.fetch("X") { "d" }`). A method of one line is its line.
+fn ruby_last(text: &str, all: &[&Range<usize>]) -> Option<Range<usize>> {
+    let ends = |statement: &&&Range<usize>| text[(**statement).clone()].trim() == "end";
+    let mut body: &[&Range<usize>] = all.get(1..).unwrap_or_default();
+    while body.last().is_some_and(|last| ends(&last)) {
+        body = &body[..body.len() - 1];
+    }
+    if body.is_empty() {
+        return all.first().map(|only| (*only).clone());
+    }
+    // How far in a statement starts, where it starts its line; one
+    // that starts after another on its line is in that one.
+    let column = |statement: &Range<usize>| {
+        let written = &text[statement.clone()];
+        let start = statement.start + (written.len() - written.trim_start().len());
+        let line = text[..start].rfind('\n').map_or(0, |at| at + 1);
+        if text[line..start].trim().is_empty() {
+            start - line
+        } else {
+            usize::MAX
+        }
+    };
+    let least = body.iter().map(|statement| column(statement)).min()?;
+    let first = body
+        .iter()
+        .rev()
+        .find(|statement| column(statement) == least)?;
+    Some(first.start..body.last()?.end)
+}
+
+/// The part of a Ruby statement at `part` (bytes of `text`) before a
+/// trailing `if`, `unless`, `while` or `until` (`return x if y`: `
+/// x`), outside strings and brackets: what follows the word is only
+/// tested. All of it where there is none.
+fn untested(text: &str, part: Range<usize>) -> Range<usize> {
+    let bytes = text.as_bytes();
+    let mut depth = 0_i32;
+    let mut index = part.start;
+    while index < part.end {
+        match bytes[index] {
+            b'"' | b'\'' | b'`' => {
+                index = string(bytes, index).0.min(part.end);
+                continue;
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            byte if depth == 0
+                && byte.is_ascii_alphabetic()
+                && (index == part.start || bytes[index - 1].is_ascii_whitespace()) =>
+            {
+                let word_end = bytes[index..part.end]
+                    .iter()
+                    .position(|byte| !(byte.is_ascii_alphanumeric() || *byte == b'_'))
+                    .map_or(part.end, |length| index + length);
+                if matches!(&text[index..word_end], "if" | "unless" | "while" | "until")
+                    && bytes.get(word_end).is_none_or(u8::is_ascii_whitespace)
+                {
+                    return part.start..index;
+                }
+                index = word_end;
+                continue;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    part
 }
 
 /// The statement that a brace written after it holds `origin` in, if

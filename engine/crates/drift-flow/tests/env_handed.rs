@@ -38,7 +38,11 @@ fn take_with(language: &str, extension: &str, lock: Option<&Lock>) -> (Vec<File>
     let mut readers = Readers::new(catalogs);
     let mut files: Vec<File> = under(&folder)
         .iter()
-        .filter(|(path, _)| path.ends_with(extension) && !path.contains("node_modules"))
+        .filter(|(path, _)| {
+            path.ends_with(extension)
+                && !path.contains("node_modules")
+                && !path.starts_with("vendor/")
+        })
         .map(|(path, text)| readers.read(&mut languages, path, text).expect("read"))
         .collect();
     let listed = std::fs::read_to_string(folder.join(".drift/flow.toml"))
@@ -143,6 +147,40 @@ fn a_python_package_s_own_debug_switch_is_not_configuration() {
             "9: envpkg.Settings read holds",
             // The folder's own read is a second reader, as before.
             "10: os.environ table holds",
+        ]
+    );
+}
+
+#[test]
+fn a_ruby_gem_s_own_switch_is_not_configuration() {
+    // rubyzip's `return unless ENV['RUBYZIP_V3_API_WARN']` and labkit's
+    // `return false if ... ENV["FIPS_MODE"]`: what a `return`'s `if` or
+    // `unless` tests is not what it hands back. A method hands back
+    // what it ends with.
+    let (files, packages) = take("ruby", ".rb");
+    assert_eq!(packages.problems, Vec::<String>::new());
+    assert_eq!(
+        told(&packages),
+        vec![
+            "Envpkg.endpoint: certain",
+            "Envpkg.render: not certain, used inside, not handed out",
+            "Envpkg.secret: certain",
+            "Envpkg.strict?: not certain, used inside, not handed out",
+            "Envpkg.token: certain",
+            "Envpkg::Settings.new: certain",
+        ]
+    );
+    assert_eq!(
+        sites(&files, "main.rb"),
+        vec![
+            "3: Envpkg.render read (inside)",
+            "4: Envpkg.strict? read (inside)",
+            "5: Envpkg.secret read holds",
+            "6: Envpkg.token read holds",
+            "7: Envpkg::Settings.new read holds",
+            // The folder's own read is a second reader, as before.
+            "8: .ENV table holds",
+            "9: Envpkg.endpoint read holds",
         ]
     );
 }

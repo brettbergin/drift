@@ -173,11 +173,11 @@ effects = [
 [[package.name_used]]
 name = "Webby::Client.new"
 effects = [
-    { effect = "net.http", certain = true, via = "Net::HTTP.start" },
+    { effect = "net.http", certain = false, via = "Net::HTTP.start" },
 ]
 
 [[package.name_used]]
 name = "Webby::SecureClient.new"
 effects = [
-    { effect = "net.http", certain = true, via = "Net::HTTP.start" },
+    { effect = "net.http", certain = false, via = "Net::HTTP.start" },
 ]

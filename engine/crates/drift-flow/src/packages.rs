@@ -1012,6 +1012,8 @@ struct Handing<'a> {
     statements: Vec<std::cell::OnceCell<crate::link::Statements>>,
     selves: &'a [&'a str],
     implicit: bool,
+    /// Ruby's ways of handing out (`crate::link::handed_out`).
+    ruby: bool,
 }
 
 impl<'a> Handing<'a> {
@@ -1022,6 +1024,16 @@ impl<'a> Handing<'a> {
             statements,
             selves,
             implicit,
+            ruby: false,
+        }
+    }
+
+    /// For the files of a gem: a method hands back what it ends with,
+    /// and Ruby's ways of handing out are read.
+    fn ruby(texts: Vec<&'a str>) -> Self {
+        Self {
+            ruby: true,
+            ..Self::new(texts, &["self"], true)
         }
     }
 
@@ -1047,6 +1059,7 @@ impl<'a> Handing<'a> {
             &within.bytes,
             self.selves,
             self.implicit,
+            self.ruby,
         )
     }
 }
@@ -1992,7 +2005,7 @@ fn build(
         .map(|reading| &reading.file.facts.text[..])
         .collect();
     let handing = Handing::new(texts, locator.selves(), false);
-    spread(&mut read, &edges, &seeds, &handing);
+    spread(&mut read.places, &edges, &seeds, &handing);
     if !read.natives.is_empty() {
         reaches.insert("native".to_string());
     }
@@ -2011,8 +2024,8 @@ fn build(
 /// is handed out of its place ([`Handing`]) is taken before one on
 /// which it is used inside: a place reached certainly only by the
 /// second has the effect `inside`.
-fn spread(read: &mut PackageRead, edges: &[Edge], seeds: &[Seed], handing: &Handing<'_>) {
-    let count = read.places.len();
+fn spread(places: &mut [PlaceRead], edges: &[Edge], seeds: &[Seed], handing: &Handing<'_>) {
+    let count = places.len();
     let mut into: Vec<Vec<u32>> = vec![Vec::new(); count];
     for (index, edge) in edges.iter().enumerate() {
         into[edge.to as usize].push(index as u32);
@@ -2118,8 +2131,8 @@ fn spread(read: &mut PackageRead, edges: &[Edge], seeds: &[Seed], handing: &Hand
         }
     }
     for (place, (effects, refs)) in effects.into_iter().zip(refs).enumerate() {
-        read.places[place].effects = effects;
-        read.places[place].refs = refs;
+        places[place].effects = effects;
+        places[place].refs = refs;
     }
 }
 
