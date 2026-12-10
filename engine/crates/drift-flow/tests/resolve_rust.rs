@@ -2,18 +2,13 @@
 //! `store::settings`, `Disk::open`, `kit_tools::wipe`) is worked out
 //! by the file's `use`s and the modules the folder's crates are made
 //! of. The app is `tests/apps/resolve/rust`, read and never run.
-//!
-//! This is switched off in drift as it is built (`resolve.rs` says
-//! why): each test here switches it on for itself.
 
 mod common;
 
 use common::{app, called, folder, summed};
-use drift_flow::resolve_rust;
 
 #[test]
 fn a_path_in_rust_is_to_the_function_of_the_module_it_names() {
-    resolve_rust(true);
     let files = app("resolve/rust");
     assert_eq!(
         summed(&files),
@@ -58,7 +53,6 @@ fn a_path_in_rust_is_to_the_function_of_the_module_it_names() {
 
 #[test]
 fn calls_in_rust_are_counted_for_the_function_they_are_to() {
-    resolve_rust(true);
     let files = app("resolve/rust");
     assert_eq!(
         called(&files),
@@ -85,7 +79,6 @@ const STORE: &str = "use std::fs;\n\npub fn load(path: &str) -> std::io::Result<
 
 #[test]
 fn with_no_cargo_toml_a_crate_is_where_its_src_is() {
-    resolve_rust(true);
     let files = folder(&[
         ("app/src/store.rs", STORE),
         (
@@ -104,7 +97,6 @@ fn with_no_cargo_toml_a_crate_is_where_its_src_is() {
 
 #[test]
 fn a_module_two_crates_have_is_the_calling_crates_own() {
-    resolve_rust(true);
     let files = folder(&[
         ("one/Cargo.toml", "[package]\nname = \"one\"\n"),
         ("one/src/store.rs", STORE),
@@ -136,7 +128,6 @@ fn a_module_two_crates_have_is_the_calling_crates_own() {
 
 #[test]
 fn a_file_outside_what_a_crate_is_made_of_is_told_by_name_as_before() {
-    resolve_rust(true);
     let files = folder(&[
         ("scripts/store.rs", STORE),
         (

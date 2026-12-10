@@ -106,7 +106,6 @@ pub use packages::{
     read as read_packages,
 };
 pub use readers::{Kept, Read, Readers};
-pub use resolve::resolve_rust;
 pub use review::{Review, Reviews, Verdict, shape};
 pub use summary::{
     Arrival, Carried, Count, Crossing, Link, Reach, Reached, Scope, Summaries, Summary, Users,

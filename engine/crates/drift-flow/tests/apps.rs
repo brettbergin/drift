@@ -263,12 +263,12 @@ fn every_way_from_a_request_to_a_sink_in_the_rust_app_is_found() {
             ],
             vec![
                 "source src/main.rs:34 Request extractor in export",
-                "calls export_report at src/main.rs:35 (the only one)",
+                "calls export_report at src/main.rs:35 (imported)",
                 "sink src/reports.rs:6 File path in export_report",
             ],
             vec![
                 "source src/main.rs:24 Request extractor in list_notes",
-                "calls notes_for at src/main.rs:25 (the only one)",
+                "calls notes_for at src/main.rs:25 (imported)",
                 "calls run at src/db.rs:5 (in this file)",
                 "sink src/db.rs:10 SQL execution in run",
             ],

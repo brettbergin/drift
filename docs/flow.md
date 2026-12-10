@@ -235,19 +235,20 @@ ever a fixed string.
   inherits, one a library gives it, `new`), a constant the folder
   does not open, a call sent to a value and a call sent to nothing
   are resolved by name, as before.
-- **Rust's paths are worked out, and switched off.** The code is
-  there (`drift-flow/src/resolve.rs`) and its tests hold it
-  (`tests/resolve_rust.rs`): `crate::a::b::f()`, `self::`, `super::`,
-  a module of the file (`store::load()`), a name `use` brings in,
-  followed through what a module hands on with `pub use` and through
-  a glob, a function written in an `impl` of a type (`Disk::open()`),
-  and another crate of the folder by its package's name
-  (`kit_tools::wipe()`, from each `Cargo.toml`), each to the file the
-  module is (`src/a/b.rs`, `src/a/b/mod.rs`, a `mod b { }`). It is
-  off (`RUST`, in that file) because the axum app's two calls of a
-  name `use` brings in are held to be told by name in
-  `tests/apps.rs`: until that is decided, a call in Rust is resolved
-  by name, as below.
+- **A path in Rust goes to the function of the module it names.**
+  `crate::a::b::f()`, `self::`, `super::`, a module of the file
+  (`store::load()`), a name `use` brings in (`use db::notes_for;` and
+  then `notes_for(id)`), followed through what a module hands on with
+  `pub use` and through a glob, a function written in an `impl` of a
+  type (`Disk::open()`), and another crate of the folder by its
+  package's name (`kit_tools::wipe()`, from each `Cargo.toml`): each
+  is to the function in the file the module is (`src/a/b.rs`,
+  `src/a/b/mod.rs`, a `mod b { }`), and the hop says "imported". A
+  path that starts outside the folder (`std::fs::read`, a crate from
+  the registry) reaches nothing in it and is not followed. A method
+  of a value (`disk.save()`), `Self::`, what a macro writes, and a
+  file that is part of no crate are resolved by name, as below
+  (`drift-flow/src/resolve.rs`, `tests/resolve_rust.rs`).
 - **Any other call is resolved by name.** `self.db.run(q)` is a call to `run`.
   A function called `run` in the calling file is taken to be the one
   meant. Failing that, every function of that name in a language of
@@ -275,14 +276,15 @@ ever a fixed string.
   callers. By default a path goes back up once.
 - **The top of a file is not a function.** What is read there is not,
   for that, in reach of every function written under it.
-- **A call by a path is followed by its last name.** Rust's
-  `db::run(q)` is a call to `run`, as `store.run(q)` is; which `run`
-  is not worked out from the path.
+- **A call by a path that cannot be worked out is followed by its
+  last name.** Rust's `db::run(q)` is then a call to `run`, as
+  `store.run(q)` is.
 - **Languages of one family call each other.** JavaScript,
   TypeScript, and TSX are one family; Python, Go, Rust, and Bash are each
   their own.
 
-What Go's packages and Ruby's constants say is read once for a look,
+What Go's packages, Rust's modules and Ruby's constants say is read
+once for a look,
 from what each file's scan kept (its imports, its `package`, the
 classes, modules and methods a catalog's `spaces` query finds, what
 each call is sent to) and from each `go.mod` and `Cargo.toml` beside
@@ -588,8 +590,8 @@ symbols = ["*.execute", "sqlalchemy.text"]
   it is as `@module` (Rust's `mod name { }`, Ruby's `class` and
   `module`), `@type` (Rust's `impl`, a Go method), or `@own` (Ruby's
   `class << self` and `def self.name`); and the package a file says
-  it is of as `@package` (Go). Calls between files in Go and Ruby
-  are worked out from them (What a path is, above). An import's module captured as `@path` too
+  it is of as `@package` (Go). Calls between files in Go, Rust and
+  Ruby are worked out from them (What a path is, above). An import's module captured as `@path` too
   is one the file knows by the last part of its path when it gives it
   no name: Go's `"net/http"` is `http`, `"math/rand/v2"` is `rand`. A function several patterns find is one function, with a
   name if any of them gives it one. A function captured as `@local`
@@ -1033,11 +1035,9 @@ and what runs because a module is imported. What can be sure and
 wrong: a method called on `self` that a class written elsewhere
 replaces, and a name bound some way a file's text does not show at
 its top or in what a function is handed (a loop's name, a `with`).
-In Rust a call from one file to another is by name, and so never
-sure: its `use`s say which door a call is (Effects, above), and
-which function of the folder's a path names is worked out but
-switched off (What a path is, above). In Go a method of a value is
-by name. In Ruby what is called is kept as the method's name alone,
+In Rust a call by a path the folder's modules say (What a path is,
+above) is a sure link, as a call by import is; a method of a value is
+by name, and so never sure. In Go a method of a value is by name. In Ruby what is called is kept as the method's name alone,
 so a call is a sure link only where it is sent to a constant the
 folder opens, as above, or to nothing or to `self`: to a function
 written at the top of the file, or, from a method, to a method of

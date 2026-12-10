@@ -107,6 +107,21 @@ What the packs say:
 Rust's tests written inside a file (`#[cfg(test)] mod tests`) are part
 of that file, and are read with it.
 
+## What Flow reads: flow.toml
+
+`flow.toml` is the pack's catalog for Flow: what a function and a call
+are in the language, and its sources, sinks and marks. docs/flow.md
+("Rules") says how each is read. Its queries are tree-sitter queries
+over the pack's grammar, each a key:
+
+| Key | What it finds |
+|---|---|
+| `functions` | A function, as `@function`, by its `@name`; `@local` too where the name is bound where it is written |
+| `calls` | A call, as `@call`, and what is called, as `@callee`; a macro's call as `@macro` too |
+| `imports` | What a file imports: the `@module`, the name it is known by as `@local`, the `@name` taken from it |
+| `spaces` | What functions are written in, each all of it as `@space`: by its `@name` and as `@module` (Rust's `mod name { }`, Ruby's `class` and `module`), as `@type` (Rust's `impl` and trait, a Go method), or as `@own` (Ruby's `class << self` and `def self.name`); and the package a file says it is of, as `@package` (Go). Optional. Calls between files in Go, Rust and Ruby are worked out from it: without it they are found by name alone |
+| `uses` | What may be a mention of a door whose mention is its effect (effects.toml, below) |
+
 ## Its runtime's doors: effects.toml
 
 `effects.toml` is the pack's boundary table: the names of the

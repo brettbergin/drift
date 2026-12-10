@@ -48,7 +48,6 @@
 //! name as before.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::graph::{File, MANIFEST, Node};
 use crate::layout::{Layout, SpaceKind};
@@ -60,23 +59,7 @@ use crate::{Call, Function};
 /// language's calls to be found by name alone, as they were.
 const GO: bool = true;
 const RUBY: bool = true;
-
-/// Rust's switch, which is OFF. With it on, a call of a name `use`
-/// brings in from another file is told by import, and
-/// `tests/apps.rs` holds the axum app's two such calls to be told by
-/// name (`calls notes_for at src/main.rs:25 (the only one)`): the
-/// same paths, told another way. That expectation is not this
-/// change's to edit, so Rust stays as it was until its owner says.
-/// `tests/resolve_rust.rs` switches it on for itself
-/// ([`resolve_rust`]) and holds what it then does.
-static RUST: AtomicBool = AtomicBool::new(false);
-
-/// Switches the working out of Rust's calls on or off, for every look
-/// after: for the tests that hold it, and no setting of anyone's.
-#[doc(hidden)]
-pub fn resolve_rust(on: bool) {
-    RUST.store(on, Ordering::Relaxed);
-}
+const RUST: bool = true;
 
 /// The most a path in Rust is followed from one `use` to another,
 /// and from a module to what it hands on.
@@ -577,7 +560,7 @@ fn package_named(text: &str) -> Option<String> {
 impl<'a> Rust<'a> {
     fn new(files: &'a [File], outer: &[Vec<Option<usize>>]) -> Self {
         let mut rust = Self::default();
-        if !RUST.load(Ordering::Relaxed) {
+        if !RUST {
             return rust;
         }
         let paths: HashSet<&str> = files

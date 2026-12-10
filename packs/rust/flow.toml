@@ -8,9 +8,12 @@
 # path is said both ways: `fs::write` and `*::fs::write` (which is
 # `std::fs::write`).
 #
-# A call by a path, `db::run(q)`, is not followed to `run` yet: a
-# call is resolved by what follows its last `.`. A call by a name
-# brought in with `use`, or a method, is.
+# A call by a path (`db::run(q)`, `crate::store::load(p)`,
+# `Disk::open(p)`) or by a name brought in with `use` goes to the
+# function of the module the path names, worked out from the file's
+# `use`s, the `spaces` below and the folder's `Cargo.toml` files
+# (docs/flow.md, how a call is worked out). A method of a value, and a
+# path that cannot be worked out, is resolved by its last name.
 
 # A function captured as @local too is one whose name is bound where it
 # is written: inside another function, only that function calls it.
