@@ -523,7 +523,10 @@ symbols = ["*.execute", "sqlalchemy.text"]
 - `functions`, `calls`, and `imports` are tree-sitter queries over
   the pack's grammar. Imports are understood for Python and the
   JavaScript family; a catalog without `imports` resolves every call
-  by name. A function several patterns find is one function, with a
+  by name. Go's are read for effects only (below): its calls are
+  still resolved by name. An import's module captured as `@path` too
+  is one the file knows by the last part of its path when it gives it
+  no name: Go's `"net/http"` is `http`, `"math/rand/v2"` is `rand`. A function several patterns find is one function, with a
   name if any of them gives it one. A function captured as `@local`
   too is one whose name is bound where it is written (`def`,
   `function f()`, `const f = ...`): written inside another function,
@@ -550,6 +553,10 @@ symbols = ["*.execute", "sqlalchemy.text"]
 - A sink's `builds = true` says what its calls make is handed more by
   the calls that follow (`Command::new("ping").arg(host)`): one
   handed only what is written out is a sink all the same.
+- `globals` names the object every global name is a member of too
+  (JavaScript's `globalThis`, `window`, `self`): `window.fetch` is
+  then the door `fetch` is (Effects, below), whatever the file calls
+  `fetch`, unless the file makes `window` itself.
 - `inherits = "javascript"` makes a catalog another pack's, with its
   own rules added. A rule of the same name takes the other's place.
   Packs that inherit are of one family.
@@ -573,9 +580,10 @@ environment, another program, the clock, randomness, a cipher or a
 digest, a database, standard output, native code. Each pack names its
 language's doors in `effects.toml` (docs/packs.md), and
 docs/capabilities.md says what effects are for. This is the first
-part of that plan: only a file's own sites, by the runtime's names.
-What a function reaches through the functions it calls, and what a
-library reaches, are not worked out yet.
+part of that plan: only a file's own sites, by the runtime's names,
+in Python, JavaScript, TypeScript, TSX and Go. What a function
+reaches through the functions it calls, and what a library reaches,
+are not worked out yet.
 
 ```python
 import os
@@ -584,53 +592,110 @@ from subprocess import run
 
 def sync(url):
     token = os.environ["TOKEN"]        # env        os.environ (a mention)
+    os.environ["SEEN"] = "1"           # env.write  os.environ (a value put in)
     page = request.urlopen(url)        # net.http   urllib.request.urlopen
     run(["logger", "synced"])          # proc       subprocess.run
     print(page.status)                 # stream     print (the language's own)
+    with open("seen", "w") as out:     # fs.write   open (the mode says)
+        out.write(url)
 ```
 
 A site is found only where the file itself says what is called:
 
 - **By its imports.** What is called is written out by what the file
-  imports: `import a.b`, `import a.b as c`, `from a import b`,
-  `from a import b as c`, and a chain from any of them
-  (`urllib.request.urlopen`, `os.path.exists`). It is a site if
-  what that comes to, module and name, is a door.
-- **As the language's own name.** `open`, `print`: a door with no
-  module. It is a site unless the file makes that name its own: a
-  function it defines, a name it imports, something a function is
-  handed, or a name a value is put in. A method of a class does not
-  hide it (`def open(self)` beside a bare `open(path)`).
+  imports, and it is a site if what that comes to, module and name,
+  is a door:
+  - Python: `import a.b`, `import a.b as c`, `from a import b`,
+    `from a import b as c`, and a chain from any of them
+    (`urllib.request.urlopen`, `os.path.exists`).
+  - JavaScript, TypeScript, TSX: `const x = require("m")`,
+    `const { a, b: c } = require("m")`, `import x from "m"`,
+    `import { a, b as c } from "m"`, `import * as x from "m"`, and
+    `require("m").a(...)` written in place. A built-in asked for as
+    `node:fs` is the door `fs` is, and the site says `fs`; a module
+    that exists only as `node:sqlite` is a door only written so.
+  - Go: `import "net/http"` (known as `http`, the last part of the
+    path), `import web "net/http"`, `import . "os"` (its names bare:
+    `Getenv("HOME")`), `import "C"`. `import _ "x"` names nothing.
+- **As the language's own name.** `open`, `print`, `fetch`,
+  `console.log`, `println`: a door with no module. It is a site
+  unless the file makes that name its own: a function it defines, a
+  name it imports, something a function is handed, or a name a value
+  is put in. A method of a class does not hide it (`def open(self)`,
+  `func (s *store) Open()` beside a bare `open(path)`). In
+  JavaScript a global named through the global object is the global
+  (`globalThis.fetch`, `window.fetch`, `self.crypto.randomUUID`).
 - **By a mention**, for a door that says so (`uses = true`):
   `os.environ["HOME"]`, `os.environ.get("HOME")`,
-  `"CI" in os.environ`, `sys.stderr`. The site is as much of what is
-  written as names the door.
+  `"CI" in os.environ`, `process.env.PORT`, `os.Stdout`. The site is
+  as much of what is written as names the door. A mention a value is
+  put in, or that is deleted, is the site of the door that says
+  `writes = true` (`os.environ["X"] = v`, `process.env.X = "1"`,
+  `delete process.env.X`: `env.write`), and not a read.
+
+What a door says beyond its names decides the rest
+(docs/packs.md):
+
+- **How many things it is handed** (`args`): `new Date()` and
+  `Date()` read the clock, `new Date(0)` and `new Date(text)` do
+  not.
+- **The module itself** (`default`): `new Database(path)` after
+  `const Database = require("better-sqlite3")` or `import Database
+  from "better-sqlite3"`.
+- **What one thing it is handed says** (`mode`): `open(path)` and
+  `open(path, "rb")` are `fs.read`, `open(path, "w")` and
+  `open(path, mode="a")` are `fs.write`. Where the mode is not a
+  string written out (`open(path, mode)`), the site has the door's
+  own effect and is not sure.
+- **A method of a type** (`typed`, Go): `client.Do(req)` may be
+  `http.Client`'s, and nothing here knows a value's type. In a file
+  that imports the type's module, a call of the method on anything
+  is said as a site that is not sure (`how`: `name`); in any other
+  file it is nothing.
+
+Where two doors could be meant: a name written out in a table wins
+over `*`, the longer module over the shorter (`os.path` `exists`
+over `os` `path.exists`), and a call that is a door is the one site
+of its place, in place of a mention the same place starts with
+(`os.environ.setdefault(...)` with a door of its own is that door's
+site, and not also `os.environ`'s).
 
 And nowhere else:
 
 - A name imported from a file of the folder's (`from .storage import
-  open`), or from a module that is not the door's (`from helpers
-  import urlopen`), is not the door, whatever it is called.
+  open`, `require("./http")`), or from a module that is not the
+  door's (`from helpers import urlopen`, `import fetch from
+  "node-fetch"`, Go's `"example.com/app/http"`), is not the door,
+  whatever it is called.
 - A method of a value is no site: after `conn =
   http.client.HTTPSConnection(host)`, `conn.request(...)` is a call
   on a value whose type nobody said. The call that made the value is
   the site.
-- A library is no door: `requests.get(url)` has no effect here.
+- A library is no door: `requests.get(url)`, `axios.get(url)` have no
+  effect here.
 - A name handed to the function it is used in is that function's
-  (`def wait(time): time.sleep(1)`).
+  (`def wait(time): time.sleep(1)`, `func wait(time clock)`), and so
+  is one a function declares before it uses it (`http := client()`,
+  `const fs = fake()`); `const fs = require("fs")` in a function is
+  the module still.
+- A door named and not called is no site, unless its mention is the
+  effect: `const read = fs.readFileSync`, `kind = hashes.SHA256`.
 
-Every site says how it was worked out (`how`: `import` or `global`)
-and whether it is `sure`. Nothing here goes by a name alone, so a
-site is sure, with one exception: a name the file imports from two
-places, of which a door is one (`try: from Crypto.Cipher.DES import
-new as des`, then `except ImportError: from pydes import des`). Which
-the file got is decided as it runs, so the site is said and is not
-sure. What is not looked at, and so can be wrong: the mode
-`open` is handed (it is `fs.read` whatever it is), whether a mention
-of `os.environ` reads or sets, a module of the folder's own that has
-a door's name and is imported as the door is (`import random` beside
-a `random.py`), a value put in the name a module was imported as,
-and what `from x import *` brings in.
+Every site says how it was worked out (`how`: `import`, `global`, or
+`name`) and whether it is `sure`. A site is sure except: a name the
+file imports from two places, of which a door is one (`try: from
+Crypto.Cipher.DES import new as des`, then `except ImportError: from
+pydes import des`); an `open` whose mode is not written out; and a
+method of a type, by its name. What is not looked at, and so can be
+wrong: a module of the folder's own that has a door's name and is
+imported as the door is (`import random` beside a `random.py`), a
+value put in the name a module was imported as outside the function
+that uses it, what `from x import *` and `export * from` bring in,
+`await import("fs")`, a Go package whose name is not the last part of
+its path, a file of a Go package that declares a name another file
+of it calls bare beside a dot import, and flags that are not a
+string (`os.open(path, os.O_WRONLY)`, Go's `os.OpenFile`: `fs.read`
+and `fs.write` as their tables say, whatever they are handed).
 
 Sites are among what is kept of a file (`effects`, beside its
 sources and sinks), and are judged from what the file's tree said as

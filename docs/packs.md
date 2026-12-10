@@ -139,6 +139,37 @@ effect = "crypto.cipher"
 module = "cryptography.fernet"
 names = ["*"]              # every name of the module, and of what is in it
 native = true              # a compiled package that is itself the door
+
+[[door]]
+effect = "env.write"
+module = "os"
+names = ["environ"]
+uses = true
+writes = true              # only where a value is put in it, or it is deleted
+
+[[door]]
+effect = "fs.read"
+module = ""
+names = ["open"]
+mode = { arg = 1, name = "mode", write = "[wax+]" }  # "w" makes it fs.write
+
+[[door]]
+effect = "clock"
+module = ""
+names = ["Date"]
+args = 0                   # new Date(), and not new Date(0)
+
+[[door]]
+effect = "db"
+module = "better-sqlite3"
+names = ["default"]        # the module itself, called or constructed
+native = true
+
+[[door]]
+effect = "net.http"
+module = "net/http"
+names = ["Client.Do"]
+typed = true               # a method of a type: said, and never sure
 ```
 
 - `effect` is one of `net`, `net.http`, `net.smtp`, `net.dns`,
@@ -151,26 +182,79 @@ native = true              # a compiled package that is itself the door
   own names, which no file imports: `open`, `print`, `fetch`,
   `process.env`, `console.log`.
 - `names` are names in the module. A dotted name is a member of one
-  (`environ.get`, `datetime.now`, `Client.Do`). `*` alone is every
-  name of the module and of the modules in it; a name written out
-  wins over `*`, and the longer module over the shorter. `*` cannot
-  be a name of the language's own (`module = ""`).
+  (`environ.get`, `datetime.now`, `DefaultClient.Do`). `*` alone is
+  every name of the module and of the modules in it, where it is
+  called (never with `uses`); it cannot be a name of the language's
+  own (`module = ""`).
+- The name `default` is the module itself, called or constructed:
+  what `require("better-sqlite3")` hands back, or a default import
+  (`new Database(path)`).
+- `module` may end in `.*` or `::*`: every module exactly one name
+  further in. `module = "Digest::*"` with `names = ["hexdigest"]` is
+  `Digest::SHA256.hexdigest` and `Digest::MD5.hexdigest`, and not
+  `Digest.hexdigest` or `Digest::SHA256::Inner.hexdigest`. A site
+  says the module it was (`Digest::SHA256`).
 - `uses = true` makes any mention of the name the effect
   (`os.environ["HOME"]`, `"CI" in os.environ`, `process.env.HOME`),
   not only a call of it. It needs the pack's `flow.toml` to say what
   a mention is: `uses`, a query that captures a name or a chain of
   names as `@use`, and what holds names that are no mention (an
   import) as `@skip`.
+- `writes = true`, with `uses = true`, makes the door one only where
+  a value is put in the mention or a part of it, or it is deleted:
+  `os.environ["X"] = v`, `os.environ["X"] += v`, `del
+  os.environ["X"]`, `process.env.X = "1"`, `delete process.env.X`.
+  A door without it is then not one at those places. Write both to
+  tell `env.write` from `env`. In a table with no door that writes,
+  `os.environ["X"] = v` is the mention it would be without.
+- `args = N` makes the door one only where the call or construction
+  is handed exactly N things: `names = ["Date"]` with `args = 0` is
+  `new Date()`, `new Date` and `Date()`, and not `new Date(0)`. A
+  call that spreads what it is handed (`f(...parts)`) is none.
+- `mode = { arg = 1, write = "[wax+]" }`, for a door of `fs.read` or
+  `fs.write`, lets one thing the call is handed say which of the two
+  it is. `arg` is which thing, counted from 0; `name`, optional, is
+  the name it may be handed by instead (`name = "mode"` for Python's
+  `open(path, mode="w")`, Ruby's `mode: "w"`). `write` is what a
+  string written out there has when the call writes: `[wax+]` is any
+  one of those characters, and anything not in square brackets is
+  itself, somewhere in the string. A string that has it makes the
+  site `fs.write`; one that does not, or a call not handed the thing
+  at all, `fs.read`; anything else (a name, a string with something
+  put in it) leaves the site with the door's own effect and not
+  sure. `open(path, "w")`, `File.open(path, "w")`,
+  `fs.openSync(path, "a")`.
+- `typed = true` says each name is a method of a type of the module
+  (`Client.Do` in `net/http`, `DB.Query` in `database/sql`): a door
+  only by what a value's type is. Nothing here knows types, so a call
+  of the method on anything (`client.Do(req)`), in a file that
+  imports the module, is a site that is not sure, and in any other
+  file nothing. It is never sure. A member of a name of the module's
+  own (`DefaultClient.Do`) is not typed: it is written out.
 - `native = true` is for a third-party package that is compiled code,
   which drift cannot read, and is itself the door. Only a door of
-  `crypto.*` or `db` may be one.
+  `crypto.*`, `random.secure` or `db` may be one.
+- Which door, where more than one could be meant: a name written
+  out wins over `*` and over a module that ends in `.*`; the longer
+  module wins over the shorter; and a call that is a door is the one
+  site of its place, in place of a mention the place starts with.
+- JavaScript: a built-in is written once, bare (`fs`), and a file
+  that asks for `node:fs` gets the same door. A module written with
+  `node:` in the table (`node:sqlite`) is a door only for a file that
+  writes it so. `globals` in the pack's `flow.toml` names the object
+  every global is a member of too (`window.fetch` is `fetch`).
+- Go: `module` is the import path, whatever the file calls the
+  package; the pack's `imports` query says a package given no name
+  is known by the last part of its path (`@path`, docs/flow.md).
 - Only the runtime is named. A library that reaches a door
   (`requests`, `axios`, `reqwest`) is in no table: what it does is
   told by reading it where it is installed.
 - A catalog that inherits (`inherits = "javascript"`) has the other
   pack's doors and then its own.
 - A door that is wrong (an effect that is none, no names, `native`
-  with another effect) is left out and said as a problem
+  with another effect, `writes` without `uses`, a `mode` on a door
+  that is not `fs.*`, `typed` with a name that is no method of a
+  type) is left out and said as a problem
   (`python/effects.toml: ...`); the rest stand. A file that is not
   TOML, or has a word nobody knows, has no doors and is said.
 

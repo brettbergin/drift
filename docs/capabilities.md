@@ -252,11 +252,12 @@ touches Swift or what Swift tests read from the engine.
 
 ## Status
 
-C1 stands for Python. This table is kept as each lands.
+C1 stands for Python, JavaScript, TypeScript, TSX and Go. This table
+is kept as each lands.
 
 | | Stands |
 |---|---|
-| C1 | done for Python (`packs/python/effects.toml`, `flow.effects`; docs/flow.md "Effects"); other languages' tables in progress |
+| C1 | done for Python, JavaScript, TypeScript, TSX and Go (`packs/<language>/effects.toml`, `flow.effects`; docs/flow.md "Effects"): a file's own sites, with `env.write` told from `env` and `fs.write` from `fs.read` where the file says; Go's methods of a type (`client.Do`) are said and never sure until types are known. Rust and Ruby in progress |
 | C2 | not started |
 | C3 | not started |
 | C4 | not started |
