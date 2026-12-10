@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use crate::window::{WeakWindow, Window};
 
 mod assertions;
+mod capabilities;
 use drift_shell::arch;
 use drift_shell::assertions as assertions_model;
 use drift_shell::assertions::Draft as Assertion;
@@ -167,6 +168,8 @@ pub struct Console {
     /// they have settled, and the timer that waits for that.
     reread: Cell<Reread>,
     settling: RefCell<Option<glib::SourceId>>,
+    /// The Capabilities section's census, packages and lock.
+    caps: RefCell<capabilities::Caps>,
 }
 
 /// Escapes `text` for a row's title, which libadwaita reads as markup.
@@ -236,12 +239,16 @@ impl Console {
             more: RefCell::new(std::collections::HashMap::new()),
             reread: Cell::new(Reread::Nothing),
             settling: RefCell::new(None),
+            caps: RefCell::new(capabilities::Caps::default()),
         })
     }
 
     /// Shows `section`.
     pub fn show(self: &Rc<Self>, section: Section) {
         self.section.set(section);
+        if section == Section::Capabilities {
+            self.capabilities_shown();
+        }
         self.draw();
     }
 
@@ -253,6 +260,7 @@ impl Console {
         if let Some(source) = self.settling.borrow_mut().take() {
             source.remove();
         }
+        self.close_capabilities();
         self.views.borrow_mut().clear();
     }
 
@@ -581,6 +589,8 @@ impl Console {
                 }
                 if self.section.get() == Section::Requirements {
                     plan.extend(self.assertion_parts(checked));
+                } else if self.section.get() == Section::Capabilities {
+                    plan.extend(self.capability_parts(config, checked));
                 } else {
                     plan.push(("all", None));
                 }
@@ -620,8 +630,11 @@ impl Console {
                 Section::Rules => self.rules(page, config),
                 Section::Reviews => self.reviews(page, config),
                 Section::Look => self.look(page, config),
-                Section::Requirements => {}
+                Section::Requirements | Section::Capabilities => {}
             },
+            (key, Some(config)) if key.starts_with("caps") => {
+                self.capability_part(key, page, config, checked);
+            }
             (key, Some(config)) => self.assertion_part(key, page, config, checked),
             _ => {}
         }

@@ -1,0 +1,1246 @@
+//! The console's Capabilities section (docs/capabilities.md; docs/flow.md,
+//! "The census over capabilities" and "The Flow Console"): the census of
+//! how the folder does each common thing today, ranked as the engine
+//! ranks it, the quiet ones folded under Everywhere by Nature; each
+//! capability with whether a requirement holds it, and its ways grouped
+//! by what they go through, a page at a time from the engine; on a way,
+//! Why (its chains) and Make This the One Way; on a held one, Add a
+//! Sanctioned Place and Stop Holding; and under it all the packages the
+//! folder uses, with Record in the Lock.
+//!
+//! A census and a read of packages are started and asked after
+//! (`*_start`, `*_poll`) off the window's thread; what is drawn is a
+//! page of ways at a time, and only the capabilities that are open: a
+//! window lays out every row it is given (docs/linux.md). What is not
+//! drawing is `drift_shell::capabilities`.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Instant;
+
+use adw::prelude::*;
+use gtk::glib;
+use serde_json::{Value, json};
+
+use super::assertions::{goes, lines_row, working};
+use super::{Console, Page, button, esc, sign_of};
+use crate::flow::{POLL, adopt};
+use drift_shell::arch;
+use drift_shell::assertions::paged;
+use drift_shell::capabilities::{
+    self as model, Capability, Census, Packages, Proposal, Reached, Way,
+};
+use drift_shell::flow_console::{Config, Requirement, Section};
+
+/// What the section has asked of the engine, and what it answered.
+#[derive(Default)]
+pub(super) struct Caps {
+    /// The census under way or last taken, by the engine's number.
+    census: Option<u64>,
+    /// How the census under way is getting on.
+    working: Option<Census>,
+    /// The last census that is done, and its number: what is drawn and
+    /// chosen from while another is taken.
+    found: Option<Census>,
+    done: Option<u64>,
+    polling: Option<glib::SourceId>,
+    /// Counts each change to what is drawn of the census.
+    found_changes: u64,
+    /// The read of the folder's packages, how it stands, and what
+    /// writing the lock would change.
+    packages: Option<u64>,
+    packages_found: Option<Packages>,
+    packages_polling: Option<glib::SourceId>,
+    lock_preview: Option<(String, Vec<String>, bool)>,
+    packages_changes: u64,
+    /// The chains of each way asked Why of, by its capability and key.
+    whys: HashMap<String, Result<Vec<Reached>, String>>,
+    /// When what is about to be drawn was answered or asked for: the
+    /// time to its paint is said when `DRIFT_CONSOLE_TIMES` is set.
+    since: Option<(Instant, &'static str)>,
+}
+
+/// Says how long the next paint after `since` took, when asked to.
+fn time_paint(widget: &impl IsA<gtk::Widget>, since: Option<(Instant, &'static str)>) {
+    let Some((since, what)) = since else {
+        return;
+    };
+    if std::env::var_os("DRIFT_CONSOLE_TIMES").is_none() {
+        return;
+    }
+    let Some(clock) = widget.frame_clock() else {
+        return;
+    };
+    let handler = Rc::new(std::cell::RefCell::new(None));
+    let held = handler.clone();
+    let id = clock.connect_after_paint(move |clock| {
+        crate::log::note(&format!(
+            "console: {what} painted {} ms after",
+            since.elapsed().as_millis()
+        ));
+        if let Some(id) = held.borrow_mut().take() {
+            clock.disconnect(id);
+        }
+    });
+    handler.replace(Some(id));
+}
+
+fn way_key(capability: &str, way: &Way) -> String {
+    format!("{capability}#{}", way.key())
+}
+
+impl Console {
+    // MARK: Asking the engine
+
+    /// Lets go of the census and the read of packages: the console is
+    /// closing.
+    pub(super) fn close_capabilities(&self) {
+        let mut caps = self.caps.borrow_mut();
+        for source in [caps.polling.take(), caps.packages_polling.take()]
+            .into_iter()
+            .flatten()
+        {
+            source.remove();
+        }
+        if let Some(window) = self.window.upgrade() {
+            if let Some(census) = caps.census.take() {
+                let _ = window.engine().run(
+                    "flow.capabilities_cancel",
+                    json!({ "capabilities": census }),
+                );
+            }
+            if let Some(packages) = caps.packages.take() {
+                let _ = window
+                    .engine()
+                    .run("flow.packages_cancel", json!({ "packages": packages }));
+            }
+        }
+    }
+
+    /// Takes the census if none has been: the section is shown.
+    pub(super) fn capabilities_shown(self: &Rc<Self>) {
+        if self.caps.borrow().census.is_none() {
+            self.take_capabilities();
+        }
+    }
+
+    /// Takes a census over capabilities, in place of the one the folder
+    /// had; what the last one found stays drawn meanwhile.
+    fn take_capabilities(self: &Rc<Self>) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let Some((workspace, _)) = window.workspace() else {
+            return;
+        };
+        match window
+            .engine()
+            .run("flow.capabilities_start", json!({ "workspace": workspace }))
+        {
+            Ok(started) => {
+                let mut caps = self.caps.borrow_mut();
+                caps.census = started.get("capabilities").and_then(Value::as_u64);
+                caps.working = Some(Census::default());
+            }
+            Err(failure) => {
+                self.say(&format!("The census could not be taken: {failure}"));
+                return;
+            }
+        }
+        self.draw_part("caps_head");
+        if self.caps.borrow().polling.is_some() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let source = glib::timeout_add_local(POLL, move || {
+            let Some(console) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if console.poll_capabilities() {
+                glib::ControlFlow::Continue
+            } else {
+                console.caps.borrow_mut().polling = None;
+                glib::ControlFlow::Break
+            }
+        });
+        self.caps.borrow_mut().polling = Some(source);
+    }
+
+    /// Asks how the census is getting on. Whether to ask again.
+    fn poll_capabilities(self: &Rc<Self>) -> bool {
+        let Some(window) = self.window.upgrade() else {
+            return false;
+        };
+        let Some(id) = self.caps.borrow().census else {
+            return false;
+        };
+        let polled: Census = match window
+            .engine()
+            .run("flow.capabilities_poll", json!({ "capabilities": id }))
+            .map(serde_json::from_value)
+        {
+            Ok(Ok(polled)) => polled,
+            Ok(Err(error)) => {
+                crate::log::problem(
+                    "flow.capabilities_poll answered what was not understood",
+                    &error.to_string(),
+                );
+                self.caps.borrow_mut().working = None;
+                self.draw_part("caps_head");
+                return false;
+            }
+            Err(_) => {
+                let mut caps = self.caps.borrow_mut();
+                caps.working = None;
+                caps.census = None;
+                drop(caps);
+                self.draw_part("caps_head");
+                return false;
+            }
+        };
+        if polled.working() {
+            let changed = self
+                .caps
+                .borrow()
+                .working
+                .as_ref()
+                .is_none_or(|had| had.said() != polled.said());
+            if changed {
+                self.caps.borrow_mut().working = Some(polled);
+                self.draw_part("caps_head");
+            }
+            return true;
+        }
+        for problem in &polled.problems {
+            crate::log::problem("a census over capabilities has a problem", problem);
+        }
+        {
+            let mut caps = self.caps.borrow_mut();
+            caps.working = None;
+            if polled.done && !polled.cancelled {
+                let mut found = polled;
+                found.first_pages();
+                caps.found = Some(found);
+                caps.done = Some(id);
+                caps.found_changes += 1;
+                caps.whys.clear();
+                caps.since = Some((Instant::now(), "the census"));
+            }
+        }
+        self.draw();
+        // The packages are read once the census has read the folder:
+        // the two do not read it at once.
+        self.read_packages();
+        false
+    }
+
+    /// Asks the engine for the next page of the ways of `name`.
+    fn more_ways(self: &Rc<Self>, name: &str) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let (Some(id), Some(args)) = ({
+            let caps = self.caps.borrow();
+            (
+                caps.done,
+                caps.found
+                    .as_ref()
+                    .and_then(|found| found.capability(name))
+                    .zip(caps.done)
+                    .map(|(capability, id)| capability.next_page(id)),
+            )
+        }) else {
+            return;
+        };
+        let _ = id;
+        match window
+            .engine()
+            .run("flow.capabilities_poll", args)
+            .map(serde_json::from_value::<Census>)
+        {
+            Ok(Ok(page)) => {
+                let mut caps = self.caps.borrow_mut();
+                if let Some(found) = caps.found.as_mut() {
+                    found.merge_page(page);
+                }
+                caps.found_changes += 1;
+                caps.since = Some((Instant::now(), "a page of ways"));
+            }
+            Ok(Err(error)) => crate::log::problem(
+                "flow.capabilities_poll answered what was not understood",
+                &error.to_string(),
+            ),
+            Err(failure) => self.say(&format!("No more ways could be had: {}", failure.message)),
+        }
+        let console = self.clone();
+        glib::idle_add_local_once(move || console.draw_part("caps_list"));
+    }
+
+    /// Why: asks the engine for the way's page again with its chains,
+    /// and shows them under it; asked again, puts them away.
+    fn toggle_why(self: &Rc<Self>, capability: &str, way: &Way) {
+        let key = way_key(capability, way);
+        if self.caps.borrow_mut().whys.remove(&key).is_none() {
+            let found = self.chains_of(capability, way);
+            self.caps.borrow_mut().whys.insert(key, found);
+        }
+        self.caps.borrow_mut().found_changes += 1;
+        let console = self.clone();
+        glib::idle_add_local_once(move || console.draw_part("caps_list"));
+    }
+
+    fn chains_of(&self, capability: &str, way: &Way) -> Result<Vec<Reached>, String> {
+        let window = self.window.upgrade().ok_or("The window is gone")?;
+        let id = self.caps.borrow().done.ok_or("The census is not done")?;
+        let (offset, limit) = way.page;
+        let answer = window
+            .engine()
+            .run(
+                "flow.capabilities_poll",
+                json!({
+                    "capabilities": id,
+                    "capability": capability,
+                    "offset": offset,
+                    "limit": limit.max(1),
+                    "chains": true,
+                }),
+            )
+            .map_err(|failure| failure.message)?;
+        let page: Census = serde_json::from_value(answer).map_err(|error| error.to_string())?;
+        page.capability(capability)
+            .and_then(|found| found.way(&way.key()))
+            .map(|found| found.chains.clone())
+            .ok_or_else(|| "The way is not in the census now: take it again".to_owned())
+    }
+
+    /// Reads the folder's packages, in place of the read it had.
+    fn read_packages(self: &Rc<Self>) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let Some((workspace, _)) = window.workspace() else {
+            return;
+        };
+        match window
+            .engine()
+            .run("flow.packages_start", json!({ "workspace": workspace }))
+        {
+            Ok(started) => {
+                let mut caps = self.caps.borrow_mut();
+                caps.packages = started.get("packages").and_then(Value::as_u64);
+                caps.lock_preview = None;
+            }
+            Err(failure) => {
+                crate::log::problem("the packages could not be read", &failure.message);
+                return;
+            }
+        }
+        if self.caps.borrow().packages_polling.is_some() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let source = glib::timeout_add_local(POLL, move || {
+            let Some(console) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if console.poll_packages() {
+                glib::ControlFlow::Continue
+            } else {
+                console.caps.borrow_mut().packages_polling = None;
+                glib::ControlFlow::Break
+            }
+        });
+        self.caps.borrow_mut().packages_polling = Some(source);
+    }
+
+    fn poll_packages(self: &Rc<Self>) -> bool {
+        let Some(window) = self.window.upgrade() else {
+            return false;
+        };
+        let Some(id) = self.caps.borrow().packages else {
+            return false;
+        };
+        let polled: Packages = match window
+            .engine()
+            .run("flow.packages_poll", json!({ "packages": id }))
+            .map(serde_json::from_value)
+        {
+            Ok(Ok(polled)) => polled,
+            _ => {
+                self.caps.borrow_mut().packages = None;
+                return false;
+            }
+        };
+        let working = polled.working();
+        let changed = self
+            .caps
+            .borrow()
+            .packages_found
+            .as_ref()
+            .is_none_or(|had| had.said() != polled.said() || !working);
+        if changed {
+            let mut caps = self.caps.borrow_mut();
+            caps.packages_found = Some(polled);
+            caps.packages_changes += 1;
+        }
+        if working {
+            if changed {
+                self.draw_part("caps_packages");
+            }
+            return true;
+        }
+        // What recording would change, nothing written.
+        if let Some((workspace, _)) = window.workspace() {
+            let preview = window
+                .engine()
+                .run(
+                    "flow.lock_write",
+                    json!({ "workspace": workspace, "packages": id, "dry_run": true }),
+                )
+                .ok()
+                .map(|answer| {
+                    let (heading, lines) = model::lock_said(&answer);
+                    let differs = answer.get("differs").and_then(Value::as_bool) == Some(true);
+                    (heading, lines, differs)
+                });
+            let mut caps = self.caps.borrow_mut();
+            caps.lock_preview = preview;
+            caps.packages_changes += 1;
+        }
+        self.draw_part("caps_packages");
+        false
+    }
+
+    /// Record in the Lock: writes `.drift/effects.lock` from the read of
+    /// the packages, and says what changed in words.
+    fn record_lock(self: &Rc<Self>) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let (Some((workspace, _)), Some(id)) = (window.workspace(), self.caps.borrow().packages)
+        else {
+            return;
+        };
+        match window.engine().run(
+            "flow.lock_write",
+            json!({ "workspace": workspace, "packages": id }),
+        ) {
+            Ok(answer) => {
+                let (mut heading, lines) = model::lock_said(&answer);
+                if !self.seals() {
+                    heading =
+                        heading.replace(". It waits for a seal, as any change to .drift does", "");
+                }
+                if lines.is_empty() {
+                    self.say(&heading);
+                } else {
+                    self.say(&heading);
+                    self.tell_long("What the lock records now", &lines.join("\n"));
+                }
+                adopt::changed(&window);
+                self.take_capabilities();
+            }
+            Err(failure) => self.tell("The lock was not written", &failure.message),
+        }
+    }
+
+    // MARK: Choosing the one way
+
+    /// Make This the One Way, and Add a Sanctioned Place: what choosing
+    /// `place` for `capability` would write and break, shown before
+    /// anything is written.
+    fn choose(self: &Rc<Self>, capability: &str, place: &str) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let Some(id) = self.caps.borrow().done else {
+            self.say("The census is not done yet");
+            return;
+        };
+        let answer = window.engine().run(
+            "flow.capabilities_propose",
+            json!({ "capabilities": id, "capability": capability, "sanctioned": [place] }),
+        );
+        match answer.map(serde_json::from_value::<Proposal>) {
+            Ok(Ok(proposal)) => self.confirm_choice(proposal, place.to_owned()),
+            Ok(Err(error)) => {
+                crate::log::problem(
+                    "flow.capabilities_propose answered what was not understood",
+                    &error.to_string(),
+                );
+                self.tell(
+                    "It cannot be made the one way",
+                    "What it would write could not be read",
+                );
+            }
+            Err(failure) => self.tell("It cannot be made the one way", &failure.message),
+        }
+    }
+
+    /// Shows what a choice would write and break; Confirm writes it.
+    fn confirm_choice(self: &Rc<Self>, proposal: Proposal, place: String) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let confirm = proposal.confirm();
+        let alert = adw::AlertDialog::new(Some(&confirm.heading), None);
+        // libadwaita 1.5 crashes measuring an alert whose content width
+        // is set: the width is asked of what is in it.
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        column.set_size_request(680, -1);
+        let line = |text: &str, dim: bool| {
+            let label = gtk::Label::new(Some(text));
+            label.set_wrap(true);
+            label.set_xalign(0.0);
+            if dim {
+                label.add_css_class("dim-label");
+            }
+            label
+        };
+        column.append(&line(&confirm.body, false));
+        let mut text = format!(
+            "This is written to .drift/flow.toml:\n\n{}",
+            confirm.written
+        );
+        if !confirm.lock.is_empty() {
+            text.push_str("\nAnd .drift/effects.lock records:\n");
+            for entry in &confirm.lock {
+                text.push_str(&format!("  {entry}\n"));
+            }
+        }
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_propagate_natural_height(true);
+        scroller.set_max_content_height(180);
+        scroller.set_child(Some(&adopt::written(&text)));
+        column.append(&scroller);
+        column.append(&line(&confirm.blocking, false));
+        if !confirm.not_sure.is_empty() {
+            column.append(&line(&confirm.not_sure, true));
+        }
+        if !confirm.files.is_empty() {
+            // How many in each file, then each call: what is accepted.
+            let mut listed: Vec<String> = confirm.files.clone();
+            listed.push(String::new());
+            listed.extend(proposal.blocking.iter().map(model::ProposedBreak::line));
+            listed.extend(
+                proposal
+                    .not_sure
+                    .iter()
+                    .map(|broken| format!("{}   (not sure)", broken.line())),
+            );
+            let scroller = gtk::ScrolledWindow::new();
+            scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+            scroller.set_propagate_natural_height(true);
+            scroller.set_max_content_height(200);
+            scroller.set_child(Some(&adopt::written(&listed.join("\n"))));
+            column.append(&scroller);
+        }
+        alert.set_extra_child(Some(&column));
+        alert.add_responses(&[("cancel", "Cancel"), ("write", &confirm.button)]);
+        alert.set_response_appearance("write", adw::ResponseAppearance::Suggested);
+        alert.set_default_response(Some("write"));
+        alert.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        let capability = proposal.capability.clone();
+        alert.connect_response(None, move |_, response| {
+            if response != "write" {
+                return;
+            }
+            if let Some(console) = weak.upgrade() {
+                console.promote(&capability, &place);
+            }
+        });
+        alert.present(Some(&window.window));
+    }
+
+    /// Writes a choice the person confirmed, accepting what breaks it
+    /// today as debt; then says that it waits for a seal, with Approve.
+    fn promote(self: &Rc<Self>, capability: &str, place: &str) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let (Some(id), Some(root)) = (self.caps.borrow().done, self.root()) else {
+            return;
+        };
+        match window.engine().run(
+            "flow.capabilities_promote",
+            json!({
+                "capabilities": id,
+                "capability": capability,
+                "sanctioned": [place],
+                "accept": true,
+                "by": adopt::who(&root),
+            }),
+        ) {
+            Ok(answer) => {
+                let said = model::promoted_said(&answer);
+                adopt::changed(&window);
+                self.take_capabilities();
+                if answer.get("waits_for_seal").and_then(Value::as_bool) == Some(true) {
+                    self.offer_approve(&said);
+                } else {
+                    self.say(&said);
+                }
+            }
+            Err(failure) => self.tell("Not written", &failure.message),
+        }
+    }
+
+    /// Says that what was written waits for a seal, and offers Approve
+    /// (the seal of Assertions).
+    fn offer_approve(self: &Rc<Self>, said: &str) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let alert = adw::AlertDialog::new(
+            Some("Written: It Waits for a Seal"),
+            Some(&format!(
+                "{said}.\n\nThe folder's assertions are sealed, so the change counts at a commit only once an owner approves it. Approve signs it now with your key."
+            )),
+        );
+        alert.add_responses(&[("later", "Later"), ("approve", "Approve")]);
+        alert.set_response_appearance("approve", adw::ResponseAppearance::Suggested);
+        alert.set_default_response(Some("approve"));
+        alert.set_close_response("later");
+        let weak = Rc::downgrade(self);
+        alert.connect_response(None, move |_, response| {
+            if response == "approve"
+                && let Some(console) = weak.upgrade()
+            {
+                console.seal(false);
+            }
+        });
+        alert.present(Some(&window.window));
+    }
+
+    /// Stop Holding: takes the requirement over `capability` out, after
+    /// asking, and says the debt it leaves orphaned.
+    fn stop_holding(self: &Rc<Self>, capability: &str, called: &str) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let alert = adw::AlertDialog::new(
+            Some(&format!("Stop Holding {called}?")),
+            Some(
+                "The requirement over it is taken out of .drift/flow.toml: another way is no longer refused. The capability and its sanctioned ways stay. What was accepted as its debt stays in .drift/accepted.toml, orphaned, to take out.",
+            ),
+        );
+        alert.add_responses(&[("cancel", "Cancel"), ("stop", "Stop Holding")]);
+        alert.set_response_appearance("stop", adw::ResponseAppearance::Destructive);
+        alert.set_default_response(Some("cancel"));
+        alert.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        let capability = capability.to_owned();
+        alert.connect_response(None, move |_, response| {
+            if response != "stop" {
+                return;
+            }
+            let Some(console) = weak.upgrade() else {
+                return;
+            };
+            let Some(window) = console.window.upgrade() else {
+                return;
+            };
+            let Some((workspace, _)) = window.workspace() else {
+                return;
+            };
+            match window.engine().run(
+                "flow.capabilities_demote",
+                json!({ "workspace": workspace, "capability": capability }),
+            ) {
+                Ok(answer) => {
+                    console.say(&model::demoted_said(&answer));
+                    adopt::changed(&window);
+                    console.take_capabilities();
+                }
+                Err(failure) => console.tell("Not taken out", &failure.message),
+            }
+        });
+        alert.present(Some(&window.window));
+    }
+
+    // MARK: Drawing
+
+    /// The parts of Capabilities, each with what it is drawn from in
+    /// short: the census is drawn again only when it, what is open, or
+    /// what holds a capability changes.
+    pub(super) fn capability_parts(
+        self: &Rc<Self>,
+        config: &Config,
+        checked: Option<&arch::Progress>,
+    ) -> Vec<(&'static str, Option<u64>)> {
+        let caps = self.caps.borrow();
+        let head = sign_of(&(
+            caps.working.as_ref().map(Census::said),
+            caps.found.as_ref().map(Census::said),
+        ));
+        let mut open: Vec<String> = self
+            .open
+            .borrow()
+            .iter()
+            .filter(|key| key.starts_with("cap"))
+            .cloned()
+            .collect();
+        open.sort();
+        let held: Vec<Option<model::Held>> = caps
+            .found
+            .iter()
+            .flat_map(|found| &found.capabilities)
+            .map(|capability| model::held(&capability.name, config, checked))
+            .collect();
+        let list = sign_of(&(caps.found_changes, caps.done, open, held));
+        let packages = sign_of(&(caps.packages_changes, caps.lock_preview.clone()));
+        vec![
+            ("caps_head", Some(head)),
+            ("caps_list", Some(list)),
+            ("caps_packages", Some(packages)),
+        ]
+    }
+
+    /// Draws the part `key` of Capabilities.
+    pub(super) fn capability_part(
+        self: &Rc<Self>,
+        key: &str,
+        page: &Page,
+        config: &Config,
+        checked: Option<&arch::Progress>,
+    ) {
+        match key {
+            "caps_head" => self.capabilities_head(page),
+            "caps_list" => {
+                self.capabilities_list(page, config, checked);
+                let since = self.caps.borrow_mut().since.take();
+                time_paint(&page.column, since);
+            }
+            "caps_packages" => self.packages(page),
+            _ => {}
+        }
+    }
+
+    fn capabilities_head(self: &Rc<Self>, page: &Page) {
+        let caps = self.caps.borrow();
+        let group = adw::PreferencesGroup::new();
+        group.set_title("Capabilities");
+        group.set_description(Some(&esc(&match &caps.found {
+            Some(found) => format!(
+                "{} Choose the one way of a capability, and what is there already is accepted as debt: the gate then refuses only a new way.",
+                found.said()
+            ),
+            None => "How does this folder do each common thing today: call out over HTTP, read its configuration, run another program? Told by what the code does at the edge of the runtime, not by lists of libraries.".to_owned(),
+        })));
+        let again = button(
+            if caps.found.is_some() {
+                "Take It Again"
+            } else {
+                "Take the Census"
+            },
+            caps.found.is_none() && caps.working.is_none(),
+        );
+        again.set_sensitive(caps.working.is_none());
+        let weak = Rc::downgrade(self);
+        again.connect_clicked(move |button| {
+            button.set_sensitive(false);
+            if let Some(console) = weak.upgrade() {
+                console.take_capabilities();
+            }
+        });
+        group.set_header_suffix(Some(&again));
+        page.add(&group);
+        if let Some(working) = &caps.working {
+            page.add(&working_line(&working.said()));
+        }
+    }
+
+    fn capabilities_list(
+        self: &Rc<Self>,
+        page: &Page,
+        config: &Config,
+        checked: Option<&arch::Progress>,
+    ) {
+        let Some(found) = self.caps.borrow().found.clone() else {
+            return;
+        };
+        if found.capabilities.is_empty() {
+            return;
+        }
+        let group = adw::PreferencesGroup::new();
+        for capability in found.loud() {
+            group.add(&self.capability_row(capability, config, checked));
+        }
+        page.add(&group);
+        if let Some(said) = found.quiet_said() {
+            let shown = self.open.borrow().contains("cap-quiet");
+            let quiet = adw::PreferencesGroup::new();
+            quiet.set_title("Everywhere by Nature");
+            quiet.set_description(Some(&esc(&format!(
+                "{said}. What a program does everywhere by its nature: counted like the rest, and seldom what to hold to one way."
+            ))));
+            let toggle = button(if shown { "Hide" } else { "Show" }, false);
+            let weak = Rc::downgrade(self);
+            toggle.connect_clicked(move |_| {
+                if let Some(console) = weak.upgrade() {
+                    {
+                        let mut open = console.open.borrow_mut();
+                        if !open.remove("cap-quiet") {
+                            open.insert("cap-quiet".to_owned());
+                        }
+                    }
+                    let console = console.clone();
+                    glib::idle_add_local_once(move || console.draw_part("caps_list"));
+                }
+            });
+            quiet.set_header_suffix(Some(&toggle));
+            if shown {
+                for capability in found.quiet() {
+                    quiet.add(&self.capability_row(capability, config, checked));
+                }
+            }
+            page.add(&quiet);
+        }
+    }
+
+    /// A capability's row: what it is, how far it has spread, whether it
+    /// is held; opened, its ways. Its ways are made only while it is
+    /// open.
+    fn capability_row(
+        self: &Rc<Self>,
+        capability: &Capability,
+        config: &Config,
+        checked: Option<&arch::Progress>,
+    ) -> adw::ExpanderRow {
+        let key = format!("cap|{}", capability.name);
+        let held = model::held(&capability.name, config, checked);
+        let row = adw::ExpanderRow::new();
+        row.set_title(&esc(&capability.heading()));
+        row.set_subtitle(&esc(&format!(
+            "{}\n{}",
+            capability.counts(),
+            held.as_ref()
+                .map_or_else(|| model::NOT_HELD.to_owned(), model::Held::said)
+        )));
+        row.set_subtitle_lines(3);
+        if held.is_some() {
+            let mark = gtk::Image::from_icon_name("emblem-ok-symbolic");
+            mark.add_css_class(if held.as_ref().is_some_and(|held| held.broken == 0) {
+                "success"
+            } else {
+                "warning"
+            });
+            mark.set_tooltip_text(Some("Held to one way by a requirement"));
+            row.add_prefix(&mark);
+        }
+        let open = self.open.borrow().contains(&key);
+        row.set_expanded(open);
+        let weak = Rc::downgrade(self);
+        let opened = key.clone();
+        row.connect_expanded_notify(move |row| {
+            let Some(console) = weak.upgrade() else {
+                return;
+            };
+            if console.drawing.get() {
+                return;
+            }
+            if row.is_expanded() {
+                console.open.borrow_mut().insert(opened.clone());
+                console.caps.borrow_mut().since = Some((Instant::now(), "a capability opened"));
+            } else {
+                console.open.borrow_mut().remove(&opened);
+            }
+            // Its ways are made now, or let go of.
+            let console = console.clone();
+            glib::idle_add_local_once(move || console.draw_part("caps_list"));
+        });
+        if !open {
+            return row;
+        }
+        if let Some(held) = &held {
+            let stop = button("Stop Holding", false);
+            let weak = Rc::downgrade(self);
+            let (name, called) = (capability.name.clone(), capability.called().to_owned());
+            stop.connect_clicked(move |_| {
+                if let Some(console) = weak.upgrade() {
+                    console.stop_holding(&name, &called);
+                }
+            });
+            row.add_row(&lines_row(
+                &format!("Held by {}", held.requirement),
+                &[
+                    &held.said(),
+                    "Add a Sanctioned Place on a way below makes it one of the places too.",
+                ],
+                None,
+                Some(stop.upcast_ref()),
+            ));
+        }
+        if !capability.sanctioned_missing.is_empty() {
+            row.add_row(&lines_row(
+                &format!(
+                    "Sanctioned, and no way today: {}",
+                    capability.sanctioned_missing.join(", ")
+                ),
+                &[],
+                None,
+                None,
+            ));
+        }
+        // Looks like (C5): functions shaped like a sanctioned one, as
+        // suggestions. The engine says them as `lookalikes` once it
+        // takes fingerprints; until then there are none, and nothing is
+        // drawn here. Confirming one as a way, and Make This the
+        // Sanctioned Way by pointing (`flow.capability_point`), go here.
+        for alike in &capability.lookalikes {
+            let said = alike
+                .get("place")
+                .or_else(|| alike.get("function"))
+                .and_then(Value::as_str)
+                .unwrap_or("a function");
+            row.add_row(&lines_row(
+                &format!("Looks like the sanctioned way: {said}"),
+                &["A suggestion: never counted as a way, and never blocking."],
+                None,
+                None,
+            ));
+        }
+        let root = self.root();
+        let whys = self.caps.borrow().whys.clone();
+        for group in &capability.groups {
+            let head = lines_row(&group.heading(), &[], None, None);
+            head.add_css_class("drift-caps-group");
+            row.add_row(&head);
+            for way in &group.ways {
+                row.add_row(&self.way_row(capability, way, held.is_some(), root.as_deref()));
+                if let Some(found) = whys.get(&way_key(&capability.name, way)) {
+                    for why in self.why_rows(found, root.as_deref()) {
+                        row.add_row(&why);
+                    }
+                }
+            }
+        }
+        if let Some(more) = capability.more() {
+            let line = adw::ActionRow::new();
+            line.set_title(&esc(&more.said));
+            line.add_css_class("dim-label");
+            let show = button(&more.label, false);
+            let weak = Rc::downgrade(self);
+            let name = capability.name.clone();
+            show.connect_clicked(move |button| {
+                button.set_sensitive(false);
+                if let Some(console) = weak.upgrade() {
+                    console.more_ways(&name);
+                }
+            });
+            line.add_suffix(&show);
+            row.add_row(&line);
+        }
+        row
+    }
+
+    /// A way's row: its function, where it is, what kind, who calls it,
+    /// its first sites (each going to where it is), whether drift is
+    /// sure; and Why and Make This the One Way.
+    fn way_row(
+        self: &Rc<Self>,
+        capability: &Capability,
+        way: &Way,
+        held: bool,
+        root: Option<&std::path::Path>,
+    ) -> adw::PreferencesRow {
+        let (sites, more) = way.site_lines();
+        let mut under: Vec<String> = vec![way.detail()];
+        if let Some(said) = way.not_sure_said() {
+            under.push(said);
+        }
+        let under: Vec<&str> = under.iter().map(String::as_str).collect();
+        let row = lines_row(
+            &if way.sanctioned {
+                format!("{}  (sanctioned)", way.name())
+            } else {
+                way.name()
+            },
+            &under,
+            None,
+            None,
+        );
+        // The sites, then the buttons, under the lines.
+        let column = row
+            .child()
+            .and_then(|across| across.last_child())
+            .and_downcast::<gtk::Box>();
+        if let Some(column) = &column {
+            for site in sites {
+                let go = gtk::Button::with_label(&site.line());
+                go.add_css_class("flat");
+                go.add_css_class("monospace");
+                go.add_css_class("caption");
+                go.set_halign(gtk::Align::Start);
+                if let Some(label) = go.child().and_downcast::<gtk::Label>() {
+                    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    label.set_xalign(0.0);
+                }
+                let weak = self.window.clone();
+                let path = root.map(|root| root.join(&way.file));
+                let at = site.at;
+                go.connect_clicked(move |_| {
+                    if let (Some(window), Some(path)) = (weak.upgrade(), path.as_ref()) {
+                        window.go_to(path, at.line, at.column, true);
+                    }
+                });
+                column.append(&go);
+            }
+            if let Some(more) = more {
+                let label = gtk::Label::new(Some(&more));
+                label.set_xalign(0.0);
+                label.add_css_class("dim-label");
+                label.add_css_class("caption");
+                column.append(&label);
+            }
+            let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            let open = self
+                .caps
+                .borrow()
+                .whys
+                .contains_key(&way_key(&capability.name, way));
+            let why = button(if open { "Hide Why" } else { "Why" }, false);
+            let weak = Rc::downgrade(self);
+            let (name, this) = (capability.name.clone(), way.clone());
+            why.connect_clicked(move |_| {
+                if let Some(console) = weak.upgrade() {
+                    console.toggle_why(&name, &this);
+                }
+            });
+            buttons.append(&why);
+            if !way.sanctioned && !way.pointed {
+                let choose = button(
+                    &if held {
+                        "Add a Sanctioned Place".to_owned()
+                    } else {
+                        format!("Make This the One Way to {}", capability.does)
+                    },
+                    false,
+                );
+                let weak = Rc::downgrade(self);
+                let (name, place) = (capability.name.clone(), way.place.clone());
+                choose.connect_clicked(move |_| {
+                    if let Some(console) = weak.upgrade() {
+                        console.choose(&name, &place);
+                    }
+                });
+                buttons.append(&choose);
+            }
+            column.append(&buttons);
+        }
+        let weak = self.window.clone();
+        let path = root.map(|root| root.join(&way.file));
+        let at = way.at;
+        goes(&row, move || {
+            if let (Some(window), Some(path)) = (weak.upgrade(), path.as_ref()) {
+                window.go_to(path, at.line, at.column, true);
+            }
+        });
+        row
+    }
+
+    /// The rows of a way's chains: each effect, then its calls, a line
+    /// each; a line of the folder's goes to where it is.
+    fn why_rows(
+        self: &Rc<Self>,
+        found: &Result<Vec<Reached>, String>,
+        root: Option<&std::path::Path>,
+    ) -> Vec<adw::PreferencesRow> {
+        let chains = match found {
+            Err(why) => {
+                return vec![lines_row(
+                    &format!("Why cannot be said: {why}"),
+                    &[],
+                    None,
+                    None,
+                )];
+            }
+            Ok(chains) if chains.is_empty() => {
+                return vec![lines_row(
+                    "Its sites are its own calls of the doors: there is no chain to follow",
+                    &[],
+                    None,
+                    None,
+                )];
+            }
+            Ok(chains) => chains,
+        };
+        let mut rows = Vec::new();
+        for reached in chains {
+            let steps = reached.steps();
+            let text: Vec<&str> = steps.iter().map(|step| step.text.as_str()).collect();
+            let row = lines_row(&format!("Why: {}", reached.heading()), &text, None, None);
+            row.add_css_class("drift-caps-why");
+            // The first step of the folder's own is where to go.
+            let first = steps.iter().find_map(|step| {
+                let path = root?.join(step.file.as_ref()?);
+                path.is_file().then_some((path, step.line?))
+            });
+            if let Some((path, line)) = first {
+                let weak = self.window.clone();
+                goes(&row, move || {
+                    if let Some(window) = weak.upgrade() {
+                        window.go_to(&path, line, 0, true);
+                    }
+                });
+            }
+            rows.push(row);
+        }
+        rows
+    }
+
+    /// The packages the folder uses, the lists that want something
+    /// done, and Record in the Lock.
+    fn packages(self: &Rc<Self>, page: &Page) {
+        let caps = self.caps.borrow();
+        let Some(packages) = caps.packages_found.clone() else {
+            return;
+        };
+        let preview = caps.lock_preview.clone();
+        drop(caps);
+        let group = adw::PreferencesGroup::new();
+        group.set_title("Packages");
+        group.set_description(Some(&esc(&packages.said())));
+        let record = button("Record in the Lock", false);
+        record.set_sensitive(
+            !packages.working() && preview.as_ref().is_some_and(|(_, _, differs)| *differs),
+        );
+        record.set_tooltip_text(Some(
+            "Write .drift/effects.lock: what each package the folder calls does, the same on every machine. It waits for a seal like any change to .drift.",
+        ));
+        let weak = Rc::downgrade(self);
+        record.connect_clicked(move |button| {
+            button.set_sensitive(false);
+            if let Some(console) = weak.upgrade() {
+                console.record_lock();
+            }
+        });
+        group.set_header_suffix(Some(&record));
+        if packages.working() {
+            page.add(&group);
+            page.add(&working_line(&packages.said()));
+            return;
+        }
+        if let Some((heading, lines, differs)) = &preview
+            && *differs
+        {
+            let lines: Vec<&str> = lines.iter().map(String::as_str).take(12).collect();
+            group.add(&lines_row(heading, &lines, None, None));
+        }
+        let used: Vec<_> = packages.used().collect();
+        let paged = paged(
+            used.len(),
+            self.more
+                .borrow()
+                .get("caps-packages")
+                .copied()
+                .unwrap_or(0),
+        );
+        for package in used.iter().take(paged.shown) {
+            group.add(&lines_row(
+                &package.title(),
+                &[&package.detail()],
+                None,
+                None,
+            ));
+        }
+        if let Some(more) = &paged.more {
+            let line = adw::ActionRow::new();
+            line.set_title(&esc(&more.said.replace(", less called", "")));
+            line.add_css_class("dim-label");
+            let show = button(&more.label, false);
+            let weak = Rc::downgrade(self);
+            show.connect_clicked(move |_| {
+                if let Some(console) = weak.upgrade() {
+                    *console
+                        .more
+                        .borrow_mut()
+                        .entry("caps-packages".to_owned())
+                        .or_default() += 1;
+                    console.caps.borrow_mut().packages_changes += 1;
+                    let console = console.clone();
+                    glib::idle_add_local_once(move || console.draw_part("caps_packages"));
+                }
+            });
+            line.add_suffix(&show);
+            group.add(&line);
+        }
+        page.add(&group);
+        for list in packages.lists() {
+            let shown: Vec<String> = list.items.iter().take(20).cloned().collect();
+            let mut items = shown.join(", ");
+            if list.items.len() > shown.len() {
+                items.push_str(&format!(", and {} more", list.items.len() - shown.len()));
+            }
+            let row = lines_row(
+                &format!("{} ({})", list.title, list.items.len()),
+                &[list.meaning, &items],
+                None,
+                None,
+            );
+            let one = adw::PreferencesGroup::new();
+            one.add(&row);
+            page.add(&one);
+        }
+    }
+
+    /// A requirement over a capability under Assertions: its sentence and
+    /// how it stands, its breaks, and the way to Capabilities, where it
+    /// is changed. It has no form: the census writes it.
+    pub(super) fn held_row(
+        self: &Rc<Self>,
+        requirement: &Requirement,
+        checked: Option<&arch::Progress>,
+    ) -> adw::ExpanderRow {
+        let row = adw::ExpanderRow::new();
+        row.set_title(&esc(&requirement.name));
+        let stands = drift_shell::assertions::standing(requirement, checked);
+        row.set_subtitle(&esc(&drift_shell::assertions::soft(&format!(
+            "{}. {}",
+            requirement.sentence(),
+            stands.said()
+        ))));
+        row.set_subtitle_lines(0);
+        if checked.is_some() {
+            let mark = gtk::Image::from_icon_name(if stands.holds() {
+                "emblem-ok-symbolic"
+            } else {
+                "dialog-warning-symbolic"
+            });
+            mark.add_css_class(if stands.holds() { "success" } else { "warning" });
+            row.add_prefix(&mark);
+        }
+        let go = button("Show in Capabilities", false);
+        let weak = Rc::downgrade(self);
+        let key = requirement
+            .capability
+            .clone()
+            .map(|capability| format!("cap|{capability}"));
+        go.connect_clicked(move |_| {
+            if let Some(console) = weak.upgrade() {
+                if let Some(key) = &key {
+                    console.open.borrow_mut().insert(key.clone());
+                }
+                let console = console.clone();
+                glib::idle_add_local_once(move || console.show(Section::Capabilities));
+            }
+        });
+        row.add_row(&lines_row(
+            "Held over a capability: chosen, added to, and let go of under Capabilities",
+            &[],
+            None,
+            Some(go.upcast_ref()),
+        ));
+        for broken in self.break_rows(checked, &requirement.name) {
+            row.add_row(&broken);
+        }
+        row
+    }
+}
+
+/// A line that says what is under way, beside a spinner.
+fn working_line(said: &str) -> gtk::Box {
+    working(said)
+}

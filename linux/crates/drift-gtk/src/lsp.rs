@@ -927,15 +927,12 @@ impl Ui {
                     && (line, column) <= (span.end_line, span.end_column)
             })
             .collect();
+        let path = (!wrong.is_empty())
+            .then(|| path_of(&engine, editor.doc()))
+            .flatten();
         let problems: Vec<String> = wrong
             .iter()
-            .map(|found| {
-                format!(
-                    "<b>{}</b>  {}",
-                    said::escape(&found.severity),
-                    said::escape(&found.said())
-                )
-            })
+            .map(|found| problem_markup(found, path.as_deref()))
             .collect();
         let asked = self.asked_note.get() + 1;
         self.asked_note.set(asked);
@@ -1776,16 +1773,31 @@ fn next_problem(window: &Window, forward: bool) {
     let weak = editor.downgrade();
     glib::idle_add_local_once(move || {
         if let Some(editor) = weak.upgrade() {
-            ui.say_at_caret(
-                &editor,
-                &format!(
-                    "<b>{}</b>  {}",
-                    said::escape(&problem.severity),
-                    said::escape(&problem.said())
-                ),
-            );
+            let path = path_of(&editor.engine(), editor.doc());
+            ui.say_at_caret(&editor, &problem_markup(&problem, path.as_deref()));
         }
     });
+}
+
+/// A problem as a note says it: how bad, what is said, and, for a call
+/// that carries a capability where it may not be, the `breaks:`, `why:`
+/// and `use:` lines under it, as `drift check` says them.
+fn problem_markup(found: &Diagnostic, path: Option<&str>) -> String {
+    let mut markup = format!(
+        "<b>{}</b>  {}",
+        said::escape(&found.severity),
+        said::escape(&found.said())
+    );
+    let carried = path
+        .filter(|_| found.source.as_deref() == Some("drift"))
+        .map(|path| {
+            crate::flow::capability_lines(Path::new(path), found.span.line, found.span.column)
+        })
+        .unwrap_or_default();
+    for line in carried {
+        markup.push_str(&format!("\n<tt>{}</tt>", said::escape(&line)));
+    }
+    markup
 }
 
 fn problem_list(window: &Window) {

@@ -16,6 +16,7 @@ mod graph;
 pub(crate) mod history;
 mod panel;
 mod rules;
+mod why;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -105,6 +106,8 @@ struct State {
     menu: Vec<MenuAction>,
     /// The folder's census, for adopting assertions.
     adopt: adopt::Adopt,
+    /// The summary Why Is This asks `flow.why` of.
+    why: why::WhyState,
 }
 
 impl Flows {
@@ -144,6 +147,9 @@ impl Flows {
         }
         if let Some(census) = state.adopt.close() {
             let _ = engine.run("flow.census_cancel", json!({ "census": census }));
+        }
+        if let Some(summary) = state.why.forget() {
+            let _ = engine.run("flow.summary_cancel", json!({ "summary": summary }));
         }
         if let Some(graph) = state.graph.take() {
             graph.window.close();
@@ -205,6 +211,14 @@ pub fn install(window: &Window) {
     add("flow.mark_check", mark_check);
     add("flow.check_rules", |window| check(window, true));
     add("flow.sanction", adopt::sanction);
+    add("flow.why_capability", why::why_here);
+    // Capabilities is a section of the console's.
+    add("flow.capabilities", |window| {
+        window.open_console();
+        if let Some(console) = window.console() {
+            console.show(drift_shell::flow_console::Section::Capabilities);
+        }
+    });
     // Gate Status is the top of the console's Assertions.
     add("flow.gate_status", |window| {
         window.open_console();
@@ -943,6 +957,7 @@ pub fn folder_in_front(window: &Window) {
 /// A file was saved: the rules are checked now, and a look made is made
 /// again a moment later, as the folder now is.
 pub fn saved(window: &Window) {
+    forget_summary(window);
     book_check(window, Duration::ZERO);
     let flows = window.flows();
     if flows.state.borrow().progress.is_none() || !auto_look() {
@@ -1221,7 +1236,72 @@ pub(crate) fn last_progress(window: &Window) -> Option<Progress> {
 /// What a change to the folder's rules from the Flow Console leads to: a
 /// look again if one has been made, and the rules checked again.
 pub(crate) fn config_changed(window: &Window) {
+    forget_summary(window);
     rules::rules_changed(window);
+}
+
+/// Forgets the summary Why Is This reads: what the folder reaches may
+/// have changed.
+fn forget_summary(window: &Window) {
+    let summary = window.flows().state.borrow_mut().why.forget();
+    if let Some(summary) = summary {
+        let _ = window
+            .engine()
+            .run("flow.summary_cancel", json!({ "summary": summary }));
+    }
+}
+
+/// What the editor's menu calls Why Is This on the caret's line.
+pub(crate) fn why_title(window: &Window) -> Option<String> {
+    why::menu_title(window)
+}
+
+thread_local! {
+    /// The breaks of a capability the last check of each folder found,
+    /// by the folder's root: what a problem's note says under it.
+    static CARRYING: std::cell::RefCell<Vec<(PathBuf, arch::Progress)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Keeps the breaks of a capability `progress` found in `root`.
+fn keep_carrying(root: &Path, progress: &arch::Progress) {
+    let kept = arch::Progress {
+        broken: progress
+            .broken
+            .iter()
+            .filter(|broken| broken.capability.is_some())
+            .cloned()
+            .collect(),
+        ..arch::Progress::default()
+    };
+    CARRYING.with(|all| {
+        let mut all = all.borrow_mut();
+        all.retain(|(had, _)| had != root);
+        all.push((root.to_path_buf(), kept));
+    });
+}
+
+/// What is said under a problem at `line` and `column` of the file at
+/// `path` that is a call carrying a capability where it may not be: the
+/// `breaks:`, `why:` and `use:` lines (docs/capabilities.md,
+/// "Enforcement"). Nothing for any other problem.
+pub(crate) fn capability_lines(path: &Path, line: u64, column: u64) -> Vec<String> {
+    CARRYING.with(|all| {
+        all.borrow()
+            .iter()
+            .filter_map(|(root, progress)| {
+                let file = path.strip_prefix(root).ok()?.to_string_lossy().into_owned();
+                let at = drift_shell::flow::Place {
+                    line,
+                    column,
+                    ..drift_shell::flow::Place::default()
+                };
+                let lines = arch::capability_lines(progress, &file, at);
+                (!lines.is_empty()).then_some(lines)
+            })
+            .next()
+            .unwrap_or_default()
+    })
 }
 
 /// Checks the folder's architecture rules now, unless a check is under way
@@ -1445,6 +1525,10 @@ fn poll_check(window: &Window) -> bool {
     }
     if listing {
         list_broken(window, &progress);
+    }
+    let root = flows.state.borrow().checked_root.clone();
+    if let Some(root) = root {
+        keep_carrying(&root, &progress);
     }
     flows.state.borrow_mut().checked = Some(progress);
     console_follows(window);
