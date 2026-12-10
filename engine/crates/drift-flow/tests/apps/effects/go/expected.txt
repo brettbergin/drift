@@ -1,0 +1,69 @@
+# The effect sites drift must find in this folder, and the places that
+# look like one and are not. The files are read, never built or run.
+#
+# A site is one line:
+#
+#   <file>:<line>:<effect>:<module>:<name>
+#
+# <line> counts from 1. <module> is the import path, whatever the file
+# calls the package, and is empty for a builtin. <name> is the door's
+# name in packs/go/effects.toml; for a door of every name (`import
+# "C"`) it is the name written.
+#
+# Every site here is sure. Sites are sorted by file, then line; two on
+# one line are in the order they are written. A line that is not here
+# has no site: an import is never one itself.
+#
+# `# not: <file>:<line> <reason>` is a place that must not be a site.
+#
+# `# maybe: <file>:<line>:<effect>:<module>:<name> <reason>` is a
+# method of a value (`client.Do`, `db.Query`, `cmd.Run`). It is a site
+# only when the value's type is known (a language server's answer),
+# and must never be a sure site of any other door. Without types it
+# is no site, or one said to be unsure.
+#
+# Each source line that is a site ends in `// => <effect>:<module>:<name>`,
+# each that must not be one in `// not: <reason>`, and each method of
+# a value in `// maybe: ...`; this file is those, gathered.
+
+alias.go:15:random:math/rand:Intn
+alias.go:20:random.secure:crypto/rand:Read
+alias.go:23:random.secure:crypto/rand:Reader
+alias.go:28:fs.read:os:ReadFile
+alias.go:32:crypto.digest:crypto/sha256:Sum256
+alias.go:36:env:os:Getenv
+alias.go:39:stream:os:Stdout
+alias.go:44:net.http:net/http:Head
+alias.go:49:fs.write:os:WriteFile
+http/http.go:11:net.http:net/http:Get
+# not: local.go:16 http here is the folder's own package example.com/effects/http
+# not: local.go:28 Open is a method of this package's own type
+# not: local.go:29 Println and Getenv are this file's own functions, and neither fmt nor os is imported
+local.go:30:stream::println
+# not: local.go:31 Get is a method of this package's own type
+# not: local.go:35 time is what the function is handed, and the package is not imported
+# not: main.go:14 a blank import calls nothing
+main.go:18:env:os:Getenv
+main.go:19:db:database/sql:Open
+main.go:21:stream:os:Stderr
+# not: main.go:22 leaving is no effect
+# maybe: main.go:24:db:database/sql:DB.Query a method of the value sql.Open handed back: sure only when its type is known
+main.go:26:stream:fmt:Println
+main.go:27:net:net/http:ListenAndServe
+main.go:31:clock:time:Now
+main.go:32:net.http:net/http:Get
+main.go:37:stream:fmt:Printf
+main.go:37:clock:time:Since
+# not: main.go:42 a request made and not sent
+main.go:46:net.http:net/http:DefaultClient.Do
+# maybe: main.go:49:net.http:net/http:Client.Do a method of an http.Client: sure only when its type is known
+# not: main.go:55 resty is a package, and no door: it is read
+main.go:60:clock.sleep:time:Sleep
+main.go:61:proc:os/exec:Command
+main.go:62:stream:os:Stdout
+# maybe: main.go:63:proc:os/exec:Cmd.Run a method of the value exec.Command handed back: sure only when its type is known
+native.go:16:native:C:CString
+native.go:17:native:C:free
+native.go:18:native:C:puts
+native.go:22:proc:syscall:Exec
+native.go:22:env:syscall:Environ

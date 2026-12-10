@@ -1,0 +1,913 @@
+# JavaScript's doors: where a program leaves the language and touches
+# the world outside it. docs/capabilities.md says what an effect is and
+# how this table is used. TypeScript and TSX have these doors too, by
+# the catalog they inherit (`inherits` in their flow.toml).
+#
+# What this table is: the runtime's own doors, and nothing else. Node's
+# built-in modules, the globals a browser and Node (and Deno, and Bun)
+# give every script, and the few compiled packages that are themselves
+# the door for crypto and for a database (`native = true`), since drift
+# cannot read compiled code.
+#
+# What it is not: a list of libraries. axios, node-fetch, got, undici,
+# express, pg, mysql2, mongodb, sequelize, winston, dotenv and their
+# like are in no table. drift reads them where they are installed
+# (node_modules) and finds that they reach the doors here. Adding a
+# library here is the wrong fix for a call drift did not classify.
+#
+# How it is read:
+#
+# - `module` is the module as a file imports it, and "" is the globals.
+#   A built-in can be imported as "fs" or as "node:fs": each spelling
+#   has its own door, one after the other, with the same names. Change
+#   both. A module that has only the "node:" spelling (node:sqlite) has
+#   one door.
+# - `names` are the names in that module, however the file took them
+#   (require, import of the whole module, of a name, under another
+#   name). A dotted name is a member: "promises.readFile" in "fs" is
+#   `fs.promises.readFile`; "process.env" in "" is the global
+#   `process.env`.
+# - "default" is the module itself, called or constructed: what
+#   `require("better-sqlite3")` hands back, or the default import.
+# - A name is the effect where it is called or constructed (`new`).
+#   With `uses = true` any mention of it is (`process.env.HOME`).
+# - A name a file defines or imports from elsewhere is not the global
+#   of that name: a file's own `fetch`, or `fetch` from "node-fetch",
+#   is not the door.
+#
+# What is left out on purpose: setTimeout, setInterval, setImmediate,
+# queueMicrotask and node:timers (scheduling, not the clock);
+# worker_threads (a thread of this program, not another program);
+# localStorage, sessionStorage, indexedDB, document.cookie and the
+# Cache API (a browser's own storage is neither a file nor a database
+# the program opens: no effect names it yet); process.stdin, process.argv,
+# process.exit.
+
+# ----------------------------------------------------------------------
+# net: sockets
+# ----------------------------------------------------------------------
+
+# An HTTP request made. `Agent`, `ClientRequest` and the status tables
+# are not doors: nothing is sent by naming them.
+[[door]]
+effect = "net.http"
+module = "http"
+names = ["request", "get"]
+
+[[door]]
+effect = "net.http"
+module = "node:http"
+names = ["request", "get"]
+
+[[door]]
+effect = "net.http"
+module = "https"
+names = ["request", "get"]
+
+[[door]]
+effect = "net.http"
+module = "node:https"
+names = ["request", "get"]
+
+[[door]]
+effect = "net.http"
+module = "http2"
+names = ["connect"]
+
+[[door]]
+effect = "net.http"
+module = "node:http2"
+names = ["connect"]
+
+# The globals every browser has, and Node since 18 (fetch), 22
+# (WebSocket). XMLHttpRequest and EventSource are constructed.
+[[door]]
+effect = "net.http"
+module = ""
+names = ["fetch", "XMLHttpRequest", "EventSource", "navigator.sendBeacon"]
+
+# A socket that is not plainly HTTP by its door: TCP, TLS, UDP, and
+# the browser's WebSocket, WebRTC and WebTransport.
+[[door]]
+effect = "net.raw"
+module = "net"
+names = ["connect", "createConnection", "Socket"]
+
+[[door]]
+effect = "net.raw"
+module = "node:net"
+names = ["connect", "createConnection", "Socket"]
+
+[[door]]
+effect = "net.raw"
+module = "tls"
+names = ["connect"]
+
+[[door]]
+effect = "net.raw"
+module = "node:tls"
+names = ["connect"]
+
+[[door]]
+effect = "net.raw"
+module = "dgram"
+names = ["createSocket"]
+
+[[door]]
+effect = "net.raw"
+module = "node:dgram"
+names = ["createSocket"]
+
+[[door]]
+effect = "net.raw"
+module = ""
+names = ["WebSocket", "RTCPeerConnection", "WebTransport"]
+
+# Listening is `net`, whatever is spoken: a server is a socket opened
+# for others, and says nothing of what this program asks of the world.
+# `createServer` is the door because `.listen` is a method of what it
+# hands back.
+[[door]]
+effect = "net"
+module = "http"
+names = ["createServer"]
+
+[[door]]
+effect = "net"
+module = "node:http"
+names = ["createServer"]
+
+[[door]]
+effect = "net"
+module = "https"
+names = ["createServer"]
+
+[[door]]
+effect = "net"
+module = "node:https"
+names = ["createServer"]
+
+[[door]]
+effect = "net"
+module = "http2"
+names = ["createServer", "createSecureServer"]
+
+[[door]]
+effect = "net"
+module = "node:http2"
+names = ["createServer", "createSecureServer"]
+
+[[door]]
+effect = "net"
+module = "net"
+names = ["createServer", "Server"]
+
+[[door]]
+effect = "net"
+module = "node:net"
+names = ["createServer", "Server"]
+
+[[door]]
+effect = "net"
+module = "tls"
+names = ["createServer"]
+
+[[door]]
+effect = "net"
+module = "node:tls"
+names = ["createServer"]
+
+# A name looked up.
+[[door]]
+effect = "net.dns"
+module = "dns"
+names = [
+    "lookup", "lookupService", "resolve", "resolve4", "resolve6",
+    "resolveAny", "resolveCaa", "resolveCname", "resolveMx",
+    "resolveNaptr", "resolveNs", "resolvePtr", "resolveSoa", "resolveSrv",
+    "resolveTxt", "reverse", "promises.lookup", "promises.lookupService",
+    "promises.resolve", "promises.resolve4", "promises.resolve6",
+    "promises.resolveAny", "promises.resolveCaa", "promises.resolveCname",
+    "promises.resolveMx", "promises.resolveNaptr", "promises.resolveNs",
+    "promises.resolvePtr", "promises.resolveSoa", "promises.resolveSrv",
+    "promises.resolveTxt", "promises.reverse",
+]
+
+[[door]]
+effect = "net.dns"
+module = "node:dns"
+names = [
+    "lookup", "lookupService", "resolve", "resolve4", "resolve6",
+    "resolveAny", "resolveCaa", "resolveCname", "resolveMx",
+    "resolveNaptr", "resolveNs", "resolvePtr", "resolveSoa", "resolveSrv",
+    "resolveTxt", "reverse", "promises.lookup", "promises.lookupService",
+    "promises.resolve", "promises.resolve4", "promises.resolve6",
+    "promises.resolveAny", "promises.resolveCaa", "promises.resolveCname",
+    "promises.resolveMx", "promises.resolveNaptr", "promises.resolveNs",
+    "promises.resolvePtr", "promises.resolveSoa", "promises.resolveSrv",
+    "promises.resolveTxt", "promises.reverse",
+]
+
+[[door]]
+effect = "net.dns"
+module = "dns/promises"
+names = [
+    "lookup", "lookupService", "resolve", "resolve4", "resolve6",
+    "resolveAny", "resolveCaa", "resolveCname", "resolveMx",
+    "resolveNaptr", "resolveNs", "resolvePtr", "resolveSoa", "resolveSrv",
+    "resolveTxt", "reverse",
+]
+
+[[door]]
+effect = "net.dns"
+module = "node:dns/promises"
+names = [
+    "lookup", "lookupService", "resolve", "resolve4", "resolve6",
+    "resolveAny", "resolveCaa", "resolveCname", "resolveMx",
+    "resolveNaptr", "resolveNs", "resolvePtr", "resolveSoa", "resolveSrv",
+    "resolveTxt", "reverse",
+]
+
+# ----------------------------------------------------------------------
+# fs: files
+# ----------------------------------------------------------------------
+
+# `open` is here, under reading, because that is what it does when it
+# is not told otherwise (flags "r"); what it is told is not read.
+[[door]]
+effect = "fs.read"
+module = "fs"
+names = [
+    "readFile", "readFileSync", "createReadStream", "readdir",
+    "readdirSync", "opendir", "opendirSync", "readlink", "readlinkSync",
+    "read", "readSync", "readv", "readvSync", "stat", "statSync", "lstat",
+    "lstatSync", "fstat", "fstatSync", "statfs", "statfsSync", "exists",
+    "existsSync", "access", "accessSync", "realpath", "realpathSync",
+    "open", "openSync", "openAsBlob", "glob", "globSync",
+    "promises.readFile", "promises.readdir", "promises.opendir",
+    "promises.readlink", "promises.stat", "promises.lstat",
+    "promises.statfs", "promises.access", "promises.realpath",
+    "promises.open", "promises.glob",
+]
+
+[[door]]
+effect = "fs.read"
+module = "node:fs"
+names = [
+    "readFile", "readFileSync", "createReadStream", "readdir",
+    "readdirSync", "opendir", "opendirSync", "readlink", "readlinkSync",
+    "read", "readSync", "readv", "readvSync", "stat", "statSync", "lstat",
+    "lstatSync", "fstat", "fstatSync", "statfs", "statfsSync", "exists",
+    "existsSync", "access", "accessSync", "realpath", "realpathSync",
+    "open", "openSync", "openAsBlob", "glob", "globSync",
+    "promises.readFile", "promises.readdir", "promises.opendir",
+    "promises.readlink", "promises.stat", "promises.lstat",
+    "promises.statfs", "promises.access", "promises.realpath",
+    "promises.open", "promises.glob",
+]
+
+[[door]]
+effect = "fs.read"
+module = "fs/promises"
+names = [
+    "readFile", "readdir", "opendir", "readlink", "stat", "lstat",
+    "statfs", "access", "realpath", "open", "glob",
+]
+
+[[door]]
+effect = "fs.read"
+module = "node:fs/promises"
+names = [
+    "readFile", "readdir", "opendir", "readlink", "stat", "lstat",
+    "statfs", "access", "realpath", "open", "glob",
+]
+
+# Written, made, removed, renamed, or its mode, owner or times changed.
+[[door]]
+effect = "fs.write"
+module = "fs"
+names = [
+    "writeFile", "writeFileSync", "appendFile", "appendFileSync",
+    "createWriteStream", "write", "writeSync", "writev", "writevSync",
+    "mkdir", "mkdirSync", "mkdtemp", "mkdtempSync", "rm", "rmSync",
+    "rmdir", "rmdirSync", "unlink", "unlinkSync", "rename", "renameSync",
+    "copyFile", "copyFileSync", "cp", "cpSync", "truncate", "truncateSync",
+    "ftruncate", "ftruncateSync", "chmod", "chmodSync", "fchmod",
+    "fchmodSync", "lchmod", "lchmodSync", "chown", "chownSync", "fchown",
+    "fchownSync", "lchown", "lchownSync", "utimes", "utimesSync",
+    "futimes", "futimesSync", "lutimes", "lutimesSync", "link", "linkSync",
+    "symlink", "symlinkSync", "promises.writeFile", "promises.appendFile",
+    "promises.mkdir", "promises.mkdtemp", "promises.rm", "promises.rmdir",
+    "promises.unlink", "promises.rename", "promises.copyFile",
+    "promises.cp", "promises.truncate", "promises.chmod",
+    "promises.lchmod", "promises.chown", "promises.lchown",
+    "promises.utimes", "promises.lutimes", "promises.link",
+    "promises.symlink",
+]
+
+[[door]]
+effect = "fs.write"
+module = "node:fs"
+names = [
+    "writeFile", "writeFileSync", "appendFile", "appendFileSync",
+    "createWriteStream", "write", "writeSync", "writev", "writevSync",
+    "mkdir", "mkdirSync", "mkdtemp", "mkdtempSync", "rm", "rmSync",
+    "rmdir", "rmdirSync", "unlink", "unlinkSync", "rename", "renameSync",
+    "copyFile", "copyFileSync", "cp", "cpSync", "truncate", "truncateSync",
+    "ftruncate", "ftruncateSync", "chmod", "chmodSync", "fchmod",
+    "fchmodSync", "lchmod", "lchmodSync", "chown", "chownSync", "fchown",
+    "fchownSync", "lchown", "lchownSync", "utimes", "utimesSync",
+    "futimes", "futimesSync", "lutimes", "lutimesSync", "link", "linkSync",
+    "symlink", "symlinkSync", "promises.writeFile", "promises.appendFile",
+    "promises.mkdir", "promises.mkdtemp", "promises.rm", "promises.rmdir",
+    "promises.unlink", "promises.rename", "promises.copyFile",
+    "promises.cp", "promises.truncate", "promises.chmod",
+    "promises.lchmod", "promises.chown", "promises.lchown",
+    "promises.utimes", "promises.lutimes", "promises.link",
+    "promises.symlink",
+]
+
+[[door]]
+effect = "fs.write"
+module = "fs/promises"
+names = [
+    "writeFile", "appendFile", "mkdir", "mkdtemp", "rm", "rmdir", "unlink",
+    "rename", "copyFile", "cp", "truncate", "chmod", "lchmod", "chown",
+    "lchown", "utimes", "lutimes", "link", "symlink",
+]
+
+[[door]]
+effect = "fs.write"
+module = "node:fs/promises"
+names = [
+    "writeFile", "appendFile", "mkdir", "mkdtemp", "rm", "rmdir", "unlink",
+    "rename", "copyFile", "cp", "truncate", "chmod", "lchmod", "chown",
+    "lchown", "utimes", "lutimes", "link", "symlink",
+]
+
+# ----------------------------------------------------------------------
+# env: environment variables
+# ----------------------------------------------------------------------
+
+# Any mention of `process.env` is a read: `process.env.HOME`,
+# `process.env["HOME"]`, `const { HOME } = process.env`. Setting one
+# (`process.env.X = "1"`) is written the same way and is not told
+# apart here.
+[[door]]
+effect = "env"
+module = ""
+names = ["process.env"]
+uses = true
+
+[[door]]
+effect = "env"
+module = "process"
+names = ["env"]
+uses = true
+
+[[door]]
+effect = "env"
+module = "node:process"
+names = ["env"]
+uses = true
+
+# ----------------------------------------------------------------------
+# proc: other programs
+# ----------------------------------------------------------------------
+
+# `cluster.fork` starts this program again as another process.
+# worker_threads is not here: a Worker is a thread.
+[[door]]
+effect = "proc"
+module = "child_process"
+names = [
+    "exec", "execSync", "execFile", "execFileSync", "spawn", "spawnSync",
+    "fork",
+]
+
+[[door]]
+effect = "proc"
+module = "node:child_process"
+names = [
+    "exec", "execSync", "execFile", "execFileSync", "spawn", "spawnSync",
+    "fork",
+]
+
+[[door]]
+effect = "proc"
+module = "cluster"
+names = ["fork"]
+
+[[door]]
+effect = "proc"
+module = "node:cluster"
+names = ["fork"]
+
+# ----------------------------------------------------------------------
+# clock: the time read
+# ----------------------------------------------------------------------
+
+# `Date` is a constructor: it reads the clock only when it is given
+# nothing, `new Date()` (and `Date()`, which hands back the time as
+# text). `new Date(0)`, `new Date(text)` and `Date.parse(text)` read
+# no clock. The door is matched where `Date` is constructed or called
+# with no arguments, and nowhere else: not as a type, not as
+# `instanceof Date`.
+[[door]]
+effect = "clock"
+module = ""
+names = [
+    "Date", "Date.now", "performance.now", "process.hrtime",
+    "process.hrtime.bigint", "Temporal.Now.instant",
+    "Temporal.Now.zonedDateTimeISO", "Temporal.Now.plainDateTimeISO",
+    "Temporal.Now.plainDateISO", "Temporal.Now.plainTimeISO",
+]
+
+[[door]]
+effect = "clock"
+module = "process"
+names = ["hrtime", "hrtime.bigint"]
+
+[[door]]
+effect = "clock"
+module = "node:process"
+names = ["hrtime", "hrtime.bigint"]
+
+[[door]]
+effect = "clock"
+module = "perf_hooks"
+names = ["performance.now"]
+
+[[door]]
+effect = "clock"
+module = "node:perf_hooks"
+names = ["performance.now"]
+
+# ----------------------------------------------------------------------
+# random
+# ----------------------------------------------------------------------
+
+[[door]]
+effect = "random"
+module = ""
+names = ["Math.random"]
+
+# What the runtime says is fit for secrets.
+[[door]]
+effect = "random.secure"
+module = ""
+names = ["crypto.getRandomValues", "crypto.randomUUID"]
+
+[[door]]
+effect = "random.secure"
+module = "crypto"
+names = [
+    "randomBytes", "randomFill", "randomFillSync", "randomInt",
+    "randomUUID", "getRandomValues", "webcrypto.getRandomValues",
+    "webcrypto.randomUUID",
+]
+
+[[door]]
+effect = "random.secure"
+module = "node:crypto"
+names = [
+    "randomBytes", "randomFill", "randomFillSync", "randomInt",
+    "randomUUID", "getRandomValues", "webcrypto.getRandomValues",
+    "webcrypto.randomUUID",
+]
+
+# ----------------------------------------------------------------------
+# crypto: the primitives
+# ----------------------------------------------------------------------
+
+# `createCipher` and `createDecipher` left Node in 22; code written for
+# an older Node still calls them. The public and private key forms are
+# RSA.
+[[door]]
+effect = "crypto.cipher"
+module = "crypto"
+names = [
+    "createCipheriv", "createDecipheriv", "createCipher", "createDecipher",
+    "publicEncrypt", "privateDecrypt", "privateEncrypt", "publicDecrypt",
+    "subtle.encrypt", "subtle.decrypt", "subtle.wrapKey",
+    "subtle.unwrapKey", "webcrypto.subtle.encrypt",
+    "webcrypto.subtle.decrypt", "webcrypto.subtle.wrapKey",
+    "webcrypto.subtle.unwrapKey",
+]
+
+[[door]]
+effect = "crypto.cipher"
+module = "node:crypto"
+names = [
+    "createCipheriv", "createDecipheriv", "createCipher", "createDecipher",
+    "publicEncrypt", "privateDecrypt", "privateEncrypt", "publicDecrypt",
+    "subtle.encrypt", "subtle.decrypt", "subtle.wrapKey",
+    "subtle.unwrapKey", "webcrypto.subtle.encrypt",
+    "webcrypto.subtle.decrypt", "webcrypto.subtle.wrapKey",
+    "webcrypto.subtle.unwrapKey",
+]
+
+[[door]]
+effect = "crypto.cipher"
+module = ""
+names = [
+    "crypto.subtle.encrypt", "crypto.subtle.decrypt",
+    "crypto.subtle.wrapKey", "crypto.subtle.unwrapKey",
+]
+
+# A digest, or a keyed one.
+[[door]]
+effect = "crypto.digest"
+module = "crypto"
+names = [
+    "createHash", "createHmac", "hash", "subtle.digest",
+    "webcrypto.subtle.digest",
+]
+
+[[door]]
+effect = "crypto.digest"
+module = "node:crypto"
+names = [
+    "createHash", "createHmac", "hash", "subtle.digest",
+    "webcrypto.subtle.digest",
+]
+
+[[door]]
+effect = "crypto.digest"
+module = ""
+names = ["crypto.subtle.digest"]
+
+# A signature made or checked.
+[[door]]
+effect = "crypto.sign"
+module = "crypto"
+names = [
+    "createSign", "createVerify", "sign", "verify", "subtle.sign",
+    "subtle.verify", "webcrypto.subtle.sign", "webcrypto.subtle.verify",
+]
+
+[[door]]
+effect = "crypto.sign"
+module = "node:crypto"
+names = [
+    "createSign", "createVerify", "sign", "verify", "subtle.sign",
+    "subtle.verify", "webcrypto.subtle.sign", "webcrypto.subtle.verify",
+]
+
+[[door]]
+effect = "crypto.sign"
+module = ""
+names = ["crypto.subtle.sign", "crypto.subtle.verify"]
+
+# A key made from a password or from another key.
+[[door]]
+effect = "crypto.kdf"
+module = "crypto"
+names = [
+    "pbkdf2", "pbkdf2Sync", "scrypt", "scryptSync", "hkdf", "hkdfSync",
+    "subtle.deriveBits", "subtle.deriveKey", "webcrypto.subtle.deriveBits",
+    "webcrypto.subtle.deriveKey",
+]
+
+[[door]]
+effect = "crypto.kdf"
+module = "node:crypto"
+names = [
+    "pbkdf2", "pbkdf2Sync", "scrypt", "scryptSync", "hkdf", "hkdfSync",
+    "subtle.deriveBits", "subtle.deriveKey", "webcrypto.subtle.deriveBits",
+    "webcrypto.subtle.deriveKey",
+]
+
+[[door]]
+effect = "crypto.kdf"
+module = ""
+names = ["crypto.subtle.deriveBits", "crypto.subtle.deriveKey"]
+
+# ----------------------------------------------------------------------
+# db
+# ----------------------------------------------------------------------
+
+# Node's own SQLite. It has only the "node:" spelling. `DatabaseSync`
+# is constructed.
+[[door]]
+effect = "db"
+module = "node:sqlite"
+names = ["DatabaseSync"]
+
+# ----------------------------------------------------------------------
+# stream: standard output and error
+# ----------------------------------------------------------------------
+
+# The console's writers. `console.assert`, `count`, `time` and `group`
+# are left out: they write only sometimes, or only a label.
+[[door]]
+effect = "stream"
+module = ""
+names = [
+    "console.log", "console.error", "console.warn", "console.info",
+    "console.debug", "console.trace", "console.dir", "console.table",
+    "process.stdout.write", "process.stderr.write",
+]
+
+[[door]]
+effect = "stream"
+module = "console"
+names = ["log", "error", "warn", "info", "debug", "trace", "dir", "table"]
+
+[[door]]
+effect = "stream"
+module = "node:console"
+names = ["log", "error", "warn", "info", "debug", "trace", "dir", "table"]
+
+[[door]]
+effect = "stream"
+module = "process"
+names = ["stdout.write", "stderr.write"]
+
+[[door]]
+effect = "stream"
+module = "node:process"
+names = ["stdout.write", "stderr.write"]
+
+# ----------------------------------------------------------------------
+# native: code drift cannot read
+# ----------------------------------------------------------------------
+
+# A compiled addon loaded by hand. What it does is not known.
+[[door]]
+effect = "native"
+module = ""
+names = ["process.dlopen"]
+
+[[door]]
+effect = "native"
+module = "process"
+names = ["dlopen"]
+
+[[door]]
+effect = "native"
+module = "node:process"
+names = ["dlopen"]
+
+# ----------------------------------------------------------------------
+# Deno
+# ----------------------------------------------------------------------
+
+# Deno's own doors are members of the global `Deno`. Its fetch, crypto,
+# Date and console are the globals above; its "node:" modules are the
+# doors above.
+[[door]]
+effect = "net.raw"
+module = ""
+names = ["Deno.connect", "Deno.connectTls"]
+
+[[door]]
+effect = "net"
+module = ""
+names = ["Deno.listen", "Deno.listenTls", "Deno.serve"]
+
+[[door]]
+effect = "net.dns"
+module = ""
+names = ["Deno.resolveDns"]
+
+[[door]]
+effect = "fs.read"
+module = ""
+names = [
+    "Deno.readFile", "Deno.readFileSync", "Deno.readTextFile",
+    "Deno.readTextFileSync", "Deno.readDir", "Deno.readDirSync",
+    "Deno.readLink", "Deno.readLinkSync", "Deno.stat", "Deno.statSync",
+    "Deno.lstat", "Deno.lstatSync", "Deno.realPath", "Deno.realPathSync",
+    "Deno.open", "Deno.openSync",
+]
+
+[[door]]
+effect = "fs.write"
+module = ""
+names = [
+    "Deno.writeFile", "Deno.writeFileSync", "Deno.writeTextFile",
+    "Deno.writeTextFileSync", "Deno.create", "Deno.createSync",
+    "Deno.mkdir", "Deno.mkdirSync", "Deno.makeTempDir",
+    "Deno.makeTempDirSync", "Deno.makeTempFile", "Deno.makeTempFileSync",
+    "Deno.remove", "Deno.removeSync", "Deno.rename", "Deno.renameSync",
+    "Deno.copyFile", "Deno.copyFileSync", "Deno.truncate",
+    "Deno.truncateSync", "Deno.chmod", "Deno.chmodSync", "Deno.chown",
+    "Deno.chownSync", "Deno.link", "Deno.linkSync", "Deno.symlink",
+    "Deno.symlinkSync", "Deno.utime", "Deno.utimeSync",
+]
+
+[[door]]
+effect = "env"
+module = ""
+names = ["Deno.env.get", "Deno.env.has", "Deno.env.toObject"]
+
+[[door]]
+effect = "env.write"
+module = ""
+names = ["Deno.env.set", "Deno.env.delete"]
+
+# `Deno.Command` is constructed. `Deno.run` left Deno in 2.
+[[door]]
+effect = "proc"
+module = ""
+names = ["Deno.Command", "Deno.run"]
+
+[[door]]
+effect = "stream"
+module = ""
+names = [
+    "Deno.stdout.write", "Deno.stdout.writeSync", "Deno.stderr.write",
+    "Deno.stderr.writeSync",
+]
+
+[[door]]
+effect = "native"
+module = ""
+names = ["Deno.dlopen"]
+
+# ----------------------------------------------------------------------
+# Bun
+# ----------------------------------------------------------------------
+
+# Bun's own doors are members of the global `Bun`, which is also the
+# module "bun"; and the modules "bun:sqlite" and "bun:ffi". `Bun.$` is
+# its shell, written as a tagged template. `Bun.file` is where a file
+# to read is named. `Bun.hash` is not a cryptographic digest and is
+# not here.
+[[door]]
+effect = "net.raw"
+module = ""
+names = ["Bun.connect", "Bun.udpSocket"]
+
+[[door]]
+effect = "net.raw"
+module = "bun"
+names = ["connect", "udpSocket"]
+
+[[door]]
+effect = "net"
+module = ""
+names = ["Bun.listen", "Bun.serve"]
+
+[[door]]
+effect = "net"
+module = "bun"
+names = ["listen", "serve"]
+
+[[door]]
+effect = "net.dns"
+module = ""
+names = ["Bun.dns.lookup"]
+
+[[door]]
+effect = "net.dns"
+module = "bun"
+names = ["dns.lookup"]
+
+[[door]]
+effect = "fs.read"
+module = ""
+names = ["Bun.file"]
+
+[[door]]
+effect = "fs.read"
+module = "bun"
+names = ["file"]
+
+[[door]]
+effect = "fs.write"
+module = ""
+names = ["Bun.write"]
+
+[[door]]
+effect = "fs.write"
+module = "bun"
+names = ["write"]
+
+[[door]]
+effect = "env"
+module = ""
+names = ["Bun.env"]
+uses = true
+
+[[door]]
+effect = "env"
+module = "bun"
+names = ["env"]
+uses = true
+
+[[door]]
+effect = "proc"
+module = ""
+names = ["Bun.spawn", "Bun.spawnSync", "Bun.$"]
+
+[[door]]
+effect = "proc"
+module = "bun"
+names = ["spawn", "spawnSync", "$"]
+
+[[door]]
+effect = "clock"
+module = ""
+names = ["Bun.nanoseconds"]
+
+[[door]]
+effect = "clock"
+module = "bun"
+names = ["nanoseconds"]
+
+[[door]]
+effect = "clock.sleep"
+module = ""
+names = ["Bun.sleep", "Bun.sleepSync"]
+
+[[door]]
+effect = "clock.sleep"
+module = "bun"
+names = ["sleep", "sleepSync"]
+
+[[door]]
+effect = "crypto.digest"
+module = ""
+names = ["Bun.CryptoHasher"]
+
+[[door]]
+effect = "crypto.digest"
+module = "bun"
+names = ["CryptoHasher"]
+
+[[door]]
+effect = "crypto.kdf"
+module = ""
+names = [
+    "Bun.password.hash", "Bun.password.hashSync", "Bun.password.verify",
+    "Bun.password.verifySync",
+]
+
+[[door]]
+effect = "crypto.kdf"
+module = "bun"
+names = [
+    "password.hash", "password.hashSync", "password.verify",
+    "password.verifySync",
+]
+
+[[door]]
+effect = "db"
+module = ""
+names = ["Bun.sql", "Bun.SQL"]
+
+[[door]]
+effect = "db"
+module = "bun"
+names = ["sql", "SQL"]
+
+[[door]]
+effect = "db"
+module = "bun:sqlite"
+names = ["Database"]
+
+[[door]]
+effect = "native"
+module = "bun:ffi"
+names = ["dlopen"]
+
+# ----------------------------------------------------------------------
+# Compiled packages that are themselves the door (crypto and db only)
+# ----------------------------------------------------------------------
+
+# Not the runtime's, and here all the same: each is a compiled addon,
+# so there is nothing in it for drift to read, and what it does is
+# known. A package written in JavaScript is never listed: it is read.
+[[door]]
+effect = "crypto.kdf"
+module = "bcrypt"
+names = [
+    "hash", "hashSync", "compare", "compareSync", "genSalt", "genSaltSync",
+]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "argon2"
+names = ["hash", "verify"]
+native = true
+
+[[door]]
+effect = "db"
+module = "better-sqlite3"
+names = ["default"]
+native = true
+
+[[door]]
+effect = "db"
+module = "sqlite3"
+names = ["Database"]
+native = true
+
+[[door]]
+effect = "db"
+module = "pg-native"
+names = ["default"]
+native = true

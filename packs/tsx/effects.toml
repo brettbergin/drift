@@ -1,0 +1,8 @@
+# TSX's doors are TypeScript's, which are JavaScript's:
+# packs/javascript/effects.toml is the table. It comes with the
+# catalog TSX inherits (`inherits` in flow.toml), and nothing is
+# written again here.
+#
+# A door only TSX had would go here, as a [[door]] of the same form.
+# There is none. This is not a list of libraries, and nor is the
+# table it inherits: docs/capabilities.md says what a door is.
