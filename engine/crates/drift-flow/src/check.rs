@@ -70,6 +70,12 @@ pub struct Broken {
     /// mark, the file, the functions it is in, and what is called. Not
     /// where any of it is, so that it stays the same while lines move.
     pub fingerprint: String,
+    /// What else it was known by: a call of a family the packs once
+    /// listed, by each other rule of that family in its language
+    /// (`crate::families`). What was accepted under any of these is
+    /// accepted. Empty for everything else.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     /// What breaks it. For a requirement with no sources, a path whose
     /// source is where what the sink is handed is from, with no rule.
     pub breaks: Breaks,
@@ -81,6 +87,12 @@ pub struct Broken {
 }
 
 impl Broken {
+    /// Whether it is known by `fingerprint`: its own, or one of `also`.
+    #[must_use]
+    pub fn known_by(&self, fingerprint: &str) -> bool {
+        self.fingerprint == fingerprint || self.also.iter().any(|also| also == fingerprint)
+    }
+
     /// The path that breaks it, if a path does.
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
@@ -228,8 +240,9 @@ pub fn check(
                             through: None,
                             message: requirement.message.clone(),
                             fingerprint: outside.fingerprint,
+                            also: outside.also,
                             by: By::Call,
-                            uncertain: false,
+                            uncertain: outside.uncertain,
                             breaks: Breaks::Call {
                                 site: outside.site,
                                 calls: requirement.calls.clone().unwrap_or_default(),
@@ -275,6 +288,7 @@ pub fn check(
                 "{:016x}",
                 crate::review::fnv(&format!("{}\n{}", requirement.name, path.fingerprint))
             ),
+            also: Vec::new(),
             breaks: Breaks::Path(path),
             by: requirement.by,
             uncertain,

@@ -93,6 +93,7 @@ pub fn ask(files: &mut [File], file: usize, function: usize, what: Asked, text: 
         carried: None,
         handed: None,
         fixed: false,
+        derived: None,
     };
     match what {
         Asked::Reaches => {

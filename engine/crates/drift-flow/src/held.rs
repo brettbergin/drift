@@ -478,6 +478,7 @@ fn broken(requirement: &Requirement, file: &File, site: &Site, carrying: Carryin
         message: requirement.message.clone(),
         // The text it is made of: made a number once its turn is known.
         fingerprint: known_by,
+        also: Vec::new(),
         by: By::Call,
         uncertain: !carrying.holds,
         breaks: Breaks::Capability(Box::new(carrying)),

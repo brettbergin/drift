@@ -115,6 +115,26 @@ pub struct Site {
     /// its rule says is the dangerous one is looked at, if it says
     /// ([`crate::Rule::argument`]). No path ends at one that is.
     pub fixed: bool,
+    /// For a mark of a family the packs once listed (`cipher`), made
+    /// now of a call that carries the family's capability
+    /// (`crate::families`): whether it holds, and the other names it
+    /// was known by. None for every other place. Never kept.
+    #[serde(default, skip)]
+    pub derived: Option<Derived>,
+}
+
+/// What a mark made of a capability's call says beside a mark's place
+/// (`crate::families`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Derived {
+    /// The capability the call carries: `encryption`.
+    pub capability: String,
+    /// Whether it holds, and so may block ([`crate::EffectSite::holds`]).
+    pub holds: bool,
+    /// The other rules of its family and language that the packs once
+    /// listed (Ruby's cipher was three): a break of it is known by each
+    /// of them too, so that what was accepted under any still is.
+    pub also: Vec<String>,
 }
 
 /// What a catalog finds in one file. Everything is in the order of the
@@ -654,6 +674,7 @@ impl Reader {
                     carried: None,
                     handed: None,
                     fixed: false,
+                    derived: None,
                 };
                 let mut places: Vec<Site> = Vec::new();
                 if let Some(found) = finder.key.as_ref().and_then(|key| matched.get(key)) {

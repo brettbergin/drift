@@ -50,6 +50,7 @@ impl Drop for Census {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn take(
     root: &Path,
     files: &[String],
@@ -57,12 +58,13 @@ fn take(
     kinds: Option<&[String]>,
     unsaved: &HashMap<String, String>,
     kept: &KeptFiles,
+    lasting: Option<Arc<dyn drift_flow::Lasting>>,
     shared: &Shared,
 ) {
     let mut languages = Languages::new(packs);
     let (catalogs, mut problems) = catalogs_for(root, languages.packs());
     let mut readers = Readers::new(catalogs);
-    let Some(read) = read_folder(
+    let Some(mut read) = read_folder(
         root,
         files,
         tests_wanted(root),
@@ -75,6 +77,28 @@ fn take(
         shared.finish(|progress| progress.cancelled = true);
         return;
     };
+    // The families retired into capabilities are made of the calls
+    // that carry them (`drift_flow::families`): of the runtime's doors,
+    // and of the folder's packages, read as a check reads them.
+    let reading = std::sync::Mutex::new(crate::flow_packages::Reading::default());
+    let mut packages = crate::flow_packages::packages_of(
+        root,
+        &read,
+        &mut languages,
+        lasting,
+        false,
+        shared,
+        &reading,
+    );
+    if shared.cancelled.load(Ordering::Relaxed) {
+        shared.finish(|progress| progress.cancelled = true);
+        return;
+    }
+    packages.apply(&mut read);
+    problems.append(&mut packages.problems);
+    let (capabilities, wrong) = crate::flow_capabilities::capabilities_for(root, languages.packs());
+    problems.extend(wrong);
+    drift_flow::families::apply(&mut read, &capabilities);
     let bounds = look_wanted(root).over(Bounds::default());
     shared.change(|progress| progress.counting = true);
     let found = census(&read, &bounds, &[], kinds);
@@ -123,6 +147,7 @@ fn census_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     );
     let packs = engine.languages.borrow().packs().clone();
     let kept = engine.kept_for(workspace);
+    let lasting = engine.lasting();
     let shared = Arc::new(Shared::new());
     let (running, from) = (shared.clone(), root.clone());
     let spawned = thread::Builder::new()
@@ -137,6 +162,7 @@ fn census_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
                     kinds.as_deref(),
                     &unsaved,
                     &kept,
+                    lasting,
                     &running,
                 );
             });

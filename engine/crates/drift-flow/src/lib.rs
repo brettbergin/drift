@@ -63,6 +63,7 @@ mod effects;
 mod every;
 mod export;
 mod facts;
+pub mod families;
 mod graph;
 mod held;
 pub mod lasting;
@@ -93,7 +94,9 @@ pub use check::{Breaks, Broken, Checked, check};
 pub use config::{As, Bound, Edit, Look, RequirementEntry, RuleEntry, edit};
 pub use effects::{Door, EFFECTS, EffectHow, EffectSite, Effects, Origin, Use};
 pub use export::{markdown, sarif};
-pub use facts::{Call, Facts, Function, Import, Place, Reader, Scanned, Site, indent, shown};
+pub use facts::{
+    Call, Derived, Facts, Function, Import, Place, Reader, Scanned, Site, indent, shown,
+};
 pub use graph::{
     Bounds, Changed, End, File, Found, Hop, HopKind, Known, MANIFEST, Path, Resolved, Spot,
     manifest_of, paths, paths_with,

@@ -205,7 +205,8 @@ impl Requirement {
             return said;
         }
         if let Some(calls) = &self.calls {
-            if !any(calls, &|catalog| &catalog.marks) {
+            // A family retired into a capability is there in any folder.
+            if !any(calls, &|catalog| &catalog.marks) && !crate::families::named(calls) {
                 said.push(format!(
                     "the requirement \"{}\" is about calls of \"{calls}\", which no mark is called \
                      or is of",

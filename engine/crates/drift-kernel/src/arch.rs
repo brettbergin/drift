@@ -114,14 +114,18 @@ fn check_folder(
         return;
     };
     let bounds = look_wanted(root).over(Bounds::default());
-    let mut checked = check(&read, &requirements, &bounds, &[]);
-    // Where a capability is done: by the folder's packages too, read
-    // as a summary reads them (by the lock, or where installed), and
-    // made sites of its files.
-    if requirements
+    // Where a capability is done, and the calls of a family retired
+    // into one (`drift_flow::families`): by the folder's packages too,
+    // read as a summary reads them (by the lock, or where installed),
+    // and made sites of its files.
+    let over_capabilities = requirements
         .iter()
-        .any(|requirement| requirement.capability.is_some())
-    {
+        .any(|requirement| requirement.capability.is_some());
+    let of_families = drift_flow::families::wanted(&requirements);
+    let mut checked: drift_flow::Checked;
+    if !over_capabilities && !of_families {
+        checked = check(&read, &requirements, &bounds, &[]);
+    } else {
         let reading = std::sync::Mutex::new(crate::flow_packages::Reading::default());
         let mut packages = crate::flow_packages::packages_of(
             root,
@@ -141,6 +145,10 @@ fn check_folder(
             crate::flow_capabilities::capabilities_for(root, languages.packs());
         problems.extend(wrong);
         problems.append(&mut packages.problems);
+        if of_families {
+            drift_flow::families::apply(&mut read, &capabilities);
+        }
+        checked = check(&read, &requirements, &bounds, &[]);
         let left = crate::flow::left_wanted(root);
         let held = check_capabilities(
             &read,
@@ -346,7 +354,14 @@ fn found(
         .map(|broken| {
             let place = broken.place();
             let said = broken.said();
-            let is_accepted = accepted.get(&broken.fingerprint).is_some();
+            // A break known by another name too (a family's call, by
+            // each rule its family had) is accepted under any, and is
+            // said by the one it was accepted under.
+            let fingerprint = std::iter::once(&broken.fingerprint)
+                .chain(&broken.also)
+                .find(|known| accepted.get(known).is_some())
+                .unwrap_or(&broken.fingerprint);
+            let is_accepted = accepted.get(fingerprint).is_some();
             if is_accepted {
                 let counts = let_through.entry(&broken.requirement).or_default();
                 if broken.uncertain {
@@ -384,7 +399,7 @@ fn found(
                 "said": said,
                 "file": place.file,
                 "at": place.at,
-                "fingerprint": broken.fingerprint,
+                "fingerprint": fingerprint,
             });
             // Said only where it is so.
             if is_accepted {
@@ -408,7 +423,7 @@ fn found(
                         hops: Vec::new(),
                         sink: site.clone(),
                         confidence: 1.0,
-                        fingerprint: broken.fingerprint.clone(),
+                        fingerprint: fingerprint.clone(),
                         review: None,
                         changed: None,
                     };

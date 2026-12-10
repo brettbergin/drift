@@ -861,3 +861,63 @@ fn taking_back_needs_a_fingerprint_and_a_file_that_can_be_read() {
     );
     assert_eq!(tree.read(".drift/accepted.toml"), "[[accepted]\n");
 }
+
+/// FNV-1a, 64 bits, as a fingerprint is made.
+fn fnv(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+#[test]
+fn a_retired_familys_call_is_accepted_under_any_rule_its_family_had() {
+    // Ruby's cipher was three rules in the pack; a call is known by the
+    // first, and what was accepted under another is accepted still,
+    // and said by the fingerprint it was accepted under.
+    let legacy = "\
+require 'openssl'
+
+class Legacy
+  def seal
+    OpenSSL::Cipher.new('aes-256-gcm')
+  end
+end
+";
+    let tree = Tree::new(&[
+        ("lib/legacy.rb", legacy),
+        (
+            ".drift/flow.toml",
+            "[[require]]\nname = \"One way to encrypt\"\ncalls = \"cipher\"\n\
+             only_in = [\"lib/crypto.rb\"]\n",
+        ),
+    ]);
+    let (mut engine, workspace) = tree.open();
+    let found = checked(&mut engine, workspace);
+    assert_eq!(found["problems"], json!([]));
+    assert_eq!(broken(&found).len(), 1, "{found}");
+    let first = found["broken"][0]["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let known = |rule: &str| {
+        fnv(&format!(
+            "only\nOne way to encrypt\n{rule}\nlib/legacy.rb\nseal\nnew"
+        ))
+    };
+    assert_eq!(
+        first,
+        known("Ruby cipher (OpenSSL::Cipher, RbNaCl, MessageEncryptor, Lockbox)")
+    );
+    let other = known("Ruby encryptor gem (Encryptor.encrypt, Encryptor.decrypt)");
+    tree.write(
+        ".drift/accepted.toml",
+        &format!("[[accepted]]\nfingerprint = \"{other}\"\nwhy = \"debt\"\n"),
+    );
+    let found = checked(&mut engine, workspace);
+    assert_eq!(found["broken"][0]["accepted"], json!(true), "{found}");
+    assert_eq!(found["broken"][0]["fingerprint"], json!(other));
+    assert_eq!(found["requirements"][0]["broken"], json!(0));
+}
