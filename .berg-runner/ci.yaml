@@ -61,8 +61,20 @@ jobs:
       - {name: Toolchain, run: rustup component add clippy rustfmt}
       - name: GTK
         run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends libgtk-4-dev libadwaita-1-dev \
+          # The agents run a job as root with no capabilities, so apt cannot switch to its
+          # _apt user or write the folders that user owns, and dpkg cannot give a file
+          # another owner. apt downloads as root into folders root owns, and a maintainer
+          # script's chown or chgrp (fontconfig-config's root:staff) warns, not fails.
+          for tool in chown chgrp; do
+            dpkg-divert --quiet --local --rename --add /usr/bin/$tool
+            printf '#!/bin/sh\n/usr/bin/%s.distrib "$@" || echo "(ci) %s $*: left as it was" >&2\n' \
+              $tool $tool >/usr/bin/$tool
+            chmod 755 /usr/bin/$tool
+          done
+          apt="-o APT::Sandbox::User=root -o Dir::State::Lists=/tmp/apt/lists -o Dir::Cache=/tmp/apt/cache"
+          mkdir -p /tmp/apt/lists/partial /tmp/apt/cache/archives/partial
+          apt-get $apt update -qq
+          apt-get $apt install -y -qq --no-install-recommends libgtk-4-dev libadwaita-1-dev \
             xvfb xauth xdotool dbus-x11 imagemagick fonts-dejavu-core >/dev/null
       - {name: Format, run: cargo fmt --manifest-path linux/Cargo.toml --all -- --check}
       - {name: Clippy, run: cargo clippy --manifest-path linux/Cargo.toml --workspace --all-targets -- -D warnings}
@@ -80,4 +92,5 @@ jobs:
       - name: Smoke run
         run: |
           cargo build --manifest-path linux/Cargo.toml
-          Scripts/linux-smoke.sh "$CARGO_TARGET_DIR/debug/drift" build/linux
+          # A Pi is slower than the laptop the smoke run's waits were set on.
+          DRIFT_SMOKE_PACE=2 Scripts/linux-smoke.sh "$CARGO_TARGET_DIR/debug/drift" build/linux

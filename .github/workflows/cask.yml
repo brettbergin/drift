@@ -9,7 +9,8 @@
 # Run it by hand (Actions > Homebrew cask > Run workflow) with a tag to
 # write a release again. It writes the release it is given, older or not.
 #
-# It pushes to main with the workflow's own token: a rule that keeps
+# It commits to main through GitHub's API with the workflow's own token,
+# which GitHub signs: main takes only signed commits. A rule that keeps
 # main to pull requests has to let github-actions past, or this fails
 # and says so, and `Scripts/cask.sh VERSION DMG` in a pull request does
 # the same by hand.
@@ -62,12 +63,18 @@ jobs:
           Scripts/cask.sh "$TAG" "$RUNNER_TEMP/drift-${TAG#v}.dmg"
           ruby -c Casks/drift.rb
       - name: Commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # main takes only signed commits, and a `git push` from here is not signed.
+        # A commit made through the API with the workflow's token is one GitHub signs.
         run: |
           if git diff --quiet -- Casks/drift.rb; then
             echo "The cask already says $TAG"
             exit 0
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -q -m "Homebrew cask: drift ${TAG#v}" -- Casks/drift.rb
-          git push origin HEAD:main
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/Casks/drift.rb" \
+            -f message="Homebrew cask: drift ${TAG#v}" \
+            -f branch=main \
+            -f sha="$(git rev-parse HEAD:Casks/drift.rb)" \
+            -f content="$(base64 -w0 Casks/drift.rb)" \
+            --jq .commit.html_url
