@@ -605,6 +605,22 @@ impl Judge<'_> {
         let callee = chain_of(&call.callee);
         let parts: Vec<&str> = callee.split('.').collect();
         let head = parts[0];
+        // Worked out by where the language says names are
+        // (`crate::resolve`): it is what was written, unless the name
+        // it starts with is one the function is handed, or one the
+        // file puts a value in. No value hides a constant, nor what a
+        // path in Rust starts with (`store::load`), which is a module
+        // or a type.
+        if target.exact {
+            let named_apart = sent_to(&read.facts.text, call).is_some()
+                || (parts.len() > 1 && call.callee.contains("::"));
+            // What hides a package in Go was looked for where the
+            // call was worked out (`Map::targets`), by the names a
+            // function is handed and not the types after them.
+            let package = read.family == "go" && parts.len() > 1;
+            return named_apart
+                || ((package || !self.handed(from, head)) && !self.put(from.file, head));
+        }
         // What the function is handed under a name is not the folder's
         // function of that name; its own (`self`) is what it is.
         // Where what is called is kept as the method's name alone

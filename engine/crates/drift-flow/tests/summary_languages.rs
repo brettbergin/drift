@@ -90,7 +90,7 @@ fn a_wrapper_in_typescript_is_sure_by_an_import() {
 }
 
 #[test]
-fn a_wrapper_in_go_is_sure_in_its_file_and_by_name_from_another() {
+fn a_wrapper_in_go_is_sure_in_its_file_and_by_an_import_from_another() {
     let lines = summed(&[
         (
             "store/store.go",
@@ -106,7 +106,7 @@ fn a_wrapper_in_go_is_sure_in_its_file_and_by_name_from_another() {
         [
             "store/store.go::Load fs.read sure 0",
             "store/store.go::Settings fs.read sure 1 in this file",
-            "main.go::start fs.read unsure 1 by name",
+            "main.go::start fs.read sure 1 by import",
         ]
     );
 }

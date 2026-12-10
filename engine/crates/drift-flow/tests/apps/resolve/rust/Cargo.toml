@@ -1,0 +1,3 @@
+[workspace]
+members = ["shop", "kit-tools"]
+resolver = "2"

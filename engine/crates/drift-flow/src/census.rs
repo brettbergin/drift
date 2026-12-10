@@ -247,6 +247,14 @@ fn owner(file: &File, site: &Site) -> Option<usize> {
 /// language whose imports are not read, by a bare name only one
 /// function has.
 pub(crate) fn sure(target: &Target, call: &Call, family: &str) -> bool {
+    if target.exact {
+        // Worked out by where the language says names are: sure where
+        // that says one function.
+        return matches!(
+            target.resolved,
+            Resolved::Name { candidates: 1, .. } | Resolved::Import { candidates: 1 }
+        );
+    }
     match target.resolved {
         Resolved::Written => true,
         Resolved::Import { candidates } | Resolved::Server { candidates } => candidates == 1,
@@ -254,7 +262,11 @@ pub(crate) fn sure(target: &Target, call: &Call, family: &str) -> bool {
             candidates,
             same_file,
         } => {
-            let bare = !call.callee.contains(['.', ':']);
+            // Bare, and sent to nothing: where what is called is kept
+            // as the method's name alone (Ruby), what it is sent to
+            // is written before it.
+            let sent = call.arguments.start.saturating_sub(call.callee.len()) > call.bytes.start;
+            let bare = !sent && !call.callee.contains(['.', ':']);
             candidates == 1 && (same_file || (bare && !imports_known(family)))
         }
     }

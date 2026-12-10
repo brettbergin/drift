@@ -47,8 +47,8 @@ struct Held {
 struct Tags {
     /// What reads its tree, the same in every run: this drift, the
     /// grammar, and the catalog's queries for functions, calls,
-    /// imports and mentions, its builtins, and its doors that are
-    /// doors by a mention. What is kept beyond this run is known
+    /// imports, mentions and spaces, its builtins, and its doors that
+    /// are doors by a mention. What is kept beyond this run is known
     /// by it.
     scanned: String,
     /// All of the catalog, and the family, besides.
@@ -98,7 +98,9 @@ impl Kept {
 /// What reading a folder's files came to ([`Readers::read_all`]).
 #[derive(Default)]
 pub struct Read {
-    /// The files that could be read, in the order they were asked for.
+    /// The files that could be read, in the order they were asked
+    /// for; and after them each `go.mod` and `Cargo.toml` beside one
+    /// of them or above it ([`File::manifest`]).
     pub files: Vec<Arc<File>>,
     /// How many of them were read through this time: the rest were
     /// as they were the time before.
@@ -300,6 +302,7 @@ impl Readers {
                         &catalog.imports,
                         &catalog.builtins,
                         &catalog.uses,
+                        &catalog.spaces,
                         &catalog.globals,
                         // What is kept of a file's mentions is what
                         // these doors made of them.
@@ -517,6 +520,31 @@ impl Readers {
                 all.parsed += usize::from(parsed_now[index]);
             }
             now.insert(wanted[index].0.clone(), held);
+        }
+        // What says where the packages of the files read are: each
+        // `go.mod` or `Cargo.toml` beside one of them or above it.
+        let mut manifests = std::collections::BTreeSet::new();
+        for (path, pack) in wanted {
+            let named = catalogs.family(pack).and_then(crate::manifest_of);
+            let (Some(named), true) = (named, now.contains_key(path)) else {
+                continue;
+            };
+            let mut folder = path.as_str();
+            while let Some(slash) = folder.rfind('/') {
+                folder = &folder[..slash];
+                if !manifests.insert(format!("{folder}/{named}")) {
+                    break;
+                }
+            }
+            manifests.insert(named.to_string());
+        }
+        for path in manifests {
+            if !now.contains_key(&path)
+                && let Some(text) = text_of(&path)
+                && text.len() <= MOST_BYTES
+            {
+                all.files.push(Arc::new(File::manifest(&path, &text)));
+            }
         }
         kept.files = now;
         all

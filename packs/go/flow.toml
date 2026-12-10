@@ -29,6 +29,15 @@ imports = '''
   path: (interpreted_string_literal (interpreted_string_literal_content) @module))
 '''
 
+# Where a file's names are (docs/flow.md, how a call is worked out):
+# the package it says it is of, as @package, and each method, whose
+# name is its type's and no function of the package, as @space and
+# @type.
+spaces = '''
+(package_clause (package_identifier) @package)
+(method_declaration) @space @type
+'''
+
 # What may be a mention of one of the runtime's doors whose mention is
 # its effect (effects.toml, `uses = true`): `os.Stdout`, `rand.Reader`.
 uses = '''

@@ -28,6 +28,15 @@ calls = '''
 (macro_invocation macro: (_) @callee) @call @macro
 '''
 
+# What functions are written in (docs/flow.md, how a call is worked
+# out): a module written in its file, as @module, and an `impl` or a
+# trait, as @type, each all of it as @space and by its @name.
+spaces = '''
+(mod_item name: (identifier) @name body: (declaration_list)) @space @module
+(impl_item type: (_) @name) @space @type
+(trait_item name: (type_identifier) @name) @space @type
+'''
+
 # The methods the language's own values have. A call of one on
 # something (`parts.join(",")`) is taken to be the language's, and is
 # not followed by its name to a function of the folder's in another

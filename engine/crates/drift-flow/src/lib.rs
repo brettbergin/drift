@@ -57,11 +57,14 @@ mod export;
 mod facts;
 mod graph;
 pub mod lasting;
+mod layout;
 mod link;
 mod only;
 mod own;
 mod readers;
+mod resolve;
 mod review;
+mod rust_names;
 mod summary;
 mod value;
 
@@ -78,10 +81,13 @@ pub use effects::{Door, EFFECTS, EffectHow, EffectSite, Effects, Use};
 pub use export::{markdown, sarif};
 pub use facts::{Call, Facts, Function, Import, Place, Reader, Scanned, Site, indent, shown};
 pub use graph::{
-    Bounds, Changed, End, File, Found, Hop, HopKind, Known, Path, Resolved, Spot, paths, paths_with,
+    Bounds, Changed, End, File, Found, Hop, HopKind, Known, MANIFEST, Path, Resolved, Spot,
+    manifest_of, paths, paths_with,
 };
 pub use lasting::Lasting;
+pub use layout::{Layout, Said, Space, SpaceKind};
 pub use readers::{Kept, Read, Readers};
+pub use resolve::resolve_rust;
 pub use review::{Review, Reviews, Verdict, shape};
 pub use summary::{
     Arrival, Carried, Count, Crossing, Link, Reach, Reached, Scope, Summaries, Summary, summaries,

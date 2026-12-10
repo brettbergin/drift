@@ -76,6 +76,15 @@ pub struct Catalog {
     /// (`crate::effects`): a name, or a chain of names, as `@use`, and
     /// what holds names that are no mention (an import) as `@skip`.
     pub uses: Option<String>,
+    /// The query that finds what functions are written in
+    /// (`crate::Layout`): all of one as `@space`, its name, if it has
+    /// one, as `@name`, and what it is as `@module` (names are known
+    /// from outside by its name before theirs), `@type` (a type, or
+    /// one method of one), or `@own` (what is written in it is the
+    /// module's own); and the package a file says it is of as
+    /// `@package`. Which function of another file a call is to is
+    /// worked out from them (`crate::resolve`).
+    pub spaces: Option<String>,
     /// The names of the object every global name is a member of too
     /// (`globalThis`, `window`): `window.fetch` is the door `fetch`
     /// is.
@@ -259,6 +268,7 @@ struct CatalogFile {
     #[serde(default)]
     builtins: Vec<String>,
     uses: Option<String>,
+    spaces: Option<String>,
     #[serde(default)]
     globals: Vec<String>,
     #[serde(default, rename = "source")]
@@ -388,6 +398,7 @@ impl Catalog {
             imports: file.imports,
             builtins: file.builtins,
             uses: file.uses,
+            spaces: file.spaces,
             globals: file.globals,
             effects: Vec::new(),
             sources: rules("source", file.sources)?,

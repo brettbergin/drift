@@ -719,6 +719,10 @@ pub(crate) struct Written<'a> {
     pub functions: &'a [Function],
     pub imports: &'a [Import],
     pub text: &'a str,
+    /// What the file says of its names, if it is Rust and that was
+    /// read with its tree (`crate::rust_names`): read from the text
+    /// where it was not.
+    pub said: Option<&'a crate::rust_names::Said>,
 }
 
 impl Written<'_> {

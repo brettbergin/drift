@@ -34,3 +34,10 @@ global or a macro, so the line then has `::` before the name), and a
 
 `effects_graph` holds a small Python app whose functions reach those
 doors through each other, for `tests/summary.rs`: see its own README.
+
+`resolve` holds, for Go, Rust and Ruby, a small folder each in which
+calls go from one file to another in every way the language writes
+them (a package by its import and its `go.mod`, a path through
+modules and crates, a method sent to a constant), beside calls that
+must stay by name or not sure: for `tests/resolve_go.rs`,
+`tests/resolve_rust.rs` and `tests/resolve_ruby.rs`.

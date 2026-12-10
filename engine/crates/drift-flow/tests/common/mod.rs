@@ -313,3 +313,119 @@ pub fn app_told(name: &str) -> Vec<Vec<String>> {
         .collect();
     really_told(&sources)
 }
+
+/// A folder as the engine reads one: the files of `sources` that a
+/// catalog reads, in order of path, read together
+/// (`Readers::read_all`), which is how a `go.mod` or a `Cargo.toml`
+/// among them is taken in.
+pub fn folder(sources: &[(&str, &str)]) -> Vec<File> {
+    let mut languages = languages();
+    let (catalogs, problems) = Catalogs::load(languages.packs());
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut readers = Readers::new(catalogs);
+    let mut wanted: Vec<(String, String)> = sources
+        .iter()
+        .filter_map(|(path, text)| {
+            let language = readers.language_of(&languages, path, || Some((*text).to_string()))?;
+            Some(((*path).to_string(), language))
+        })
+        .collect();
+    wanted.sort();
+    let text_of = |path: &str| {
+        sources
+            .iter()
+            .find(|(had, _)| *had == path)
+            .map(|(_, text)| (*text).to_string())
+    };
+    let read = readers.read_all(
+        &mut languages,
+        &wanted,
+        &text_of,
+        &mut drift_flow::Kept::default(),
+        &|| true,
+    );
+    assert_eq!(readers.take_problems(), Vec::<String>::new());
+    read.files.iter().map(|file| File::clone(file)).collect()
+}
+
+/// The fixture app `name` of `tests/apps`, read as [`folder`] reads.
+pub fn app(name: &str) -> Vec<File> {
+    let files = under(
+        &root()
+            .join("engine/crates/drift-flow/tests/apps")
+            .join(name),
+    );
+    let sources: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    folder(&sources)
+}
+
+/// Every effect of every function of `files`, one a line: the place,
+/// the effect, whether it is sure, how many calls away its door is,
+/// and how the first call of its chain was worked out.
+pub fn summed(files: &[File]) -> Vec<String> {
+    let all = drift_flow::summaries(files, &[], &Bounds::default());
+    assert!(!all.truncated);
+    let mut lines = Vec::new();
+    for scope in all.scopes() {
+        let summary = all.summary(files, scope);
+        let mut said: Vec<String> = summary
+            .effects
+            .iter()
+            .map(|reached| {
+                let how = match reached.chain.first().map(|link| link.resolved) {
+                    None => String::new(),
+                    Some(Resolved::Import { candidates: 1 }) => " by import".to_string(),
+                    Some(Resolved::Import { candidates }) => {
+                        format!(" by import, one of {candidates}")
+                    }
+                    Some(Resolved::Server { .. }) => " by server".to_string(),
+                    Some(Resolved::Name {
+                        candidates: 1,
+                        same_file: true,
+                    }) => " in this file".to_string(),
+                    Some(Resolved::Name {
+                        candidates,
+                        same_file: true,
+                    }) => format!(" in this file, one of {candidates}"),
+                    Some(Resolved::Name {
+                        candidates: 1,
+                        same_file: false,
+                    }) => " by name".to_string(),
+                    Some(Resolved::Name { candidates, .. }) => {
+                        format!(" by name, one of {candidates}")
+                    }
+                    Some(Resolved::Written) => " written".to_string(),
+                };
+                format!(
+                    "{} {} {} {}{how}",
+                    summary.place,
+                    reached.effect,
+                    if reached.sure { "sure" } else { "unsure" },
+                    reached.depth,
+                )
+            })
+            .collect();
+        said.sort();
+        lines.extend(said);
+    }
+    lines
+}
+
+/// How many calls there are of each function of `files` that is
+/// called from outside itself, one a line: the place, the calls, and
+/// how many of them are not sure to be to it.
+pub fn called(files: &[File]) -> Vec<String> {
+    let all = drift_flow::summaries(files, &[], &Bounds::default());
+    let mut lines = Vec::new();
+    for scope in all.scopes() {
+        let (calls, unsure) = all.callers(scope);
+        if calls > 0 {
+            let place = all.summary(files, scope).place;
+            lines.push(format!("{place} {calls} unsure {unsure}"));
+        }
+    }
+    lines
+}
