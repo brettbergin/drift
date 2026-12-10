@@ -47,6 +47,8 @@ extension EditorWindowController {
         else { return nil }
         let item = NSMenuItem(title: command.title, action: command.action, keyEquivalent: "")
         item.identifier = NSUserInterfaceItemIdentifier(id)
+        // Why Is This names the capability the line's own sites carry.
+        if id == "flow.why_capability", let title = whyCapabilityTitle(for: view.document) { item.title = title }
         if let validator = target as? any NSMenuItemValidation, !validator.validateMenuItem(item) { return nil }
         item.target = target
         // The key the menu bar has, which is the keys file's; the

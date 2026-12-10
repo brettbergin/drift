@@ -153,6 +153,8 @@ extension EditorWindowController {
     /// Reads every console's folder again: its files or its rules may
     /// have changed, or a look or a check may have ended.
     public func updateFlowConsoles(in folder: Workspace? = nil) {
+        // What Why Is This summed up may be out of date now.
+        if capabilityAsking.summaryDone { forgetWhy() }
         for console in flowConsoles where folder.map({ $0 === console.workspace }) ?? true {
             console.reload()
         }

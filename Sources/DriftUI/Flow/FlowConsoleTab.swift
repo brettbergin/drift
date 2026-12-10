@@ -104,6 +104,11 @@ public final class FlowConsoleTab: PaneTab {
     var afterCensus: [(UInt64) -> Void] = []
     /// The census's families folded away, by kind.
     var folded: Set<String> = []
+    // MARK: Capabilities (FlowConsoleTab+Capabilities.swift)
+
+    /// The census over capabilities, the read of the packages, and what
+    /// is open of them.
+    var caps = CapsState()
 
     /// The app the gate's program comes from, and what Install names.
     var gateProgram: () -> Assertions.GateProgram = { FlowConsoleTab.installProgram(app: Bundle.main.bundlePath) }
@@ -122,6 +127,10 @@ public final class FlowConsoleTab: PaneTab {
     var askSanction: (_ heading: String, _ body: String, _ titles: [String]) -> FlowConsoleTab.SanctionAnswer? = {
         FlowConsoleTab.askSanction($0, $1, $2)
     }
+    /// Whether to seal what was just written, that waits for a seal.
+    var askApprove: (_ said: String) -> Bool = { FlowConsoleTab.approveAlert($0) }
+    /// Whether to hold the capability called this no more.
+    var confirmStopHolding: (_ called: String) -> Bool = { FlowConsoleTab.stopHoldingAlert($0) }
 
     // MARK: What the window gives it
 
@@ -214,6 +223,7 @@ public final class FlowConsoleTab: PaneTab {
             self.section = section
             message = nil
         }
+        if section == .capabilities { capabilitiesShown() }
         rebuild(keepScroll: false)
     }
 
@@ -284,6 +294,7 @@ public final class FlowConsoleTab: PaneTab {
         case .overview: views += overview(config)
         case .rules: views += rules(config)
         case .requirements: views += assertions(config)
+        case .capabilities: views += capabilities(config)
         case .reviews: views += reviews(config)
         case .look: views += look(config)
         }

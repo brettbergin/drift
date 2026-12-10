@@ -330,6 +330,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     weak var archFolder: Workspace?
     /// What the last check that finished found. Nil until one has.
     public internal(set) var archFound: ArchRules.Progress?
+    /// Why Is This and Make This the Sanctioned Way...: the summaries
+    /// and the census they wait for (EditorWindowController+Capabilities.swift).
+    var capabilityAsking = CapabilityAsking()
     /// Called when a check has finished and what it found is taken
     /// in, and when what was found is let go of.
     public var onArchitectureChecked: (() -> Void)?
@@ -2067,7 +2070,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         case #selector(goToNextChange(_:)), #selector(goToPreviousChange(_:)):
             return hasChangedLines
         case #selector(checkArchitectureRules(_:)), #selector(markAsArchitectureCheck(_:)), #selector(makeSanctionedWay(_:)),
-             #selector(showGateStatus(_:)):
+             #selector(showGateStatus(_:)), #selector(showCapabilities(_:)), #selector(pointCapability(_:)),
+             #selector(whyIsThisCapability(_:)):
             return workspace != nil
         case #selector(findFlows(_:)), #selector(showFlows(_:)), #selector(showFlowCatalog(_:)), #selector(showFlowConsole(_:)),
              #selector(markAsFlowSource(_:)), #selector(markAsFlowSink(_:)), #selector(removeFlowMark(_:)),

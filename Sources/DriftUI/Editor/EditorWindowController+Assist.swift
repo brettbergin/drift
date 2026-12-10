@@ -148,7 +148,7 @@ extension EditorWindowController {
     /// show is not worth saying.
     private func hover(at position: TextPosition, quietly: Bool) {
         let wrong = ((try? servers.diagnostics(of: editorDocument)) ?? [])
-            .filter { $0.contains(position) }.map(\.said).joined(separator: "\n")
+            .filter { $0.contains(position) }.map { problemSaid($0) }.joined(separator: "\n")
         cancelHover()
         closeTip()
         assist.tipByPointer = quietly
