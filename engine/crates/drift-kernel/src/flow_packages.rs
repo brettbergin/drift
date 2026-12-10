@@ -159,6 +159,69 @@ pub(crate) fn packages_of(
 struct Taken {
     packages: Packages,
     live: bool,
+    /// Each file read, from the folder's root, with the number of its
+    /// text as it was read: a site of a package's name is said of a
+    /// file only while its text is still that.
+    texts: HashMap<String, u64>,
+    /// The sites of a package's name in each file that has any.
+    sites: HashMap<String, Vec<drift_flow::EffectSite>>,
+}
+
+/// The number a text is known by while drift runs.
+fn text_number(text: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// What a folder's read of its packages that is done says of the
+/// file at `path` with `text`: the sites of a package's name in it
+/// (each with its `package`, `{name, version, how}`), as `flow.effects`
+/// says a site. None where no read of the folder that holds the file
+/// is done, or the file is not as it was when it was read.
+pub(crate) fn package_sites(
+    engine: &Engine,
+    path: &Path,
+    text: &str,
+    site_json: impl Fn(&drift_flow::EffectSite) -> Value,
+) -> Option<Vec<Value>> {
+    engine.packages.values().rev().find_map(|packaged| {
+        let file = path.strip_prefix(&packaged.root).ok()?;
+        let file = file.to_string_lossy();
+        let taken = packaged
+            .taken
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()?;
+        if taken.texts.get(file.as_ref()) != Some(&text_number(text)) {
+            return None;
+        }
+        Some(
+            taken
+                .sites
+                .get(file.as_ref())
+                .into_iter()
+                .flatten()
+                .map(|site| {
+                    let mut answer = site_json(site);
+                    let named = if site.module.is_empty() {
+                        site.name.clone()
+                    } else {
+                        format!("{}.{}", site.module, site.name)
+                    };
+                    if let Some((package, _)) = taken.packages.name(&named) {
+                        answer["package"] = json!({
+                            "name": package.name,
+                            "version": package.version,
+                            "how": package.how,
+                        });
+                    }
+                    answer
+                })
+                .collect(),
+        )
+    })
 }
 
 /// A read of a folder's packages, under way or over.
@@ -214,8 +277,24 @@ fn take(
     problems.extend(readers.take_problems());
     problems.append(&mut packages.problems);
     problems.extend(languages.take_problems());
-    *taken.lock().unwrap_or_else(PoisonError::into_inner) =
-        Some(Arc::new(Taken { packages, live }));
+    let texts = read
+        .iter()
+        .map(|file| (file.path.clone(), text_number(&file.facts.text)))
+        .collect();
+    let sites = read
+        .iter()
+        .enumerate()
+        .filter_map(|(at, file)| {
+            let sites: Vec<drift_flow::EffectSite> = packages.sites_in(at).cloned().collect();
+            (!sites.is_empty()).then(|| (file.path.clone(), sites))
+        })
+        .collect();
+    *taken.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(Taken {
+        packages,
+        live,
+        texts,
+        sites,
+    }));
     shared.finish(|progress| progress.problems = problems);
 }
 

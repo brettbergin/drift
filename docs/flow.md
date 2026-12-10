@@ -744,7 +744,8 @@ And nowhere else:
   the site.
 - A library is no door of a table's: `requests.get(url)`,
   `axios.get(url)` have no effect in a file read alone
-  (`flow.effects`). In a folder a call of a package's name is a site
+  (`flow.effects` with no read of the folder's packages done). In a
+  folder a call of a package's name is a site
   by what the package was read to reach (Dependencies, below), for
   Python, JavaScript, TypeScript, Go, Rust and Ruby.
 - A name handed to the function it is used in is that function's
@@ -1148,7 +1149,12 @@ the calls with the rest (`flow.summary_start`, `flow.why`), and an
 effect reached only through a door that is not certain is not sure.
 Where a table's door and a package's name are the same call, the
 table's stands. A file read alone (`flow.effects`) has the table's
-sites only: a lone file has no folder to say where its packages are.
+sites only (`table_only`): a lone file has no folder to say where its
+packages are. A file of an open folder whose read of its packages
+(`flow.packages_start`) is done, and that is as it was read, has the
+package sites that read made too, each with its `origin`, `certain`
+and `package` (`{name, version, how}`): the read is used, and nothing
+more is read.
 
 **Whether a site holds.** One question is asked of a site wherever
 it is to count for more than being said, and it is asked in one place
@@ -2795,7 +2801,10 @@ on a line with no call, what the function round it reaches from that
 line), each effect with the capability it carries, sure or not, and
 its chain of calls, each step of the folder's own a link to its line.
 Where the line's own sites (`flow.effects`) carry a capability, the
-menu names it: Why Is This Configuration and Secrets?
+menu names it: Why Is This Configuration and Secrets? Once the
+folder's packages are read (the console's Packages, under
+Capabilities), a call of a package's name counts too: Why Is This
+HTTP Calls? on `requests.get(url)`.
 
 ## Commands
 
@@ -2808,7 +2817,7 @@ menu names it: Why Is This Configuration and Secrets?
 | `flow.mark`    | `workspace`, `name`, `as` (`source`, `sink`, or `mark`), `kind?` (for a mark: what it is for), `defined?` (`{file, line}`) | `{path, changed, defined}` |
 | `flow.review`  | `workspace`, `fingerprint`, `verdict?` (`fine` or `fix`; left out takes it back), `note?`, `title?` | `{path, changed}` |
 | `flow.catalog` | `workspace`                                       | `{languages, disabled, requirements, problems}`: for each language, its family and the rules in force, its `marks` among them; each rule the folder switches off, as `{name, language, kind, framework, as}`; and what the folder requires |
-| `flow.effects` | `doc`, or `path` and `text?` (left out: the file is read) | `{language, effects, problems}`: each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native}` (Effects, above) |
+| `flow.effects` | `doc`, or `path` and `text?` (left out: the file is read) | `{language, effects, table_only, problems}`: each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native, origin, certain}`, and `package` for a name of a package (Effects, above; Dependencies) |
 | `flow.packages_start` | `workspace`, `live?`                       | `{packages, listing}`: a number for a read of the folder's packages (Dependencies, above). `live`: read what is installed whatever the lock says. A folder has one at a time |
 | `flow.packages_poll` | `packages`, `chains?`                       | `{done, cancelled, phase, files, read, package, packages_read, packages_wanted, problems, lock}`, and once done `{locked, live, roots, packages, unrecorded, unrecorded_names, unknown, stale, parsed, sites, truncated}`: each package as `{language, name, direct, version, distribution, found, how, digest, reaches, names, native, imports, not_found, files, parsed, cached, millis, cut, dropped}`, each name as `{name, effects, origin, calls, unresolved, recorded}`, each effect `{effect, certain, via}` and its `chain` if asked |
 | `flow.packages_cancel` | `packages`                                | Calls it off and forgets it |

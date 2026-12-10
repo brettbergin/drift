@@ -3208,6 +3208,15 @@ impl Packages {
         }
     }
 
+    /// The effect sites this makes in the file at `file` of those it
+    /// was read from, in the order they were made.
+    pub fn sites_in(&self, file: usize) -> impl Iterator<Item = &EffectSite> {
+        self.sites
+            .iter()
+            .filter(move |(at, _)| *at == file)
+            .map(|(_, site)| site)
+    }
+
     /// How many effect sites this makes.
     #[must_use]
     pub fn sites(&self) -> usize {

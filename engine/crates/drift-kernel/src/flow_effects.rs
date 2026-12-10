@@ -7,6 +7,7 @@
 //! have no part in it: a door is the runtime's, and a pack's to name.
 
 use std::fs;
+use std::path::Path;
 
 use drift_flow::{Catalogs, EffectSite, Readers};
 use serde::Deserialize;
@@ -87,14 +88,34 @@ fn flow_effects(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         .as_deref()
         .and_then(|pack| readers.read_as(&mut languages, pack, &path, &text));
     problems.extend(readers.take_problems());
-    let effects: Vec<Value> = file
+    drop(languages);
+    // The sites of a package's name, where the file is a folder's
+    // whose read of its packages is done and the file is as it was
+    // read: that read is used, and nothing more is read.
+    let from_packages = file.as_ref().and_then(|_| {
+        crate::flow_packages::package_sites(engine, Path::new(&path), &text, site_json)
+    });
+    let table_only = from_packages.is_none();
+    let mut sites: Vec<(usize, usize, Value)> = file
         .iter()
         .flat_map(|file| &file.facts.effects)
-        .map(site_json)
+        .map(|site| (site.bytes.start, site.bytes.end, site_json(site)))
         .collect();
+    for site in from_packages.into_iter().flatten() {
+        let bytes = |at: usize| {
+            site["bytes"][at]
+                .as_u64()
+                .and_then(|byte| usize::try_from(byte).ok())
+                .unwrap_or_default()
+        };
+        sites.push((bytes(0), bytes(1), site));
+    }
+    sites.sort_by_key(|(start, end, _)| (*start, std::cmp::Reverse(*end)));
+    let effects: Vec<Value> = sites.into_iter().map(|(_, _, site)| site).collect();
     Ok(json!({
         "language": file.as_ref().and(pack),
         "effects": effects,
+        "table_only": table_only,
         "problems": problems,
     }))
 }
