@@ -648,7 +648,8 @@ docs/capabilities.md says what effects are for. This is the first
 part of that plan: a file's own sites, by the runtime's names, in
 Python, JavaScript, TypeScript, TSX, Go, Rust and Ruby. What a
 function reaches through the functions it calls is "Effect
-summaries", below; what a library reaches is not worked out yet.
+summaries", below; what a package the folder uses reaches is
+"Dependencies", below that, for Python so far.
 Python is shown first; Rust and Ruby say what is called in their own
 ways, below.
 
@@ -738,8 +739,11 @@ And nowhere else:
   http.client.HTTPSConnection(host)`, `conn.request(...)` is a call
   on a value whose type nobody said. The call that made the value is
   the site.
-- A library is no door: `requests.get(url)`, `axios.get(url)` have no
-  effect here.
+- A library is no door of a table's: `requests.get(url)`,
+  `axios.get(url)` have no effect in a file read alone
+  (`flow.effects`). In a folder a call of a package's name is a site
+  by what the package was read to reach (Dependencies, below), for
+  Python so far.
 - A name handed to the function it is used in is that function's
   (`def wait(time): time.sleep(1)`, `func wait(time clock)`), and so
   is one a function declares before it uses it (`http := client()`,
@@ -1042,6 +1046,235 @@ sent to anything else (`store.load`) is to a value. What can be sure
 and wrong in Ruby: a method of a class's own that a module prepended
 to its own replaces.
 
+## Dependencies
+
+`requests.get(url)` is in no table, and it reaches the network. What a
+package reaches is worked out by reading it: the package's files are
+read with the reader that reads the folder, each function of it is
+summed up as a folder's functions are, and each name the folder calls
+is given the effects its function reaches. No interpreter is run and
+nothing is installed: a package is files. This stands for Python;
+see "Other languages" below.
+
+**Where packages are.** In three places, in this order, and a package
+found in one is not looked for in the next:
+
+1. a virtualenv in the folder: any folder at its top that holds a
+   `pyvenv.cfg` (`.venv`, `venv`, `env`), and its
+   `lib/python*/site-packages` (`Lib/site-packages` on Windows);
+2. what the folder's `.drift/flow.toml` lists, each a virtualenv or a
+   folder of packages, from the folder:
+
+   ```toml
+   [dependencies]
+   python = ["../venv", "vendor/site-packages"]
+   ```
+
+3. `$VIRTUAL_ENV`, as drift was started with it.
+
+A package is found by the name it is imported by (`yaml`, not
+`PyYAML`): a folder `yaml/`, a file `yaml.py`, or a compiled module
+`yaml.*.so` there. Its version, and the name it was installed as, are
+read from the `*.dist-info` beside it. An import of the language's own
+modules (`os`, `json`) is no package, and neither is a module the
+folder holds itself at its top or under `src/`. Its `tests` folders
+are not read.
+
+**How a package is read.** Every `.py` file of it, by content: what a
+file came to is kept as a folder's files are, and what the package
+came to is kept under a digest of its files, so a package read once,
+by any folder, is not read through again (`flow.store`). Inside it:
+
+- A name is what the package's files export it as: `requests.get` is
+  `requests/api.py`'s `get`, through `from .api import get` in
+  `__init__.py`. Re-exports are followed through the package and into
+  the packages it imports.
+- A call is followed where it is written out: to a name the file
+  imports, to a function of the file, to a method of the function's
+  own class (`self.send`, `cls.build`, `super().send`), and to a
+  method of a value whose class is written beside it (`s =
+  Session()`, `with Session() as s`, `self.pool = Pool()`, a
+  class-level `ConnectionCls = HTTPConnection`). A call into another
+  package goes on in that package.
+- A call to a method of a value nobody typed (`conn.urlopen(...)`) is
+  followed **by the method's name** among the package's own classes,
+  and what is reached through it is not `certain`. The methods of one
+  name are grouped by the class at the top that first has it: where
+  the calling file has such a class, only those are taken; more than
+  three groups, or more than sixteen methods, and the call is
+  dropped (and counted, `dropped`). The language's own methods
+  (`append`, `items`), names a value of the language's own has that
+  a class often has too (`get`, `close`, `read`, `write`), and
+  dunders are never followed by name. Nothing is followed by name out of the package.
+- A call on the function's own (`self.run()`) is also, not
+  certainly, to what a class further down puts in the method's place.
+- A class the folder calls (`requests.Session()`) has the effects of
+  all its methods, inherited ones too: the value is used somewhere,
+  and which methods are called on it is not followed. A class made
+  inside a package is its `__init__` and no more.
+- A class that inherits one of the runtime's doors
+  (`class Server(http.server.HTTPServer)`) reaches that door's
+  effect.
+- A compiled module (`_speedups.cpython-313-x86_64-linux-gnu.so`)
+  cannot be read: a name that reaches one has `native`, with the
+  module's name as its door.
+
+Each name has, for each effect, the runtime's door it ends at (`via`),
+whether it is `certain`, and the calls from the name to the door, to
+be read by a person:
+
+```text
+main.py:28  relay reaches wrapper.fetch: net.http (read of its package)
+wrapper/__init__.py:6  fetch calls fakehttp.get
+fakehttp/api.py:10  get calls request
+fakehttp/api.py:6  request calls session.request
+fakehttp/sessions.py:24  Session.request calls self.send
+fakehttp/sessions.py:27  Session.send calls self.adapter.send
+fakehttp/adapters.py:9  Adapter.send calls self.connect
+fakehttp/adapters.py:14  Adapter.connect reaches http.client.HTTPConnection: net.http
+```
+
+A package has `reaches` too: every effect a sure site anywhere in it,
+or in a package it imports, has. None of its names can go beyond it.
+
+**In a folder.** Each call of a package's name that reaches an effect
+is an effect site of the file it is written in, as a call of one of
+the runtime's doors is, with two things more: `origin` (`read`: the
+package as installed; `lock` or `declared`: the lock, below; the
+table's own sites are `table`) and `certain`. A summary takes them up
+the calls with the rest (`flow.summary_start`, `flow.why`), and an
+effect reached only through a door that is not certain is not sure.
+Where a table's door and a package's name are the same call, the
+table's stands. A file read alone (`flow.effects`) has the table's
+sites only: a lone file has no folder to say where its packages are.
+
+Nothing of a file's own facts changes, so nothing kept of a file is
+read through again because a package was read, and no path changes:
+a path is worked out as it was.
+
+**What is missed.** What a package does only when a value says so:
+`boto3.client("s3")` builds its client from data, and no network is
+found; `sqlalchemy.create_engine(url)` picks its driver by the URL,
+and no `db` is found; `click.echo` writes through a value of
+`sys.stdout`. What can be wrong the other way: a link by name is a
+guess, and a class's union is every method, so `redis.Redis()` is
+said to reach what any of its commands may. Every effect of the
+network in `requests`, `httpx`, `urllib3` and `redis` is by name
+somewhere on its way, and so not certain. An import written inside a
+function is read as one at the top of its file. A person who knows
+better says so in the lock.
+
+**Bounds.** At most 200 packages, 4000 files and 64 MiB of a package,
+calls followed 12 deep through re-exports; what is left out is said
+(`cut`, `truncated`).
+
+**Other languages.** A language is given packages by a locator
+(`Locator` in `engine/crates/drift-flow/src/packages.rs`,
+`packages_python.rs` for Python): where its packages are, which
+import is which package, which files of one are read, what a relative
+import is, and the outline of a file (its classes and their bases,
+what is bound at its top). JavaScript needs `node_modules` and each
+package's `package.json` (`main`, `exports`); Go its module cache and
+`go.mod`; Rust `~/.cargo/registry` by `Cargo.lock`; Ruby its gems by
+`Gemfile.lock`. None is written yet: a call of a package in those
+languages is still no site.
+
+## The effects lock
+
+What a package reaches is one machine's answer until it is written
+down. `.drift/effects.lock` is that: the packages a folder uses, what
+each was when it was read, and what each name the folder calls
+reaches. It is committed, and with it the same commit has the same
+answer on a laptop with everything installed and on a machine with
+nothing. `flow.lock_write` writes it from a read of the folder's
+packages; `flow.lock_read` answers with it.
+
+```toml
+version = 1
+
+[[package]]
+language = "python"
+name = "fakehttp"
+version = "1.2.3"
+digest = "b67f4a35d9e83a3e93f84259d883e43e"
+how = "read"
+reaches = ["env", "net.http"]
+
+[[package.name_used]]
+name = "fakehttp.get"
+effects = [
+    { effect = "env", certain = true, via = "os.environ" },
+    { effect = "net.http", certain = true, via = "http.client.HTTPConnection" },
+]
+
+[[package.name_used]]
+name = "fakehttp.helpers.quote"
+effects = []
+```
+
+It is written one way: packages by language and name, names in order,
+effects in order, one effect a line, and nothing of when or where it
+was written, so the same packages give the same bytes and a change to
+it reads as what changed. The `digest` is of the files that were read
+(their paths in the package and their content) and the names of its
+compiled modules. A name the folder calls that reaches nothing is
+written with no effects: that it was read and found quiet is known,
+too. A name that was not found in the package says `unresolved =
+true`.
+
+**What a person says.** An entry with `how = "declared"` is a
+person's, for a package drift cannot read or reads wrong:
+
+```toml
+[[package]]
+language = "python"
+name = "boto3"
+how = "declared"
+effects = ["net.http"]          # every name of it not listed below
+
+[[package.name_used]]
+name = "boto3.session.Session"
+effects = [{ effect = "env" }]
+```
+
+It stands over what is installed, always, and is kept when the lock
+is written again (its comments are not: the file is written whole).
+
+**How it is used.** For each package the folder's files import:
+
+- the lock names it: what the lock says is the answer, whether or
+  not it is installed, and a site from it has `origin` `lock` (or
+  `declared`). If what is installed is another version, or the same
+  with another digest, the package is `stale`: said, and the lock is
+  used all the same. A name the folder calls that the entry lacks is
+  read where the package is installed, and is said
+  (`unrecorded_names`);
+- the lock does not name it and it is installed: it is read, `origin`
+  `read`, and where there is a lock it is `unrecorded`;
+- neither: it is `unknown`, and nothing is said of what it reaches. A
+  person can declare it.
+
+`flow.packages_start` with `live` reads every installed package
+whatever the lock says, for writing the lock again; a person's
+entries stand, and so does the entry of a package that is not
+installed where it is written. `flow.lock_write` answers with what
+changed in words, a line each:
+
+```text
+requests was 2.31.0 and is 2.32.3
+requests.post is added: net.http
+requests.get gains fs.read
+single.stamp loses clock
+```
+
+A lock with something wrong in it is used as far as it can be read,
+says what is wrong, and is not written over.
+
+The gate reads a folder's packages the same way when the folder has a
+lock (`drive::check` in `engine/crates/drift-gate/src/drive.rs`), and
+refuses nothing for them yet: a requirement over capabilities is to
+come (docs/capabilities.md).
+
 ## A folder's own rules: .drift/flow.toml
 
 Read over the packs' each time a look starts.
@@ -1071,6 +1304,9 @@ called `run (marked at store/db.py:12)`: a call of the name is its
 place only where the look works out that the call is to that function
 (by a server, by import, or by name). The mark of the name alone, and
 marks at other definitions, are rules of their own.
+
+`[dependencies]` says where the folder's packages are installed, by
+language, each a path from the folder (Dependencies, above).
 
 The editor changes the file in two more ways, as text, and likewise
 leaves the rest as it is written, comments and all (`FlowRules` in
@@ -1543,6 +1779,12 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.review`  | `workspace`, `fingerprint`, `verdict?` (`fine` or `fix`; left out takes it back), `note?`, `title?` | `{path, changed}` |
 | `flow.catalog` | `workspace`                                       | `{languages, disabled, requirements, problems}`: for each language, its family and the rules in force, its `marks` among them; each rule the folder switches off, as `{name, language, kind, framework, as}`; and what the folder requires |
 | `flow.effects` | `doc`, or `path` and `text?` (left out: the file is read) | `{language, effects, problems}`: each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native}` (Effects, above) |
+| `flow.packages_start` | `workspace`, `live?`                       | `{packages, listing}`: a number for a read of the folder's packages (Dependencies, above). `live`: read what is installed whatever the lock says. A folder has one at a time |
+| `flow.packages_poll` | `packages`, `chains?`                       | `{done, cancelled, phase, files, read, package, packages_read, packages_wanted, problems, lock}`, and once done `{locked, live, roots, packages, unrecorded, unrecorded_names, unknown, stale, parsed, sites, truncated}`: each package as `{language, name, direct, version, distribution, found, how, digest, reaches, names, native, imports, not_found, files, parsed, cached, millis, cut, dropped}`, each name as `{name, effects, origin, calls, unresolved, recorded}`, each effect `{effect, certain, via}` and its `chain` if asked |
+| `flow.packages_cancel` | `packages`                                | Calls it off and forgets it |
+| `flow.packages_wait` | `packages`                                  | For tests: does not answer until the read is done |
+| `flow.lock_write` | `workspace`, `packages`                        | `{path, written, packages, bytes, changes, unknown, live}`: writes `.drift/effects.lock` from a read that is done (The effects lock, above); `changes` has `lines`, what differs in words |
+| `flow.lock_read` | `workspace`                                     | `{path, exists, packages, problems}`: the lock as it is |
 | `flow.summary_start` | `workspace`, `depth?`, `calls?`             | `{summary, listing}`: a number for the folder's effect summaries (Effect summaries, above). A folder has one at a time |
 | `flow.summary_poll` | `summary`, and any of `file`, `effect`, `sure`, `chains`, `offset`, `limit` | `{done, cancelled, phase, files, read, tests_left_out, problems, truncated, unfinished, places, counts, total, offset, functions}`: `phase` is `reading`, `following`, `done`, or `cancelled`; each function as `{file, function, place, at, effects, crossings, wrapper, callers, unsure_callers}`, each effect `{effect, sure, depth, cut}`, with `chain`, `door` and `lines` if `chains` |
 | `flow.why`     | `summary`, `file`, `line`, `column`, `effect?`    | `{call, function, truncated, unfinished}`: what the call written there reaches, and the function round it, each effect with its `chain`, `door` and `lines` |
