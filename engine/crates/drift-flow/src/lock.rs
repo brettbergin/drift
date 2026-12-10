@@ -225,7 +225,10 @@ fn checked(package: PackageFile) -> Result<Locked, String> {
         let inside = written == name
             || written
                 .strip_prefix(name.as_str())
-                // A package of Go's is a path: its packages are in it.
+                // A package of Go's is a path: its packages are in it; a
+                // name of a module further in a package is written with
+                // a slash where the language writes that so
+                // (`lodash/fp.merge`).
                 .is_some_and(|rest| rest.starts_with(['.', '/']));
         if !inside {
             return Err(format!(

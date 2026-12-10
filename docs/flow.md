@@ -651,7 +651,8 @@ part of that plan: a file's own sites, by the runtime's names, in
 Python, JavaScript, TypeScript, TSX, Go, Rust and Ruby. What a
 function reaches through the functions it calls is "Effect
 summaries", below; what a package the folder uses reaches is
-"Dependencies", below that, for Python, Go and Rust so far.
+"Dependencies", below that, for Python, JavaScript, TypeScript, Go
+and Rust so far.
 Python is shown first; Rust and Ruby say what is called in their own
 ways, below.
 
@@ -745,7 +746,7 @@ And nowhere else:
   `axios.get(url)` have no effect in a file read alone
   (`flow.effects`). In a folder a call of a package's name is a site
   by what the package was read to reach (Dependencies, below), for
-  Python, Go and Rust so far.
+  Python, JavaScript, TypeScript, Go and Rust so far.
 - A name handed to the function it is used in is that function's
   (`def wait(time): time.sleep(1)`, `func wait(time clock)`), and so
   is one a function declares before it uses it (`http := client()`,
@@ -1054,7 +1055,7 @@ read with the reader that reads the folder, each function of it is
 summed up as a folder's functions are, and each name the folder calls
 is given the effects its function reaches. No interpreter is run and
 nothing is installed: a package is files. This stands for Python;
-see "Other languages" below.
+JavaScript and TypeScript, and the other languages, are below.
 
 **Where packages are.** In three places, in this order, and a package
 found in one is not looked for in the next:
@@ -1197,19 +1198,92 @@ better says so in the lock.
 calls followed 12 deep through re-exports; what is left out is said
 (`cut`, `truncated`).
 
+**JavaScript and TypeScript.** The same, with Node's rules for where
+a package is and what of it is imported (`packages_javascript.rs`).
+Nothing is run: not node, not npm, and no install script.
+
+- *Where.* A bare import (`axios`, `@scope/pkg`, `pkg/sub/path`) is
+  looked for in `node_modules` from the folder up to the root, the
+  nearest first, then in what `[dependencies]` lists, each a folder
+  that holds `node_modules` or is one:
+
+  ```toml
+  [dependencies]
+  javascript = ["../vendor"]
+  ```
+
+  and in the `node_modules` of a workspace's packages, three deep. A
+  package that is a link (pnpm's `node_modules/.pnpm`) is read where
+  the link leads, and kept by its content as any package is. Its
+  version is `version` of its `package.json`; one installed inside
+  another (`a/node_modules/b`) is found from `a`, is named
+  `a/node_modules/b`, and is `indirect`. Node's own modules (`fs`,
+  `node:fs`, `http`) are the runtime's and no package; a relative
+  import is the folder's own.
+- *What of it is read.* Its entries: `exports` (a string, conditions,
+  subpaths and `*` patterns; of conditions `import`, `module`, `node`,
+  `default`, `require` are taken, in that order), else `module`, else
+  `main`, else `index.js`; then every file they lead to by a relative
+  import. A package with no `exports` is read whole, its `.js`,
+  `.mjs` and `.cjs` (its `.ts` and `.tsx` when it ships no
+  JavaScript), but for a minified file nothing of it leads to (a
+  build for browsers kept beside the code). `.d.ts` files are not
+  read.
+- *Minified.* A file with a line of more than 32 KiB, or more than 4
+  KiB with 400 bytes a line on average, is minified: it is read for
+  what it reaches, up to 1 MiB, and its names are not followed. The
+  package is then `cut`, and a name of it that reaches nothing is
+  given, not certainly, everything the package reaches (`via` the
+  package). A bigger one is not read, and says so.
+- *Native.* A package with `.node` files, a `binding.gyp`, `gypfile`,
+  or a dependency on a loader of them (`bindings`, `node-gyp-build`,
+  `@mapbox/node-pre-gyp`, `@neon-rs/load`) is native where it loads
+  one; a name that reaches the load, or a
+  package whose entry is compiled, has `native`.
+- *Names.* What a file exports, in each form: `module.exports = x`,
+  `= function`, `= class`, `= { a, b: c, ...require("./d") }`,
+  `= new X()`; `exports.a =`, `module.exports.a =`,
+  `Object.defineProperty(exports, "a", { get })`, `__exportStar`,
+  `Object.assign`; `export function`, `export class`,
+  `export const`, `export const { a, b: c } = x`, `export { a as b }`,
+  `export { a } from`, `export * from`, `export * as ns from`, and
+  `export default`. What `module.exports =` or `export default` is
+  bound to is the name `default`, and a package called itself
+  (`axios(url)`, `express()`) is `default`. A class is an ES `class`
+  (with `extends`), or a function with `X.prototype.m =` methods
+  (`util.inherits`, `Object.setPrototypeOf`, `X.prototype =
+  Object.create(Y.prototype)` give its base), or an object written out
+  (`const app = {}`, `app.listen = function`). `this.m()` is a
+  method of the class it is written in; `new X()` is the class's
+  `constructor` and the class's union as in Python. `require` and
+  `import` of every form, and TypeScript's compiled
+  `__importDefault`, `__importStar`, come to the same package.
+- *Missed.* What a package builds at run time: `axios.get` is put on
+  an instance by a loop over method names, `express()` returns an app
+  whose `listen` is a mixin, `pg.Pool` and `@redis/client` make their
+  clients by a factory; `lodash` and other UMD wrappers
+  (`(function () { ... }.call(this))`) bind nothing at the top. A
+  name of one reaches what is found and no more, and a person says
+  the rest in the lock. Which package a name is is worked out for the
+  folder, not for each file: a package installed at two places
+  under one folder is the one nearest its top.
+
 **Other languages.** A language is given packages by a locator
 (`Locator` in `engine/crates/drift-flow/src/packages.rs`,
-`packages_python.rs` for Python, `packages_go.rs` for Go,
-`packages_rust.rs` for Rust): where its packages are, which import is
+`packages_python.rs` for Python, `packages_javascript.rs` for
+JavaScript and TypeScript, `packages_go.rs` for Go, `packages_rust.rs`
+for Rust): where its packages are, which import is
 which package, which files of one are read, and either the outline of
 a file (Python's classes and their bases, what is bound at its top) or
 a reading of its own (Go, Rust). A locator may know the folder it is
 for (`for_folder`: Go's `go.mod`, Rust's `Cargo.toml` and
 `Cargo.lock`), say what a file imports and what a call is of in its
-own way (`imports`, `called`), and read a package itself (`read`);
-each has a default, which is Python's way. JavaScript needs
-`node_modules` and each package's `package.json` (`main`, `exports`);
-Ruby its gems by `Gemfile.lock`.
+own way (`imports`, `called`: each name said, and as the package's
+read has it), read a package itself (`read`), and say how its modules
+call themselves and their own (`itself`, `selves`, `makers`), which
+pack reads a file (`pack`), what a file hands on (`taken`), and what
+beyond its files a read is kept under (`keyed`); each has a default,
+which is Python's way. Ruby needs its gems by `Gemfile.lock`.
 
 ### Go
 

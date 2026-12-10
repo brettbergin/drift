@@ -1,0 +1,3 @@
+# Where this folder's packages are installed besides its node_modules.
+[dependencies]
+javascript = ["../vendor"]

@@ -61,8 +61,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use super::go::{blank, closing, is_word, spread};
 use super::{
-    Binding, ClassRead, Edge, Environment, File, Held, Located, Locator, ModuleRead, Outline,
-    PackageBounds, PackageRead, PlaceRead, Seed, Source, Sources, StepHow, Target, Typed, World,
+    Binding, Called, ClassRead, Edge, Environment, File, Held, Located, Locator, ModuleRead,
+    Outline, PackageBounds, PackageRead, PlaceRead, Seed, Source, Sources, StepHow, Target, Typed,
+    World,
 };
 use crate::SpaceKind;
 use crate::rust_names::{Bound, Said, path as rust_path};
@@ -788,8 +789,8 @@ impl Locator for Rust {
     fn imports(&self, file: &File) -> Vec<String> {
         let mut found: BTreeSet<String> = BTreeSet::new();
         for at in 0..file.facts.calls.len() {
-            if let Some((names, _)) = self.called(file, at) {
-                for name in names {
+            if let Some((names, _)) = self.called(file, at, &[]) {
+                for Called { said: name, .. } in names {
                     // A crate the folder depends on, and not a type
                     // (`String::new`, `u32::from`).
                     if let Some(first) = name.split('.').next()
@@ -803,7 +804,7 @@ impl Locator for Rust {
         found.into_iter().collect()
     }
 
-    fn called(&self, file: &File, call: usize) -> Option<(Vec<String>, bool)> {
+    fn called(&self, file: &File, call: usize, _roots: &[PathBuf]) -> Option<(Vec<Called>, bool)> {
         let call = file.facts.calls.get(call)?;
         let said = file.facts.layout.said.as_ref()?;
         let (names, top, mac) = rust_path(&call.callee)?;
@@ -827,10 +828,16 @@ impl Locator for Rust {
                 Bound::Globs(_) => return None,
             }
         };
-        let names: Vec<String> = all
+        let names: Vec<Called> = all
             .into_iter()
             .filter(|path| path.len() > 1 && !path[0].is_empty())
-            .map(|path| path.join("."))
+            .map(|path| {
+                let name = path.join(".");
+                Called {
+                    read: name.clone(),
+                    said: name,
+                }
+            })
             .collect();
         (!names.is_empty()).then_some((names, sure))
     }
@@ -2518,6 +2525,8 @@ fn read_crate(
         let ty = {
             let world = World {
                 packages: BTreeMap::from([(name, &read)]),
+                itself: None,
+                steps: std::cell::Cell::default(),
             };
             let header = impl_type(&krate.files[file].blanked, space_at);
             header.and_then(|header| {
@@ -2627,6 +2636,8 @@ fn read_crate(
     let mut dropped = 0usize;
     let world = World {
         packages: BTreeMap::from([(name, &read)]),
+        itself: None,
+        steps: std::cell::Cell::default(),
     };
     // Macros of the crate's that call a path with the name they are
     // handed (`syscall!(socket(..))` is `libc::socket(..)`).

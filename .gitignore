@@ -22,3 +22,7 @@ audit.log
 
 # The pinned language servers for tests/lsp_real.rs (npm ci)
 node_modules/
+# Except the fake packages Flow's tests read (never installed or run)
+!/engine/crates/drift-flow/tests/apps/packages_js/**/node_modules/
+!/engine/crates/drift-flow/tests/apps/packages_js/**/dist/
+!/engine/crates/drift-flow/tests/apps/packages_js/**/build/

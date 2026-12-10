@@ -62,6 +62,9 @@ mod python;
 #[path = "packages_rust.rs"]
 mod rust;
 
+#[path = "packages_javascript.rs"]
+mod javascript;
+
 /// What changes what [`PackageRead`] holds: kept ones of another
 /// number are read again.
 const READ: u32 = 1;
@@ -274,19 +277,22 @@ pub trait Locator: Send + Sync {
             .collect()
     }
     /// What the call `call` of `file`, one of the folder's, is a call
-    /// of, written out from its package (`requests.get`): each thing
-    /// it may be, and whether the file says only one. The default: by
-    /// what the file imports.
-    fn called(&self, file: &File, call: usize) -> Option<(Vec<String>, bool)> {
-        let facts = &file.facts;
-        let written = Written {
-            functions: &facts.functions,
-            imports: &facts.imports,
-            text: &facts.text,
-            said: None,
-        };
-        let call = facts.calls.get(call)?;
-        effects::imported_name(&call.callee, call.bytes.start, &written)
+    /// of: each thing it may be, written out from its package as it is
+    /// said (in a site, in the lock: `requests.get`) and as the
+    /// package's read has it, and whether the file says only one.
+    /// `roots` are where packages are. The default: by what the file
+    /// imports, each read as it is said.
+    fn called(&self, file: &File, call: usize, roots: &[PathBuf]) -> Option<(Vec<Called>, bool)> {
+        let _ = roots;
+        let (names, sure) = imported_called(file, call)?;
+        let names = names
+            .into_iter()
+            .map(|name| Called {
+                read: name.clone(),
+                said: name,
+            })
+            .collect();
+        Some((names, sure))
     }
     /// What `located`, whose files are `sources` read into `files`,
     /// comes to, where this language reads a package its own way;
@@ -302,6 +308,39 @@ pub trait Locator: Send + Sync {
     ) -> Option<PackageRead> {
         None
     }
+    /// The name a module is called or made by when it is itself
+    /// called, if the language calls modules (JavaScript's
+    /// `default`): a name of it that is not bound is looked for there
+    /// too.
+    fn itself(&self) -> Option<&'static str> {
+        None
+    }
+    /// The names a method calls its own by (`self`, `cls`).
+    fn selves(&self) -> &'static [&'static str] {
+        &["self", "cls"]
+    }
+    /// The methods that run when a class is made (`__init__`).
+    fn makers(&self) -> &'static [&'static str] {
+        &["__init__", "__new__"]
+    }
+    /// The pack a file of a package, at `path`, is read with.
+    fn pack(&self, path: &str) -> &'static str {
+        let _ = path;
+        self.language()
+    }
+    /// What `text`, a file of a package, takes from other modules
+    /// beyond what its pack's imports say: what it hands on from
+    /// another (`export { a as b } from "./x"`).
+    fn taken(&self, text: &str) -> Vec<crate::Import> {
+        let _ = text;
+        Vec::new()
+    }
+    /// What decides what reading `located` comes to beyond its files,
+    /// if anything does: it is kept under that too.
+    fn keyed(&self, located: &Located) -> String {
+        let _ = located;
+        String::new()
+    }
 }
 
 /// Every language's locator.
@@ -309,9 +348,37 @@ pub trait Locator: Send + Sync {
 pub fn locators() -> Vec<Box<dyn Locator>> {
     vec![
         Box::new(python::Python::default()),
+        Box::new(javascript::JavaScript::default()),
         Box::new(go::Go::default()),
         Box::new(rust::Rust::default()),
     ]
+}
+
+/// A thing a call of the folder's may be a call of, written out from
+/// its package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Called {
+    /// As it is said: in a site, in the lock (`requests.get`,
+    /// `lodash/fp.map`).
+    pub said: String,
+    /// As the package's read has it, where that is otherwise (the
+    /// file a subpath of a package's is).
+    pub read: String,
+}
+
+/// What the call `call` of `file` is a call of, by what the file
+/// imports: each thing it may be, and whether the file says only one.
+pub(crate) fn imported_called(file: &File, call: usize) -> Option<(Vec<String>, bool)> {
+    let facts = &file.facts;
+    let written = Written {
+        functions: &facts.functions,
+        imports: &facts.imports,
+        text: &facts.text,
+        // What a Rust file names (`use`), which no package read here has.
+        said: None,
+    };
+    let call = facts.calls.get(call)?;
+    effects::imported_name(&call.callee, call.bytes.start, &written)
 }
 
 // ---- What reading one package comes to ----
@@ -479,8 +546,14 @@ impl CallDoors {
         made
     }
 
-    /// The effect of the door `name` is, written out from its module.
+    /// The effect of the door `name` is, written out from its module:
+    /// a built-in of Node's asked for as `node:fs` is `fs` too.
     fn effect(&self, name: &str) -> Option<&str> {
+        self.written(name)
+            .or_else(|| self.written(name.strip_prefix("node:")?))
+    }
+
+    fn written(&self, name: &str) -> Option<&str> {
         self.named.get(name).map(String::as_str).or_else(|| {
             self.whole
                 .iter()
@@ -536,10 +609,19 @@ enum Target<'a> {
 /// The packages that are read, by name.
 struct World<'a> {
     packages: BTreeMap<&'a str, &'a PackageRead>,
+    /// The name a module is called by, if the language calls modules
+    /// ([`Locator::itself`]).
+    itself: Option<&'static str>,
+    /// How many steps working out the name asked for has taken.
+    steps: std::cell::Cell<usize>,
 }
 
 /// The most names gone through working out what one name is.
 const MOST_HOPS: usize = 24;
+
+/// The most steps working out what one name is takes, all ways
+/// tried: past them, it is not found.
+const MOST_STEPS: usize = 4096;
 
 /// The most methods a call by name alone is followed to, whatever
 /// families they are of.
@@ -547,16 +629,18 @@ const MOST_OF_A_NAME: usize = 16;
 
 impl<'a> World<'a> {
     fn resolve(&self, name: &str, hops: usize) -> Target<'a> {
-        if hops > MOST_HOPS {
+        if hops <= 1 {
+            self.steps.set(0);
+        }
+        self.steps.set(self.steps.get() + 1);
+        if hops > MOST_HOPS || self.steps.get() > MOST_STEPS {
             return Target::Missing;
         }
-        let mut parts = name.split('.');
-        let Some(top) = parts.next() else {
-            return Target::Missing;
-        };
-        let Some((&package, &read)) = self.packages.get_key_value(top) else {
+        let Some((package, read)) = self.package_of(name) else {
             return self.resolve_path(name, hops);
         };
+        let top = package;
+        let parts = name[top.len()..].split('.').skip(1);
         let mut at = if read.modules.contains_key(top) {
             Target::Module(package, top.to_string())
         } else if !read.natives.is_empty()
@@ -614,7 +698,9 @@ impl<'a> World<'a> {
             })
             .max_by_key(|module| module.len())
         else {
-            return Target::Missing;
+            // No module of it is read: another package's, installed
+            // inside this one (JavaScript's `a/node_modules/b`).
+            return Target::Outside(name.to_string());
         };
         let mut at = Target::Module(package, module.clone());
         let mut seen = module.len();
@@ -639,6 +725,19 @@ impl<'a> World<'a> {
         at
     }
 
+    /// The package `name` is a name of: the one whose name is the
+    /// most of its start, up to a dot (`socket.io` of
+    /// `socket.io.connect`).
+    fn package_of(&self, name: &str) -> Option<(&'a str, &'a PackageRead)> {
+        let mut end = name.len();
+        loop {
+            if let Some((&package, &read)) = self.packages.get_key_value(&name[..end]) {
+                return Some((package, read));
+            }
+            end = name[..end].rfind('.')?;
+        }
+    }
+
     /// The name `part` of the module `module` of `read`.
     #[allow(clippy::too_many_arguments)]
     fn member(
@@ -651,6 +750,9 @@ impl<'a> World<'a> {
         seen: usize,
         hops: usize,
     ) -> Target<'a> {
+        if hops > MOST_HOPS {
+            return Target::Missing;
+        }
         let inner = format!("{module}.{part}");
         if let Some(found) = read.modules.get(module) {
             match found.names.get(part) {
@@ -679,12 +781,42 @@ impl<'a> World<'a> {
         if read.natives.contains(&inner) {
             return Target::Native(whole[..seen].to_string());
         }
-        if let Some(found) = read.modules.get(module) {
+        if let Some(found) = read.modules.get(module)
+            && self.itself != Some(part)
+        {
             for star in &found.stars {
                 let found = self.resolve(&format!("{star}.{part}"), hops + 1);
                 if found != Target::Missing {
                     return found;
                 }
+            }
+        }
+        // Where a module is called itself: that is the module, where
+        // it binds nothing to it, and a name it does not bind may be
+        // one of what it binds there.
+        if let Some(itself) = self.itself
+            && !part.starts_with('#')
+        {
+            if part == itself {
+                return Target::Module(package, module.to_string());
+            }
+            if read
+                .modules
+                .get(module)
+                .is_some_and(|found| found.names.contains_key(itself))
+            {
+                return match self.member(package, read, module, itself, whole, seen, hops + 1) {
+                    Target::Class(package, class) => self.method(package, class, part, hops + 1),
+                    Target::Value(_, _, Some(class)) => {
+                        self.resolve(&format!("{class}.{part}"), hops + 1)
+                    }
+                    Target::Module(of, other) if other != module => match self.packages.get(of) {
+                        Some(read) => self.member(of, read, &other, part, whole, seen, hops + 1),
+                        None => Target::Missing,
+                    },
+                    Target::Outside(outside) => Target::Outside(format!("{outside}.{part}")),
+                    _ => Target::Missing,
+                };
             }
         }
         Target::Missing
@@ -810,7 +942,16 @@ struct Reading<'a> {
 
 /// What is called, without space.
 fn spaced(callee: &str) -> String {
-    callee.chars().filter(|c| !c.is_whitespace()).collect()
+    let spaced: String = callee.chars().filter(|c| !c.is_whitespace()).collect();
+    // What TypeScript writes for a call of an imported name, `(0,
+    // api_1.get)(url)`, is a call of the name.
+    match spaced
+        .strip_prefix("(0,")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        Some(inner) if inner.split('.').all(is_name) => inner.to_string(),
+        _ => spaced,
+    }
 }
 
 fn is_name(text: &str) -> bool {
@@ -838,6 +979,7 @@ fn build(
     name: &str,
     sources: &Sources,
     files: &[Arc<File>],
+    texts: &HashMap<String, String>,
     doors: &CallDoors,
     bounds: &PackageBounds,
 ) -> PackageRead {
@@ -863,7 +1005,14 @@ fn build(
             continue;
         };
         let facts = &file.facts;
-        let text: &str = &facts.text;
+        // A file with no function and no call keeps no text of its
+        // own; what it says beyond those is read from its text all the
+        // same (`export * from "./x"`).
+        let text: &str = if facts.text.is_empty() {
+            texts.get(&source.path).map_or("", String::as_str)
+        } else {
+            &facts.text
+        };
         read.files += 1;
         read.bytes += text.len() as u64;
         let outline = locator.outline(text);
@@ -871,8 +1020,9 @@ fn build(
             file: source.path.clone(),
             ..ModuleRead::default()
         };
-        // What it imports.
-        for import in &facts.imports {
+        // What it imports, and what it hands on from elsewhere.
+        let taken = locator.taken(text);
+        for import in facts.imports.iter().chain(&taken) {
             let Some(whole) = locator.absolute(&source.module, source.package, &import.module)
             else {
                 continue;
@@ -885,8 +1035,12 @@ fn build(
             }
             let (local, bound) = match &import.name {
                 None if import.local == import.module => {
+                    // `import os.path` binds `os`; where a package is
+                    // found further in (JavaScript's nested
+                    // `node_modules`), the name stays as written.
+                    let local = import.local.split('.').next().unwrap_or(&import.local);
                     let first = whole.split('.').next().unwrap_or(&whole).to_string();
-                    (first.clone(), first)
+                    (local.to_string(), first)
                 }
                 None => (import.local.clone(), whole),
                 Some(taken) => (import.local.clone(), format!("{whole}.{taken}")),
@@ -1113,6 +1267,8 @@ fn build(
             None => {
                 let world = World {
                     packages: BTreeMap::from([(name, read)]),
+                    itself: locator.itself(),
+                    steps: std::cell::Cell::default(),
                 };
                 found.stars.iter().find_map(|star| {
                     let whole = format!("{star}.{head}");
@@ -1213,6 +1369,8 @@ fn build(
     }
     let world = World {
         packages: BTreeMap::from([(name, &read)]),
+        itself: locator.itself(),
+        steps: std::cell::Cell::default(),
     };
     let class_name = |class: u32| -> String {
         let found = &read.classes[class as usize];
@@ -1384,7 +1542,7 @@ fn build(
             let mut by_name: Option<&str> = None;
             if plain {
                 let head = parts[0];
-                let own_call = matches!(head, "self" | "cls") && class.is_some();
+                let own_call = locator.selves().contains(&head) && class.is_some();
                 if own_call {
                     let class = class.unwrap_or_default();
                     match parts.len() {
@@ -1407,6 +1565,15 @@ fn build(
                             None => by_name = parts.last().copied(),
                         },
                     }
+                } else if head == "super" && parts.len() == 2 && class.is_some() {
+                    // JavaScript's `super.send()`: the class above.
+                    let class = class.unwrap_or_default();
+                    whole = read.classes[class as usize]
+                        .bases
+                        .iter()
+                        .map(|base| format!("{base}.{}", parts[1]))
+                        .find(|of| world.resolve(of, 0) != Target::Missing)
+                        .map(|of| (of, StepHow::Own));
                 } else if handed(head) {
                     if parts.len() > 1 {
                         by_name = parts.last().copied();
@@ -1503,6 +1670,7 @@ fn build(
                 };
                 let outside = |of: String, seeds: &mut Vec<Seed>| {
                     let top = of.split('.').next().unwrap_or(&of);
+                    let own = of == name || of.starts_with(&format!("{name}."));
                     // One of the runtime's doors, had through a name
                     // of the package's.
                     if locator.runtime(top) {
@@ -1518,7 +1686,7 @@ fn build(
                         }
                         return;
                     }
-                    if top != name {
+                    if !own {
                         seeds.push(Seed {
                             place: from,
                             what: of,
@@ -1529,7 +1697,12 @@ fn build(
                         });
                     }
                 };
-                match world.resolve(&of, 0) {
+                let mut target = world.resolve(&of, 0);
+                // A module called is what it is called by.
+                if let (Target::Module(..), Some(itself)) = (&target, locator.itself()) {
+                    target = world.resolve(&format!("{of}.{itself}"), 0);
+                }
+                match target {
                     Target::Place(_, place) => {
                         edge(place, how);
                         // A call on the function's own may be to what
@@ -1540,6 +1713,7 @@ fn build(
                         let method = of.rsplit('.').next().unwrap_or(&of);
                         if how == StepHow::Own
                             && !callee.starts_with("super().")
+                            && !callee.starts_with("super.")
                             && let Some(all) = methods.get(method)
                             && let Some((_, class)) = all.iter().find(|(had, _)| *had == place)
                         {
@@ -1561,13 +1735,11 @@ fn build(
                     }
                     Target::Class(package, class) => {
                         // A class made runs what makes it.
-                        if let Target::Place(_, place) = world.method(package, class, "__init__", 0)
-                        {
-                            edge(place, how);
-                        }
-                        if let Target::Place(_, place) = world.method(package, class, "__new__", 0)
-                        {
-                            edge(place, how);
+                        for maker in locator.makers() {
+                            if let Target::Place(_, place) = world.method(package, class, maker, 0)
+                            {
+                                edge(place, how);
+                            }
                         }
                         if let Target::Place(_, place) = world.method(package, class, CLASS_BODY, 0)
                         {
@@ -1984,7 +2156,16 @@ impl<'a> Linker<'a> {
                     });
                 }
             }
-            Target::Module(..) | Target::Missing => {}
+            // A module called is what it is called by.
+            Target::Module(..) => {
+                if let Some(itself) = self.locator.itself() {
+                    let called = format!("{name}.{itself}");
+                    if !matches!(self.world.resolve(&called, 0), Target::Module(..)) {
+                        all = self.name(&called, depth).to_vec();
+                    }
+                }
+            }
+            Target::Missing => {}
         }
         all.sort_by(|a, b| a.effect.cmp(&b.effect));
         self.going.borrow_mut().remove(name);
@@ -2224,7 +2405,14 @@ fn read_one(
     let started = Instant::now();
     let (sources, by_path, digest) = texts(locator, &located, &asked.bounds);
     let pack = locator.language();
+    let keyed = locator.keyed(&located);
     let key = digest.as_ref().map(|digest| {
+        let digest = if keyed.is_empty() {
+            digest.clone()
+        } else {
+            let (high, low) = crate::lasting::stable(&format!("{digest}\0{keyed}"));
+            format!("{high:016x}{low:016x}")
+        };
         format!(
             "package-{digest}-{}-{READ}-{}",
             readers.tag(pack),
@@ -2248,7 +2436,7 @@ fn read_one(
         .files
         .iter()
         .filter(|source| by_path.contains_key(&source.path))
-        .map(|source| (source.path.clone(), pack.to_string()))
+        .map(|source| (source.path.clone(), locator.pack(&source.path).to_string()))
         .collect();
     let mut kept = Kept::lasting(asked.lasting.clone());
     let text_of = |path: &str| by_path.get(path).cloned();
@@ -2271,6 +2459,7 @@ fn read_one(
                 &located.name,
                 &sources,
                 &all.files,
+                &by_path,
                 &doors,
                 &asked.bounds,
             )
@@ -2416,23 +2605,31 @@ fn read_language(
         }
         !top
     });
+    let empty: Vec<String> = Vec::new();
+    let listed = asked.listed.get(language).unwrap_or(&empty);
+    let roots = locator.roots(asked.folder, listed, asked.environment);
+    all.roots
+        .extend(roots.iter().map(|root| root.to_string_lossy().into_owned()));
     let mut calls: BTreeMap<String, BTreeMap<String, Vec<CallOf>>> = BTreeMap::new();
+    // Each name as it is said, and as the package's read has it.
+    let mut as_read: HashMap<String, String> = HashMap::new();
     for &index in &written {
         for at in 0..files[index].facts.calls.len() {
-            let Some((names, sure)) = locator.called(&files[index], at) else {
+            let Some((names, sure)) = locator.called(&files[index], at, &roots) else {
                 continue;
             };
-            for name in names {
+            for Called { said, read } in names {
                 // The package it is of: the longest the folder
                 // imports that it starts with.
-                let Some(top) = package_named(&imported, &name) else {
+                let Some(package) = package_named(&imported, &said) else {
                     continue;
                 };
-                if name != top {
+                if said != package {
+                    as_read.entry(said.clone()).or_insert(read);
                     calls
-                        .entry(top)
+                        .entry(package)
                         .or_default()
-                        .entry(name)
+                        .entry(said)
                         .or_default()
                         .push(CallOf {
                             file: index,
@@ -2443,11 +2640,12 @@ fn read_language(
             }
         }
     }
-    let empty: Vec<String> = Vec::new();
-    let listed = asked.listed.get(language).unwrap_or(&empty);
-    let roots = locator.roots(asked.folder, listed, asked.environment);
-    all.roots
-        .extend(roots.iter().map(|root| root.to_string_lossy().into_owned()));
+    let read_as = |said: &str| -> String {
+        as_read
+            .get(said)
+            .cloned()
+            .unwrap_or_else(|| said.to_string())
+    };
     // Which are the lock's, and which are read.
     let mut from_lock: BTreeMap<String, &Locked> = BTreeMap::new();
     let mut wanted: VecDeque<String> = VecDeque::new();
@@ -2559,6 +2757,8 @@ fn read_language(
             .iter()
             .map(|(name, live)| (name.as_str(), &live.read))
             .collect(),
+        itself: locator.itself(),
+        steps: std::cell::Cell::default(),
     };
     let doors = CallDoors::new(readers.doors(language));
     let linker = Linker::new(world, locator, &doors, asked.bounds);
@@ -2578,6 +2778,37 @@ fn read_language(
             }
         }
         effects.into_iter().collect()
+    };
+    // What a name the folder calls reaches where its package is
+    // installed, and whether it was not found there. A package that
+    // was not all read may do more than was found of a name in what
+    // was left out: the name has what all of the package reaches, not
+    // certainly, beside what was found.
+    let read_live = |package: &str, said: &str| -> (Vec<NameEffect>, bool) {
+        let name = read_as(said);
+        let found = linker.found(&name);
+        let mut effects = linker.name(&name, 0).to_vec();
+        if live
+            .get(package)
+            .is_some_and(|live| live.read.cut.is_some())
+        {
+            for effect in reaches(package) {
+                if effects.iter().any(|had| had.effect == effect) {
+                    continue;
+                }
+                effects.push(NameEffect {
+                    effect,
+                    certain: false,
+                    via: package.to_string(),
+                    chain: vec![format!(
+                        "{package} was not all read (it was cut): what all of it reaches, \
+                         {said} may"
+                    )],
+                });
+            }
+            effects.sort_by(|a, b| a.effect.cmp(&b.effect));
+        }
+        (effects, !found)
     };
     let no_calls: BTreeMap<String, Vec<CallOf>> = BTreeMap::new();
     let mut sites: Vec<(usize, EffectSite)> = Vec::new();
@@ -2707,14 +2938,17 @@ fn read_language(
                     None => {
                         all.unrecorded_names.push(name.clone());
                         match installed {
-                            Some(_) => UsedName {
-                                name: name.clone(),
-                                effects: linker.name(name, 0).to_vec(),
-                                origin: Origin::Read,
-                                calls: of.len(),
-                                unresolved: !linker.found(name),
-                                recorded: false,
-                            },
+                            Some(_) => {
+                                let (effects, unresolved) = read_live(package, name);
+                                UsedName {
+                                    name: name.clone(),
+                                    effects,
+                                    origin: Origin::Read,
+                                    calls: of.len(),
+                                    unresolved,
+                                    recorded: false,
+                                }
+                            }
                             None => UsedName {
                                 name: name.clone(),
                                 effects: Vec::new(),
@@ -2802,18 +3036,18 @@ fn read_language(
         };
         let mut used: Vec<UsedName> = Vec::new();
         for (name, of) in names {
-            let reached = linker.name(name, 0);
-            for effect in reached.iter() {
+            let (reached, unresolved) = read_live(package, name);
+            for effect in &reached {
                 for call in of {
                     site(name, effect, Origin::Read, call);
                 }
             }
             used.push(UsedName {
                 name: name.clone(),
-                effects: reached.to_vec(),
+                effects: reached,
                 origin: Origin::Read,
                 calls: of.len(),
-                unresolved: !linker.found(name),
+                unresolved,
                 recorded: false,
             });
         }
