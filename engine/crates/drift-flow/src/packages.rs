@@ -58,6 +58,9 @@ use crate::{EffectHow, EffectSite, File, Kept, Lasting, Origin, Readers, indent,
 #[path = "packages_python.rs"]
 mod python;
 
+#[path = "packages_javascript.rs"]
+mod javascript;
+
 /// What changes what [`PackageRead`] holds: kept ones of another
 /// number are read again.
 const READ: u32 = 1;
@@ -292,7 +295,10 @@ pub trait Locator: Send + Sync {
 /// Every language's locator.
 #[must_use]
 pub fn locators() -> Vec<Box<dyn Locator>> {
-    vec![Box::new(python::Python::default())]
+    vec![
+        Box::new(python::Python::default()),
+        Box::new(javascript::JavaScript::default()),
+    ]
 }
 
 // ---- What reading one package comes to ----

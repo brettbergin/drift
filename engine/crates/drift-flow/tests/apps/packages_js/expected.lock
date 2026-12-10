@@ -1,0 +1,222 @@
+# What drift read of this folder's dependencies (docs/flow.md, "The effects
+# lock"). An entry that says how = "read" is drift's: write it again
+# (flow.lock_write), do not edit it. One that says how = "declared" is a
+# person's, and is kept as it is said.
+version = 1
+
+[[package]]
+language = "javascript"
+name = "@acme/env"
+version = "0.3.0"
+digest = "24ce81ab940421c6b951cb08f49b45c5"
+how = "read"
+reaches = ["env", "env.write"]
+
+[[package.name_used]]
+name = "@acme/env.load"
+effects = [
+    { effect = "env", certain = true, via = "process.env" },
+]
+
+[[package.name_used]]
+name = "@acme/env.set"
+effects = [
+    { effect = "env.write", certain = true, via = "process.env" },
+]
+
+[[package]]
+language = "javascript"
+name = "esmy"
+version = "1.0.0"
+digest = "94152b87dd033cc6cd53f93fc52f53b2"
+how = "read"
+reaches = ["clock", "fs.read", "fs.write", "stream"]
+
+[[package.name_used]]
+name = "esmy.default"
+effects = [
+    { effect = "fs.read", certain = true, via = "fs.readFileSync" },
+]
+
+[[package.name_used]]
+name = "esmy.load"
+effects = [
+    { effect = "fs.read", certain = true, via = "fs.readFileSync" },
+]
+
+[[package.name_used]]
+name = "esmy.now"
+effects = [
+    { effect = "clock", certain = true, via = "Date.now" },
+]
+
+[[package.name_used]]
+name = "esmy/clock.now"
+effects = [
+    { effect = "clock", certain = true, via = "Date.now" },
+]
+
+[[package.name_used]]
+name = "esmy/feature/shout.shout"
+effects = [
+    { effect = "stream", certain = true, via = "console.log" },
+]
+
+[[package]]
+language = "javascript"
+name = "fasthash"
+version = "1.4.0"
+digest = "9477e289917354a489045a7e3d693d95"
+how = "read"
+reaches = ["native"]
+
+[[package.name_used]]
+name = "fasthash.hash"
+effects = [
+    { effect = "native", certain = true, via = "fasthash.#native.hash" },
+]
+
+[[package.name_used]]
+name = "fasthash.version"
+effects = []
+
+[[package]]
+language = "javascript"
+name = "fetchy"
+version = "2.1.0"
+digest = "9d00710ba2c32e8fd83b39a01896f3f1"
+how = "read"
+reaches = ["net.http", "proc"]
+
+[[package.name_used]]
+name = "fetchy.Client"
+effects = [
+    { effect = "net.http", certain = true, via = "https.request" },
+]
+
+[[package.name_used]]
+name = "fetchy.default"
+effects = [
+    { effect = "net.http", certain = true, via = "https.request" },
+]
+
+[[package.name_used]]
+name = "fetchy.get"
+effects = [
+    { effect = "net.http", certain = true, via = "https.request" },
+]
+
+[[package.name_used]]
+name = "fetchy.later"
+effects = [
+    { effect = "proc", certain = false, via = "child_process.spawn" },
+]
+
+[[package.name_used]]
+name = "fetchy.quote"
+effects = []
+
+[[package]]
+language = "javascript"
+name = "logger"
+version = "1.0.0"
+digest = "306ba46cdca0d8a4cc374f831833b205"
+how = "read"
+reaches = []
+
+[[package.name_used]]
+name = "logger.log"
+effects = []
+
+[[package]]
+language = "javascript"
+name = "minibundle"
+version = "5.0.0"
+digest = "242d6127191066e58162843e6a65ee1a"
+how = "read"
+reaches = ["net.http"]
+
+[[package.name_used]]
+name = "minibundle.go"
+unresolved = true
+effects = [
+    { effect = "net.http", certain = false, via = "minibundle" },
+]
+
+[[package.name_used]]
+name = "minibundle.ping"
+effects = [
+    { effect = "net.http", certain = true, via = "https.get" },
+]
+
+[[package]]
+language = "javascript"
+name = "nativeonly"
+version = "0.1.0"
+digest = "d44a7da2079e1c31b43445a873cdf3aa"
+how = "read"
+reaches = ["native"]
+
+[[package.name_used]]
+name = "nativeonly.run"
+effects = [
+    { effect = "native", certain = true, via = "nativeonly.run" },
+]
+
+[[package]]
+language = "javascript"
+name = "tidy"
+version = "3.0.0"
+digest = "130e404ff3e0ded389a5b55a6e0b3595"
+how = "read"
+reaches = []
+
+[[package.name_used]]
+name = "tidy.Store"
+effects = []
+
+[[package.name_used]]
+name = "tidy.pad"
+effects = []
+
+[[package.name_used]]
+name = "tidy.trim"
+effects = []
+
+[[package]]
+language = "javascript"
+name = "vendored"
+version = "1.0.0"
+digest = "1d714a0f58d2ff05d1c4a14e726907af"
+how = "read"
+reaches = ["proc"]
+
+[[package.name_used]]
+name = "vendored.spawn"
+effects = [
+    { effect = "proc", certain = true, via = "child_process.spawn" },
+]
+
+[[package]]
+language = "javascript"
+name = "wrapfetch"
+version = "0.5.0"
+digest = "3a7408d281a56791b04c8161088e69fd"
+how = "read"
+reaches = ["net.http", "proc", "stream"]
+
+[[package.name_used]]
+name = "wrapfetch.label"
+effects = []
+
+[[package.name_used]]
+name = "wrapfetch.note"
+effects = [
+    { effect = "stream", certain = true, via = "process.stdout.write" },
+]
+
+[[package.name_used]]
+name = "wrapfetch.pull"
+effects = [
+    { effect = "net.http", certain = true, via = "https.request" },
+]
