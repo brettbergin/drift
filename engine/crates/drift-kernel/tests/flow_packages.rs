@@ -307,6 +307,38 @@ fn the_lock_is_written_as_the_fixture_has_it_and_read_back() {
 }
 
 #[test]
+fn a_dry_run_says_what_writing_the_lock_would_change_and_writes_nothing() {
+    let tree = Tree::new();
+    let (mut engine, workspace) = tree.open();
+    let id = packaged(&mut engine, json!({"workspace": workspace}));
+    let dry = run(
+        &mut engine,
+        "flow.lock_write",
+        json!({"workspace": workspace, "packages": id, "dry_run": true}),
+    );
+    assert_eq!(dry["written"], json!(false), "{dry}");
+    assert_eq!(dry["differs"], json!(true));
+    assert_eq!(dry["packages"], json!(6));
+    assert!(!tree.lock().exists());
+    let wrote = run(
+        &mut engine,
+        "flow.lock_write",
+        json!({"workspace": workspace, "packages": id}),
+    );
+    assert_eq!(
+        (wrote["written"].clone(), wrote["differs"].clone()),
+        (json!(true), json!(true))
+    );
+    assert_eq!(wrote["changes"], dry["changes"]);
+    let again = run(
+        &mut engine,
+        "flow.lock_write",
+        json!({"workspace": workspace, "packages": id, "dry_run": true}),
+    );
+    assert_eq!(again["differs"], json!(false), "{again}");
+}
+
+#[test]
 fn with_the_lock_a_machine_with_nothing_installed_answers_the_same() {
     let tree = Tree::new();
     fs::create_dir_all(tree.lock().parent().unwrap()).unwrap();

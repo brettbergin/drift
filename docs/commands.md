@@ -1094,12 +1094,13 @@ Write the Effects Lock: Writes a folder's effects lock (`.drift/effects.lock`) f
 
 - Access: `files`
 - Changes: everything
-- Gives: `{path, written, packages, bytes, changes, unknown, live}`: the file (`.drift/effects.lock`); whether it was `written` (false: it was this already); how many `packages` it has and how many `bytes` it is; what differs from the lock before, as `changes`: `{packages_added, packages_removed, packages_changed, names_added, names_removed, effects_gained, effects_lost, lines}`, the last all of it in words, a line each (`requests was 2.31.0 and is 2.32.3`, `requests.post is added: net.http`, `requests.get gains fs.read`); the packages the folder imports that are still `unknown`, in no lock and not installed here; and whether the read was `live`. Refused as `not_done` while the read is not done; as `bad_arguments` for a read of another folder; as `not_written`, and nothing is written, when the lock as it is cannot be read in full or the file cannot be written.
+- Gives: `{path, written, differs, packages, bytes, changes, unknown, live}`: the file (`.drift/effects.lock`); whether it was `written` (false: it was this already, or `dry_run` said not to); whether what would be written `differs` from it; how many `packages` it has and how many `bytes` it is; what differs from the lock before, as `changes`: `{packages_added, packages_removed, packages_changed, names_added, names_removed, effects_gained, effects_lost, lines}`, the last all of it in words, a line each (`requests was 2.31.0 and is 2.32.3`, `requests.post is added: net.http`, `requests.get gains fs.read`); the packages the folder imports that are still `unknown`, in no lock and not installed here; and whether the read was `live`. Refused as `not_done` while the read is not done; as `bad_arguments` for a read of another folder; as `not_written`, and nothing is written, when the lock as it is cannot be read in full or the file cannot be written.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 | `packages` | number | yes | The read to write it from, by the number `flow.packages_start` gave it: one of this folder's, and done. |
+| `dry_run` | boolean |  | Whether to write nothing and only say what would change (`drift capabilities sync --check`). Left out: false. |
 
 ### `flow.mark`
 
