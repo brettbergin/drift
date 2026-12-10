@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use drift_flow::{
-    Catalogs, Environment, File, LOCK, Lasting, Lock, PackageBounds, Packages, PackagesAsked,
+    Catalogs, Environment, File, LOCK, Lasting, Left, Lock, PackageBounds, Packages, PackagesAsked,
     Project, Readers, read_packages,
 };
 use drift_syntax::{Languages, Packs};
@@ -93,11 +93,16 @@ pub(crate) fn packages_of(
     reading: &Mutex<Reading>,
 ) -> Packages {
     let (lock, mut problems) = lock_of(root);
-    let listed: BTreeMap<String, Vec<String>> = fs::read_to_string(root.join(PROJECT))
+    let project = fs::read_to_string(root.join(PROJECT))
         .ok()
-        .and_then(|text| Project::parse(&text).ok())
+        .and_then(|text| Project::parse(&text).ok());
+    let listed: BTreeMap<String, Vec<String>> = project
+        .as_ref()
         .map(|project| project.dependencies().clone())
         .unwrap_or_default();
+    // What the folder's own code imports: not what a copy of someone
+    // else's kept in it does.
+    let left = Left::of(project.as_ref());
     // The packs' catalogs alone: what is kept of a package's file is
     // then the same whatever folder asks.
     let (catalogs, _) = Catalogs::load(languages.packs());
@@ -111,6 +116,7 @@ pub(crate) fn packages_of(
         live,
         bounds: PackageBounds::default(),
         lasting,
+        left: &left,
     };
     let mut packages = read_packages(
         &asked,

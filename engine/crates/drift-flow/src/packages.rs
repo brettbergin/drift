@@ -2025,6 +2025,10 @@ pub struct Asked<'a> {
     pub bounds: PackageBounds,
     /// Where what is read is kept beyond this run.
     pub lasting: Option<Arc<dyn Lasting>>,
+    /// The files of the folder that are not its own code
+    /// ([`crate::Left`]): what they import is not the folder's to
+    /// read, and their calls are no sites of a package.
+    pub left: &'a crate::Left,
 }
 
 /// One package read where it is installed.
@@ -2214,9 +2218,16 @@ fn read_language(
     if ours.is_empty() {
         return;
     }
+    // Its own code among them: what a copy of someone else's kept in
+    // the folder imports and calls is not the folder's.
+    let written: Vec<usize> = ours
+        .iter()
+        .copied()
+        .filter(|index| !asked.left.out(&files[*index].path))
+        .collect();
     // What the folder imports, and the names of it that it calls.
     let mut imported: BTreeSet<String> = BTreeSet::new();
-    for &index in &ours {
+    for &index in &written {
         for import in &files[index].facts.imports {
             if let Some(package) = locator.package_of(&import.module)
                 && !locator.runtime(&package)
@@ -2237,7 +2248,7 @@ fn read_language(
         !top
     });
     let mut calls: BTreeMap<String, BTreeMap<String, Vec<CallOf>>> = BTreeMap::new();
-    for &index in &ours {
+    for &index in &written {
         let facts = &files[index].facts;
         let written = Written {
             functions: &facts.functions,

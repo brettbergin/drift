@@ -441,7 +441,7 @@ find a path of that fingerprint.
 A look reads a folder's program, not its tests. A file its language's
 pack calls a test (`[tests]` in the pack's `language.toml`,
 docs/packs.md: Go's `*_test.go`, Python's `test_*.py` and `tests/`,
-JavaScript's `*.test.js` and `__tests__/`, Rust's `tests/`, and so
+JavaScript's `*.test.js`, `__tests__/`, `test/` and `tests/`, Rust's `tests/`, and so
 on) is not read for sources, for hops, or for sinks, so a path that
 would go through one is not found. The panel says how many were left
 out: "2 paths, in 40 files, 3 test files left out". Rust's tests
@@ -1148,6 +1148,34 @@ Where a table's door and a package's name are the same call, the
 table's stands. A file read alone (`flow.effects`) has the table's
 sites only: a lone file has no folder to say where its packages are.
 
+**Whether a site holds.** One question is asked of a site wherever
+it is to count for more than being said, and it is asked in one place
+(`EffectSite::holds` in `engine/crates/drift-flow/src/effects.rs`):
+
+    holds = sure and (certain or origin is lock or declared)
+
+`sure` is that the call is of the name. `certain` is that what the
+package does behind the name was worked out with no link by a name
+alone; every door of a pack's table is certain. So:
+
+- an effect drift derived of a package's name through a link by name
+  (`certain` false), and only read where the package is installed now
+  (`origin` `read`), is said and never holds. It is one machine's
+  guess: another version installed, and it may be another answer;
+- once it is in `.drift/effects.lock` (`origin` `lock`), it holds. A
+  person seals the lock with the other `.drift` files, and the lock is
+  then the record of what that name does on every machine: the same
+  answer wherever the folder is checked, and one a person has read,
+  can change, and can declare otherwise;
+- an entry a person declared (`origin` `declared`) holds, as theirs.
+
+The ways of a capability count by this (The census over capabilities,
+below), and what will block is to ask it too (docs/capabilities.md,
+"What blocks, exactly"). A chain inside the folder does not: a
+summary's `sure` (Effect summaries, "A sure site") stays the stricter
+thing, `sure` and `certain` whatever the lock says, because a chain is
+what drift worked out and the lock is what a person recorded.
+
 Nothing of a file's own facts changes, so nothing kept of a file is
 read through again because a package was read, and no path changes:
 a path is worked out as it was.
@@ -1160,7 +1188,8 @@ and no `db` is found; `click.echo` writes through a value of
 guess, and a class's union is every method, so `redis.Redis()` is
 said to reach what any of its commands may. Every effect of the
 network in `requests`, `httpx`, `urllib3` and `redis` is by name
-somewhere on its way, and so not certain. An import written inside a
+somewhere on its way, and so not certain: read live it does not hold,
+and it holds once the lock records it (Whether a site holds, above). An import written inside a
 function is read as one at the top of its file. A person who knows
 better says so in the lock.
 
@@ -1307,6 +1336,35 @@ marks at other definitions, are rules of their own.
 
 `[dependencies]` says where the folder's packages are installed, by
 language, each a path from the folder (Dependencies, above).
+
+`ignore` says what is in the folder and is not its own code:
+
+```toml
+ignore = ["thirdparty/**", "lib/generated", "!app/vendor/**"]
+```
+
+Each entry is a glob from the folder, as `only_in` writes one; one
+that starts with `!` says a path is the folder's own. A path is left
+out, asked in this order: never, if a `!` entry names it; if an entry
+names it; if it is under a directory called `node_modules`, `vendor`,
+`third_party` or `thirdparty`, at any depth. drift takes a directory
+of one of those four names to hold someone else's code unless the
+folder says it is its own, and that holds with no `ignore` written and
+with no `.drift/flow.toml` at all.
+
+What is left out is left out of three things and no more: the census
+over capabilities (such a file is no way, and is counted in no
+capability), the functions an effect summary lists and counts
+(`flow.summary_poll`, which says how many files as `left_out`; a
+`file` asked for by name is answered all the same), and the finding
+of the packages a folder imports (what only a vendored copy imports
+is not read, and is in no lock). It is still read. A look follows
+data into it and out of it as before, a call into it is a call and
+counts among a way's callers, and a requirement is checked in it as
+anywhere: the gate does not go by `ignore`, and what a requirement
+leaves alone it says itself (`only_in`). `flow.config` says the list.
+A drift from before this refuses a `.drift/flow.toml` that has
+`ignore`, as it does any key it does not know.
 
 The editor changes the file in two more ways, as text, and likewise
 leaves the rest as it is written, comments and all (`FlowRules` in
@@ -1723,10 +1781,19 @@ family census and its commands are as they were.
   boundary table names, such as `psycopg2`), or `pointed` (a function
   a person pointed at). Ways are grouped by these three. A function
   that crosses through two packages is two ways, one in each group.
-  Today every door is one a pack's `effects.toml` names, so a call of
-  a library (`requests.get`) is not seen; when libraries are read
-  where they are installed (docs/capabilities.md, C3) their name is
-  what a way goes through.
+- **Through a package.** A call of a name of a package the folder
+  imports (`requests.get`), read where it is installed or recorded in
+  the effects lock (Dependencies, above), is a site as a call of the
+  runtime's door is. Its way goes through that package: `via` is the
+  name it is imported by, `from` is `package`, and `version` is the
+  package's where one is known. Each such site says its `origin`
+  (`read`, `lock`, `declared`), whether it is `certain`, whether it
+  `holds`, and its `package` (`{name, version, how}`); a door of a
+  pack's table says none of these, and is as it was. This is so for
+  Python, the one language with a locator. `flow.capabilities_start`
+  reads the folder's packages as `flow.summary_start` does (there is
+  one way a folder is read for its effects), and handed a summary it
+  uses that summary's.
 - **Who calls it.** `callers` is how many calls elsewhere in the
   folder are worked out to be to the function, `unsure_callers` how
   many of those are not sure, and `caller_files` how many files they
@@ -1741,18 +1808,31 @@ family census and its commands are as they were.
   in. It is how far a way has spread, and what would have to change if
   another way were chosen. Where many calls are matched by name alone
   the number that is not sure is large, and is to be read as such.
-- **Sure.** A way's `sure_sites` are its sites that are sure
-  (Effect summaries, "A sure site"), and `sure` is whether all are. A
-  function pointed at has no sites and is what a person said.
+- **Sure.** A way's `sure_sites` are its sites that hold
+  (Dependencies, "Whether a site holds"): sure to be the door, and
+  what the door does either worked out with no link by a name alone
+  or in the effects lock. `sure` is whether all are. For a door of a
+  pack's table that is a sure site as Effect summaries say one ("A
+  sure site"). For a name of a package it is the difference a lock
+  makes: `requests.get` reaches the network by a method's name
+  somewhere inside `requests`, so read live its way has no sure site
+  and is ranked with those that have none; with `.drift/effects.lock`
+  written, the lock is the record, the site holds, and the way counts.
+  A site whose door's package is a file of the folder's own (`import
+  random` beside a `random.py`) never does. A function pointed at has
+  no sites and is what a person said.
 - **The order of capabilities** is by spread: the ways with a sure
   site (and those pointed at), most first; then how many things they
   go through; then how many files; then every way; then the order of
   `packs/capabilities.toml`. The quiet ones come after all the others,
   in the same order among themselves.
 - **The order of ways** in one capability: the sanctioned ones; then
-  the ways with a sure site, by how many sure calls there are of each,
-  then by all calls, by users, and by sites; and last the ways none of
-  whose sites is sure, however many call them.
+  the ways with a sure site, by how many files have a sure call of
+  each, then by how many sure calls there are of each, then by all
+  calls, by users, and by sites; and last the ways none of whose sites
+  is sure, however many call them. Files come before calls because a
+  way called from many files is the folder's habit, and one called
+  many times from one file is that file's.
 - **Pages.** A folder can have hundreds of ways of one capability, so
   each capability comes with at most `limit` of them (10 unless
   asked, at most 200), grouped, with how many `more` there are;
@@ -1765,8 +1845,14 @@ family census and its commands are as they were.
   look reads. Handed a `summary` that is done, the census reads
   nothing and sums nothing up again: it counts the ways in what that
   summary read.
-- **`phase`** is `reading`, then `counting` (the effects summed up,
-  then the ways), then `done`, or `cancelled`.
+- **What is left out.** A file that is not the folder's own code
+  (`ignore`, and a directory called `node_modules`, `vendor`,
+  `third_party` or `thirdparty`: A folder's own rules, above) is no
+  way and is counted in no capability. It is read, and a call from it
+  to a way is one of the way's callers.
+- **`phase`** is `reading`, then `packages` while a package is read,
+  then `counting` (the effects summed up, then the ways), then `done`,
+  or `cancelled`.
 
 It is a query over what summaries hold. On a GitLab checkout (8,464
 files read) the folder is read and summed up in 19 s from nothing, and
@@ -1775,13 +1861,17 @@ the census over that takes 0.02 s; on sqlmap (597 files) 0.025 s.
 What it gets wrong, read by hand on flask, sqlmap, juice-shop and
 that checkout:
 
-- **Libraries are not seen yet.** GitLab's HTTP is three ways through
-  `Net::HTTP`; what goes through a gem is not there. sqlmap reaches
+- **Libraries are seen for Python only.** GitLab's HTTP is three ways
+  through `Net::HTTP`; what goes through a gem is not there, and nor
+  is what goes through an npm package or a Go module, until each has
+  a locator (Dependencies, "Other languages"). sqlmap reaches
   `urllib` through a module of its own (`thirdparty.six.moves`), so
   its HTTP is four ways, none sure.
-- **Code that is not the program's.** Vendored code (`thirdparty/`),
-  `scripts/`, `examples/`, and test helpers in a folder the pack does
-  not call tests (JavaScript's `test/`) are counted as the program is.
+- **Code that is not the program's.** `scripts/` and `examples/` are
+  counted as the program is. Vendored code under a directory of one
+  of the four names is left out, and so are JavaScript's `test/` and
+  `tests/` folders, which the pack now calls tests; a copy kept under
+  another name needs an `ignore`.
 - **A wrapper is a function with callers.** See "Who calls it".
 - **Configuration is everywhere.** The environment is read in many
   functions that are each called once; the count is true, and the

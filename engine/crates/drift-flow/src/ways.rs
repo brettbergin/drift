@@ -8,7 +8,12 @@
 //! crosses its edge for that kind of work. What it goes through is its
 //! **via**: the package the door is of (`urllib` of
 //! `urllib.request.urlopen`), with the language and where the door
-//! comes from ([`ViaFrom`]). A function that crosses through two
+//! comes from ([`ViaFrom`]). A call of a name of a package the folder
+//! imports, which was read where it is installed or is in the
+//! folder's effects lock ([`crate::Packages`]), is a site as a call
+//! of one of the runtime's doors is: its way goes through that
+//! package ([`ViaFrom::Package`]), by its name, with its version
+//! where one is known. A function that crosses through two
 //! packages is two ways, one in each group. A capability a person
 //! pointed at ([`crate::Capability::functions`]) has the functions
 //! listed as its ways, whatever they do.
@@ -24,8 +29,23 @@
 //! first), then how many things they go through, then how many files,
 //! then every way; the quiet capabilities after all the others. Inside
 //! one, the sanctioned ways come first, then the ways with a sure
-//! site by how many sure calls there are of each, and last the ways
-//! none of whose sites is sure. Nothing here blocks anything.
+//! site by how many files call each surely, then by how many sure
+//! calls there are of each, and last the ways none of whose sites is
+//! sure. Nothing here blocks anything.
+//!
+//! A site is counted as sure (`sure_sites`, `ways_sure`) where it
+//! holds ([`crate::EffectSite::holds`]): it is sure to be the door,
+//! and what the door does is worked out with no link by a name alone
+//! or is in the folder's effects lock. So a way through a package
+//! whose effect was only read now, through a link by name, is said
+//! and not counted as sure; with the lock written, it is. A site
+//! whose door's package is a file of the folder's own is never
+//! counted ([`crate::Summaries::folders_own`]).
+//!
+//! What a folder says to leave out ([`Left`]: `ignore` in its
+//! `.drift/flow.toml`, and code that is someone else's kept in the
+//! folder) is no way and is counted nowhere here. It is still read,
+//! still followed by a look, and still checked by a requirement.
 //!
 //! It is a query over what summaries hold: no file is read again.
 
@@ -36,9 +56,11 @@ use serde::Serialize;
 use crate::capability::Capabilities;
 use crate::census::WayKind;
 use crate::graph::File;
+use crate::left::Left;
 use crate::only::written_in;
+use crate::packages::Packages;
 use crate::summary::{Scope, Summaries, Users, package};
-use crate::{EffectSite, Place};
+use crate::{EffectSite, Origin, Place};
 
 /// The most of a way's own sites that are listed: the count is of all
 /// of them.
@@ -55,6 +77,10 @@ pub enum ViaFrom {
     /// A compiled package the boundary table names as a door itself
     /// (`psycopg2`): it cannot be read.
     Native,
+    /// A package the folder imports, by what was read of it where
+    /// it is installed or by the folder's effects lock
+    /// ([`crate::Packages`]).
+    Package,
     /// Nothing: a person pointed at the function.
     Pointed,
 }
@@ -67,6 +93,7 @@ impl ViaFrom {
             Self::Own => "own",
             Self::Runtime => "runtime",
             Self::Native => "native",
+            Self::Package => "package",
             Self::Pointed => "pointed",
         }
     }
@@ -93,6 +120,39 @@ pub struct WaySite {
     pub native: bool,
     /// Whether it is sure to be the door.
     pub sure: bool,
+    /// Where the door comes from. Not written out for a door of a
+    /// pack's table, which is as it always was.
+    #[serde(skip_serializing_if = "from_table")]
+    pub origin: Origin,
+    /// Of a name of a package: whether what the package does behind
+    /// it was worked out with no link by a name alone. Not written
+    /// out for a door of a pack's table.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub certain: Option<bool>,
+    /// Of a name of a package: whether the site counts as sure
+    /// ([`crate::EffectSite::holds`]): `sure`, and `certain` or by
+    /// the lock. A door of a pack's table counts where it is `sure`,
+    /// and this is not written out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holds: Option<bool>,
+    /// Of a name of a package: the package.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package: Option<WayPackage>,
+}
+
+fn from_table(origin: &Origin) -> bool {
+    *origin == Origin::Table
+}
+
+/// The package a way goes through.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WayPackage {
+    /// The name it is imported by.
+    pub name: String,
+    /// Its version, where one is known.
+    pub version: Option<String>,
+    /// How it is known: `lock`, `declared`, `read`, or `unknown`.
+    pub how: String,
 }
 
 /// One way a folder does a capability.
@@ -119,11 +179,16 @@ pub struct CapabilityWay {
     pub language: String,
     /// Where what it goes through comes from.
     pub from: ViaFrom,
+    /// The version of the package it goes through, where it goes
+    /// through one whose version is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     /// The effects of its sites, by name.
     pub effects: Vec<String>,
     /// How many sites of the capability it has itself, through this.
     pub sites: usize,
-    /// How many of them are sure.
+    /// How many of them are sure and hold
+    /// ([`crate::EffectSite::holds`]).
     pub sure_sites: usize,
     /// Whether every one of them is: a function pointed at, which has
     /// none, is what a person said.
@@ -136,6 +201,10 @@ pub struct CapabilityWay {
     pub unsure_callers: usize,
     /// How many files those calls are in.
     pub caller_files: usize,
+    /// How many files have a call of it that is sure: what its ways
+    /// are ordered by first.
+    #[serde(skip)]
+    pub sure_caller_files: usize,
     /// How many functions (and tops of files) reach it through any
     /// number of calls.
     pub users: usize,
@@ -170,6 +239,10 @@ pub struct ViaGroup {
     pub language: String,
     /// Where it comes from.
     pub from: ViaFrom,
+    /// The package's version, where it is a package whose version is
+    /// known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     /// How many ways of the capability go through it, shown or not.
     pub total: usize,
     /// Those of them on this page.
@@ -241,6 +314,7 @@ impl CapabilityWays {
                     via: way.via.clone(),
                     language: way.language.clone(),
                     from: way.from,
+                    version: way.version.clone(),
                     total: totals[&key(way)],
                     ways: Vec::new(),
                 });
@@ -267,10 +341,11 @@ pub struct CapabilityCensus {
 }
 
 /// What is gathered of one way before it is counted: its sites, as
-/// which of its file's each is and whether sure.
+/// which of its file's each is, whether sure to be the door, and
+/// whether it holds.
 #[derive(Default)]
 struct Gathered {
-    sites: Vec<(u32, bool)>,
+    sites: Vec<(u32, bool, bool)>,
     pointed: bool,
 }
 
@@ -281,7 +356,7 @@ struct Counted {
     function: Option<String>,
     at: Option<Place>,
     callers: (usize, usize),
-    caller_files: usize,
+    caller_files: (usize, usize),
     users: Users,
 }
 
@@ -348,8 +423,20 @@ fn named(files: &[File], scope: Scope) -> (Option<String>, Option<Place>) {
     (Some(dotted.join(".")), Some(function.at))
 }
 
-fn way_site(site: &EffectSite, sure: bool) -> WaySite {
+fn way_site(site: &EffectSite, sure: bool, holds: bool, packages: &Packages) -> WaySite {
+    let of_package = site.origin != Origin::Table;
     WaySite {
+        origin: site.origin,
+        certain: of_package.then_some(site.certain),
+        holds: of_package.then_some(holds),
+        package: of_package
+            .then(|| packages.package(package(&site.module)))
+            .flatten()
+            .map(|used| WayPackage {
+                name: used.name.clone(),
+                version: used.version.clone(),
+                how: used.how.clone(),
+            }),
         effect: site.effect.clone(),
         module: site.module.clone(),
         name: site.name.clone(),
@@ -370,6 +457,26 @@ pub fn capability_census(
     all: &Summaries,
     capabilities: &Capabilities,
 ) -> CapabilityCensus {
+    capability_census_of(
+        files,
+        all,
+        capabilities,
+        &Packages::default(),
+        &Left::default(),
+    )
+}
+
+/// As [`capability_census`], of a folder whose packages are
+/// `packages` (already made sites of `files`:
+/// [`crate::Packages::apply`]), leaving out what `left` says.
+#[must_use]
+pub fn capability_census_of(
+    files: &[File],
+    all: &Summaries,
+    capabilities: &Capabilities,
+    packages: &Packages,
+    left: &Left,
+) -> CapabilityCensus {
     let defined = capabilities.all();
     // For each capability, its ways by place and what they go through.
     type Key = (Scope, ViaFrom, String);
@@ -380,11 +487,11 @@ pub fn capability_census(
     let mut carried: HashMap<&str, Vec<usize>> = HashMap::new();
     for scope in all.scopes() {
         let own = all.sites(scope);
-        if own.is_empty() {
+        if own.is_empty() || left.out(&files[scope.file].path) {
             continue;
         }
         let effects = &files[scope.file].facts.effects;
-        for (index, sure) in own {
+        for (index, _) in own {
             let site = &effects[*index as usize];
             let by = carried.entry(site.effect.as_str()).or_insert_with(|| {
                 defined
@@ -398,7 +505,14 @@ pub fn capability_census(
                 continue;
             }
             let via = package(&site.module);
-            let from = if site.native {
+            // Sure to be the door, and whether it counts: neither
+            // where the folder has a file of the package's name.
+            let folders_own = all.folders_own(scope.file, *index);
+            let sure = site.sure && !folders_own;
+            let holds = site.holds() && !folders_own;
+            let from = if site.origin != Origin::Table {
+                ViaFrom::Package
+            } else if site.native {
                 ViaFrom::Native
             } else if via.is_empty() {
                 ViaFrom::Own
@@ -410,7 +524,7 @@ pub fn capability_census(
                     .entry((scope, from, via.to_string()))
                     .or_default()
                     .sites
-                    .push((*index, *sure));
+                    .push((*index, sure, holds));
             }
         }
     }
@@ -461,7 +575,7 @@ pub fn capability_census(
                     let (function, at) = named(files, scope);
                     let callers = all.callers(scope);
                     let (caller_files, users) = if callers.0 == 0 {
-                        (0, Users::default())
+                        ((0, 0), Users::default())
                     } else {
                         (all.caller_files(scope), all.users(scope))
                     };
@@ -478,11 +592,15 @@ pub fn capability_census(
                     Some(function) => format!("{}::{function}", file.path),
                     None => file.path.clone(),
                 };
-                let sure_sites = way.sites.iter().filter(|(_, sure)| *sure).count();
+                let sure_sites = way.sites.iter().filter(|(_, _, holds)| *holds).count();
+                let version = (from == ViaFrom::Package)
+                    .then(|| packages.package(&via))
+                    .flatten()
+                    .and_then(|used| used.version.clone());
                 let effects: BTreeSet<&str> = way
                     .sites
                     .iter()
-                    .map(|(index, _)| file.facts.effects[*index as usize].effect.as_str())
+                    .map(|(index, _, _)| file.facts.effects[*index as usize].effect.as_str())
                     .collect();
                 CapabilityWay {
                     kind: if callers.0 > 0 {
@@ -501,6 +619,7 @@ pub fn capability_census(
                     via,
                     language: file.family.clone(),
                     from,
+                    version,
                     effects: effects.into_iter().map(str::to_string).collect(),
                     sites: way.sites.len(),
                     sure_sites,
@@ -509,11 +628,19 @@ pub fn capability_census(
                         .sites
                         .iter()
                         .take(MOST_SITES)
-                        .map(|(index, sure)| way_site(&file.facts.effects[*index as usize], *sure))
+                        .map(|(index, sure, holds)| {
+                            way_site(
+                                &file.facts.effects[*index as usize],
+                                *sure,
+                                *holds,
+                                packages,
+                            )
+                        })
                         .collect(),
                     callers: callers.0,
                     unsure_callers: callers.1,
-                    caller_files: *caller_files,
+                    caller_files: caller_files.0,
+                    sure_caller_files: caller_files.1,
                     users: users.users,
                     unsure_users: users.unsure,
                     user_files: users.files,
@@ -525,6 +652,7 @@ pub fn capability_census(
         ways.sort_by(|a, b| {
             (!a.sanctioned, a.unsure_only())
                 .cmp(&(!b.sanctioned, b.unsure_only()))
+                .then_with(|| b.sure_caller_files.cmp(&a.sure_caller_files))
                 .then_with(|| (b.callers - b.unsure_callers).cmp(&(a.callers - a.unsure_callers)))
                 .then_with(|| b.callers.cmp(&a.callers))
                 .then_with(|| b.users.cmp(&a.users))

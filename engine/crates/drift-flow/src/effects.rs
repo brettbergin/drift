@@ -422,6 +422,28 @@ pub struct EffectSite {
     pub certain: bool,
 }
 
+impl EffectSite {
+    /// Whether the site counts as recorded: what may one day stop a
+    /// commit, and what the ways of a capability count as sure. It is
+    /// sure to be the door, and what the door does is either worked
+    /// out with no link by a name alone (`certain`: every door of a
+    /// pack's table is), or is in the folder's effects lock, read
+    /// when the lock was written or declared by a person.
+    ///
+    /// The lock is why the second holds. An effect drift derived of
+    /// a package's name through a link by name, and only read where
+    /// the package is installed now, is said and never blocks: it
+    /// may differ from one machine to the next. Once it is in
+    /// `.drift/effects.lock`, which a person seals with the other
+    /// `.drift` files, the lock is the record of what that name does
+    /// on every machine. Everything that asks whether a site counts
+    /// asks this, and nothing works it out again.
+    #[must_use]
+    pub fn holds(&self) -> bool {
+        self.sure && (self.certain || matches!(self.origin, Origin::Lock | Origin::Declared))
+    }
+}
+
 /// A chain of names written in a file that is not what a call calls,
 /// or not only: `os.environ`, `environ`, `sys.stdout.write`. Kept of
 /// a file only where it names a door whose mention is the effect.

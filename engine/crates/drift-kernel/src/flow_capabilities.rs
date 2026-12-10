@@ -5,7 +5,9 @@
 //! - `flow.capabilities_start` sets one going and answers at once. It
 //!   reads the folder as a look does (text open and not saved as it
 //!   is, tests left out unless the folder's own rules say
-//!   `tests = true`), sums up its effects, and counts the ways. Handed
+//!   `tests = true`), with the packages it imports as a summary reads
+//!   them (`flow_summary::sum_up`: by its effects lock, or where they
+//!   are installed), sums up its effects, and counts the ways. Handed
 //!   a `summary` that is done (`flow.summary_start`), it reads nothing
 //!   and sums nothing up again: the census is of what that summary
 //!   read. A folder has one at a time.
@@ -31,7 +33,7 @@ use std::thread;
 
 use drift_flow::{
     Bounds, Capabilities, CapabilityCensus, CapabilityWay, CapabilityWays, Lasting, Project,
-    capability_census,
+    capability_census_of,
 };
 use drift_syntax::Packs;
 use serde::Deserialize;
@@ -100,7 +102,13 @@ fn count(
 ) {
     let (capabilities, wrong) = capabilities_for(root, packs);
     problems.extend(wrong);
-    let census = capability_census(&taken.files, &taken.all, &capabilities);
+    let census = capability_census_of(
+        &taken.files,
+        &taken.all,
+        &capabilities,
+        &taken.packages,
+        &taken.left,
+    );
     problems.extend(census.problems.iter().cloned());
     *found.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(Found { census, taken }));
     shared.finish(|progress| progress.problems = problems);
@@ -315,13 +323,19 @@ fn capability_json(
                 .iter()
                 .map(|way| way_json(way, found, chains))
                 .collect();
-            json!({
+            let mut answer = json!({
                 "via": group.via,
                 "language": group.language,
                 "from": group.from,
                 "total": group.total,
                 "ways": shown,
-            })
+            });
+            // A package's version, where it is one whose version is
+            // known.
+            if let Some(version) = &group.version {
+                answer["version"] = json!(version);
+            }
+            answer
         })
         .collect();
     let mut answer = json!(ways);

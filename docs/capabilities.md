@@ -197,7 +197,32 @@ sure: the call is resolved to its target by an import or a language
 server (not by name), and the target's effect is from the boundary
 table, the lock, or a read of the package. Everything else (a name
 matched alone, a dynamic call, `native`, an unrecorded package, a
-look-alike) is said and does not block. Zero false blocks on drift's
+look-alike) is said and does not block.
+
+Of a package, one more thing decides, and it is decided once
+(`EffectSite::holds`; docs/flow.md, "Whether a site holds"). What
+drift reads of a package is certain where every call between the name
+and the runtime's door was worked out by an import, and not certain
+where one was by a method's name alone, as it is somewhere inside
+every real HTTP library. So:
+
+- An effect of a package's name that drift derived through a link by
+  name, and only read where the package is installed now, is said
+  and never blocks. It is a guess, and one machine's.
+- The same effect in `.drift/effects.lock` counts as recorded. The
+  lock is sealed by a person with the other `.drift` files, and is
+  then the record of what that name does on every machine. A person
+  who reads `requests.get: net.http` in the lock and seals it has said
+  so; one who knows better declares otherwise, and that stands.
+- An entry a person declared counts as recorded, as theirs.
+- The call of the name must still be sure. A lock makes no guess
+  about which function is called into a fact.
+
+That is the rule the census counts a way's sure sites by today, and
+the one a requirement over capabilities (C6) is to block by. A chain
+of calls inside the folder is not made sure by the lock: a summary
+says `sure` only of what drift worked out (`flow.summary_start`,
+`flow.why`). Zero false blocks on drift's
 corpora (flask, juice-shop, sqlmap, a gitlab checkout) is the bar
 for each milestone before it blocks by default, as in
 docs/assertions-proof.md.
@@ -258,9 +283,9 @@ This table is kept as each lands.
 | | Stands |
 |---|---|
 | C1 | done for Python, JavaScript, TypeScript, TSX, Go, Rust and Ruby (`packs/<language>/effects.toml`, `flow.effects`; docs/flow.md "Effects"): a file's own sites, with `env.write` told from `env` and `fs.write` from `fs.read` where the file says; Go's methods of a type (`client.Do`) are said and never sure until types are known |
-| C2 | done in the engine (`flow.summary_start`, `flow.summary_poll`, `flow.why`; docs/flow.md "Effect summaries"), for every language with a table. A link between files is sure only where Flow's calls are resolved by imports (Python, the JavaScript family), by Go's packages, by Rust's paths and `use`s, by the constant a call is sent to in Ruby, or by a language server; a method of a value is by name in each, so what it reaches is said and not sure |
-| C3 | done for Python only (`flow.packages_start`, `flow.packages_poll`, `flow.lock_write`, `flow.lock_read`; docs/flow.md "Dependencies" and "The effects lock"): packages found in a virtualenv, `[dependencies]` of `.drift/flow.toml`, or `$VIRTUAL_ENV`, read as files and kept by content; each name a folder calls is an effect site with `origin` and `certain`; `.drift/effects.lock` written the same every time, read first, with a person's `declared` entries kept; compiled modules are `native`. Every effect of the network in the real HTTP libraries is by a method's name somewhere and so not `certain`: value types are needed before a requirement can hold a folder to them. What a package does by data is missed (`boto3.client`, `sqlalchemy.create_engine`). JavaScript, TypeScript, Go, Rust and Ruby have no locator yet (`Locator` in `drift-flow/src/packages.rs`): each needs where its packages are (`node_modules`, the module cache, the cargo registry, gems), which import is which package, and a file's outline |
-| C4 | done in the engine (`packs/capabilities.toml`, `[[capability]]` in `.drift/flow.toml`, `flow.capabilities_start`, `flow.capabilities_poll`; docs/flow.md "Capabilities" and "The census over capabilities"): ways are a function's own sites through the runtime's doors, so a library's calls are not ways until C3; a drift from before this refuses a `.drift/flow.toml` that has a `[[capability]]` |
+| C2 | done (`flow.summary_start`, `flow.summary_poll`, `flow.why`; docs/flow.md "Effect summaries"), for every language with a table. A link between files is sure only where Flow's calls are resolved by imports (Python, the JavaScript family), by Go's packages, by Rust's paths and `use`s, by the constant a call is sent to in Ruby, or by a language server; a method of a value is by name in each, so what it reaches is said and not sure |
+| C3 | done for Python; other languages need a locator each (`flow.packages_start`, `flow.packages_poll`, `flow.lock_write`, `flow.lock_read`; docs/flow.md "Dependencies" and "The effects lock"): packages found in a virtualenv, `[dependencies]` of `.drift/flow.toml`, or `$VIRTUAL_ENV`, read as files and kept by content; each name a folder calls is an effect site with `origin` and `certain`; `.drift/effects.lock` written the same every time, read first, with a person's `declared` entries kept; compiled modules are `native`. Every effect of the network in the real HTTP libraries is by a method's name somewhere and so not `certain`: read live it is said and does not count, and it counts once the lock records it ("What blocks, exactly", above). What a package does by data is missed (`boto3.client`, `sqlalchemy.create_engine`). JavaScript, TypeScript, Go, Rust and Ruby have no locator yet (`Locator` in `drift-flow/src/packages.rs`): each needs where its packages are (`node_modules`, the module cache, the cargo registry, gems), which import is which package, and a file's outline |
+| C4 | done (engine: `packs/capabilities.toml`, `[[capability]]` in `.drift/flow.toml`, `flow.capabilities_start`, `flow.capabilities_poll`; docs/flow.md "Capabilities" and "The census over capabilities"; commands only, no window yet): ways are a function's own sites through the runtime's doors and through the packages C3 reads (`via` the package, `from` `package`, counted as sure where the site holds); what is not the folder's own code is left out (`ignore`, `node_modules`, `vendor`, `third_party`, `thirdparty`); a drift from before this refuses a `.drift/flow.toml` that has a `[[capability]]` |
 | C5 | not started |
 | C6 | not started |
 | C7 | not started |

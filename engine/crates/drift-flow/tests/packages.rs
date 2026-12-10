@@ -80,6 +80,7 @@ fn take_with(
         live,
         bounds: PackageBounds::default(),
         lasting: store,
+        left: &drift_flow::Left::default(),
     };
     let packages = read_packages(
         &asked,

@@ -315,6 +315,9 @@ struct ProjectFile {
     dependencies: std::collections::BTreeMap<String, Vec<String>>,
     #[serde(default, rename = "capability")]
     capabilities: Vec<crate::capability::CapabilityEntry>,
+    // What is left out of the folder's ways (`crate::left`).
+    #[serde(default)]
+    ignore: Vec<String>,
 }
 
 /// What is wrong with `text` as TOML, in one line: the line it is on,
@@ -436,6 +439,8 @@ pub struct Project {
     dependencies: std::collections::BTreeMap<String, Vec<String>>,
     /// Its own capabilities, as it writes them (`[[capability]]`).
     capabilities: Vec<crate::capability::CapabilityEntry>,
+    /// What it leaves out of its ways, as it writes it (`ignore`).
+    ignore: Vec<String>,
 }
 
 /// `file` as a requirement, if it can mean something.
@@ -609,6 +614,18 @@ impl Project {
                 read
             },
             capabilities: crate::capability::checked(file.capabilities)?,
+            ignore: {
+                if let Some(empty) = file
+                    .ignore
+                    .iter()
+                    .find(|entry| entry.trim().trim_start_matches('!').trim().is_empty())
+                {
+                    return Err(format!(
+                        "ignore has an entry that names nothing (\"{empty}\")"
+                    ));
+                }
+                file.ignore
+            },
         })
     }
 
@@ -618,6 +635,14 @@ impl Project {
     #[must_use]
     pub fn dependencies(&self) -> &std::collections::BTreeMap<String, Vec<String>> {
         &self.dependencies
+    }
+
+    /// What the folder leaves out of its ways, as it writes it: globs
+    /// from the folder, and those that start with `!`, which say a
+    /// path is its own ([`crate::Left`]).
+    #[must_use]
+    pub fn ignore(&self) -> &[String] {
+        &self.ignore
     }
 
     /// Its own capabilities, in the order it writes them: those that

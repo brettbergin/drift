@@ -183,6 +183,7 @@ fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         "problem": problem,
         "disable": project.disable(),
         "tests": project.tests(),
+        "ignore": project.ignore(),
         "look": bounds_json(&look.over(Bounds::default())),
         "look_set": look_set,
         "servers": look.servers.unwrap_or(false),

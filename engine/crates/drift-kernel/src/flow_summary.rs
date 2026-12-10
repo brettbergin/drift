@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use drift_flow::{
-    Arrival, Bounds, File, Known, Lasting, Origin, Packages, Reached, Readers, Scope, Spot,
+    Arrival, Bounds, File, Known, Lasting, Left, Origin, Packages, Reached, Readers, Scope, Spot,
     Summaries, summaries,
 };
 use drift_syntax::{Languages, Packs};
@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 
 use crate::commands::parse;
 use crate::flow::{
-    KeptFiles, Progress, Shared, catalogs_for, look_wanted, read_folder, tests_wanted,
+    KeptFiles, Progress, Shared, catalogs_for, left_wanted, look_wanted, read_folder, tests_wanted,
 };
 use crate::flow_packages::{Reading, packages_of};
 use crate::{CommandError, CommandSpec, Engine};
@@ -56,6 +56,9 @@ pub(crate) struct Taken {
     /// The packages the folder uses: a call of a name of one is an
     /// effect site among the files'.
     pub(crate) packages: Packages,
+    /// What the folder leaves out of its ways: files that are read
+    /// and followed like any other, and listed and counted nowhere.
+    pub(crate) left: Left,
 }
 
 /// A summary under way or over, and the folder it is of.
@@ -134,6 +137,7 @@ pub(crate) fn sum_up(
             all,
             files: read,
             packages,
+            left: left_wanted(root),
         },
         problems,
     ))
@@ -479,6 +483,7 @@ fn summary_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
             "unfinished": [],
             "places": 0,
             "counts": [],
+            "left_out": 0,
             "total": 0,
             "offset": offset,
             "functions": [],
@@ -488,6 +493,10 @@ fn summary_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         return Ok(answer);
     };
     let (all, files) = (&taken.all, &taken.files);
+    // What the folder leaves out is listed and counted nowhere here,
+    // unless it is the one file asked for.
+    let left = &taken.left;
+    let left_out = files.iter().filter(|file| left.out(&file.path)).count();
     let file = file.map(|path| from_root(&summed.root, &path));
     let wanted = |reach: &drift_flow::Reach| {
         effect
@@ -498,11 +507,10 @@ fn summary_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     let mut total = 0;
     let mut functions: Vec<Value> = Vec::new();
     for scope in all.scopes() {
-        if file
-            .as_deref()
-            .is_some_and(|path| files[scope.file].path != path)
-        {
-            continue;
+        match file.as_deref() {
+            Some(path) if files[scope.file].path != path => continue,
+            None if left_out > 0 && left.out(&files[scope.file].path) => continue,
+            _ => {}
         }
         let reached = all.reached(scope);
         if !reached.iter().any(wanted) {
@@ -543,7 +551,12 @@ fn summary_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     answer["truncated"] = json!(all.truncated);
     answer["unfinished"] = json!(all.unfinished);
     answer["places"] = json!(all.len());
-    answer["counts"] = json!(all.counts());
+    answer["counts"] = json!(if left_out == 0 {
+        all.counts()
+    } else {
+        all.counts_where(|scope| !left.out(&files[scope.file].path))
+    });
+    answer["left_out"] = json!(left_out);
     answer["total"] = json!(total);
     answer["functions"] = json!(functions);
     answer["packages"] = json!({

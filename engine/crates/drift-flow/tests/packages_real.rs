@@ -83,6 +83,7 @@ fn take(folder: &Path, store: Arc<dyn Lasting>) -> (Vec<File>, Packages, f64) {
         live: false,
         bounds: PackageBounds::default(),
         lasting: Some(store),
+        left: &drift_flow::Left::default(),
     };
     let started = Instant::now();
     let packages = read_packages(

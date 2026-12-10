@@ -582,3 +582,261 @@ fn a_lock_is_not_written_from_what_is_not_there() {
         "no_such_packages"
     );
 }
+
+/// Takes the census over capabilities and waits for it: what it says.
+fn census(engine: &mut Engine, args: Value) -> Value {
+    let id = run(engine, "flow.capabilities_start", args)["capabilities"]
+        .as_u64()
+        .expect("a census");
+    run(
+        engine,
+        "flow.capabilities_wait",
+        json!({"capabilities": id}),
+    );
+    let polled = run(
+        engine,
+        "flow.capabilities_poll",
+        json!({"capabilities": id}),
+    );
+    assert_eq!(polled["done"], json!(true), "{polled}");
+    polled
+}
+
+/// The way at `place` of the capability `name`, and the group it is in.
+fn way<'a>(polled: &'a Value, name: &str, place: &str) -> (&'a Value, &'a Value) {
+    let capability = polled["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|found| found["name"] == name)
+        .unwrap_or_else(|| panic!("no {name} in {polled}"));
+    for group in capability["groups"].as_array().unwrap() {
+        for way in group["ways"].as_array().unwrap() {
+            if way["place"] == place {
+                return (group, way);
+            }
+        }
+    }
+    panic!("no way {place} in {capability}")
+}
+
+#[test]
+fn the_census_over_capabilities_counts_a_packages_names_as_ways_through_it() {
+    let tree = Tree::new();
+    let (mut engine, workspace) = tree.open();
+    // With no summary handed, the census reads the folder as a
+    // summary does: its packages too.
+    let live = census(&mut engine, json!({"workspace": workspace}));
+    let (group, sync) = way(&live, "http", "main.py::sync");
+    assert_eq!(
+        json!({
+            "via": group["via"], "from": group["from"],
+            "version": group["version"], "language": group["language"],
+        }),
+        json!({"via": "fakehttp", "from": "package", "version": "1.2.3", "language": "python"})
+    );
+    assert_eq!(
+        (&sync["via"], &sync["from"], &sync["version"]),
+        (&json!("fakehttp"), &json!("package"), &json!("1.2.3"))
+    );
+    assert_eq!(
+        (&sync["sites"], &sync["sure_sites"]),
+        (&json!(2), &json!(2))
+    );
+    assert_eq!(
+        sync["shown"][0],
+        json!({
+            "effect": "net.http",
+            "module": "fakehttp",
+            "name": "get",
+            "at": {"line": 15, "column": 11, "end_line": 15, "end_column": 23},
+            "text": "page = fakehttp.get(url)",
+            "indent": 4,
+            "call": true,
+            "native": false,
+            "sure": true,
+            "origin": "read",
+            "certain": true,
+            "holds": true,
+            "package": {"name": "fakehttp", "version": "1.2.3", "how": "read"},
+        })
+    );
+    // By a method's name inside the package, and only read now: said,
+    // and not counted as sure.
+    let (group, workers) = way(&live, "subprocess", "main.py::workers");
+    assert_eq!(
+        (&group["via"], &group["from"]),
+        (&json!("crowd"), &json!("package"))
+    );
+    assert_eq!(
+        (&workers["sites"], &workers["sure_sites"], &workers["sure"]),
+        (&json!(1), &json!(0), &json!(false))
+    );
+    let site = &workers["shown"][0];
+    assert_eq!(
+        (
+            &site["sure"],
+            &site["origin"],
+            &site["certain"],
+            &site["holds"]
+        ),
+        (&json!(true), &json!("read"), &json!(false), &json!(false))
+    );
+    // A chain says the package's own calls, as `flow.why` does.
+    let id = run(
+        &mut engine,
+        "flow.capabilities_start",
+        json!({"workspace": workspace}),
+    )["capabilities"]
+        .as_u64()
+        .unwrap();
+    run(
+        &mut engine,
+        "flow.capabilities_wait",
+        json!({"capabilities": id}),
+    );
+    let chained = run(
+        &mut engine,
+        "flow.capabilities_poll",
+        json!({"capabilities": id, "capability": "subprocess", "chains": true}),
+    );
+    let (_, workers) = way(&chained, "subprocess", "main.py::workers");
+    let lines = strings(&workers["chains"][0]["lines"]);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Shell.flip reaches subprocess.run: proc")),
+        "{lines:?}"
+    );
+
+    // Handed a summary that is done, the same: one read, both ways.
+    let summary = run(
+        &mut engine,
+        "flow.summary_start",
+        json!({"workspace": workspace}),
+    )["summary"]
+        .as_u64()
+        .unwrap();
+    run(
+        &mut engine,
+        "flow.summary_wait",
+        json!({"summary": summary}),
+    );
+    let handed = census(
+        &mut engine,
+        json!({"workspace": workspace, "summary": summary}),
+    );
+    assert_eq!(handed["capabilities"], live["capabilities"]);
+
+    // The lock written: it is the record of what `crowd.pair` does,
+    // and the site holds.
+    let id = packaged(&mut engine, json!({"workspace": workspace}));
+    run(
+        &mut engine,
+        "flow.lock_write",
+        json!({"workspace": workspace, "packages": id}),
+    );
+    let locked = census(&mut engine, json!({"workspace": workspace}));
+    let (_, workers) = way(&locked, "subprocess", "main.py::workers");
+    assert_eq!(
+        (&workers["sites"], &workers["sure_sites"], &workers["sure"]),
+        (&json!(1), &json!(1), &json!(true))
+    );
+    let site = &workers["shown"][0];
+    assert_eq!(
+        (
+            &site["sure"],
+            &site["origin"],
+            &site["certain"],
+            &site["holds"]
+        ),
+        (&json!(true), &json!("lock"), &json!(false), &json!(true))
+    );
+    assert_eq!(site["package"]["how"], json!("lock"));
+    // And with nothing installed, by the lock alone, the same.
+    tree.uninstall();
+    let alone = census(&mut engine, json!({"workspace": workspace}));
+    assert_eq!(alone["capabilities"], locked["capabilities"]);
+}
+
+#[test]
+fn what_a_folder_leaves_out_is_listed_in_no_summary_and_is_no_way() {
+    let tree = Tree::new();
+    let app = tree.app();
+    fs::create_dir_all(app.join("thirdparty")).unwrap();
+    fs::write(
+        app.join("thirdparty/six.py"),
+        "import os\n\n\ndef home():\n    return os.getenv(\"HOME\")\n",
+    )
+    .unwrap();
+    fs::create_dir_all(app.join("gen")).unwrap();
+    fs::write(
+        app.join("gen/stubs.py"),
+        "import os\n\n\ndef stub():\n    return os.getenv(\"STUB\")\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join(".drift/flow.toml"),
+        "ignore = [\"gen/**\"]\n\n[dependencies]\npython = [\"../site-packages\"]\n",
+    )
+    .unwrap();
+    let (mut engine, workspace) = tree.open();
+    let id = run(
+        &mut engine,
+        "flow.summary_start",
+        json!({"workspace": workspace}),
+    )["summary"]
+        .as_u64()
+        .unwrap();
+    run(&mut engine, "flow.summary_wait", json!({"summary": id}));
+    let polled = run(
+        &mut engine,
+        "flow.summary_poll",
+        json!({"summary": id, "effect": "env", "limit": 500}),
+    );
+    assert_eq!(polled["left_out"], json!(2), "{polled}");
+    let files: Vec<&str> = polled["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|function| function["file"].as_str().unwrap())
+        .collect();
+    assert!(files.contains(&"main.py"), "{files:?}");
+    assert!(
+        !files
+            .iter()
+            .any(|file| file.starts_with("thirdparty/") || file.starts_with("gen/")),
+        "{files:?}"
+    );
+    // Asked for by its file, a file left out says what it has: it was
+    // read like any other.
+    let one = run(
+        &mut engine,
+        "flow.summary_poll",
+        json!({"summary": id, "file": "thirdparty/six.py"}),
+    );
+    assert_eq!(one["total"], json!(1), "{one}");
+    assert_eq!(one["functions"][0]["function"], json!("home"));
+    // And neither is a way of reading the configuration.
+    let counted = census(&mut engine, json!({"workspace": workspace, "summary": id}));
+    let config = counted["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|found| found["name"] == "config")
+        .expect("config");
+    let places: Vec<&str> = config["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|group| group["ways"].as_array().unwrap())
+        .map(|way| way["place"].as_str().unwrap())
+        .collect();
+    assert!(places.contains(&"main.py::elsewhere"), "{places:?}");
+    assert!(
+        !places
+            .iter()
+            .any(|place| place.starts_with("thirdparty/") || place.starts_with("gen/")),
+        "{places:?}"
+    );
+}

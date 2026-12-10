@@ -66,6 +66,7 @@ mod facts;
 mod graph;
 pub mod lasting;
 mod layout;
+mod left;
 mod link;
 mod lock;
 mod only;
@@ -98,6 +99,7 @@ pub use graph::{
 };
 pub use lasting::Lasting;
 pub use layout::{Layout, Said, Space, SpaceKind};
+pub use left::{KEPT_FOR_OTHERS, Left};
 pub use lock::{LOCK, Lock, LockChanges, Locked, LockedEffect, LockedHow, LockedName};
 pub use packages::{
     Asked as PackagesAsked, Binding, ClassOutline, ClassRead, Environment, Got, Held, Located,
@@ -112,6 +114,6 @@ pub use summary::{
     summaries,
 };
 pub use ways::{
-    CapabilityCensus, CapabilityWay, CapabilityWays, ViaFrom, ViaGroup, WaySite, WaysPage,
-    capability_census,
+    CapabilityCensus, CapabilityWay, CapabilityWays, ViaFrom, ViaGroup, WayPackage, WaySite,
+    WaysPage, capability_census, capability_census_of,
 };
