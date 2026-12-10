@@ -119,3 +119,38 @@ fn a_folder_with_nothing_to_record_and_no_lock_is_as_its_packages_are() {
     assert_eq!(ran.code, 0, "{ran:?}");
     assert!(!repo.root().join(".drift/effects.lock").exists(), "{ran:?}");
 }
+
+/// A function pointed at on its first line is that function, though
+/// the line starts with a word that is not in it (`export`).
+#[test]
+fn point_at_the_first_line_of_an_exported_function_is_that_function() {
+    let repo = Repo::new();
+    repo.write(
+        "lib/utils.ts",
+        "import * as crypto from \"crypto\";\n\nexport const randomHexString = (length: number): string => {\n  return crypto.randomBytes(Math.ceil(length / 2)).toString(\"hex\").slice(0, length);\n};\n",
+    );
+    repo.commit("first");
+    for line in ["3", "4"] {
+        let ran = repo.check(&["capabilities", "point", &format!("lib/utils.ts:{line}")]);
+        assert_eq!(ran.code, 0, "{ran:?}");
+        assert!(ran.out.contains("randomHexString"), "{ran:?}");
+    }
+}
+
+/// `capabilities --json` counts lines from 1, as `drift check --json`
+/// does (docs/gate.md).
+#[test]
+fn the_census_as_json_counts_lines_from_one() {
+    let repo = Repo::new();
+    repo.write(
+        "app.py",
+        "import os\n\n\ndef home():\n    return os.getenv(\"HOME\")\n",
+    );
+    repo.commit("first");
+    let ran = repo.check(&["capabilities", "--json", "--capability", "config"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let report: serde_json::Value = serde_json::from_str(&ran.out).expect("json");
+    let way = &report["capabilities"][0]["groups"][0]["ways"][0];
+    assert_eq!(way["place"], "app.py::home", "{report}");
+    assert_eq!(way["shown"][0]["at"]["line"], 5, "{way}");
+}

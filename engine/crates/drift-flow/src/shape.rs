@@ -537,6 +537,24 @@ fn parameters(tokens: &[Token], text: &str, family: &str) -> Vec<String> {
             open = Some(index);
             break;
         }
+        // What a generic is handed (`<P: AsRef<Path>>`, `<T extends
+        // X>`), before the parameters: passed over whole.
+        if here == "<" && index > 0 {
+            let mut depth = 0i32;
+            while index < tokens.len() {
+                match at(index) {
+                    "<" => depth += 1,
+                    ">" => depth -= 1,
+                    ">>" => depth -= 2,
+                    _ => {}
+                }
+                index += 1;
+                if depth <= 0 {
+                    break;
+                }
+            }
+            continue;
+        }
         if here == "=>" {
             // `x => x + 1`
             return index
@@ -1153,6 +1171,22 @@ mod tests {
         );
         assert_eq!(python.shape.parameters, ["rows", "options"]);
         assert!(!python.shape.returns);
+        // What a generic is handed is no parameter, and its bound no
+        // end of the name.
+        let generic = normalised(
+            "pub fn resolve_binary<P: AsRef<Path>>(prog: P) -> io::Result<PathBuf> { todo!() }",
+            "rust",
+            "resolve_binary",
+            &HashSet::new(),
+        );
+        assert_eq!(generic.shape.parameters, ["prog"]);
+        let typed = normalised(
+            "function first<T extends Map<string, number>>(items: T[], key: string): T {\n  return items[0];\n}",
+            "javascript",
+            "first",
+            &HashSet::new(),
+        );
+        assert_eq!(typed.shape.parameters, ["items", "key"]);
         let arrow = normalised("x => x + 1", "javascript", "", &HashSet::new());
         assert_eq!(arrow.shape.parameters, ["x"]);
         assert!(arrow.shape.returns);

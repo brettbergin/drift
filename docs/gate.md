@@ -660,6 +660,11 @@ drift capabilities choose CAP=PLACE[,PLACE] [PATH] [--package NAME]...
   nothing (`flow.capabilities_propose`). A place where nothing carries
   the capability is refused, exit 2.
 
+`--json` says what the engine answers, with every place (`line`,
+`column`, `end_line`, `end_column`) counted from 1, as `drift check
+--json` counts; the engine's own answers (`flow.capabilities_poll`)
+count from 0.
+
 Exit status: 0 done; 1 `sync --check` found the lock would change; 2
 the folder or what was asked cannot be read.
 

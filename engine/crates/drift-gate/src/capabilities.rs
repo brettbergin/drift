@@ -644,8 +644,37 @@ fn census_main(options: &Options) -> Result<(String, i32), String> {
     Ok((census_text(&folder, &found, options.all), EXIT_CLEAN))
 }
 
+/// `value` with every place in it counted from 1, as `drift check
+/// --json` counts (docs/gate.md): an object with a `line` and a
+/// `column` (and an `end_line` and `end_column`) is a place, which the
+/// engine counts from 0.
+fn from_one(value: &mut Value) {
+    match value {
+        Value::Object(object) => {
+            if object.get("line").is_some_and(Value::is_u64)
+                && object.get("column").is_some_and(Value::is_u64)
+            {
+                for key in ["line", "column", "end_line", "end_column"] {
+                    if let Some(at) = object.get(key).and_then(Value::as_u64) {
+                        object.insert(key.to_string(), json!(at + 1));
+                    }
+                }
+            }
+            for inner in object.values_mut() {
+                from_one(inner);
+            }
+        }
+        Value::Array(all) => all.iter_mut().for_each(from_one),
+        _ => {}
+    }
+}
+
+/// What the engine answered, as `--json` says it: places counted from
+/// 1.
 fn pretty(value: &Value) -> String {
-    let mut text = serde_json::to_string_pretty(value).unwrap_or_default();
+    let mut value = value.clone();
+    from_one(&mut value);
+    let mut text = serde_json::to_string_pretty(&value).unwrap_or_default();
     text.push('\n');
     text
 }
@@ -837,11 +866,27 @@ fn point_main(options: &Options, file: &str, line: u64) -> Result<(String, i32),
         .count();
     let id = census(&mut opened, None)?;
     let limit = if options.all { 200 } else { 10 };
-    let pointed = run(
-        &mut opened.engine,
-        "flow.capability_point",
-        json!({"capabilities": id, "file": file, "line": line - 1, "column": column, "limit": limit}),
-    )?;
+    let mut point = |column: usize| {
+        run(
+            &mut opened.engine,
+            "flow.capability_point",
+            json!({"capabilities": id, "file": file, "line": line - 1, "column": column,
+                   "limit": limit}),
+        )
+    };
+    // The line's first word may be outside the function it starts
+    // (`export const f = (..) => {`): then its last, which is in it.
+    let pointed = match point(column) {
+        Ok(pointed) => pointed,
+        Err(why) => {
+            let last = written.trim_end().encode_utf16().count().saturating_sub(1);
+            if last > column {
+                point(last).map_err(|_| why)?
+            } else {
+                return Err(why);
+            }
+        }
+    };
     if options.json {
         return Ok((pretty(&pointed), EXIT_CLEAN));
     }
