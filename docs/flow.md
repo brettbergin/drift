@@ -651,7 +651,7 @@ part of that plan: a file's own sites, by the runtime's names, in
 Python, JavaScript, TypeScript, TSX, Go, Rust and Ruby. What a
 function reaches through the functions it calls is "Effect
 summaries", below; what a package the folder uses reaches is
-"Dependencies", below that, for Python and Go so far.
+"Dependencies", below that, for Python, Go and Rust so far.
 Python is shown first; Rust and Ruby say what is called in their own
 ways, below.
 
@@ -745,7 +745,7 @@ And nowhere else:
   `axios.get(url)` have no effect in a file read alone
   (`flow.effects`). In a folder a call of a package's name is a site
   by what the package was read to reach (Dependencies, below), for
-  Python and Go so far.
+  Python, Go and Rust so far.
 - A name handed to the function it is used in is that function's
   (`def wait(time): time.sleep(1)`, `func wait(time clock)`), and so
   is one a function declares before it uses it (`http := client()`,
@@ -1199,17 +1199,17 @@ calls followed 12 deep through re-exports; what is left out is said
 
 **Other languages.** A language is given packages by a locator
 (`Locator` in `engine/crates/drift-flow/src/packages.rs`,
-`packages_python.rs` for Python, `packages_go.rs` for Go): where its
-packages are, which import is which package, which files of one are
-read, and either the outline of a file (Python's classes and their
-bases, what is bound at its top) or a reading of its own (Go). A
-locator may know the folder it is for (`for_folder`: Go's `go.mod`),
-say what a file imports and what a call is of in its own way
-(`imports`, `called`), and read a package itself (`read`); each has
-a default, which is Python's way. JavaScript needs `node_modules` and
-each package's `package.json` (`main`, `exports`); Rust
-`~/.cargo/registry` by `Cargo.lock`; Ruby its gems by
-`Gemfile.lock`.
+`packages_python.rs` for Python, `packages_go.rs` for Go,
+`packages_rust.rs` for Rust): where its packages are, which import is
+which package, which files of one are read, and either the outline of
+a file (Python's classes and their bases, what is bound at its top) or
+a reading of its own (Go, Rust). A locator may know the folder it is
+for (`for_folder`: Go's `go.mod`, Rust's `Cargo.toml` and
+`Cargo.lock`), say what a file imports and what a call is of in its
+own way (`imports`, `called`), and read a package itself (`read`);
+each has a default, which is Python's way. JavaScript needs
+`node_modules` and each package's `package.json` (`main`, `exports`);
+Ruby its gems by `Gemfile.lock`.
 
 ### Go
 
@@ -1326,6 +1326,132 @@ done by reflection or by `go:linkname`. What can be wrong the other
 way: a constructor's type is all of its methods (`gin.Default` is
 every method of `Engine`, `RunQUIC` and its ciphers too), and a value
 of the module's own with a door's method name is taken by name.
+
+### Rust
+
+A Rust program's crates are read where cargo put them, by the same
+rules of what holds and of the lock as Python's packages. The lock
+names a crate by the name its code writes (`serde_json`, a dash as
+`_`, a renamed dependency by its new name), with the version
+`Cargo.lock` has (`language = "rust"`, `name = "reqwest"`, `version =
+"0.12.28"`), and a name the folder calls by its path with dots:
+`reqwest.blocking.get`, `postgres.Client.connect`. No `cargo` is run.
+
+**Which crate.** A path the folder calls whose first name is a crate
+it depends on, by any of its `Cargo.toml` files (`[dependencies]`,
+`[workspace.dependencies]`, and `[target.'cfg(..)'.dependencies]`
+whose `cfg` holds, below) or its `Cargo.lock`. A package of the
+folder's own (each `Cargo.toml` a workspace lists) and a path
+dependency inside the folder are its own code; `std`, `core` and
+`alloc` are the table's; a type (`String::new`) is no crate.
+
+**Where it is.** In this order:
+
+1. a path dependency outside the folder: that folder;
+2. `vendor/<package>` of the folder (`cargo vendor`), or
+   `vendor/<package>-<version>`;
+3. what `[dependencies] rust = [...]` of `.drift/flow.toml` lists,
+   each laid out as the registry;
+4. the registry: each `$CARGO_HOME/registry/src/*/`, else
+   `~/.cargo/registry/src/*/`, as drift was started, a crate as
+   `<package>-<version>` there.
+
+A git dependency is not looked for: it is unknown, as a crate in no
+registry is. The version is the one `Cargo.lock` says the folder's
+own packages use, else one a crate found so far uses, else the
+highest in the lock or the registry. Two versions of one crate in
+one folder are one: the folder's (`wrap` built with `dual` 1.1 is
+read with the folder's `dual` 1.0).
+
+**What is read.** The crate's library: its root (`[lib] path`, else
+`src/lib.rs`) and the `.rs` files in the folder of it, each a module
+by its path (`src/blocking/mod.rs` is `reqwest.blocking`), and a
+`mod name { }` in one a module too. Not read: `main.rs`, `build.rs`,
+`bin`, `tests`, `examples`, `benches`, a module declared under a
+`cfg` that does not hold (`#[cfg(test)] mod tests;`), a file a
+`#[cfg_attr(windows, path = "..")]` names, and modules called
+`wasm`, `wasi`, `windows` or `win32`, which are most often declared
+behind a macro that says so (`if_wasm! { mod wasm; }`). A file a
+`#[path]` that holds names is the module it declares. Inside a file,
+an item, an `impl` or a module under a `cfg` that does not hold, or
+`#[test]`, is left out. What holds is what is built for Linux or a
+Mac on a 64-bit machine, every feature on: `unix`, `target_os =
+"linux"` or `"macos"`, `target_arch = "x86_64"` or `"aarch64"`, any
+`feature`; `test`, `windows`, `doc` and `miri` do not. A `-sys`
+crate, and one whose `Cargo.toml` says `links`, is not read: it is
+`native`, and so is every name of it the folder calls.
+
+**How it is read.** A crate is one package of the lock. A function
+is a place (`get`), a method `Type::method`, and a `struct`, `enum`
+or `trait` a class with the methods each `impl` of it writes. A
+`pub use` hands a name on (`pub use self::async_impl::Client`), a
+`pub use x::*` every name of `x`, and a `type` names another; a
+`use` and a `pub use` written inside braces a macro is handed at a
+module's top (`if_hyper! { .. }`, a branch of `cfg_if!` that holds)
+count as the module's. A path a function calls is written out from
+its crate by the file's `use`s (and `crate::`, `self::`, `super::`,
+`Self::`), and followed where it is: a function of the crate, a
+door of the table (std, `libc`, `ring`, ...: the file's own sites),
+or a name of another crate, read on demand as Python's packages are.
+A method is followed by the type of what it is called on, as far as
+the crate writes it, certainly: `self` and its fields, what a
+function is handed, `let x: T`, `let x = T::new()?` by what the
+function is written to give back (through `Result` and any `..Result`,
+`Option`, `Box`, `Arc`, `Rc`, `Mutex`, `Pin` and their like),
+`T { .. }`, `s.parse::<T>()`, and a chain of those
+(`ClientBuilder::new().build()`). A method of another crate's type is
+that crate's name (`tokio_postgres.Config.connect`). Then:
+
+- A call on a value whose type is not written anywhere it is read
+  from (a trait object, a generic `T: Read`, a closure's), and a
+  trait's method, is followed by the method's name among the crate's
+  types, with Python's safeguards: those of the calling module first,
+  at most three types and sixteen methods, and never a name every
+  value tends to have (`new`, `clone`, `read`, `write`, `get`,
+  `send`, `poll`, ...). What it reaches is not certain.
+- A function declared in an `extern "C"` block is `native` where it
+  is called.
+- A macro of the crate's own that calls a path with the name it is
+  handed (`macro_rules! syscall { ($fn: ident ..) => { libc::$fn(..)
+  } }`, as mio, socket2 and their like write) is that path where it
+  is called: `syscall!(socket(..))` is `libc::socket`, the table's
+  door.
+
+**Constructors.** As in Go: a function the folder calls that gives
+back a type of its crate (`fn new() -> Self`, `fn open(..) ->
+RedisResult<Client>`, `fn get(url) -> Request`) has the effects of
+every method of the type's own `impl`s (not of the traits it
+implements), certain as each is. The chain says so:
+
+```text
+fakehttp-1.2.0/src/client.rs:19  Client::new calls Client::connect (of the Client it gives back)
+fakehttp-1.2.0/src/client.rs:36  Client::connect reaches std::net::TcpStream::connect: net.raw
+```
+
+So `reqwest::Client::new()` reaches `net.raw` through its connector:
+reqwest, hyper-util, socket2, then `libc::bind` in socket2's
+`syscall!`.
+
+**What is missed.** Whatever a macro writes, calls or wraps, but the
+`syscall!` above: an item written inside a macro's braces is not
+read at all (tokio writes most of `tokio::net` inside `cfg_net! {
+}`, so `tokio::net::TcpStream::connect` is not found and a chain
+through it ends there), nor is a `thread_local!` or a `lazy_static!`
+(`rand::thread_rng` reaches nothing), nor what `println!`-like macros
+of a crate's own do. What goes through a trait (`tower::Service`,
+`AsyncRead`, `RngCore`) beyond the by-name rule; what goes through a
+closure, a channel or another thread (`reqwest::blocking` hands each
+request to a thread of its own: `reqwest::blocking::get` reaches no
+`net`); a trait's default method; a derive; generic code
+(`impl<T: Read> ..`); a `cfg` written on a statement or an
+expression; a crate's `build.rs` and what it compiles (a crate whose
+`build.rs` uses `cc` or `cmake` is `native`, by that alone). Crypto
+written in Rust itself (`sha2`, `aes-gcm`, rustls's own) reaches no
+door, by the table's design: `sha2::Sha256::digest` is nothing.
+What can be wrong the other way: every feature is on, so a crate
+built with only one TLS stack is read with each (rustls and
+native-tls); files for a Mac are read with those for Linux; and a
+constructor's type is all of its methods.
 
 ## The effects lock
 
