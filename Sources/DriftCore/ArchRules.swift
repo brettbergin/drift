@@ -32,10 +32,13 @@ public enum ArchRules {
         public var uncertain: Int
         /// How many the folder's `.drift/accepted.toml` accepts.
         public var accepted: Int
+        /// The capability it holds to its places (`capability =`), if it
+        /// is one over a capability.
+        public var capability: String?
 
         public init(
             name: String, from: String, to: String, through: String?, by: String? = nil, calls: String? = nil,
-            onlyIn: [String] = [], broken: Int, uncertain: Int = 0, accepted: Int = 0
+            onlyIn: [String] = [], broken: Int, uncertain: Int = 0, accepted: Int = 0, capability: String? = nil
         ) {
             self.name = name
             self.from = from
@@ -47,10 +50,11 @@ public enum ArchRules {
             self.broken = broken
             self.uncertain = uncertain
             self.accepted = accepted
+            self.capability = capability
         }
 
         private enum CodingKeys: String, CodingKey {
-            case name, from, to, through, by, calls, onlyIn, broken, uncertain, accepted
+            case name, from, to, through, by, calls, onlyIn, broken, uncertain, accepted, capability
         }
 
         public init(from decoder: any Decoder) throws {
@@ -65,21 +69,24 @@ public enum ArchRules {
             broken = try container.decodeIfPresent(Int.self, forKey: .broken) ?? 0
             uncertain = try container.decodeIfPresent(Int.self, forKey: .uncertain) ?? 0
             accepted = try container.decodeIfPresent(Int.self, forKey: .accepted) ?? 0
+            capability = try container.decodeIfPresent(String.self, forKey: .capability)
         }
 
         /// What it requires, as a sentence, whatever kind it is
-        /// (`Assertions.sentence`).
+        /// (`Assertions.sentence`; `CapabilitiesConsole.heldSentence`).
         public var said: String {
-            Assertions.sentence(from: from, to: to, through: through, byValue: by == "value", calls: calls, onlyIn: onlyIn)
+            if let capability { return CapabilitiesConsole.heldSentence(capability, onlyIn: onlyIn) }
+            return Assertions.sentence(from: from, to: to, through: through, byValue: by == "value", calls: calls, onlyIn: onlyIn)
         }
 
         /// What breaks one of its kind, in a word: a path, a write, a
         /// call.
         func breaks(many: Bool) -> String {
+            if capability != nil { return many ? "calls" : "call" }
             switch Assertions.Kind.of(from: from, through: through, calls: calls) {
-            case .onlyHere: many ? "calls" : "call"
-            case .everyWrite: many ? "writes" : "write"
-            default: many ? "paths" : "path"
+            case .onlyHere: return many ? "calls" : "call"
+            case .everyWrite: return many ? "writes" : "write"
+            default: return many ? "paths" : "path"
             }
         }
     }
@@ -108,10 +115,14 @@ public enum ArchRules {
         /// The callee with what it is sent to, where the engine says.
         public var shown: String?
         public var onlyIn: [String]
+        /// For a call that carries a capability where it may not be: what
+        /// it carries, why, and what to use.
+        public var capability: CapabilityBreak?
         public var path: Flow.Path
 
         private enum CodingKeys: String, CodingKey {
             case requirement, through, by, uncertain, accepted, said, file, at, fingerprint, calls, callee, shown, onlyIn, path
+            case capability
         }
 
         public init(from decoder: any Decoder) throws {
@@ -129,6 +140,7 @@ public enum ArchRules {
             callee = try container.decodeIfPresent(String.self, forKey: .callee)
             shown = try container.decodeIfPresent(String.self, forKey: .shown)
             onlyIn = try container.decodeIfPresent([String].self, forKey: .onlyIn) ?? []
+            capability = try container.decodeIfPresent(CapabilityBreak.self, forKey: .capability)
             path = try container.decode(Flow.Path.self, forKey: .path)
         }
 

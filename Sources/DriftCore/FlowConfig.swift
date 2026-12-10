@@ -102,6 +102,9 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
         /// Of a sink: whether what it is handed builds a command, so
         /// that it is never judged fixed.
         public var builds: Bool
+        /// Of a family the packs once listed and no pack's rule is of
+        /// any more: the capability it is read as. It has no symbols.
+        public var capability: String?
 
         public init(
             as role: Role, name: String, kind: String, framework: String? = nil, language: String? = nil,
@@ -157,10 +160,17 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
         public var onlyIn: [String]
         /// What it names that no rule is.
         public var unknown: [String]
+        /// The capability it holds to its places (`capability =`), if it
+        /// is one over a capability: then it has no ends and no `calls`.
+        public var capability: String?
+        /// Of one over a capability: whether every package its calls go
+        /// through is to be recorded in the lock.
+        public var noUnrecorded: Bool
 
         public init(
             name: String, from: String, to: String, through: String? = nil, message: String? = nil,
-            by: String? = nil, calls: String? = nil, onlyIn: [String] = [], unknown: [String] = []
+            by: String? = nil, calls: String? = nil, onlyIn: [String] = [], unknown: [String] = [],
+            capability: String? = nil, noUnrecorded: Bool = false
         ) {
             self.name = name
             self.from = from
@@ -171,10 +181,12 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
             self.calls = calls
             self.onlyIn = onlyIn
             self.unknown = unknown
+            self.capability = capability
+            self.noUnrecorded = noUnrecorded
         }
 
         private enum CodingKeys: String, CodingKey {
-            case name, from, to, through, message, by, calls, onlyIn, unknown
+            case name, from, to, through, message, by, calls, onlyIn, unknown, capability, noUnrecorded
         }
 
         public init(from decoder: any Decoder) throws {
@@ -188,6 +200,8 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
             calls = try container.decodeIfPresent(String.self, forKey: .calls)
             onlyIn = try container.decodeIfPresent([String].self, forKey: .onlyIn) ?? []
             unknown = try container.decodeIfPresent([String].self, forKey: .unknown) ?? []
+            capability = try container.decodeIfPresent(String.self, forKey: .capability)
+            noUnrecorded = try container.decodeIfPresent(Bool.self, forKey: .noUnrecorded) ?? false
         }
 
         /// Which kind of assertion it is.
@@ -198,9 +212,12 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
         /// Whether its mark is passed only by what it made.
         public var byValue: Bool { by == "value" }
 
-        /// It, as a sentence: "Paths from request to sql pass auth".
+        /// It, as a sentence: "Paths from request to sql pass auth"; one
+        /// over a capability, "Calls that carry http are made only in
+        /// ...".
         public var sentence: String {
-            Assertions.sentence(from: from, to: to, through: through, byValue: byValue, calls: calls, onlyIn: onlyIn)
+            if let capability { return CapabilitiesConsole.heldSentence(capability, onlyIn: onlyIn) }
+            return Assertions.sentence(from: from, to: to, through: through, byValue: byValue, calls: calls, onlyIn: onlyIn)
         }
 
         /// The edit that writes it, called `was` before if it was
@@ -259,6 +276,9 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
     public var most: Bounds
     public var rules: [Rule]
     public var requirements: [Requirement]
+    /// The capabilities the folder goes by: drift's, with the folder's
+    /// own over them. Nil from an engine that says none.
+    public var capabilities: [CapabilitiesConsole.Defined]?
     public var reviews: Reviews
     public var reviewsPath: String
     /// Everything wrong with the rules.

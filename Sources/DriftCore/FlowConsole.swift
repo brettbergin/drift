@@ -18,6 +18,7 @@ public enum FlowConsole {
         case overview
         case rules
         case requirements
+        case capabilities
         case reviews
         case look
 
@@ -26,6 +27,7 @@ public enum FlowConsole {
             case .overview: "Overview"
             case .rules: "Sources & Sinks"
             case .requirements: "Assertions"
+            case .capabilities: "Capabilities"
             case .reviews: "Reviews"
             case .look: "Look"
             }
@@ -37,6 +39,7 @@ public enum FlowConsole {
             case .overview: "gauge.with.dots.needle.33percent"
             case .rules: "arrow.triangle.branch"
             case .requirements: "checkmark.shield"
+            case .capabilities: "square.stack.3d.up"
             case .reviews: "checklist"
             case .look: "scope"
             }
@@ -64,6 +67,8 @@ public enum FlowConsole {
             guard !config.requirements.isEmpty else { return nil }
             if let broken, broken > 0 { return "\(config.requirements.count) \u{b7} \(broken) broken" }
             return "\(config.requirements.count)"
+        case .capabilities:
+            return CapabilitiesConsole.sideCount(config)
         case .reviews:
             let all = config.reviews.fine + config.reviews.fix
             return all == 0 ? nil : "\(all)"
@@ -184,6 +189,7 @@ public enum FlowConsole {
         if rule.overridden { parts.append("overridden by this folder") }
         if let argument = rule.argument { parts.append("judges argument \(argument)") }
         if rule.builds { parts.append("builds a command") }
+        if let capability = rule.capability { parts.append("read as the capability \(capability)") }
         return parts.joined(separator: " · ")
     }
 

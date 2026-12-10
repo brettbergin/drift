@@ -592,6 +592,8 @@ public enum Assertions {
         public var ways: [Way]
         public var libraries: [String]
         public var callees: [Callee]
+        /// Of a family read as a capability: its name (`encryption`).
+        public var capability: String?
 
         /// "Encryption (cipher)"; a folder's own family is its kind alone.
         public var heading: String {
@@ -601,6 +603,12 @@ public enum Assertions {
         /// "4 ways, 10 uses".
         public var counts: String {
             "\(count(ways.count, "way", "ways")), \(count(uses, "use", "uses"))"
+        }
+
+        /// "4 ways, 10 uses", and the capability it is read as where it
+        /// is one.
+        public var countsReadAs: String {
+            capability.map { "\(counts)\(dot)read as the capability \($0)" } ?? counts
         }
 
         /// What it calls in all: "AES.new 2, Fernet 2".

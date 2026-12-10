@@ -55,7 +55,7 @@ public enum EditorMenu {
         [("edit.cut", .selection), ("edit.copy", .selection), ("edit.paste", .nothing)],
         [("flow.goes_from_here", .nothing), ("flow.reaches_here", .nothing), ("flow.origin", .nothing),
          ("flow.mark_source", .name), ("flow.mark_sink", .name), ("flow.mark_check", .name),
-         ("flow.sanction", .nothing)],
+         ("flow.sanction", .nothing), ("flow.point_capability", .nothing), ("flow.why_capability", .nothing)],
         [("git.blame_line", .nothing), ("git.function_history", .nothing), ("git.stage_change", .change),
          ("git.discard_change", .change)],
     ]
