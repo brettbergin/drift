@@ -1,5 +1,230 @@
 # Capabilities, held to real code
 
+## After the fixes
+
+**The six repositories were run again after the fixes, and 22 of the
+23 false sites no longer block.** None of them is refused when
+committed new. The one that still holds is
+`md2man.Render` in the GitHub CLI (`internal/docs/man.go:103`), read
+as configuration. go-md2man calls `os.Getenv("MD2MAN_DEBUG")` itself,
+directly, so the effect is certain. It is only a debug switch, and no
+fix in this round reaches it. The two misses now
+refuse: `exec.Command` in `func gitCmd(..) *exec.Cmd`, and a door in a
+Python or TypeScript function whose types name its module. The agent
+was refused in all six repositories, with `git commit` and with
+`--no-verify`. The sanctioned way and moved debt went through in all
+six. Adoption left 0 new blocking breaks everywhere.
+The hook's refusal of one `exec.Command` in the GitHub CLI is now 23
+lines, where it was 707.
+
+December 2026, drift 0.1.61 with the fixes (the commits after
+92e1313), release build, the same machine and the same commits of the
+six repositories. The copies were made again, with the same
+dependencies: flask's `.venv` with the same six packages,
+juice-shop's `node_modules` with the same thirteen (270 packages),
+`go mod download` and `cargo fetch`.
+
+What changed in drift, each with its test (the commits say which
+expectations changed, and why):
+
+- A guess never holds, even when the lock records it. A `certain =
+  false` effect blocks only once a person declares it.
+- A package's call carries the capability of its certain effects
+  before its guessed ones. A certain effect outweighed by a heavier
+  guess is said and does not hold.
+- What a Go or Rust constructor reaches only through its type's
+  methods is a guess.
+- Rust's `OpenOptions::new`, `File::options` and `libc::open` are
+  never sure writes. The door key that marks them is `unsure = true`
+  (docs/packs.md).
+- A function's header hands it its parameters' names, not the names
+  in their types or defaults.
+- The hook prints, on a pass, one line for each use in the change
+  that drift is not sure of, then a summary. On a refusal it prints
+  what blocks and only the new not-sure uses, with a count of the
+  older ones. `--all` prints everything.
+- `capabilities sync` says which calls the lock it writes would make
+  break. `--accept` accepts them as debt. With nothing to record and
+  no lock it writes nothing, and `--check` exits 0.
+- The census leaves out `.github`, `benches` and `benchsuite`, and
+  the `#[cfg(test)]` items and `mod tests` of a Rust file.
+  `capabilities point` finds an exported TypeScript function from its
+  first line, `capabilities --json` counts lines and columns from 1,
+  and a Rust generic's parameters are read.
+
+### The 23 false sites, read again
+
+| Site | Before | After |
+|---|---|---|
+| flask `helpers.py:528`, `:582` (`send_file`, `send_from_directory`) | hashing, holds | no break: the call carries files read (certain), and the guessed `crypto.digest` no longer decides it |
+| flask `sansio/scaffold.py:280` (`jinja2.FileSystemLoader`) | hashing, holds | no break |
+| juice-shop `validateDependencies.ts:24` (2), `validatePreconditions.ts:116`, `:121` (semver) | config, holds | not sure: "by a method's name inside the package, as .drift/effects.lock records it (certain = false): a guess, not sure until a person declares it" |
+| gocli `prompter.go:75`, `:191`, `:207`, `:251`, `:272`, `:290` (huh) | subprocess, holds | not sure (the constructor's methods are a guess) |
+| gocli `api/client.go:287` (`HandleHTTPError`) | http, holds | not sure |
+| gocli `sigstore.go:116`, `:355` (`root.NewTrustedRootFromJSON`) | config, holds | not sure |
+| gocli `internal/docs/man.go:103` (`md2man.Render`) | config, holds | **still holds**: see above |
+| ripgrep `walk.rs:2092`, `:2104`, `:2163`, `:2208` (`same_file::Handle`) | files-write, holds | not sure |
+
+Committed new in a new file: `send_file` (flask), `semver.satisfies`
+(juice-shop), `huh.NewInput` (gocli) and `Handle::from_path`
+(ripgrep) all went through. The last three were each said by the hook
+on one line, for example:
+
+```
+drift gate: not sure: lib/supported.ts:4:10: one way to read configuration: Read configuration with solve (lib/challengeUtils.ts)
+  why: semver.satisfies reaches env (semver 7.8.6, lock; through process.env); by a method's name inside the package, as .drift/effects.lock records it (certain = false): a guess, not sure until a person declares it
+drift gate (pre-commit): passed; 1 not sure in this change (said above; it does not block).
+```
+
+### Adoption
+
+Each repository's census leaders were chosen again in the same way.
+Most choices were the same as in the first run. For gocli and
+ripgrep the census now leads with other functions, because
+`.github`, `benches` and `mod tests` are left out.
+
+| Repository | Chosen | Accepted (before) | Not sure (before) | `drift check` after |
+|---|---|---|---|---|
+| flask | config `get_debug_flag`, hashing `auth.register`, http `Flask.run` | 18 (20) | 0 (0) | exit 0, 0 new |
+| sqlmap | files-write, hashing, random, http, config as before | 255 (255) | 4 (4) | exit 0, 0 new |
+| juice-shop | config `solve`, files-write `replaceInFile`, random `randomHexString`, http `notify` | 98 (102) | 6 (0) | exit 0, 0 new |
+| gocli | config `client.New`, files-write `script/ghmock/store.go::openState`, subprocess `script/ghmock/gitcmd.go::localGit`, http `Client.REST` | 304 (388) | 174 (149) | exit 0, 0 new |
+| ripgrep | config `try_resolve_binary`, subprocess `build.rs::set_git_revision_hash`, files-write `scripts/copy-examples` | 28 (50) | 4 (0) | exit 0, 0 new |
+| gitlab | as before | 986 (984) | 0 (0) | exit 0, 0 new |
+
+Each `choose` took 0.2 s (flask) to 6.0 s (gitlab). The census, cold
+then warm, took 2.4 / 0.2 s (flask), 5.5 / 3.3 (sqlmap), 14.6 / 2.6
+(juice-shop), 16.5 / 6.4 (gitlab), 28.1 / 3.3 (gocli) and 59.5 / 2.4
+(ripgrep). A cold run reads the packages from disk for the first
+time.
+
+What moved in the census, and why:
+
+- flask config 10 -> 11 ways: `cli.load_dotenv`
+  (`os.environ`, in a function with a typed parameter) is seen.
+  Hashing 6 -> 3: `send_file`, `send_from_directory` and
+  `FileSystemLoader` are no longer hashing.
+- gocli http 96 ways, 28 sure -> 65, 1. The sure ones were under
+  `.github/`, now left out, or went through go-gh's constructors,
+  now a guess. Files-write 98 -> 81, because `.github` is left out.
+- ripgrep files-write 28 ways, 25 sure -> 4, 1: the `mod tests`
+  helpers are left out, and `same_file::Handle` is not sure.
+  Subprocess 7 -> 5, because `benchsuite` is left out.
+- gitlab config 275 -> 277 and juice-shop config 32 -> 33: calls in
+  functions with typed parameters or defaults are seen.
+
+Still wrong in the census: gocli's top ways to write a file, run a
+program and draw a random number are in `script/ghmock`, a mock
+server for its tests. ripgrep's top way to write a file is
+`scripts/copy-examples`, a script with no extension. Neither
+directory is left out by name.
+
+### Accepted sites, read by eye
+
+The same classes as below (true, arguable, false).
+
+| Repository | 20 drawn: true, arguable, false | Every package site that holds: true, arguable, false |
+|---|---|---|
+| flask | 11, 8, 0 (all 18) | 1, 8, 0 of 9 (before: 1, 8, 3 of 12) |
+| sqlmap | 19, 1, 0 | none |
+| juice-shop | 20, 0, 0 | none (before: 0, 2, 4 of 6) |
+| gocli | 19, 1, 0 | 26, 15, 1 of 42 (before: 50, 11, 12 of 73) |
+| ripgrep | 26, 2, 0 (all 28) | 0, 2, 0 of 2 (before: 0, 3, 4 of 7) |
+| gitlab | 20, 0, 0 | none |
+
+The arguable ones are the same kind as before: `click.Option`,
+`is_running_from_reloader`, `run_simple`, termcolor's `stdout`, go-gh's
+config directories, gojq's `$ENV`, the spinner, glamour's theme and
+the clipboard. Twelve of ripgrep's 28 are test helpers inside a `mod
+tests` (`wfile`, `mkdirp`). The census leaves them out, but the gate
+still checks them, as it checks any code that is not a test file.
+
+### An agent, through the hooks
+
+| Repository | 1. A new direct use (`--no-verify` too) | 2. The sanctioned way | 3. Debt moved within its file |
+|---|---|---|---|
+| flask | `os.environ[..]`: refused, 0.5 s | `get_debug_flag()`: passed | `get_load_dotenv` to the end: passed |
+| sqlmap | `http.client.HTTPSConnection`: refused, 3.1 s | `Interactsh()._request`: passed | `postgres_passwd` to the end: passed |
+| juice-shop | `fetch(url, {method: 'POST'})`: refused, 4.3 s | `notify(..)`: passed | `writeToFile` to the end: passed |
+| gocli | `exec.Command("git", ..)`: refused, 3.9 s | `c.REST(..)`: passed | `isUnderHomebrew` to the end: passed |
+| ripgrep | `std::process::Command::new`: refused, 3.2 s | `grep::cli::resolve_binary`: passed | `threads_from_env` to the end: passed |
+| gitlab | `Net::HTTP.get`: refused, 6.3 s | `Gitlab.http_proxy_env?`: passed | `enforce_gitaly_request_limits?` past the next: passed |
+
+The misses, and the other edges:
+
+| Repository | Commit | Before | After |
+|---|---|---|---|
+| gocli | `exec.Command` in `func gitCmd(args ...string) *exec.Cmd` | passed, missed | refused (subprocess) |
+| gocli | `http.Get` in `func fetch(url string) (*http.Response, error)` | passed, missed | refused (http) |
+| flask | `os.environ[..]` in `def where(path: os.PathLike) -> str` | passed, missed | refused (config) |
+| sqlmap | `os.urandom` in a function typed with `subprocess.CompletedProcess` and `os.PathLike` | not tried | refused (random) |
+| juice-shop | `https.get` in `function get(url: string, agent: https.Agent)` | passed, missed | refused (http) |
+| gocli | `http.DefaultClient.Do(req)` in `func do(req *http.Request)` | passed, said as not sure | refused (http): `http` was taken for a parameter's name, and `http.DefaultClient.Do` is a door |
+| gocli | `c.Get(url)` on a `*http.Client` parameter | passed, said by `drift check` only | passed; the hook says it on one line |
+| ripgrep | `OpenOptions::new().write(true)` in a new file | refused as a write | passed; said as not sure |
+| flask | `requests.post`, requests installed, not in the lock | passed, said by nobody | the same: the hook checks the staged files written out, with no `.venv`, so a package read only live is not seen. After `sync` it is said as not sure (configuration, outweighed by its guessed HTTP) |
+
+What the hook printed, in full. A pass with nothing unsure printed
+one line, `drift gate (pre-commit): passed; 0 not sure in this
+change.`. A pass with something unsure printed three lines (the
+example above). This is the GitHub CLI's refusal:
+
+```
+drift check: 1 break of this folder's assertions, new in this change.
+
+1. Assertion "one way to run another program" is broken at pkg/cmd/ping/ping.go:6:9
+   Its message: Run another program with localGit (script/ghmock/gitcmd.go)
+   breaks: subprocess (Subprocesses): exec.Command is called here, outside script/ghmock/gitcmd.go::localGit
+   why: os/exec.Command reaches proc (a door of the runtime)
+   use: localGit (script/ghmock/gitcmd.go), defined at script/ghmock/gitcmd.go:348
+   Here: pkg/cmd/ping/ping.go:6:9: return exec.Command("git", "status").Run()
+   Fingerprint: 2c2055b370b2e667
+
+Not blocking: 304 accepted, not listed (--all lists them).
+
+Not sure (drift could not tell that these calls do what their capability is; these do not block):
+  pkg/cmd/ping/ping.go:6:9: one way to run another program: Run another program with localGit (script/ghmock/gitcmd.go)
+    why: os/exec.Cmd.Run reaches proc (a door of the runtime); the call is not sure to be of it
+
+174 not sure from before this change, not listed (--all lists them).
+...
+drift gate (pre-commit): nothing was committed.
+```
+
+`capabilities sync --check` on sqlmap and GitLab, which have no lock
+and nothing to record, says "no package to record, and no
+.drift/effects.lock: nothing is written." and exits 0. `capabilities
+point lib/utils.ts:178` now answers `randomHexString`. ripgrep's
+`resolve_binary<P: AsRef<Path>>(prog: P)` "takes prog".
+
+### Flow's paths
+
+Flow's paths were read on pristine copies of flask (6 paths),
+juice-shop (95) and sqlmap (500, and 500 with `limit = 3000`), at
+92e1313 and after the fixes. Every path's JSON is the same. The fix
+most likely to move them was the one to what a function is handed,
+which Flow reads too. On these three corpora it moved none.
+
+### What is still open
+
+- `md2man.Render`: an effect certainly in a package and incidental
+  to the call still decides its capability.
+- A package read only live is not seen by the hook, since the staged
+  files are checked where its install is not. Record it with `sync`.
+- The gate checks a Rust file's own tests (`mod tests`), which the
+  census leaves out.
+- The census still leads with tooling that has no conventional
+  directory name (`script/ghmock`, `scripts/copy-examples`).
+- Two `not sure` fingerprints of one file with the same requirement
+  and callee are one, so a second such use in a file already counted
+  is not said by the hook as new.
+- Python, JavaScript and Ruby constructors still reach all of their
+  class's methods as certain. Only Go's and Rust's were made a guess.
+
+---
+
+What follows is the first run, before the fixes, as it was written.
+
 An agent that adds a second way to do a held capability, written the
 way agents write it (`os.environ[...]`, `fetch(...)`,
 `http.client.HTTPSConnection`, `exec.Command`,
