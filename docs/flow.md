@@ -573,9 +573,9 @@ environment, another program, the clock, randomness, a cipher or a
 digest, a database, standard output, native code. Each pack names its
 language's doors in `effects.toml` (docs/packs.md), and
 docs/capabilities.md says what effects are for. This is the first
-part of that plan: only a file's own sites, by the runtime's names.
-What a function reaches through the functions it calls, and what a
-library reaches, are not worked out yet.
+part of that plan: a file's own sites, by the runtime's names. What
+a function reaches through the functions it calls is the next
+section's; what a library reaches is not worked out yet.
 
 ```python
 import os
@@ -637,6 +637,141 @@ sources and sinks), and are judged from what the file's tree said as
 marks are: a table changed reads no file through again, unless what
 changed is which doors are doors by a mention. `flow.effects` answers
 with one file's.
+
+## Effect summaries
+
+A function has the effects of what it calls. `flow.summary_start`
+takes every effect site up the calls a look follows (imports, a
+language server's answers, then names) and says, for each function of
+the folder, each effect it reaches: how many calls away the door is,
+the chain of calls that gets there, and whether every link of the
+chain is **sure**. It says; nothing blocks on it. What is sure here is
+what a requirement over capabilities will hold a folder to
+(docs/capabilities.md), and what is not sure is counted and never a
+reason to stop a commit.
+
+```python
+# app/doors.py
+def fetch(url):
+    return urllib.request.urlopen(url)   # net.http, here: depth 0
+
+# app/client.py
+from app.doors import fetch
+def get(url):
+    return fetch(url)                    # net.http, sure, depth 1
+
+# app/jobs.py
+def nightly(worker):
+    return worker.fetch("/nightly")      # net.http, not sure: by name
+```
+
+**Places.** Effects are summed up for each function that has a name,
+and for the top of each file (what is written in no function). A call
+or a site belongs to the innermost function with a name that it is
+written in: what a lambda or a closure does, the function it is
+written in does. A function with a name written inside another is a
+place of its own, and the outer one reaches what it does only by
+calling it.
+
+**A sure call.** A call is a sure link of a chain when one of these
+holds, and the function it is to has a name:
+
+- a language server said what it reaches (`calls`, as `flow.start`
+  takes them), and that is one function;
+- the file's imports say (`from app.doors import fetch`, or
+  `client.get(...)` of a module it imports), the name is imported from
+  one place, and the file it names has one function of that name,
+  which is no method. The import has to name the file by a path: one
+  written from the importing file (`.doors`), the file's path from the
+  top of the folder or from beside the importing file, or the end of
+  its path in more than one name (`app.doors` for `src/app/doors.py`).
+  A single name that only ends the file's path (`import yaml`, with a
+  `tools/deep/yaml.py`) may be a library the folder does not hold;
+- it is a bare name (`fetch(url)`), the calling file has one function
+  of that name, which is no method, and the name is nothing a
+  function round the call is handed and nothing the file puts a value
+  in;
+- it is a call on the function's own (`self.run()`, `this.run()`,
+  `cls.run()`, `Self::run()`), and the calling file has one function
+  of that name: a method, written in the class the caller is written
+  in.
+
+Every other call a look would follow is followed and is not sure: a
+name matched in another file with no import to say so, a name several
+functions have, a method of a value (`worker.fetch()`), a bare name
+that could only be a method. A name alone is not followed at all
+where the file says it is something else: the call is itself a door
+(`open(path)` beside a class with an `open` method), or is written as
+a call of another module or type (`json.loads` is not the folder's
+`loads`), as the census leaves those out.
+
+**A sure site.** A site is sure as its file said (Effects, above),
+unless the file's import of the door's package is worked out to be a
+file of the folder's: `import random` beside a `random.py`, or
+anywhere a `random.py` could be the module meant. Which of the two a
+program gets is decided where it is started, so the site is said and
+is not sure in a summary.
+
+**The chain.** An effect is sure for a function when there is a chain
+from it to a door in which every call is sure and the site is; the
+chain kept is then the shortest such. Where there is none, the
+shortest chain of any calls is kept and the effect is not sure. A
+sure chain is kept before a shorter one that is not. Chains are found
+nearest the door first, so a function that calls itself, or one that
+calls it back, ends like any other. Each step of a chain says its
+file, its function, where the call is and its line, what is called,
+the function that was worked out to be, how (`import`, `server`,
+`name`), and whether it is sure; the chain ends at the site: the
+door's module and name, where it is, and its line.
+
+**Bounds.** A chain is kept with at most `depth` calls (8, or the
+folder's `[look] depth`, or what `flow.summary_start` is asked). An
+effect further away than that is still said, with the start of its
+chain and no door (`cut`), and is not sure. The work is at most two
+passes over the folder's calls for each effect, and is bounded (51
+million calls looked at, which no folder drift has read comes near);
+where it runs out, the effects not yet followed are named
+(`unfinished`) and a function has of them only what it does itself.
+Either way `truncated` says a bound was met. An effect is never left
+out without that being said.
+
+**Crossings and wrappers.** A function's own sites, grouped by the
+package the door is of (`urllib` of `urllib.request`; empty for the
+language's own names) and by effect, are where the folder's code
+crosses its edge there (`crossings`). `callers` is how many calls
+elsewhere in the folder are worked out to be to the function, and
+`unsure_callers` how many of those are not sure; one with callers is
+a `wrapper`.
+
+`flow.summary_poll` answers a page at a time (50 functions unless
+asked, at most 500), narrowed by `file`, by `effect` (`net` is every
+effect under it), and by `sure`; `counts` says for each effect how
+many places reach it surely and how many not, over the whole folder.
+`flow.why` answers for one place: of a call, what it reaches, and of
+the function round it, each effect with its chain, as steps and as
+lines to show:
+
+```
+app/api.py:6  profile calls client.get
+app/client.py:6  get calls fetch
+app/doors.py:9  fetch reaches urllib.request.urlopen: net.http
+```
+
+Summaries are worked out from what is kept of each file (its
+functions, calls, imports and sites): nothing is parsed again that a
+look or a census has read. On sqlmap (584 files, 5,000 functions,
+36,000 calls) they take 0.15 s once the files are read, and on a
+GitLab checkout (8,300 files, 56,000 functions, 255,000 calls) 0.6 s.
+
+What is not followed, and so is missed: a function handed on and
+never called by name (`map(fetch, urls)`), a class made (`Client()`
+runs its `__init__`), a call through a value whose type nobody said,
+and what runs because a module is imported. What can be sure and
+wrong: a method called on `self` that a class written elsewhere
+replaces, and a name bound some way a file's text does not show at
+its top or in what a function is handed (a loop's name, a `with`).
+In a language whose imports are not read (Go, Rust, Ruby), a call
+from one file to another is by name, and so never sure.
 
 ## A folder's own rules: .drift/flow.toml
 
@@ -1138,6 +1273,11 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.review`  | `workspace`, `fingerprint`, `verdict?` (`fine` or `fix`; left out takes it back), `note?`, `title?` | `{path, changed}` |
 | `flow.catalog` | `workspace`                                       | `{languages, disabled, requirements, problems}`: for each language, its family and the rules in force, its `marks` among them; each rule the folder switches off, as `{name, language, kind, framework, as}`; and what the folder requires |
 | `flow.effects` | `doc`, or `path` and `text?` (left out: the file is read) | `{language, effects, problems}`: each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native}` (Effects, above) |
+| `flow.summary_start` | `workspace`, `depth?`, `calls?`             | `{summary, listing}`: a number for the folder's effect summaries (Effect summaries, above). A folder has one at a time |
+| `flow.summary_poll` | `summary`, and any of `file`, `effect`, `sure`, `chains`, `offset`, `limit` | `{done, cancelled, phase, files, read, tests_left_out, problems, truncated, unfinished, places, counts, total, offset, functions}`: `phase` is `reading`, `following`, `done`, or `cancelled`; each function as `{file, function, place, at, effects, crossings, wrapper, callers, unsure_callers}`, each effect `{effect, sure, depth, cut}`, with `chain`, `door` and `lines` if `chains` |
+| `flow.why`     | `summary`, `file`, `line`, `column`, `effect?`    | `{call, function, truncated, unfinished}`: what the call written there reaches, and the function round it, each effect with its `chain`, `door` and `lines` |
+| `flow.summary_cancel` | `summary`                                  | Calls it off and forgets it |
+| `flow.summary_wait` | `summary`                                    | For tests: does not answer until the summaries are done |
 | `flow.config`  | `workspace`                                       | Everything that sets what is looked for, as one thing (above) |
 | `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire` |
 | `flow.config_try` | `workspace`, `as`, `language`, `query?`, `symbols?` | `{places, truncated, problem}`: where the rule would find its places, nothing written |
