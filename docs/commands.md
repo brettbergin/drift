@@ -950,7 +950,7 @@ Try a Flow Rule: Finds the places one rule, not yet written, would find in a fol
 
 ### `flow.effects`
 
-A File's Effects: The effect sites of one file: each call its imports say is a call of one of its runtime's doors (`packs/<language>/effects.toml`: the network, files, the environment, another program, the clock, randomness, a cipher or digest, a database, standard output, native code), and each mention of a door whose mention is the effect (`os.environ`). Of an open document as it stands, or of a path with its text, or of a file as it is on disk. A library that reaches a door is none: only the runtime's own names are, and a few compiled packages for `crypto.*` and `db`. Answers at once: one file is read.
+A File's Effects: The effect sites of one file: each call its imports say is a call of one of its runtime's doors (`packs/<language>/effects.toml`: the network, files, the environment, another program, the clock, randomness, a cipher or digest, a database, standard output, native code), and each mention of a door whose mention is the effect (`os.environ`). Of an open document as it stands, or of a path with its text, or of a file as it is on disk. A library that reaches a door is none: only the runtime's own names are, and a few compiled packages for `crypto.*`, `random.secure` and `db`. Answers at once: one file is read.
 
 - Access: `read`
 - Changes: nothing
