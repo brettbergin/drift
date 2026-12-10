@@ -55,8 +55,12 @@ use crate::effects::{self, Written};
 use crate::lock::{Lock, Locked, LockedEffect, LockedHow, LockedName};
 use crate::{EffectHow, EffectSite, File, Kept, Lasting, Origin, Readers, indent, own, shown};
 
+#[path = "packages_go.rs"]
+mod go;
 #[path = "packages_python.rs"]
 mod python;
+#[path = "packages_rust.rs"]
+mod rust;
 
 /// What changes what [`PackageRead`] holds: kept ones of another
 /// number are read again.
@@ -68,6 +72,16 @@ const READ: u32 = 1;
 pub struct Environment {
     /// `$VIRTUAL_ENV`, where it is set.
     pub virtual_env: Option<PathBuf>,
+    /// `$GOMODCACHE`, where it is set: Go's module cache.
+    pub go_mod_cache: Option<PathBuf>,
+    /// The first folder of `$GOPATH`, where it is set: its `pkg/mod`
+    /// is the module cache when `$GOMODCACHE` is not.
+    pub go_path: Option<PathBuf>,
+    /// `$CARGO_HOME`, where it is set: cargo's registry is in it.
+    pub cargo_home: Option<PathBuf>,
+    /// The home folder of whoever runs drift: `~/go` and `~/.cargo`
+    /// are in it.
+    pub home: Option<PathBuf>,
 }
 
 /// How far packages are read.
@@ -238,12 +252,66 @@ pub trait Locator: Send + Sync {
     /// The names in `body`, a function's text, whose values are
     /// written to be made by a call.
     fn typed(&self, body: &str) -> Vec<Typed>;
+    /// This locator as it is for the folder at `folder`, where what a
+    /// folder says changes which import is which package (Go's
+    /// `go.mod`, Rust's `Cargo.toml` and `Cargo.lock`). None, the
+    /// default: the same for every folder.
+    fn for_folder(
+        &self,
+        _folder: &Path,
+        _listed: &[String],
+        _environment: &Environment,
+    ) -> Option<Box<dyn Locator>> {
+        None
+    }
+    /// The modules `file`, one of the folder's, imports, as it writes
+    /// them. The default: what its imports say.
+    fn imports(&self, file: &File) -> Vec<String> {
+        file.facts
+            .imports
+            .iter()
+            .map(|import| import.module.clone())
+            .collect()
+    }
+    /// What the call `call` of `file`, one of the folder's, is a call
+    /// of, written out from its package (`requests.get`): each thing
+    /// it may be, and whether the file says only one. The default: by
+    /// what the file imports.
+    fn called(&self, file: &File, call: usize) -> Option<(Vec<String>, bool)> {
+        let facts = &file.facts;
+        let written = Written {
+            functions: &facts.functions,
+            imports: &facts.imports,
+            text: &facts.text,
+            said: None,
+        };
+        let call = facts.calls.get(call)?;
+        effects::imported_name(&call.callee, call.bytes.start, &written)
+    }
+    /// What `located`, whose files are `sources` read into `files`,
+    /// comes to, where this language reads a package its own way;
+    /// `doors` are its pack's. None, the default: it is read as
+    /// [`Outline`] and [`Locator::typed`] say.
+    fn read(
+        &self,
+        _located: &Located,
+        _sources: &Sources,
+        _files: &[Arc<File>],
+        _doors: &[crate::Door],
+        _bounds: &PackageBounds,
+    ) -> Option<PackageRead> {
+        None
+    }
 }
 
 /// Every language's locator.
 #[must_use]
 pub fn locators() -> Vec<Box<dyn Locator>> {
-    vec![Box::new(python::Python::default())]
+    vec![
+        Box::new(python::Python::default()),
+        Box::new(go::Go::default()),
+        Box::new(rust::Rust::default()),
+    ]
 }
 
 // ---- What reading one package comes to ----
@@ -396,12 +464,14 @@ impl CallDoors {
             if door.module.contains('*') {
                 continue;
             }
+            // Rust's `std::fs` is written out as every name is.
+            let module = door.module.replace("::", ".");
             for name in &door.names {
                 if name == "*" {
-                    made.whole.push((door.module.clone(), door.effect.clone()));
+                    made.whole.push((module.clone(), door.effect.clone()));
                 } else {
                     made.named
-                        .entry(format!("{}.{name}", door.module))
+                        .entry(format!("{module}.{}", name.replace("::", ".")))
                         .or_insert_with(|| door.effect.clone());
                 }
             }
@@ -485,7 +555,7 @@ impl<'a> World<'a> {
             return Target::Missing;
         };
         let Some((&package, &read)) = self.packages.get_key_value(top) else {
-            return Target::Outside(name.to_string());
+            return self.resolve_path(name, hops);
         };
         let mut at = if read.modules.contains_key(top) {
             Target::Module(package, top.to_string())
@@ -499,6 +569,56 @@ impl<'a> World<'a> {
         };
         let mut seen = top.len();
         for part in parts {
+            seen += 1 + part.len();
+            at = match at {
+                Target::Module(package, module) => {
+                    self.member(package, read, &module, part, name, seen, hops)
+                }
+                Target::Class(package, class) => self.method(package, class, part, hops + 1),
+                Target::Value(_, _, Some(class)) => {
+                    self.resolve(&format!("{class}.{part}"), hops + 1)
+                }
+                Target::Native(_) => return Target::Native(name.to_string()),
+                Target::Outside(outside) => Target::Outside(format!("{outside}.{part}")),
+                Target::Place(..) | Target::Value(..) | Target::Missing => Target::Missing,
+            };
+            if at == Target::Missing {
+                return at;
+            }
+        }
+        at
+    }
+
+    /// `name`, of a package whose name is a path and not its first
+    /// name (Go's `github.com/a/b`): the longest package it is in, the
+    /// longest module of it that it starts with, then names.
+    fn resolve_path(&self, name: &str, hops: usize) -> Target<'a> {
+        let starts = |whole: &str| {
+            name.strip_prefix(whole)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '/']))
+        };
+        let Some((&package, &read)) = self
+            .packages
+            .iter()
+            .filter(|(package, _)| starts(package))
+            .max_by_key(|(package, _)| package.len())
+        else {
+            return Target::Outside(name.to_string());
+        };
+        let Some(module) = read
+            .modules
+            .keys()
+            .filter(|module| {
+                name.strip_prefix(module.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+            })
+            .max_by_key(|module| module.len())
+        else {
+            return Target::Missing;
+        };
+        let mut at = Target::Module(package, module.clone());
+        let mut seen = module.len();
+        for part in name[module.len()..].split('.').skip(1) {
             seen += 1 + part.len();
             at = match at {
                 Target::Module(package, module) => {
@@ -2136,15 +2256,25 @@ fn read_one(
     if all.stopped {
         return None;
     }
-    let doors = CallDoors::new(readers.doors(pack));
-    let read = build(
-        locator,
-        &located.name,
-        &sources,
-        &all.files,
-        &doors,
-        &asked.bounds,
-    );
+    let read = locator
+        .read(
+            &located,
+            &sources,
+            &all.files,
+            readers.doors(pack),
+            &asked.bounds,
+        )
+        .unwrap_or_else(|| {
+            let doors = CallDoors::new(readers.doors(pack));
+            build(
+                locator,
+                &located.name,
+                &sources,
+                &all.files,
+                &doors,
+                &asked.bounds,
+            )
+        });
     if let (Some(lasting), Some(key)) = (&asked.lasting, key)
         && let Ok(bytes) = serde_json::to_vec(&read)
     {
@@ -2189,8 +2319,11 @@ pub fn read(
         ..Packages::default()
     };
     for locator in locators() {
+        let empty: Vec<String> = Vec::new();
+        let listed = asked.listed.get(locator.language()).unwrap_or(&empty);
+        let scoped = locator.for_folder(asked.folder, listed, asked.environment);
         read_language(
-            locator.as_ref(),
+            scoped.as_deref().unwrap_or(locator.as_ref()),
             asked,
             files,
             languages,
@@ -2213,6 +2346,20 @@ pub fn read(
     all.sites
         .sort_by_key(|(file, site)| (*file, site.bytes.start));
     all
+}
+
+/// The package of `packages` the name `name`, written out from its
+/// package, is of: the longest that it starts with, then a dot or
+/// (in a language whose packages are paths) a slash.
+fn package_named(packages: &BTreeSet<String>, name: &str) -> Option<String> {
+    packages
+        .iter()
+        .filter(|package| {
+            name.strip_prefix(package.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '/']))
+        })
+        .max_by_key(|package| package.len())
+        .cloned()
 }
 
 /// Where one call of a name is.
@@ -2250,8 +2397,8 @@ fn read_language(
     // What the folder imports, and the names of it that it calls.
     let mut imported: BTreeSet<String> = BTreeSet::new();
     for &index in &written {
-        for import in &files[index].facts.imports {
-            if let Some(package) = locator.package_of(&import.module)
+        for module in locator.imports(&files[index]) {
+            if let Some(package) = locator.package_of(&module)
                 && !locator.runtime(&package)
             {
                 imported.insert(package);
@@ -2271,23 +2418,17 @@ fn read_language(
     });
     let mut calls: BTreeMap<String, BTreeMap<String, Vec<CallOf>>> = BTreeMap::new();
     for &index in &written {
-        let facts = &files[index].facts;
-        let written = Written {
-            functions: &facts.functions,
-            imports: &facts.imports,
-            text: &facts.text,
-            // What a Rust file names (`use`), which no package read here has.
-            said: None,
-        };
-        for (at, call) in facts.calls.iter().enumerate() {
-            let Some((names, sure)) =
-                effects::imported_name(&call.callee, call.bytes.start, &written)
-            else {
+        for at in 0..files[index].facts.calls.len() {
+            let Some((names, sure)) = locator.called(&files[index], at) else {
                 continue;
             };
             for name in names {
-                let top = name.split('.').next().unwrap_or(&name).to_string();
-                if imported.contains(&top) && name != top {
+                // The package it is of: the longest the folder
+                // imports that it starts with.
+                let Some(top) = package_named(&imported, &name) else {
+                    continue;
+                };
+                if name != top {
                     calls
                         .entry(top)
                         .or_default()
@@ -2784,12 +2925,33 @@ impl Packages {
         self.packages.iter().find(|package| package.name == name)
     }
 
+    /// The package the module `module` (a site's, written out from
+    /// its package) is of: the longest whose name it is or starts
+    /// with, then a dot or a slash (Go's `github.com/a/b/sub`).
+    #[must_use]
+    pub fn owner(&self, module: &str) -> Option<&Used> {
+        self.packages
+            .iter()
+            .filter(|package| {
+                module
+                    .strip_prefix(package.name.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '/']))
+            })
+            .max_by_key(|package| package.name.len())
+    }
+
     /// What the name `name`, written out from its package, reaches,
     /// if the folder calls it.
     #[must_use]
     pub fn name(&self, name: &str) -> Option<(&Used, &UsedName)> {
-        let top = name.split('.').next()?;
-        let package = self.package(top)?;
+        let package = self
+            .packages
+            .iter()
+            .filter(|package| {
+                name.strip_prefix(package.name.as_str())
+                    .is_some_and(|rest| rest.starts_with(['.', '/']))
+            })
+            .max_by_key(|package| package.name.len())?;
         let used = package.names.iter().find(|used| used.name == name)?;
         Some((package, used))
     }
