@@ -799,11 +799,16 @@ impl Locator for JavaScript {
                 }
             }
         }
+        // What its entries lead to is read first; then, where it says
+        // nothing of what may be imported, the rest of it, but for a
+        // minified file nothing leads to (a build for browsers, kept
+        // beside the code).
+        let mut rest: Vec<String> = Vec::new();
         if found.manifest.exports.is_none() {
             let any_js = everything
                 .iter()
                 .any(|path| code(path) && !typescript(path));
-            entries.extend(
+            rest.extend(
                 everything
                     .iter()
                     .filter(|path| code(path) && (!any_js || !typescript(path)))
@@ -811,12 +816,27 @@ impl Locator for JavaScript {
             );
         }
         let mut queue: std::collections::VecDeque<String> = entries.into_iter().collect();
+        let mut led = true;
         let mut taken: BTreeSet<String> = BTreeSet::new();
         let (mut bytes, mut left_out, mut minified) = (0u64, 0usize, 0usize);
-        while let Some(path) = queue.pop_front() {
-            if !taken.insert(path.clone()) || !code(&path) {
+        loop {
+            let Some(path) = queue.pop_front() else {
+                if !led || rest.is_empty() {
+                    break;
+                }
+                led = false;
+                queue.extend(rest.drain(..));
+                continue;
+            };
+            if taken.contains(&path) || !code(&path) {
                 continue;
             }
+            if !led
+                && fs::read_to_string(found.dir.join(&path)).is_ok_and(|text| minified_text(&text))
+            {
+                continue;
+            }
+            taken.insert(path.clone());
             let file = found.dir.join(&path);
             let size = fs::metadata(&file).map_or(0, |data| data.len());
             if sources.files.len() >= bounds.files

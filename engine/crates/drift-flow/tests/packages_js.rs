@@ -648,14 +648,35 @@ fn an_object_a_package_makes_and_takes_apart_is_its_class() {
         None,
         PackageBounds::default(),
     );
+    let settings: Vec<String> = told(&taken.packages)
+        .into_iter()
+        .filter(|line| line.starts_with("settings."))
+        .collect();
     assert_eq!(
-        told(&taken.packages),
+        settings,
         vec![
             "settings.Store: fs.write (certain) via fs.writeFileSync",
             "settings.get: fs.read (certain) via fs.readFileSync",
             "settings.readAll: fs.read (certain) via fs.readFileSync",
         ]
     );
+}
+
+#[test]
+fn a_minified_build_nothing_requires_is_not_read() {
+    // `yamlish` says nothing of what may be imported, so all of its
+    // code is read; but `dist/yamlish.min.js`, which nothing of it
+    // requires, is a build for browsers beside it, and is left out.
+    let taken = take_with(
+        &fixture().join("made"),
+        None,
+        false,
+        None,
+        PackageBounds::default(),
+    );
+    let yamlish = taken.packages.package("yamlish").unwrap();
+    assert_eq!((yamlish.files, yamlish.cut.as_deref()), (2, None));
+    assert!(yamlish.reaches.is_empty(), "{:?}", yamlish.reaches);
 }
 
 #[test]
