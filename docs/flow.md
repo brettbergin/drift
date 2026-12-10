@@ -198,6 +198,56 @@ ever a fixed string.
   resolved by name. A call through a module from outside the folder
   is the library's however far in it goes: `os.path.join` is as
   `os.getcwd` is.
+- **A call in Go goes to the package the import names.** A package
+  is a folder, and an import names one by a path. The `module` line
+  of a `go.mod` says what the paths under its folder start with (a
+  folder may hold several, each its own module); a path under none of
+  them is a copy kept under `vendor`, or is outside the folder and is
+  not followed (`fmt.Println`, `errors.New`). Under no `go.mod`, a
+  path that starts with a host's name is the one folder, beside the
+  importing file or above it, that ends as the path does: two that
+  do, or none, and the call is resolved by name. `store.Load(x)` is
+  then the function `Load` of that folder's files, by the name the
+  file gives the package (`st "example.com/shop/store"`) or the one
+  the package gives itself: no method, and nothing of its
+  `_test.go` files. A name of the package that is no function (a
+  type written as a call) reaches nothing. A bare `load(x)` is a
+  function of the calling file's own package: one in the calling
+  file is in this file, as before; one in another file of the
+  package is told by name among the package's (`resolved.how` is
+  `name`, `same_file` false) and trusted as an import is. Several
+  (one for each system, under build tags) are each a candidate. A
+  test's functions are only a test's to call. A package taken in
+  bare (`import . "..."`) gives its functions to bare names too. A
+  method of a value (`disk.Save()`) is resolved by name.
+- **A call sent to a constant in Ruby goes to that class's own
+  method.** `Billing::Invoice.create(x)` is to `create` as
+  `Billing::Invoice` has it of its own (`def self.create`, one
+  written in `class << self`, or any method of a module that says
+  `extend self` or a bare `module_function`), wherever in the folder
+  that class or module is opened; no file's path is gone by. The
+  constant is looked for as Ruby looks: from the classes and modules
+  the call is written in, outward (`Invoice.create` written inside
+  `module Billing` is `Billing::Invoice` if the folder opens one),
+  then from the top; `::Invoice` is the top's. One such method is by
+  import; the same method written where the class is opened twice is
+  one of two. A method the class does not write itself (one it
+  inherits, one a library gives it, `new`), a constant the folder
+  does not open, a call sent to a value and a call sent to nothing
+  are resolved by name, as before.
+- **Rust's paths are worked out, and switched off.** The code is
+  there (`drift-flow/src/resolve.rs`) and its tests hold it
+  (`tests/resolve_rust.rs`): `crate::a::b::f()`, `self::`, `super::`,
+  a module of the file (`store::load()`), a name `use` brings in,
+  followed through what a module hands on with `pub use` and through
+  a glob, a function written in an `impl` of a type (`Disk::open()`),
+  and another crate of the folder by its package's name
+  (`kit_tools::wipe()`, from each `Cargo.toml`), each to the file the
+  module is (`src/a/b.rs`, `src/a/b/mod.rs`, a `mod b { }`). It is
+  off (`RUST`, in that file) because the axum app's two calls of a
+  name `use` brings in are held to be told by name in
+  `tests/apps.rs`: until that is decided, a call in Rust is resolved
+  by name, as below.
 - **Any other call is resolved by name.** `self.db.run(q)` is a call to `run`.
   A function called `run` in the calling file is taken to be the one
   meant. Failing that, every function of that name in a language of
@@ -232,8 +282,15 @@ ever a fixed string.
   TypeScript, and TSX are one family; Python, Go, Rust, and Bash are each
   their own.
 
+What Go's packages and Ruby's constants say is read once for a look,
+from what each file's scan kept (its imports, its `package`, the
+classes, modules and methods a catalog's `spaces` query finds, what
+each call is sent to) and from each `go.mod` and `Cargo.toml` beside
+the files read or above them. No call looks at a file again.
+
 Trust is a number from 0 to 1: 0.9 for a call to a function by
-import, 0.8 for one to a function in the calling file by name, 0.6
+import (and for one to a function of the calling file's own package
+in Go), 0.8 for one to a function in the calling file by name, 0.6
 for one elsewhere, divided by the number of candidates; 0.95 for a
 call a server worked out, divided by the number of functions it
 named; 0.9 for a function written inside another; and a hop that
@@ -524,10 +581,15 @@ symbols = ["*.execute", "sqlalchemy.text"]
 ```
 
 - `functions`, `calls`, and `imports` are tree-sitter queries over
-  the pack's grammar. Imports are understood for Python and the
-  JavaScript family; a catalog without `imports` resolves every call
-  by name. Go's are read for effects only (below): its calls are
-  still resolved by name. An import's module captured as `@path` too
+  the pack's grammar. Imports are understood for Python, the
+  JavaScript family and Go; a catalog without `imports` resolves
+  every call by name. `spaces` is a query for what functions are
+  written in: all of one as `@space`, its name as `@name`, and what
+  it is as `@module` (Rust's `mod name { }`, Ruby's `class` and
+  `module`), `@type` (Rust's `impl`, a Go method), or `@own` (Ruby's
+  `class << self` and `def self.name`); and the package a file says
+  it is of as `@package` (Go). Calls between files in Go and Ruby
+  are worked out from them (What a path is, above). An import's module captured as `@path` too
   is one the file knows by the last part of its path when it gives it
   no name: Go's `"net/http"` is `http`, `"math/rand/v2"` is `rand`. A function several patterns find is one function, with a
   name if any of them gives it one. A function captured as `@local`
@@ -876,6 +938,14 @@ holds, and the function it is to has a name:
   its path in more than one name (`app.doors` for `src/app/doors.py`).
   A single name that only ends the file's path (`import yaml`, with a
   `tools/deep/yaml.py`) may be a library the folder does not hold;
+- in Go, the file's import names a package of the folder
+  (`store.Load(x)`) that has one function of the name, or a bare name
+  is of one function of the calling file's own package; and the name
+  the call starts with is nothing a function round the call is
+  handed and nothing the file puts a value in;
+- in Ruby, it is sent to a constant the folder opens
+  (`Billing::Invoice.create(x)`), and that class or module has one
+  method of the name of its own, in all the folder;
 - it is a bare name (`fetch(url)`), the calling file has one function
   of that name, which is no method, and the name is nothing a
   function round the call is handed and nothing the file puts a value
@@ -959,15 +1029,18 @@ and what runs because a module is imported. What can be sure and
 wrong: a method called on `self` that a class written elsewhere
 replaces, and a name bound some way a file's text does not show at
 its top or in what a function is handed (a loop's name, a `with`).
-In a language whose imports are not read for calls (Go, Rust, Ruby),
-a call from one file to another is by name, and so never sure: Go's
-imports and Rust's `use`s say which door a call is (Effects, above),
-and not yet which function of the folder's. In Ruby what is called
-is kept as the method's name alone, so a call is a sure link only
-where it is sent to nothing or to `self`: to a function written at
-the top of the file, or, from a method, to a method of the same
-class of the same kind (`def self.` to `def self.`). A call sent to
-anything else (`store.load`) is to a value.
+In Rust a call from one file to another is by name, and so never
+sure: its `use`s say which door a call is (Effects, above), and
+which function of the folder's a path names is worked out but
+switched off (What a path is, above). In Go a method of a value is
+by name. In Ruby what is called is kept as the method's name alone,
+so a call is a sure link only where it is sent to a constant the
+folder opens, as above, or to nothing or to `self`: to a function
+written at the top of the file, or, from a method, to a method of
+the same class of the same kind (`def self.` to `def self.`). A call
+sent to anything else (`store.load`) is to a value. What can be sure
+and wrong in Ruby: a method of a class's own that a module prepended
+to its own replaces.
 
 ## A folder's own rules: .drift/flow.toml
 
@@ -1257,7 +1330,8 @@ four ways" is four entries to read, and one to choose.
   A call written in a closure is its function's: the outermost
   function with a name.
 - **Callers are worked out as a look works out calls**: by what the
-  file imports, then by name. A function of the same name that another
+  file imports (in Go by its packages, in Ruby by the constant a
+  call is sent to), then by name. A function of the same name that another
   file imports from somewhere else is not a caller, nor is a call
   written as a call of another module the file imports (`json.loads`
   is not `signing.py`'s `loads`) or of another type (`HeaderMap::new()`
@@ -1579,7 +1653,8 @@ functions the server named).
 - It does not ask a language server who calls whom itself: it takes
   what it is handed (`calls`).
 - It does not follow `export ... from`, a class that is imported and
-  then called on (`User.create()`), or a module found through a path
+  then called on in Python or JavaScript (`User.create()`), a method
+  a Ruby class inherits, a `replace` line of a `go.mod`, or a module found through a path
   the program sets up as it runs (`sys.path`, a bundler's aliases):
   those calls are matched by name.
 - It does not follow data through a variable at the top of a file, a

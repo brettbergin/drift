@@ -258,7 +258,7 @@ This table is kept as each lands.
 | | Stands |
 |---|---|
 | C1 | done for Python, JavaScript, TypeScript, TSX, Go, Rust and Ruby (`packs/<language>/effects.toml`, `flow.effects`; docs/flow.md "Effects"): a file's own sites, with `env.write` told from `env` and `fs.write` from `fs.read` where the file says; Go's methods of a type (`client.Do`) are said and never sure until types are known |
-| C2 | done in the engine (`flow.summary_start`, `flow.summary_poll`, `flow.why`; docs/flow.md "Effect summaries"), for every language with a table. A link between files is sure only where Flow's calls are resolved by imports (Python, the JavaScript family) or a language server; in Go, Rust and Ruby a call into another file is by name, so what it reaches is said and not sure |
+| C2 | done in the engine (`flow.summary_start`, `flow.summary_poll`, `flow.why`; docs/flow.md "Effect summaries"), for every language with a table. A link between files is sure only where Flow's calls are resolved by imports (Python, the JavaScript family), by Go's packages, by the constant a call is sent to in Ruby, or by a language server; in Rust a call into another file is by name, so what it reaches is said and not sure (worked out, and switched off: docs/flow.md) |
 | C3 | not started |
 | C4 | not started |
 | C5 | not started |
