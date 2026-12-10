@@ -22,3 +22,12 @@ be reported.
 
 `census` holds apps of another kind, that do one thing several ways:
 see its own README.
+
+`effects` holds, for Rust and for Ruby, small files that reach the
+doors of the language's runtime (`packs/<language>/effects.toml`,
+docs/capabilities.md) by every way a name is written, beside names
+that only look like doors. Each folder's `expected.txt` lists the
+sure effect sites, one a line as
+`<file>:<line>:<effect>:<module>:<name>` (the module is empty for a
+global or a macro, so the line then has `::` before the name), and a
+`# not: <file>:<line> <reason>` for each place that must not be one.
