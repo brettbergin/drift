@@ -13,6 +13,7 @@
 use serde::{Deserialize, Serialize};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 
+use crate::capability::CapabilityEntry;
 use crate::catalog::{By, Defined, Project};
 use crate::graph::Bounds;
 
@@ -279,6 +280,34 @@ pub enum Edit {
         /// Its name.
         name: String,
     },
+    /// Adds a capability of the folder's own (`[[capability]]`), under
+    /// the last; or changes the one called `was` (or its own name)
+    /// where it is. The table says what the entry says: a key the
+    /// entry leaves out is taken out.
+    Capability {
+        /// What it is to say.
+        capability: CapabilityEntry,
+        /// The name of the one changed, if it had another.
+        #[serde(default)]
+        was: Option<String>,
+    },
+    /// Takes a capability of the folder's own out. Nothing if it is
+    /// not there. One drift ships is then as drift ships it.
+    Uncapability {
+        /// Its name.
+        name: String,
+    },
+    /// Sets the sanctioned ways of a capability, and leaves the rest
+    /// of what the folder says of it. A capability the folder says
+    /// nothing of yet (one drift ships) is given a table with its name;
+    /// no places takes the line out, and the table with it if it then
+    /// says only its name.
+    Sanction {
+        /// The capability's name.
+        capability: String,
+        /// The ways, each `file::function` or a file.
+        places: Vec<String>,
+    },
 }
 
 /// `text`, a `.drift/flow.toml`, with `edits` made to it in order.
@@ -348,6 +377,9 @@ fn apply(document: &mut DocumentMut, change: &Edit) -> Result<(), String> {
                 }
             }
         }
+        Edit::Capability { capability, was } => capable(document, capability, was.as_deref())?,
+        Edit::Uncapability { name } => uncapable(document, name)?,
+        Edit::Sanction { capability, places } => sanction(document, capability, places)?,
     }
     Ok(())
 }
@@ -660,5 +692,97 @@ fn look_value(document: &mut DocumentMut, key: &str, value: Option<Value>) -> Re
     if table.is_empty() {
         document.remove("look");
     }
+    Ok(())
+}
+
+/// The table of the folder's capabilities, as the file names it.
+const CAPABILITY: &str = "capability";
+
+/// Adds a capability, or changes the one called `was` (or its own
+/// name) where it is.
+fn capable(
+    document: &mut DocumentMut,
+    entry: &CapabilityEntry,
+    was: Option<&str>,
+) -> Result<(), String> {
+    let tables = tables_made(document, CAPABILITY)?;
+    let table = match (find(tables, was.unwrap_or(&entry.name)), was) {
+        (Some(table), _) => table,
+        (None, Some(was)) => {
+            return Err(format!(
+                "there is no capability called \"{was}\" to change: it was changed or taken out \
+                 meanwhile"
+            ));
+        }
+        (None, None) => {
+            tables.push(Table::new());
+            tables.iter_mut().last().expect("just pushed")
+        }
+    };
+    set(table, "name", Value::from(entry.name.as_str()));
+    set_or_remove(table, "title", text(entry.title.as_ref()));
+    set_or_remove(table, "does", text(entry.does.as_ref()));
+    set_or_remove(
+        table,
+        "effects",
+        entry.effects.as_ref().map(|effects| words(effects)),
+    );
+    set_or_remove(
+        table,
+        "except",
+        entry.except.as_ref().map(|except| words(except)),
+    );
+    set_or_remove(table, "quiet", entry.quiet.map(Value::from));
+    for (key, places) in [
+        ("functions", &entry.functions),
+        ("sanctioned", &entry.sanctioned),
+    ] {
+        set_or_remove(table, key, (!places.is_empty()).then(|| words(places)));
+    }
+    Ok(())
+}
+
+/// Takes the capability called `name` out, and the list with its
+/// last.
+fn uncapable(document: &mut DocumentMut, name: &str) -> Result<(), String> {
+    if let Some(tables) = tables(document, CAPABILITY)? {
+        tables.retain(|table| named(table) != Some(name));
+        if tables.is_empty() {
+            document.remove(CAPABILITY);
+        }
+    }
+    Ok(())
+}
+
+/// Sets the sanctioned ways of the capability called `name`.
+fn sanction(document: &mut DocumentMut, name: &str, places: &[String]) -> Result<(), String> {
+    if places.is_empty() {
+        // Nothing to take out of a table that is not there.
+        let only_name = match tables(document, CAPABILITY)? {
+            None => return Ok(()),
+            Some(tables) => match find(tables, name) {
+                None => return Ok(()),
+                Some(table) => {
+                    table.remove("sanctioned");
+                    table.iter().all(|(key, _)| key == "name")
+                }
+            },
+        };
+        if only_name {
+            uncapable(document, name)?;
+        }
+        return Ok(());
+    }
+    let tables = tables_made(document, CAPABILITY)?;
+    let table = match find(tables, name) {
+        Some(table) => table,
+        None => {
+            tables.push(Table::new());
+            let table = tables.iter_mut().last().expect("just pushed");
+            set(table, "name", Value::from(name));
+            table
+        }
+    };
+    set(table, "sanctioned", words(places));
     Ok(())
 }

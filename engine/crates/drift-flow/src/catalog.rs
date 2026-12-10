@@ -313,6 +313,8 @@ struct ProjectFile {
     // (`crate::packages`).
     #[serde(default)]
     dependencies: std::collections::BTreeMap<String, Vec<String>>,
+    #[serde(default, rename = "capability")]
+    capabilities: Vec<crate::capability::CapabilityEntry>,
 }
 
 /// What is wrong with `text` as TOML, in one line: the line it is on,
@@ -432,6 +434,8 @@ pub struct Project {
     /// Where its packages are installed, by language: paths from the
     /// folder (`[dependencies] python = ["../shared/site-packages"]`).
     dependencies: std::collections::BTreeMap<String, Vec<String>>,
+    /// Its own capabilities, as it writes them (`[[capability]]`).
+    capabilities: Vec<crate::capability::CapabilityEntry>,
 }
 
 /// `file` as a requirement, if it can mean something.
@@ -604,6 +608,7 @@ impl Project {
                 }
                 read
             },
+            capabilities: crate::capability::checked(file.capabilities)?,
         })
     }
 
@@ -613,6 +618,14 @@ impl Project {
     #[must_use]
     pub fn dependencies(&self) -> &std::collections::BTreeMap<String, Vec<String>> {
         &self.dependencies
+    }
+
+    /// Its own capabilities, in the order it writes them: those that
+    /// change one drift ships, and those it adds
+    /// ([`crate::Capabilities::over`]).
+    #[must_use]
+    pub fn capabilities(&self) -> &[crate::capability::CapabilityEntry] {
+        &self.capabilities
     }
 
     /// What the folder requires of its paths, in the order it says.

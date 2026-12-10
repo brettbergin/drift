@@ -29,6 +29,13 @@
 //!   how many calls there are of that function. [`propose`] says what
 //!   choosing one as the sanctioned way would write and would break.
 //!
+//! - [`Capabilities`] are the kinds of work a codebase wants done one
+//!   way, each told by effects (`packs/capabilities.toml`, and a
+//!   folder's own `[[capability]]`). [`capability_census`] says every
+//!   way a folder does each: the functions that cross the folder's
+//!   edge themselves, grouped by what they go through, ranked by
+//!   spread.
+//!
 //! - [`Effects`] is a pack's `effects.toml`: the runtime's doors
 //!   ([`Door`]), each with the effect it has. A call a file's imports
 //!   say is a call of one, or a mention of one that says a mention is
@@ -46,6 +53,7 @@
 
 pub mod accepted;
 mod ask;
+mod capability;
 mod catalog;
 mod catalogs;
 mod census;
@@ -69,8 +77,10 @@ mod review;
 mod rust_names;
 mod summary;
 mod value;
+mod ways;
 
 pub use ask::{Asked, AskedOf, ask, function_at, function_named};
+pub use capability::{CAPABILITIES_FILE, Capabilities, Capability, CapabilityEntry};
 pub use catalog::{By, Catalog, Defined, Project, Requirement, Rule, names, names_rule};
 pub use catalogs::Catalogs;
 pub use census::{
@@ -99,5 +109,10 @@ pub use readers::{Kept, Read, Readers};
 pub use resolve::resolve_rust;
 pub use review::{Review, Reviews, Verdict, shape};
 pub use summary::{
-    Arrival, Carried, Count, Crossing, Link, Reach, Reached, Scope, Summaries, Summary, summaries,
+    Arrival, Carried, Count, Crossing, Link, Reach, Reached, Scope, Summaries, Summary, Users,
+    summaries,
+};
+pub use ways::{
+    CapabilityCensus, CapabilityWay, CapabilityWays, ViaFrom, ViaGroup, WaySite, WaysPage,
+    capability_census,
 };

@@ -414,10 +414,13 @@ pub struct Summaries {
     /// For each place, how many calls are to it from outside it, and
     /// how many of those are not sure.
     callers: Vec<(u32, u32)>,
+    /// The calls into each place: where each place's start among
+    /// them, and which of `edges` each is.
+    into: (Vec<u32>, Vec<u32>),
 }
 
 /// The first name of `module`: the package a door is of.
-fn package(module: &str) -> &str {
+pub(crate) fn package(module: &str) -> &str {
     module
         .strip_prefix("node:")
         .unwrap_or(module)
@@ -999,6 +1002,7 @@ pub fn summaries(files: &[File], known: &[Known], bounds: &Bounds) -> Summaries 
         edges,
         got,
         callers,
+        into,
     };
     all.truncated |= all.got.iter().flatten().any(|got| all.said(got).cut);
     all
@@ -1427,6 +1431,85 @@ impl Summaries {
             indent,
             door,
             effects: effects.into_values().collect(),
+        }
+    }
+}
+
+/// How many places reach one place by the calls worked out
+/// ([`Summaries::users`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Users {
+    /// How many places reach it, through any number of calls: the
+    /// functions that call it, those that call them, and so on.
+    pub users: usize,
+    /// How many of those reach it only through a call that is not
+    /// sure.
+    pub unsure: usize,
+    /// How many files those places are in.
+    pub files: usize,
+}
+
+/// What a way of doing a capability needs of the summaries
+/// (`crate::ways`).
+impl Summaries {
+    /// The effect sites `scope` has itself: which of its file's
+    /// ([`crate::Facts::effects`]), and whether each is sure here.
+    #[must_use]
+    pub fn sites(&self, scope: Scope) -> &[(u32, bool)] {
+        self.id(scope).map_or(&[], |place| &self.own[place])
+    }
+
+    /// How many files the calls worked out to be to `scope` from
+    /// another place are written in.
+    #[must_use]
+    pub fn caller_files(&self, scope: Scope) -> usize {
+        let Some(place) = self.id(scope) else {
+            return 0;
+        };
+        let (start, calls) = &self.into;
+        let files: BTreeSet<usize> = calls[start[place] as usize..start[place + 1] as usize]
+            .iter()
+            .map(|index| self.scopes[self.edges[*index as usize].from as usize].file)
+            .collect();
+        files.len()
+    }
+
+    /// The places that reach `scope` through the calls worked out,
+    /// however many calls away: what would have to change if what
+    /// `scope` does were done another way. A place counts once; it is
+    /// sure where every call of some chain from it is.
+    #[must_use]
+    pub fn users(&self, scope: Scope) -> Users {
+        let Some(seed) = self.id(scope) else {
+            return Users::default();
+        };
+        let (start, calls) = &self.into;
+        // 1: reached by any calls; 2: by sure calls alone.
+        let mut seen: HashMap<u32, u8> = HashMap::new();
+        for only_sure in [true, false] {
+            let mark = if only_sure { 2 } else { 1 };
+            let mut queue: VecDeque<u32> = VecDeque::from([seed as u32]);
+            let mut been: HashSet<u32> = HashSet::from([seed as u32]);
+            while let Some(at) = queue.pop_front() {
+                let range = start[at as usize] as usize..start[at as usize + 1] as usize;
+                for &index in &calls[range] {
+                    let edge = &self.edges[index as usize];
+                    if (only_sure && !edge.sure) || !been.insert(edge.from) {
+                        continue;
+                    }
+                    seen.entry(edge.from).or_insert(mark);
+                    queue.push_back(edge.from);
+                }
+            }
+        }
+        let files: BTreeSet<usize> = seen
+            .keys()
+            .map(|place| self.scopes[*place as usize].file)
+            .collect();
+        Users {
+            users: seen.len(),
+            unsure: seen.values().filter(|mark| **mark == 1).count(),
+            files: files.len(),
         }
     }
 }

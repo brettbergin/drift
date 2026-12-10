@@ -46,3 +46,7 @@ must stay by name or not sure: for `tests/resolve_go.rs`,
 laid out as a `site-packages` folder with nothing installed into it,
 and the effects lock they come to, for `tests/packages.rs`: see its
 own README.
+
+`capabilities` holds a small app in Python and JavaScript that does
+HTTP, configuration and a few other things several ways, with its own
+`.drift/flow.toml`, for `tests/capabilities.rs`: see its own README.
