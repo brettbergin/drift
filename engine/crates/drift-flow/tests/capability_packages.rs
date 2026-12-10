@@ -343,8 +343,11 @@ fn a_folder_names_a_go_module_by_its_path_among_a_capabilitys_packages() {
         found.sort();
         found
     };
-    // `New` and `Get` are HTTP; `Notify` sends mail.
-    assert_eq!(carried(&shipped), ["http", "network"]);
+    // `Get` is HTTP; `Notify` sends mail. `New` reads the environment
+    // in its own body, and reaches HTTP only through the methods of
+    // the client it gives back, which is not certain: it reads the
+    // configuration, outweighed by that guess, and is said.
+    assert_eq!(carried(&shipped), ["config", "http", "network"]);
     // `fakehttp` reads the environment on its way: a folder may say
     // that is what its calls are for.
     let project = Project::parse(

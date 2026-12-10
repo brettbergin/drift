@@ -1482,14 +1482,18 @@ packages do. Then:
 **Constructors.** A function the folder calls that gives back one of
 its module's types (`func New() *Client`, `func Default() *Engine`,
 `func Connect(..) (*Conn, error)`) has the effects of that type too:
-all of its methods and of what it embeds in the module, certain as
-each is, as a class the folder calls has in Python. Go code calls
-methods on values (`c := resty.New(); c.R().Get(url)`), which are no
-sites in the folder; the call of `resty.New` is the one there is, and
-it carries what the client can do. The chain says so:
+all of its methods and of what it embeds in the module, as a class the
+folder calls has in Python. Go code calls methods on values (`c :=
+resty.New(); c.R().Get(url)`), which are no sites in the folder; the
+call of `resty.New` is the one there is, and it carries what the
+client can do. Which of those methods are called on the value is not
+followed, so what the constructor reaches only through them is not
+certain (a guess: `huh.NewInput` would otherwise be a sure way to run
+a program, by its external editor's method); what its own body does
+is certain as each is. The chain says so:
 
 ```text
-fake.example/fakehttp@v1.2.0/client.go:15  New calls Client.send (of the Client it gives back)
+fake.example/fakehttp@v1.2.0/client.go:15  New calls Client.send (of the Client it gives back) (not sure)
 fake.example/fakehttp@v1.2.0/client.go:26  Client.send reaches net/http.Client.Do: net.http
 ```
 
@@ -1507,8 +1511,9 @@ methods a type gets from a type of another module it embeds; type
 parameters; what a method value or a closure passed in does; anything
 done by reflection or by `go:linkname`. What can be wrong the other
 way: a constructor's type is all of its methods (`gin.Default` is
-every method of `Engine`, `RunQUIC` and its ciphers too), and a value
-of the module's own with a door's method name is taken by name.
+every method of `Engine`, `RunQUIC` and its ciphers too), said and
+never holding since it is not certain, and a value of the module's
+own with a door's method name is taken by name.
 
 ### Rust
 
@@ -1604,10 +1609,11 @@ that crate's name (`tokio_postgres.Config.connect`). Then:
 back a type of its crate (`fn new() -> Self`, `fn open(..) ->
 RedisResult<Client>`, `fn get(url) -> Request`) has the effects of
 every method of the type's own `impl`s (not of the traits it
-implements), certain as each is. The chain says so:
+implements), not certainly, and what its own body does, certain as
+each is. The chain says so:
 
 ```text
-fakehttp-1.2.0/src/client.rs:19  Client::new calls Client::connect (of the Client it gives back)
+fakehttp-1.2.0/src/client.rs:19  Client::new calls Client::connect (of the Client it gives back) (not sure)
 fakehttp-1.2.0/src/client.rs:36  Client::connect reaches std::net::TcpStream::connect: net.raw
 ```
 

@@ -142,9 +142,11 @@ fn each_name_a_rust_program_calls_has_what_its_crate_reaches() {
             "absent.call: not found",
             // The version the app's lock says it uses, of the two.
             "dual.stamp: clock (certain) via std::time::SystemTime::now",
-            // A constructor: the client it gives back, all of it.
+            // A constructor: the client it gives back, all of it. What
+            // its own body does is certain; what only a method of the
+            // type does is not.
             "fakehttp.Client.new: env (certain) via std::env::var",
-            "fakehttp.Client.new: net.raw (certain) via std::net::TcpStream::connect",
+            "fakehttp.Client.new: net.raw (by name) via std::net::TcpStream::connect",
             // A module that hands on to the crate's own function.
             "fakehttp.blocking.get: env (certain) via std::env::var",
             "fakehttp.blocking.get: net.raw (certain) via std::net::TcpStream::connect",
@@ -174,7 +176,7 @@ fn each_name_a_rust_program_calls_has_what_its_crate_reaches() {
             "renamed.upper: env (certain) via std::env::var",
             // Through a crate that uses another.
             "wrap.fetch: env (certain) via std::env::var",
-            "wrap.fetch: net.raw (certain) via std::net::TcpStream::connect",
+            "wrap.fetch: net.raw (by name) via std::net::TcpStream::connect",
             "wrap.label: nothing",
         ]
     );
@@ -263,7 +265,7 @@ fn a_call_of_a_crate_is_a_site_where_it_is_written() {
         sites(&taken),
         vec![
             "7: env fakehttp.Client.new read",
-            "7: net.raw fakehttp.Client.new read",
+            "7: net.raw fakehttp.Client.new read by-name",
             "9: env fakehttp.get read",
             "9: net.raw fakehttp.get read",
             "10: env fakehttp.blocking.get read",
@@ -271,7 +273,7 @@ fn a_call_of_a_crate_is_a_site_where_it_is_written() {
             "11: net.raw fakehttp.notify read by-name",
             "14: fs.read fakehttp.hostname read",
             "15: env wrap.fetch read",
-            "15: net.raw wrap.fetch read",
+            "15: net.raw wrap.fetch read by-name",
             "17: native native_thing.fast read",
             "18: native ffi.abs read",
             "20: fs.write ffi.open_it read",
@@ -292,7 +294,7 @@ fn a_call_of_a_crate_is_a_site_where_it_is_written() {
         raw.chain,
         vec![
             "fakehttp-1.2.0/src/client.rs:19  Client::new calls Client::connect (of the Client \
-             it gives back)",
+             it gives back) (not sure)",
             "fakehttp-1.2.0/src/client.rs:36  Client::connect reaches \
              std::net::TcpStream::connect: net.raw",
         ]
@@ -436,7 +438,7 @@ fn with_a_rust_lock_and_no_registry_the_answer_is_the_same() {
     let fakehttp = vendored.packages.package("fakehttp").unwrap();
     assert_eq!(fakehttp.version.as_deref(), Some("1.2.0"));
     assert!(told(&vendored.packages).contains(
-        &"fakehttp.Client.new: net.raw (certain) via std::net::TcpStream::connect".to_string()
+        &"fakehttp.Client.new: net.raw (by name) via std::net::TcpStream::connect".to_string()
     ));
     let _ = std::fs::remove_dir_all(&elsewhere);
     let _ = std::fs::remove_dir_all(&home);

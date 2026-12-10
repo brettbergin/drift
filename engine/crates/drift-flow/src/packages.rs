@@ -488,6 +488,11 @@ pub enum StepHow {
     Value,
     /// By the method's name alone.
     Name,
+    /// As one of the methods of the type a constructor gives back
+    /// (Go's `func New() *Client`, Rust's `fn new() -> Self`): the
+    /// value is used somewhere, and which of its methods are called
+    /// on it is not followed, so not certainly.
+    Made,
 }
 
 impl StepHow {
@@ -2066,6 +2071,7 @@ impl<'a> Linker<'a> {
                     let how = match step.how {
                         StepHow::Name => " (by name, not sure)",
                         StepHow::Value => " (a value, not sure)",
+                        StepHow::Made => " (not sure)",
                         _ => "",
                     };
                     lines.push(format!(

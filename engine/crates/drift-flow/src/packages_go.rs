@@ -44,6 +44,8 @@
 //! type too, all of its methods, as a class called in Python has:
 //! `c := resty.New(); c.R().Get(url)` calls methods on values, which
 //! are no sites, and the call of `resty.New` is the one there is.
+//! What it reaches only through the type's methods is not certain
+//! (`StepHow::Made`): which are called on the value is not followed.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -2870,7 +2872,7 @@ fn read_module(
                     to: *place,
                     line,
                     callee: format!("{}.{method} (of the {} it gives back)", ty.name, ty.name),
-                    how: StepHow::Typed,
+                    how: StepHow::Made,
                 });
             }
         }

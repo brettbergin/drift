@@ -2916,7 +2916,7 @@ fn read_crate(
                 to: krate.fns[one].place,
                 line,
                 callee: format!("{type_name}::{method} (of the {type_name} it gives back)"),
-                how: StepHow::Typed,
+                how: StepHow::Made,
             });
         }
         // What the function itself does.

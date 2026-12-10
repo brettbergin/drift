@@ -2797,6 +2797,7 @@ impl Linker<'_> {
                     let how = match step.how {
                         StepHow::Name => " (by name, not sure)",
                         StepHow::Value => " (what it makes, not sure)",
+                        StepHow::Made => " (not sure)",
                         _ => "",
                     };
                     lines.push(format!(
