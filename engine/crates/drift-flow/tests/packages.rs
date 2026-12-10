@@ -473,6 +473,7 @@ fn with_a_lock_and_nothing_installed_the_answer_is_the_same() {
     std::fs::rename(&venv, &outside).unwrap();
     let told = Environment {
         virtual_env: Some(outside.clone()),
+        ..Environment::default()
     };
     let found = take_with(&elsewhere, None, false, None, &told);
     assert_eq!(found.packages.unknown, vec!["absent"]);

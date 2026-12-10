@@ -42,10 +42,17 @@ use crate::{CommandError, CommandSpec, Engine};
 /// Where drift runs, as far as packages go: `$VIRTUAL_ENV`, if it is
 /// set to something.
 pub(crate) fn environment() -> Environment {
+    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     Environment {
-        virtual_env: std::env::var_os("VIRTUAL_ENV")
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from),
+        virtual_env: set("VIRTUAL_ENV").map(PathBuf::from),
+        home: set("HOME").map(PathBuf::from),
+        // What each language's locator asks for: `GEM_HOME`, ...
+        variables: drift_flow::locators()
+            .iter()
+            .flat_map(|locator| locator.variables().iter())
+            .filter_map(|name| Some((name.to_string(), set(name)?)))
+            .collect(),
+        system: Some(PathBuf::from("/")),
     }
 }
 

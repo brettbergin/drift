@@ -1,0 +1,49 @@
+GIT
+  remote: https://example.com/gitty.git
+  revision: abc123def4567890abc123def4567890abc12345
+  specs:
+    gitty (0.9.0)
+
+PATH
+  remote: engines/inhouse
+  specs:
+    inhouse (0.1.0)
+
+GEM
+  remote: https://rubygems.org/
+  specs:
+    alpha (1.0.0)
+    beta (1.0.0)
+    forward (0.2.0)
+    ghost (1.0.0)
+    json (2.7.0)
+    ledger (0.1.0)
+    quickjson (1.4.0)
+    relay (0.5.0)
+      webby (~> 1.0)
+    tidy (0.3.0)
+    toolkit (2.0.0)
+    toolkit-extras (1.1.0)
+      toolkit (>= 2.0)
+    webby (1.0.0)
+
+PLATFORMS
+  ruby
+
+DEPENDENCIES
+  alpha
+  beta
+  forward
+  ghost
+  gitty!
+  inhouse!
+  json
+  ledger
+  quickjson
+  relay
+  tidy
+  toolkit-extras
+  webby
+
+BUNDLED WITH
+   2.5.0

@@ -57,6 +57,8 @@ use crate::{EffectHow, EffectSite, File, Kept, Lasting, Origin, Readers, indent,
 
 #[path = "packages_python.rs"]
 mod python;
+#[path = "packages_ruby.rs"]
+mod ruby;
 
 /// What changes what [`PackageRead`] holds: kept ones of another
 /// number are read again.
@@ -68,6 +70,16 @@ const READ: u32 = 1;
 pub struct Environment {
     /// `$VIRTUAL_ENV`, where it is set.
     pub virtual_env: Option<PathBuf>,
+    /// The home folder of whoever runs drift, where packages a
+    /// person installed for themselves are (`~/.gem`, `~/.rbenv`).
+    pub home: Option<PathBuf>,
+    /// The variables a locator asks for ([`Locator::variables`]), as
+    /// they were set: `GEM_HOME`, `GEM_PATH`.
+    pub variables: BTreeMap<String, std::ffi::OsString>,
+    /// The top of the file system, where packages installed for
+    /// every user are looked for (`/usr/lib/ruby/gems`). None: they
+    /// are not.
+    pub system: Option<PathBuf>,
 }
 
 /// How far packages are read.
@@ -238,12 +250,56 @@ pub trait Locator: Send + Sync {
     /// The names in `body`, a function's text, whose values are
     /// written to be made by a call.
     fn typed(&self, body: &str) -> Vec<Typed>;
+    /// The environment variables that say where its packages are,
+    /// which whoever asks puts in [`Environment::variables`]. None, by
+    /// default.
+    fn variables(&self) -> &'static [&'static str] {
+        &[]
+    }
+    /// Whether `name`, as a lock writes it, is a name of `package`.
+    /// By default a name is written out from its package
+    /// (`requests.get` of `requests`).
+    fn name_of(&self, package: &str, name: &str) -> bool {
+        name == package
+            || name
+                .strip_prefix(package)
+                .is_some_and(|rest| rest.starts_with('.'))
+    }
+    /// Reads the folder's packages into `all` in the language's own
+    /// way, and says it did: for a language whose files do not say by
+    /// an import which package a name is of (Ruby). False, by default:
+    /// the packages are then read by what the folder's files import.
+    #[allow(clippy::too_many_arguments)]
+    fn read_folder(
+        &self,
+        _asked: &Asked<'_>,
+        _files: &[File],
+        _languages: &mut Languages,
+        _readers: &mut Readers,
+        _go_on: &(dyn Fn() -> bool + Sync),
+        _progress: &dyn Fn(&str, usize, usize),
+        _all: &mut Packages,
+    ) -> bool {
+        false
+    }
+}
+
+/// Whether `name`, as a lock writes it, is a name of the package
+/// `package` of `language` ([`Locator::name_of`]).
+pub(crate) fn name_of(language: &str, package: &str, name: &str) -> bool {
+    match locators()
+        .iter()
+        .find(|locator| locator.language() == language)
+    {
+        Some(locator) => locator.name_of(package, name),
+        None => python::Python::default().name_of(package, name),
+    }
 }
 
 /// Every language's locator.
 #[must_use]
 pub fn locators() -> Vec<Box<dyn Locator>> {
-    vec![Box::new(python::Python::default())]
+    vec![Box::new(python::Python::default()), Box::new(ruby::Ruby)]
 }
 
 // ---- What reading one package comes to ----
@@ -2167,6 +2223,9 @@ pub fn read(
         ..Packages::default()
     };
     for locator in locators() {
+        if locator.read_folder(asked, files, languages, readers, go_on, progress, &mut all) {
+            continue;
+        }
         read_language(
             locator.as_ref(),
             asked,
@@ -2735,7 +2794,21 @@ impl Packages {
     /// The package `name`.
     #[must_use]
     pub fn package(&self, name: &str) -> Option<&Used> {
-        self.packages.iter().find(|package| package.name == name)
+        self.packages
+            .iter()
+            .find(|package| package.name == name)
+            .or_else(|| {
+                // A name a package is called by that is not the
+                // package's own (Ruby's `Faraday` of `faraday`).
+                self.packages.iter().find(|package| {
+                    package.names.iter().any(|used| {
+                        used.name
+                            .split(['.', ':', '#'])
+                            .next()
+                            .is_some_and(|first| first == name)
+                    })
+                })
+            })
     }
 
     /// What the name `name`, written out from its package, reaches,
@@ -2743,9 +2816,17 @@ impl Packages {
     #[must_use]
     pub fn name(&self, name: &str) -> Option<(&Used, &UsedName)> {
         let top = name.split('.').next()?;
-        let package = self.package(top)?;
-        let used = package.names.iter().find(|used| used.name == name)?;
-        Some((package, used))
+        if let Some(package) = self.package(top)
+            && let Some(used) = package.names.iter().find(|used| used.name == name)
+        {
+            return Some((package, used));
+        }
+        self.packages.iter().find_map(|package| {
+            Some((
+                package,
+                package.names.iter().find(|used| used.name == name)?,
+            ))
+        })
     }
 
     /// The lock this comes to: an entry for each package the folder

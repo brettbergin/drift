@@ -1,0 +1,177 @@
+# What drift read of this folder's dependencies (docs/flow.md, "The effects
+# lock"). An entry that says how = "read" is drift's: write it again
+# (flow.lock_write), do not edit it. One that says how = "declared" is a
+# person's, and is kept as it is said.
+version = 1
+
+[[package]]
+language = "ruby"
+name = "alpha"
+version = "1.0.0"
+digest = "4ac06607626ce953d4827452d0120483"
+how = "read"
+reaches = ["proc"]
+
+[[package.name_used]]
+name = "Shared.run"
+effects = [
+    { effect = "proc", certain = true, via = "system" },
+]
+
+[[package]]
+language = "ruby"
+name = "beta"
+version = "1.0.0"
+digest = "18c626b4936b9871b74e17c2798130ef"
+how = "read"
+reaches = []
+
+[[package.name_used]]
+name = "Shared.run"
+effects = []
+
+[[package]]
+language = "ruby"
+name = "forward"
+version = "0.2.0"
+digest = "499c763c217ccf80a436ae1076524ebf"
+how = "read"
+reaches = ["fs.read", "fs.write"]
+
+[[package.name_used]]
+name = "Forward.fetch"
+effects = [
+    { effect = "fs.read", certain = false, via = "File.read" },
+]
+
+[[package.name_used]]
+name = "Forward.store"
+effects = [
+    { effect = "fs.write", certain = false, via = "File.write" },
+]
+
+[[package]]
+language = "ruby"
+name = "gitty"
+version = "0.9.0"
+digest = "32de07a79ec2bb5e3861bbb3e63698cd"
+how = "read"
+reaches = ["proc"]
+
+[[package.name_used]]
+name = "Gitty.clone_repo"
+effects = [
+    { effect = "proc", certain = true, via = "system" },
+]
+
+[[package]]
+language = "ruby"
+name = "quickjson"
+version = "1.4.0"
+digest = "7a4fdf7b1dbd332e6f035e3c30c871ff"
+how = "read"
+reaches = ["native"]
+
+[[package.name_used]]
+name = "QuickJson.dump"
+effects = [
+    { effect = "native", certain = false, via = "QuickJson.dump" },
+]
+
+[[package.name_used]]
+name = "QuickJson.pretty"
+effects = []
+
+[[package]]
+language = "ruby"
+name = "relay"
+version = "0.5.0"
+digest = "1cce0b1e4430e0f8e488003b66bdc5cb"
+how = "read"
+reaches = ["net.http"]
+
+[[package.name_used]]
+name = "Relay.label"
+effects = []
+
+[[package.name_used]]
+name = "Relay.ping"
+effects = [
+    { effect = "net.http", certain = true, via = "Net::HTTP.start" },
+]
+
+[[package]]
+language = "ruby"
+name = "tidy"
+version = "0.3.0"
+digest = "8d98c2e7f4735ed6828fc8c2503f3cb5"
+how = "read"
+reaches = []
+
+[[package.name_used]]
+name = "Tidy.squish"
+effects = []
+
+[[package.name_used]]
+name = "Tidy::Box.new"
+effects = []
+
+[[package]]
+language = "ruby"
+name = "toolkit"
+version = "2.0.0"
+digest = "9e85c08eb466fe2b400abc3f821fa99b"
+how = "read"
+reaches = ["clock"]
+
+[[package.name_used]]
+name = "Toolkit.now"
+effects = [
+    { effect = "clock", certain = true, via = "Time.now" },
+]
+
+[[package]]
+language = "ruby"
+name = "toolkit-extras"
+version = "1.1.0"
+digest = "cb34bca03b6d3258a28a966a0f629107"
+how = "read"
+reaches = ["env"]
+
+[[package.name_used]]
+name = "Toolkit::Extras.env_name"
+effects = [
+    { effect = "env", certain = true, via = "ENV" },
+]
+
+[[package]]
+language = "ruby"
+name = "webby"
+version = "1.0.0"
+digest = "cc84aabad7242716a0406bda001d0fce"
+how = "read"
+reaches = ["net.http"]
+
+[[package.name_used]]
+name = "Webby.get"
+effects = [
+    { effect = "net.http", certain = true, via = "Net::HTTP.start" },
+]
+
+[[package.name_used]]
+name = "Webby::Client.get"
+effects = [
+    { effect = "net.http", certain = true, via = "Net::HTTP.start" },
+]
+
+[[package.name_used]]
+name = "Webby::Client.new"
+effects = [
+    { effect = "net.http", certain = true, via = "Net::HTTP.start" },
+]
+
+[[package.name_used]]
+name = "Webby::SecureClient.new"
+effects = [
+    { effect = "net.http", certain = true, via = "Net::HTTP.start" },
+]
