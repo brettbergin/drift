@@ -542,6 +542,59 @@ struct CapabilitiesConsoleTests {
             == "to_cents is not suggested for Money rounding again. Taking the census again")
     }
 
+    // MARK: Unclaimed packages
+
+    private static func census(unclaimed: String, more: Int) throws -> CapabilitiesConsole.Census {
+        try decode("""
+        {"done": true, "phase": "done", "files": 9, "read": 9, "capabilities": [],
+         "unclaimed": \(unclaimed), "unclaimed_more": \(more)}
+        """)
+    }
+
+    private static let driver = """
+    {"language": "javascript", "package": "pg", "version": "8.11.0",
+     "reaches": "socket", "known": "reaches only a socket",
+     "files": 3, "calls": 7, "names": ["pg.Client"],
+     "first": {"file": "store.js", "at": {"line": 4, "column": 2}},
+     "could": [
+      {"capability": "database", "title": "Database access", "words": ["query"], "names": 2, "claims": ["net"]},
+      {"capability": "http", "title": "HTTP calls", "words": [], "names": 0}],
+     "suggested": true}
+    """
+
+    @Test("An unclaimed package is said with what is known and what it could be")
+    func anUnclaimedPackageIsSaid() throws {
+        let found = try Self.census(unclaimed: "[\(Self.driver), {\"version\": 3}]", more: 2)
+        // One that cannot be read is left out.
+        #expect(found.unclaimed.count == 1)
+        let one = found.unclaimed[0]
+        #expect(one.title == "pg 8.11.0")
+        #expect(one.detail == "reaches only a socket  \u{b7}  3 files, 7 calls  \u{b7}  first at store.js:5")
+        #expect(one.couldSaid == "Could be: Database access (query), HTTP calls")
+        #expect(one.first?.at.line == 4)
+        #expect(CapabilitiesConsole.unclaimedHeading(1, more: 0) == "Unclaimed packages: 1 package")
+        #expect(CapabilitiesConsole.unclaimedHeading(found.unclaimed.count, more: found.unclaimedMore)
+            == "Unclaimed packages: 1 package and 2 more")
+        #expect(CapabilitiesConsole.unclaimedSuggestionsOnly.contains("never counted, never blocking"))
+        // A census that says nothing of them has none.
+        let old: CapabilitiesConsole.Census = try Self.decode(#"{"done": true, "capabilities": []}"#)
+        #expect(old.unclaimed.isEmpty)
+        #expect(old.unclaimedMore == 0)
+    }
+
+    @Test("Claim and Dismiss of a package are what the engine takes")
+    func claimAndDismissAreWhatTheEngineTakes() throws {
+        let one = try Self.census(unclaimed: "[\(Self.driver)]", more: 0).unclaimed[0]
+        #expect(CapabilitiesConsole.dismissPackageEdits(one) == [
+            .raw(.object(["op": .string("dismiss_package"), "capability": .string("database"), "package": .string("pg")])),
+            .raw(.object(["op": .string("dismiss_package"), "capability": .string("http"), "package": .string("pg")])),
+        ])
+        #expect(CapabilitiesConsole.packageDecidedSaid(claimed: "database", package: "pg")
+            == "pg is claimed for database: its calls carry it now. Taking the census again")
+        #expect(CapabilitiesConsole.packageDecidedSaid(claimed: nil, package: "pg")
+            == "pg is not suggested again. Taking the census again")
+    }
+
     @Test("A capability with none shows none, and one that changed says so")
     func aCapabilityWithNoneShowsNone() throws {
         let found = try Self.money(

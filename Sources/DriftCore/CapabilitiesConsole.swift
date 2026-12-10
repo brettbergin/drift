@@ -669,6 +669,11 @@ public enum CapabilitiesConsole {
         public var truncated = false
         public var problems: [String] = []
         public var capabilities: [Capability] = []
+        /// Packages no effect puts in a capability (`unclaimed`), as
+        /// suggestions; those that cannot be read are left out.
+        public var unclaimed: [Unclaimed] = []
+        /// How many more there are than those said.
+        public var unclaimedMore = 0
 
         public init(done: Bool = false, cancelled: Bool = false, phase: String = "", files: Int = 0, read: Int = 0) {
             self.done = done
@@ -680,6 +685,7 @@ public enum CapabilitiesConsole {
 
         private enum CodingKeys: String, CodingKey {
             case done, cancelled, phase, files, read, testsLeftOut, truncated, problems, capabilities
+            case unclaimed, unclaimedMore
         }
 
         public init(from decoder: any Decoder) throws {
@@ -693,6 +699,9 @@ public enum CapabilitiesConsole {
             truncated = try c.get(.truncated, false)
             problems = try c.get(.problems, [])
             capabilities = try c.get(.capabilities, [])
+            let unclaimed: [JSONValue] = try c.get(.unclaimed, [])
+            self.unclaimed = unclaimed.compactMap { try? $0.read(as: Unclaimed.self) }
+            unclaimedMore = try c.get(.unclaimedMore, 0)
         }
 
         /// Whether it is under way.
@@ -1465,6 +1474,125 @@ public enum CapabilitiesConsole {
             : "\(lookalike) is not suggested for \(capability) again. Taking the census again"
     }
 
+    // MARK: Unclaimed packages
+
+    /// What is said under the list: they are suggestions.
+    public static let unclaimedSuggestionsOnly =
+        "Packages no effect puts in a capability: suggestions, never counted, never blocking. Claim one for a capability, and its calls carry it from then on; Dismiss it, and it is not suggested again."
+
+    /// A capability a package could be claimed for.
+    public struct Could: Decodable, Equatable, Sendable {
+        public var capability: String
+        public var title: String
+        /// Its words the package's names say.
+        public var words: [String]
+        /// How many of its names say one.
+        public var names: Int
+
+        private enum CodingKeys: String, CodingKey {
+            case capability, title, words, names
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            capability = try c.get(.capability, "")
+            title = try c.get(.title, "")
+            words = try c.get(.words, [])
+            names = try c.get(.names, 0)
+        }
+
+        /// "Database access (query)".
+        public var said: String {
+            let called = title.isEmpty ? capability : title
+            return words.isEmpty ? called : "\(called) (\(words.joined(separator: ", ")))"
+        }
+    }
+
+    /// Where a package is first called.
+    public struct FirstCall: Equatable, Sendable {
+        public var file: String
+        public var at: Flow.Place
+    }
+
+    /// A package the census suggests claiming (`flow.capabilities_unclaimed`).
+    public struct Unclaimed: Decodable, Equatable, Sendable {
+        public var language: String
+        public var package: String
+        public var version: String?
+        /// `socket` or `nothing`.
+        public var reaches: String
+        /// What drift knows of it, in words.
+        public var known: String
+        public var files: Int
+        public var calls: Int
+        /// The names of it the folder calls most.
+        public var names: [String]
+        public var first: FirstCall?
+        /// What it could be claimed for, the best first.
+        public var could: [Could]
+
+        private enum CodingKeys: String, CodingKey {
+            case language, package, version, reaches, known, files, calls, names, first, could
+        }
+
+        private enum FirstKeys: String, CodingKey {
+            case file, at
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            language = try c.get(.language, "")
+            package = try c.decode(String.self, forKey: .package)
+            version = try c.decodeIfPresent(String.self, forKey: .version)
+            reaches = try c.get(.reaches, "")
+            known = try c.get(.known, "")
+            files = try c.get(.files, 0)
+            calls = try c.get(.calls, 0)
+            names = try c.get(.names, [])
+            if (try? c.decodeNil(forKey: .first)) == false, c.contains(.first) {
+                let f = try c.nestedContainer(keyedBy: FirstKeys.self, forKey: .first)
+                first = FirstCall(file: try f.get(.file, ""), at: try f.place(.at) ?? CapabilitiesConsole.nowhere)
+            } else {
+                first = nil
+            }
+            could = try c.get(.could, [])
+        }
+
+        /// "pg 8.11.0".
+        public var title: String { version.map { "\(package) \($0)" } ?? package }
+
+        /// The line under its name: what drift knows, and how far it is
+        /// called.
+        public var detail: String {
+            var parts = [known, "\(count(files, "file", "files")), \(count(calls, "call", "calls"))"]
+            if let first { parts.append("first at \(CapabilitiesConsole.whereOf(first.file, first.at))") }
+            return parts.joined(separator: CapabilitiesConsole.dot)
+        }
+
+        /// "Could be: Database access (query), HTTP calls".
+        public var couldSaid: String { "Could be: \(could.map(\.said).joined(separator: ", "))" }
+    }
+
+    /// The heading of the list: "Unclaimed packages: 2 packages and 3 more".
+    public static func unclaimedHeading(_ shown: Int, more: Int) -> String {
+        let heading = "Unclaimed packages: \(count(shown, "package", "packages"))"
+        return more > 0 ? "\(heading) and \(more) more" : heading
+    }
+
+    /// The edits Dismiss makes: the package among the `dismissed_packages`
+    /// of each capability it was suggested for.
+    public static func dismissPackageEdits(_ unclaimed: Unclaimed) -> [FlowConfig.Edit] {
+        unclaimed.could.map {
+            .raw(.object(["op": .string("dismiss_package"), "capability": .string($0.capability), "package": .string(unclaimed.package)]))
+        }
+    }
+
+    /// What is said once one is claimed or dismissed.
+    public static func packageDecidedSaid(claimed: String?, package: String) -> String {
+        if let claimed { return "\(package) is claimed for \(claimed): its calls carry it now. Taking the census again" }
+        return "\(package) is not suggested again. Taking the census again"
+    }
+
     // MARK: Make This the Sanctioned Way...
 
     /// What `flow.capability_point` is asked, of the caret in `file`:
@@ -1923,6 +2051,17 @@ extension Workspace {
             .flowCapabilitiesPromote,
             CapsChoice(capabilities: census, capability: capability, sanctioned: sanctioned, accept: true, by: by)
         )
+    }
+
+    /// Claims `package` for `capability` (`flow.capabilities_claim`): its
+    /// calls carry the capability from the next read on.
+    public func claimPackage(census: UInt64, package: String, capability: String) throws(EngineError) -> JSONValue {
+        struct Arguments: Encodable {
+            var capabilities: UInt64
+            var package: String
+            var capability: String
+        }
+        return try session.run(.flowCapabilitiesClaim, Arguments(capabilities: census, package: package, capability: capability))
     }
 
     /// Holds `capability` to one way no more (`flow.capabilities_demote`).

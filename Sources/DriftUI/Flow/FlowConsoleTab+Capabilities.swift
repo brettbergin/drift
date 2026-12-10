@@ -337,6 +337,27 @@ extension FlowConsoleTab {
         written(CapabilitiesConsole.decidedSaid(confirmed: confirm, lookalike: alike.name, capability: capability.called))
     }
 
+    /// Claim of an unclaimed package for `capability`
+    /// (`flow.capabilities_claim`), or with none, Dismiss it for each
+    /// capability it was suggested for; then the census is taken again.
+    private func decidePackage(_ one: CapabilitiesConsole.Unclaimed, capability: String?) {
+        do {
+            if let capability {
+                guard let id = caps.done else {
+                    say("The census is not done yet")
+                    return
+                }
+                _ = try workspace.claimPackage(census: id, package: one.package, capability: capability)
+            } else {
+                try workspace.editFlowConfig(CapabilitiesConsole.dismissPackageEdits(one))
+            }
+        } catch {
+            tell("Not written", "\(error)")
+            return
+        }
+        written(CapabilitiesConsole.packageDecidedSaid(claimed: capability, package: one.package))
+    }
+
     /// Show in Capabilities, from a requirement over one: the section,
     /// with the capability open.
     func showCapability(_ name: String) {
@@ -355,6 +376,9 @@ extension FlowConsoleTab {
             for capability in found.loud {
                 views += capabilityPart(capability, config: config, checked: checked)
             }
+            if !found.unclaimed.isEmpty {
+                views += part("caps.unclaimed", key: caps.changes) { unclaimedViews(found) }
+            }
             if let quiet = found.quietSaid {
                 let key: [AnyHashable] = [caps.changes, caps.quietShown]
                 views += part("caps.quiet", key: key) { quietViews(quiet) }
@@ -364,6 +388,8 @@ extension FlowConsoleTab {
                     }
                 }
             }
+        } else if let found = caps.found, !found.unclaimed.isEmpty {
+            views += part("caps.unclaimed", key: caps.changes) { unclaimedViews(found) }
         }
         let packagesKey: [AnyHashable] = [caps.packagesChanges, caps.packagesAsked]
         views += part("caps.packages", key: packagesKey) { packagesViews() }
@@ -474,6 +500,46 @@ extension FlowConsoleTab {
                 dismiss.toolTip = "Not a way of this capability: never suggested again"
                 views.append(row([column([go, detail, evidence]), confirm, dismiss]))
             }
+        }
+        return views
+    }
+
+    /// Unclaimed Packages: after the capabilities and apart from them,
+    /// the packages the census suggests claiming, each with what drift
+    /// knows of it, a capability to pick, Claim and Dismiss. Choosing
+    /// one goes to where it is first called.
+    private func unclaimedViews(_ found: CapabilitiesConsole.Census) -> [NSView] {
+        let width = contentWidth - 320
+        var views: [NSView] = []
+        let heading = small(CapabilitiesConsole.unclaimedHeading(found.unclaimed.count, more: found.unclaimedMore))
+        heading.font = .boldSystemFont(ofSize: NSFont.smallSystemFontSize)
+        register(heading, "caps.unclaimed")
+        views.append(heading)
+        views.append(smallWrapping(CapabilitiesConsole.unclaimedSuggestionsOnly, width: contentWidth - 200))
+        for (number, one) in found.unclaimed.enumerated() {
+            let key = "caps.unclaimed.\(number)"
+            let go = ClickLabel(Assertions.soft("\(one.title)  (unclaimed)"), wraps: true, width: width) { [weak self] in
+                if let first = one.first { self?.onGo(first.file, Int(first.at.line)) }
+            }
+            go.toolTip = "A suggestion: not a way, never counted"
+            register(go, key)
+            let detail = smallWrapping(Assertions.soft(one.detail), width: width)
+            register(detail, "\(key).detail")
+            let could = smallWrapping(one.couldSaid, width: width)
+            let pick = NSPopUpButton(frame: .zero, pullsDown: false)
+            pick.addItems(withTitles: one.could.map(\.said))
+            pick.controlSize = .small
+            pick.toolTip = "The capability to claim it for"
+            register(pick, "\(key).pick")
+            let claim = button("Claim", "\(key).claim") { [weak self, weak pick] in
+                guard let at = pick?.indexOfSelectedItem, one.could.indices.contains(at) else { return }
+                self?.decidePackage(one, capability: one.could[at].capability)
+            }
+            claim.toolTip = "Write it among the capability's packages in .drift/flow.toml: its calls carry the capability, and a requirement holds them"
+            claim.isEnabled = !one.could.isEmpty
+            let dismiss = button("Dismiss", "\(key).dismiss") { [weak self] in self?.decidePackage(one, capability: nil) }
+            dismiss.toolTip = "Not any of these capabilities': never suggested for them again"
+            views.append(row([column([go, detail, could]), pick, claim, dismiss]))
         }
         return views
     }
