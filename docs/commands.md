@@ -948,6 +948,20 @@ Try a Flow Rule: Finds the places one rule, not yet written, would find in a fol
 | `query` | string |  | A query over the language's trees that captures each place as `@source`, `@sink`, or `@mark`. |
 | `symbols` | array of string |  | Names whose calls are its places: `*.execute`. |
 
+### `flow.effects`
+
+A File's Effects: The effect sites of one file: each call its imports say is a call of one of its runtime's doors (`packs/<language>/effects.toml`: the network, files, the environment, another program, the clock, randomness, a cipher or digest, a database, standard output, native code), and each mention of a door whose mention is the effect (`os.environ`). Of an open document as it stands, or of a path with its text, or of a file as it is on disk. A library that reaches a door is none: only the runtime's own names are, and a few compiled packages for `crypto.*`, `random.secure` and `db`. Answers at once: one file is read.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{language, effects, problems}`: the language it was read as (null, with no effects, for one with no catalog); each site as `{effect, module, name, bytes, at, text, indent, sure, how, call, native}`, in the order of the file: the `effect`, the door's `module` (empty for one of the language's own names) and `name`, where it is as `bytes` (`[start, end]`) and `at` (`{line, column, end_line, end_column}`, from 0, columns in UTF-16 units), the line to show as `text` and where that starts on the line (`indent`), whether it is `sure` (false where the file imports the name from two places, of which the door is one; where what says whether an `open` reads or writes is not written out; and where only the name of a method says so), `how` (`import`, `global`, or `name`: a method of a type, by its name alone in a file that imports the type's module), whether it is a `call` (false: a mention), and whether the door is `native` (a compiled package); and what is wrong with the packs' tables.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | An open document, by its number: its text as it stands, saved or not. Either this or `path`. |
+| `path` | string |  | The file, whose name says its language. Either this or `doc`. |
+| `text` | string |  | With `path`: the file's text. Left out, the file is read where it is. |
+
 ### `flow.export`
 
 Write Out Flows: What a look found, written out.
@@ -1108,6 +1122,69 @@ Clear Flow's Kept Findings: Empties the store `flow.store` said: every file is r
 - Gives: `{path, files, bytes}`, as `flow.store` gives them.
 - Takes: nothing
 
+### `flow.summary_cancel`
+
+Stop Summing Up the Folder's Effects: Calls a folder's effect summaries off and forgets them.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `summary` | number | yes | The summary, by the number `flow.summary_start` gave it. |
+
+### `flow.summary_poll`
+
+The Effect Summaries So Far: How a folder's effect summaries are getting on, and once they are done what each function reaches: its own effect sites (`flow.effects`) and those of the functions it calls, followed up the calls a look follows (imports, a language server's answers, names). An effect is sure for a function when a chain of calls leads from it to a door in which every call is sure (worked out by an import, by a language server, by a bare name only one function of the calling file has, or as a call on its own, `self.run()`, of a method written in the same class) and the door's site is sure; a call matched by its name in another file, a name several functions have, and a method of a value make it not sure, as does a door whose package a file of the folder's could be instead (`import random` beside a `random.py`). A place is a function with a name, or the top of a file; what a lambda or a closure does, the function it is written in does. The answer is a page: the functions that reach something, narrowed by `file`, `effect` and `sure`, from `offset`, at most `limit`.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Whether it is `done` or `cancelled`, what it is doing as `phase` (`reading` the files, `following` the calls once every file is read, `done`, or `cancelled`), how many `files` there are and how many are `read`, how many `tests_left_out`, and `problems`. Once it is done: whether a bound was met (`truncated`: an effect is further from some function than the depth kept, or the work ran out) and the effects the work ran out before following (`unfinished`: of these a function has only what it does itself); how many `places` there are (functions with a name, and the tops of files); `counts`, for each effect with a site in the folder `{effect, sure, unsure}`, how many places reach it surely and how many not; `total`, how many functions the page is of; the `offset` asked; and `functions`, each `{file, function, place, at, effects, crossings, wrapper, callers, unsure_callers}`, in the order of the files. `function` is its name with what it is written in (`Vault.seal`), null at the top of a file, and `at` where its name is; `place` is how a requirement's `only_in` writes it (`file::function`, or the file). An effect is `{effect, sure, depth, cut}`: `depth` how many calls away the door is (0: the function has the site itself), and `cut` whether that is further than the depth kept, in which case it is not sure. With `chains`, also `chain`, `door` and `lines`, as `flow.why` gives them. `crossings` is where the function reaches a door itself, each `{via, effect, sites, sure}`: the package the doors are of (`urllib`; empty for the language's own names), which of the file's effect sites they are (as `flow.effects` lists them), and how many are sure. `wrapper` is whether calls elsewhere in the folder are worked out to be to it, `callers` how many, and `unsure_callers` how many of those are not sure. Lines count from 0.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `summary` | number | yes | The summary, by the number `flow.summary_start` gave it. |
+| `file` | string |  | Only the functions of this file, by its whole path or its path from the folder's root. |
+| `effect` | string |  | Only this effect (`net.http`), or every effect under it (`net`): only the functions that reach it are listed, with it alone. |
+| `sure` | boolean |  | Only what is sure, or only what is not. Left out, both. |
+| `chains` | boolean |  | Whether each effect comes with the chain of calls to its door. Left out, it does not: `flow.why` gives one function's. |
+| `offset` | number |  | How many of the functions to pass over first. Left out, none. |
+| `limit` | number |  | The most functions to answer with: 50 if left out, at most 500. |
+
+### `flow.summary_start`
+
+Sum Up What Each Function of the Folder Reaches: Sets the effect summaries of a folder going: what each of its functions reaches through the functions it calls (docs/flow.md, Effect summaries). Whatever summary the folder had is called off. Text that is open and not saved is read as it is; tests are left out unless the folder's own rules say `tests = true`. Nothing is parsed that a look, a census, or a check has read already.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{summary, listing}`: the summary's number, and whether the folder was still being listed.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `depth` | number |  | The most calls a chain is kept with, at most 32: an effect further away than that is said, cut, and is not sure. Left out, as the folder's `[look] depth` says, and if it says nothing, 8. |
+| `calls` | array of object |  | What a language server said calls reach, as `flow.start` takes it: such a call is sure. |
+| `calls.path` | string | yes | The file the call is in, by its whole path or its path from the folder's root. |
+| `calls.line` | number | yes | The line of the call, from 0. |
+| `calls.column` | number | yes | The column of the call. |
+| `calls.to` | object |  | The function it reaches: a `path`, a `line`, and a `column`. Null for nothing in the folder. |
+| `calls.to.path` | string | yes | The file, by its whole path or its path from the folder's root. |
+| `calls.to.line` | number | yes | The line, from 0. |
+| `calls.to.column` | number | yes | The column. |
+
+### `flow.summary_wait`
+
+Wait for the Effect Summaries: Does not answer until a folder's effect summaries are done. For tests: it holds every window up while it waits.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `summary` | number | yes | The summary, by the number `flow.summary_start` gave it. |
+
 ### `flow.unaccept`
 
 Take Back an Accepted Break: Takes accepted breaks back: removes the `[[accepted]]` entry of each fingerprint from the folder's `.drift/accepted.toml`, by the writer `flow.accept` and `drift gate accept` write through. Every other entry stays as it is written, its comments too; a comment straight over an entry taken out goes with it. A break taken back is marked again in what is open and said as a problem, `arch.poll` no longer says it as accepted, and the gate holds it again. Where the folder's assertions are sealed (it has `.drift/owners`), the file as it now is counts for the gate only once an owner has sealed it (`drift gate seal`).
@@ -1132,6 +1209,22 @@ Wait for Flows: Does not answer until a look is over. For tests: it holds every 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `flow` | number | yes | The look, by the number `flow.start` gave it. |
+
+### `flow.why`
+
+Why a Place Has the Effects It Has: Why a place has the effects it has, from summaries that are done: of the call written there, if one is, what it reaches (the door it is itself a call of, and each effect of each function it is worked out to be to); and of the function round it, each effect with the chain of calls to its door. A chain is the shortest in which every call is sure, if there is one, or else the shortest. It reads what the summary read, and answers at once.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{call, function, truncated, unfinished}`. `function` is the function the place is written in (the nearest with a name, or the top of the file), as `flow.summary_poll` gives one, each of its effects with its chain. `call` is null where no call is written at the place, or `{file, function, at, callee, text, indent, door, effects}`: what is called as it is written, its line to show, the effect site it is itself if it is a call of a door (`door`, as below), and each effect it reaches, the chain starting with the call. An effect is `{effect, sure, depth, cut, chain, door, lines}`. `chain` is each call in order, `{file, function, at, callee, text, indent, to_file, to, to_at, resolved, sure}`: where the call is and the function it is in, what is called, its line to show, the function it is worked out to be to and where that is, how it was worked out (`resolved`, as a hop of a path says it: `how` is `import`, `server`, or `name`), and whether it is sure. `door` is the site the chain ends at, `{file, function, effect, module, name, at, text, indent, call, native, sure}`, or null where the chain was cut. `lines` is the chain as lines to show, one a call and one for the door, each starting with its file and line from 1. Refused as `not_done` while the summaries are not done, and as `no_such_place` for a file they did not read or a line it does not have.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `summary` | number | yes | Summaries that are done, by the number `flow.summary_start` gave them. |
+| `file` | string | yes | The file, by its whole path or its path from the folder's root. |
+| `line` | number | yes | The line of the place, from 0. |
+| `column` | number | yes | Its column, in UTF-16 units. |
+| `effect` | string |  | Only this effect (`net.http`), or every effect under it (`net`). |
 
 ## fold
 

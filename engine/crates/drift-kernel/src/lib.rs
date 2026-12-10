@@ -27,9 +27,11 @@ mod flow;
 mod flow_accept;
 mod flow_census;
 mod flow_config;
+mod flow_effects;
 mod flow_origin;
 mod flow_servers;
 mod flow_store;
+mod flow_summary;
 mod fold;
 mod git;
 mod jump_marks;
@@ -199,6 +201,9 @@ pub struct Engine {
     /// The censuses of how folders do each thing that are under way or
     /// over and not let go of: one a folder.
     censuses: BTreeMap<u64, flow_census::Census>,
+    /// The effect summaries of folders that are under way or over and
+    /// not let go of: one a folder.
+    summaries: BTreeMap<u64, flow_summary::Summed>,
     /// Where what Flow finds in files is kept beyond this run, if it
     /// is (`flow.store`).
     flow_store: Option<Arc<flow_store::Store>>,
@@ -240,6 +245,7 @@ impl Engine {
             arch_found: BTreeMap::new(),
             flow_origins: BTreeMap::new(),
             censuses: BTreeMap::new(),
+            summaries: BTreeMap::new(),
             flow_store: None,
             config: None,
         };
@@ -249,8 +255,10 @@ impl Engine {
             .chain(search::COMMANDS)
             .chain(flow::COMMANDS)
             .chain(flow_config::COMMANDS)
+            .chain(flow_effects::COMMANDS)
             .chain(flow_accept::COMMANDS)
             .chain(flow_census::COMMANDS)
+            .chain(flow_summary::COMMANDS)
             .chain(flow_store::COMMANDS)
             .chain(config_store::COMMANDS)
             .chain(arch::COMMANDS)

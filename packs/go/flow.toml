@@ -16,6 +16,27 @@ calls = '''
 (call_expression function: (_) @callee) @call
 '''
 
+# What a file takes from a package: its path as @module, and the name
+# the file gives it, if it gives one, as @local (`.` takes its names
+# in bare, `_` takes none). One given no name is known by the last
+# part of its path, which @path says: "net/http" is `http`.
+imports = '''
+(import_spec
+  !name
+  path: (interpreted_string_literal (interpreted_string_literal_content) @module @path))
+(import_spec
+  name: (_) @local
+  path: (interpreted_string_literal (interpreted_string_literal_content) @module))
+'''
+
+# What may be a mention of one of the runtime's doors whose mention is
+# its effect (effects.toml, `uses = true`): `os.Stdout`, `rand.Reader`.
+uses = '''
+(selector_expression) @use
+(identifier) @use
+(import_declaration) @skip
+'''
+
 # Where data comes in.
 
 [[source]]

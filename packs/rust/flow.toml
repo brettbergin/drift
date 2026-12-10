@@ -19,8 +19,13 @@ functions = '''
 (closure_expression) @function
 '''
 
+# A call of a macro is captured as @macro too. It is kept apart from
+# the calls, with its `!` (`println!`): no path goes through one and
+# no rule below names one; only a door can (effects.toml). What is
+# written inside a macro's brackets is not read as calls.
 calls = '''
 (call_expression function: (_) @callee) @call
+(macro_invocation macro: (_) @callee) @call @macro
 '''
 
 # The methods the language's own values have. A call of one on

@@ -19,8 +19,19 @@ functions = '''
 (lambda) @function
 '''
 
+# What is run in backticks, or `%x(..)`, is a call of Kernel's method
+# named with one backtick: all of it is the call and what is called.
 calls = '''
 (call method: (_) @callee) @call
+(subshell) @call @callee
+'''
+
+# What may be a mention of one of the runtime's doors (effects.toml,
+# `uses = true`): a constant, and not one that is a name in another
+# (`Config::ENV`).
+uses = '''
+(constant) @use
+(scope_resolution scope: (_) name: (constant) @skip)
 '''
 
 [[mark]]

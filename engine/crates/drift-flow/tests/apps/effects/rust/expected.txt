@@ -1,0 +1,63 @@
+imports.rs:16:env:std::env:var
+imports.rs:17:env.write:std::env:remove_var
+imports.rs:18:fs.read:std::fs:File::open
+imports.rs:19:fs.read:std::fs:read_dir
+imports.rs:20:fs.write:std::fs:write
+imports.rs:21:fs.write:std::fs:OpenOptions::new
+imports.rs:22:fs.write:std::fs:File::create
+imports.rs:23:stream:std::io:stdout
+imports.rs:30:net.raw:std::net:TcpStream::connect
+imports.rs:31:net.raw:std::net:TcpListener::bind
+imports.rs:32:net.raw:std::net:UdpSocket::bind
+imports.rs:34:net.raw:std::os::unix::net:UnixStream::connect
+imports.rs:39:clock:std::time:Instant::now
+imports.rs:40:clock:std::time:SystemTime::now
+imports.rs:41:proc:std::process:Command::new
+imports.rs:42:clock.sleep:std::thread:sleep
+imports.rs:50:clock.sleep:std::thread:sleep
+macros.rs:10:stream::println!
+macros.rs:11:stream::print!
+macros.rs:12:stream::eprintln!
+macros.rs:13:stream::eprint!
+macros.rs:14:stream::dbg!
+macros.rs:15:stream:std:eprintln!
+main.rs:11:env:std::env:var
+main.rs:12:fs.read:std::fs:read_to_string
+main.rs:13:clock:std::time:Instant::now
+main.rs:14:net.raw:std::net:TcpStream::connect
+main.rs:15:proc:std::process:Command::new
+main.rs:16:env:std::env:var_os
+main.rs:17:env.write:std::env:set_var
+main.rs:18:clock.sleep:std::thread:sleep
+native.rs:8:crypto.digest:ring::digest:digest
+native.rs:13:crypto.digest:ring::hmac:Key::new
+native.rs:17:db:rusqlite:Connection::open
+native.rs:24:env:libc:getenv
+native.rs:29:random.secure:ring::rand:SystemRandom::new
+net.rs:22:net.raw:std::net:TcpStream::connect
+shadow.rs:31:fs.read:std::fs:read_to_string
+# not: imports.rs:25 std::io::stdin is read, not written: no door
+# not: imports.rs:33 to_socket_addrs is a method of a value, known by its name alone: unsure at most
+# not: imports.rs:43 elapsed is a method of a value
+# not: imports.rs:45 exit comes from the glob of std::process and is not a door
+# not: macros.rs:16 format! writes to nothing
+# not: macros.rs:18 writeln! writes to what it is handed, here a String
+# not: macros.rs:19 vec! is not a door
+# not: macros.rs:20 println is this file's own function, not the macro println!
+# not: main.rs:19 std::env::args is the command line, not the environment
+# not: main.rs:25 std::process::exit starts no program
+# not: native.rs:18 execute is a method of a value
+# not: native.rs:22 std::ffi::CString::new is not a door
+# not: net.rs:8 a definition of the program's own connect, not a call
+# not: shadow.rs:25 fs is this file's own mod fs, not std::fs
+# not: shadow.rs:26 Command is this file's own struct, not std::process::Command
+# not: shadow.rs:27 sleep is this file's own fn, not std::thread::sleep
+# not: shadow.rs:28 TcpStream is crate::net::TcpStream, brought in by use
+# not: shadow.rs:29 net is crate::net, brought in by use, not std::net
+# not: shadow.rs:30 crate::net::TcpStream::connect is the program's own
+# not: third_party.rs:9 reqwest::get is a crate's, read where it is installed, in no table
+# not: third_party.rs:10 Client is reqwest::Client
+# not: third_party.rs:11 fs is tokio::fs, not std::fs
+# not: third_party.rs:12 TcpStream is tokio::net::TcpStream, not std::net::TcpStream
+# not: third_party.rs:13 Instant is tokio::time::Instant, not std::time::Instant
+# not: third_party.rs:14 tokio::time::sleep is a crate's; std::time::Duration::from_millis is not a door

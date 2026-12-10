@@ -72,7 +72,7 @@ cp "$BIN/drift-ctl" "$APP/Contents/Helpers/drift-ctl"
 cp "engine/target/$CONFIG/drift-check" "$APP/Contents/Helpers/drift-check"
 
 # The language packs (data: a language.toml and queries each, and a
-# flow.toml where a pack has one) and the grammars `make grammars`
+# flow.toml and an effects.toml where a pack has them) and the grammars `make grammars`
 # built from them. A grammar is code, so it goes where code goes and is
 # signed like the rest.
 for pack in packs/*/; do
@@ -85,6 +85,9 @@ for pack in packs/*/; do
   fi
   if [[ -f $pack/flow.toml ]]; then
     cp "$pack/flow.toml" "$APP/Contents/Resources/packs/$name/"
+  fi
+  if [[ -f $pack/effects.toml ]]; then
+    cp "$pack/effects.toml" "$APP/Contents/Resources/packs/$name/"
   fi
 done
 # drift's own lockfile of the language servers it gets by npm when one

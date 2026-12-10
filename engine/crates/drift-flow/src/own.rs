@@ -100,7 +100,7 @@ pub(crate) fn made_here(
 /// Whether `function`, called `name`, is written as a method is in a
 /// class or an object (`fetch(id) {`, `async fetch(id) {`): one that
 /// a bare `fetch()` does not call.
-fn method(text: &str, function: &Function, name: &str) -> bool {
+pub(crate) fn method(text: &str, function: &Function, name: &str) -> bool {
     let Some(mut written) = text.get(function.bytes.clone()) else {
         return false;
     };
@@ -131,7 +131,7 @@ fn method(text: &str, function: &Function, name: &str) -> bool {
 /// Whether the function that is `function` of `text` is handed
 /// something as `name`: it is written where the function starts, up
 /// to its body.
-fn handed(text: &str, function: &Range<usize>, name: &str) -> bool {
+pub(crate) fn handed(text: &str, function: &Range<usize>, name: &str) -> bool {
     let Some(written) = text.get(function.clone()) else {
         return false;
     };
@@ -200,6 +200,16 @@ fn put_in(name: &str, at: usize, functions: &[Function], text: &str) -> bool {
                 .is_some_and(|close| assigned(text[end + close + 1..].trim_start()))
         };
         if !(assigned(rest) || apart()) {
+            continue;
+        }
+        // The type something is said to have is not what the value is
+        // put in: `const at: Date = new Date()`.
+        let lead = text[..found].trim_end_matches([' ', '\t']);
+        if assigned(rest)
+            && lead
+                .strip_suffix(':')
+                .is_some_and(|name| name.bytes().next_back().is_some_and(word))
+        {
             continue;
         }
         // The library's own, under its own name: `urlopen =
