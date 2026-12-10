@@ -164,7 +164,7 @@ fn each_name_a_rust_program_calls_has_what_its_crate_reaches() {
             // Declared in `extern \"C\"`.
             "ffi.abs: native (certain) via ffi::sys::c_abs",
             // Through a macro of its own that calls `libc::$fn`.
-            "ffi.open_it: fs.write (certain) via libc::open (in syscall!)",
+            "ffi.open_it: fs.write (by name) via libc::open (in syscall!)",
             "ffi.slow: nothing",
             // From git: not looked for.
             "gitdep.call: not found",
@@ -207,7 +207,7 @@ fn a_crate_is_found_with_its_version_and_what_it_reaches() {
             "rust absent - unknown []",
             "rust dual 1.0.0 read [clock]",
             "rust fakehttp 1.2.0 read [env fs.read net.raw]",
-            "rust ffi 0.1.0 read native [fs.write native]",
+            "rust ffi 0.1.0 read native [native]",
             "rust gitdep - unknown []",
             "rust local - read [fs.read]",
             "rust native_thing 0.3.0 read native [native]",
@@ -276,7 +276,7 @@ fn a_call_of_a_crate_is_a_site_where_it_is_written() {
             "15: net.raw wrap.fetch read by-name",
             "17: native native_thing.fast read",
             "18: native ffi.abs read",
-            "20: fs.write ffi.open_it read",
+            "20: fs.write ffi.open_it read by-name",
             "21: clock dual.stamp read",
             "22: env renamed.upper read",
             "25: fs.read local.read read",

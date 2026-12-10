@@ -3,7 +3,6 @@ imports.rs:17:env.write:std::env:remove_var
 imports.rs:18:fs.read:std::fs:File::open
 imports.rs:19:fs.read:std::fs:read_dir
 imports.rs:20:fs.write:std::fs:write
-imports.rs:21:fs.write:std::fs:OpenOptions::new
 imports.rs:22:fs.write:std::fs:File::create
 imports.rs:23:stream:std::io:stdout
 imports.rs:30:net.raw:std::net:TcpStream::connect

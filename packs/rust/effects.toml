@@ -77,22 +77,28 @@ names = [
   "metadata", "symlink_metadata", "canonicalize", "exists",
 ]
 
-# What changes what is on disk. `OpenOptions::new` and `File::options`
-# are here and not above because what they open for is said by the
-# methods called on what they make (`.write(true)`, `.append(true)`,
-# `.create(true)`), which this table does not see: they are taken to
-# be for what they are written for, since a plain read is
-# `File::open`. `copy` reads one file and writes another: it is the
-# write.
+# What changes what is on disk. `copy` reads one file and writes
+# another: it is the write.
 [[door]]
 effect = "fs.write"
 module = "std::fs"
 names = [
-  "File::create", "File::create_new", "File::options", "OpenOptions::new",
+  "File::create", "File::create_new",
   "write", "remove_file", "remove_dir", "remove_dir_all", "rename", "copy",
   "create_dir", "create_dir_all", "hard_link", "set_permissions",
   "DirBuilder::new",
 ]
+
+# What `OpenOptions::new` and `File::options` open for is said by the
+# methods called on what they make (`.read(true)`, `.write(true)`,
+# `.append(true)`, `.create(true)`), which this table does not see:
+# `same_file::Handle::from_path` opens to read with them. Said as the
+# write, and never sure (`unsure`).
+[[door]]
+effect = "fs.write"
+module = "std::fs"
+names = ["File::options", "OpenOptions::new"]
+unsure = true
 
 [[door]]
 effect = "fs.write"
@@ -189,15 +195,22 @@ effect = "fs.read"
 module = "libc"
 names = ["stat", "lstat", "opendir", "readlink", "access"]
 
-# `open` is for whatever its flags say, which this table does not see:
-# it is taken as the write, as `OpenOptions` is.
 [[door]]
 effect = "fs.write"
 module = "libc"
 names = [
-  "open", "openat", "creat", "unlink", "rename", "mkdir", "rmdir", "chmod",
-  "chown", "symlink", "link", "truncate",
+  "creat", "unlink", "rename", "mkdir", "rmdir", "chmod", "chown",
+  "symlink", "link", "truncate",
 ]
+
+# `open` and `openat` are for whatever their flags say, which this
+# table does not see: said as the write, as `OpenOptions` is, and never
+# sure.
+[[door]]
+effect = "fs.write"
+module = "libc"
+names = ["open", "openat"]
+unsure = true
 
 [[door]]
 effect = "env"

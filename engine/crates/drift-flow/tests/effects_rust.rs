@@ -93,11 +93,39 @@ fn run() {
             "11 env std::env:var import",
             "12 fs.read std::fs:read import",
             "13 fs.read std::fs:File::open import",
-            "14 fs.write std::fs:OpenOptions::new import",
+            "14 fs.write std::fs:OpenOptions::new import unsure",
             "15 net.raw std::net:TcpStream::connect import",
             "16 clock.sleep std::thread:sleep import",
             "17 clock std::time:Instant::now import",
             "18 stream std::io:stdout import",
+        ]
+    );
+}
+
+/// What `OpenOptions::new`, `File::options` and `libc::open` open a
+/// file for is said by what is done after (`.read(true)`, the flags):
+/// a door that may read or write is said as the write, and is never
+/// sure (`unsure = true` in the table): `same_file::Handle::from_path`
+/// opens to read.
+#[test]
+fn a_door_that_may_read_or_write_is_never_sure() {
+    let source = "\
+use std::fs::{File, OpenOptions};
+
+fn open(path: &str) {
+    OpenOptions::new().read(true).open(path);
+    File::options().write(true).open(path);
+    unsafe { libc::open(path.as_ptr(), 0) };
+    File::create(path);
+}
+";
+    assert_eq!(
+        found(source),
+        [
+            "4 fs.write std::fs:OpenOptions::new import unsure",
+            "5 fs.write std::fs:File::options import unsure",
+            "6 fs.write libc:open import unsure",
+            "7 fs.write std::fs:File::create import",
         ]
     );
 }

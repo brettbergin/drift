@@ -198,6 +198,12 @@ effect = "net.http"
 module = "net/http"
 names = ["Client.Do"]
 typed = true               # a method of a type: said, and never sure
+
+[[door]]
+effect = "fs.write"
+module = "std::fs"
+names = ["OpenOptions::new"]
+unsure = true              # what it opens for is said after it: never sure
 ```
 
 - `effect` is one of `net`, `net.http`, `net.smtp`, `net.dns`,
@@ -259,6 +265,13 @@ typed = true               # a method of a type: said, and never sure
   imports the module, is a site that is not sure, and in any other
   file nothing. It is never sure. A member of a name of the module's
   own (`DefaultClient.Do`) is not typed: it is written out.
+- `unsure = true` says a call of the door may as well have another
+  effect, decided by what is done after it rather than by what it is
+  handed (which `mode` reads): Rust's `OpenOptions::new` opens for
+  whatever `.read(true)` or `.write(true)` says on what it makes, and
+  `libc::open` for its flags. A site of it is said with the door's
+  effect and is never sure, so it never blocks; inside a package, what
+  is reached through it is not certain.
 - `native = true` is for a third-party package that is compiled code,
   which drift cannot read, and is itself the door. Only a door of
   `crypto.*`, `random.secure` or `db` may be one.

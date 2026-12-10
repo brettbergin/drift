@@ -113,6 +113,12 @@ pub struct Door {
     /// call of the method on anything, in a file that imports the
     /// module, is said and is never sure.
     pub typed: bool,
+    /// Whether a call of it may as well have another effect, decided
+    /// by what is done after it and not by what it is handed
+    /// (`OpenOptions::new` opens for whatever `.read(true)` or
+    /// `.write(true)` says after it; `libc::open` by its flags): it is
+    /// said as the door's effect, and is never sure.
+    pub unsure: bool,
 }
 
 /// What a pack's `effects.toml` says.
@@ -146,6 +152,8 @@ struct DoorFile {
     writes: bool,
     #[serde(default)]
     typed: bool,
+    #[serde(default)]
+    unsure: bool,
 }
 
 #[derive(Deserialize)]
@@ -283,6 +291,7 @@ fn checked(door: DoorFile) -> Result<Door, String> {
         mode,
         writes: door.writes,
         typed: door.typed,
+        unsure: door.unsure,
     })
 }
 
@@ -475,6 +484,7 @@ struct Named {
     args: Option<usize>,
     mode: Option<Mode>,
     writes: bool,
+    unsure: bool,
 }
 
 /// What kind of place is asked about.
@@ -898,6 +908,7 @@ impl Doors {
                 args: door.args,
                 mode: door.mode.clone(),
                 writes: door.writes,
+                unsure: door.unsure,
             };
             ready.any_uses |= door.uses;
             let module = dotted(&door.module);
@@ -1372,6 +1383,11 @@ impl Doors {
                     }
                 }
             });
+            // A door that may be another effect by what is done after
+            // it is never sure.
+            if hit.door.unsure {
+                hit.sure = false;
+            }
             found.push(site(hit, effect, call.bytes.clone(), call.at, true));
         }
         let called = found.len();
@@ -1383,9 +1399,12 @@ impl Doors {
             {
                 continue;
             }
-            let Some(hit) = self.mention(used, written.imports, Some(written)) else {
+            let Some(mut hit) = self.mention(used, written.imports, Some(written)) else {
                 continue;
             };
+            if hit.door.unsure {
+                hit.sure = false;
+            }
             // As much of it as names the door, where that can be
             // told: what is written has no space in it.
             let mut bytes = used.bytes.clone();

@@ -2700,12 +2700,15 @@ fn read_crate(
                     door.module == *path
                         && door.names.iter().any(|name| name == &called || name == "*")
                 }) {
-                    reaches.insert(door.effect.clone());
+                    // A door that may be another effect is never sure.
+                    if !door.unsure {
+                        reaches.insert(door.effect.clone());
+                    }
                     for place in places_at(at).1 {
                         seeds.push(Seed {
                             place,
                             what: door.effect.clone(),
-                            certain: true,
+                            certain: !door.unsure,
                             door: format!("{path}::{called} (in {macro_name}!)"),
                             line,
                             outside: false,
