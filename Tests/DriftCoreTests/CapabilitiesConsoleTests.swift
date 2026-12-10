@@ -202,7 +202,8 @@ struct CapabilitiesConsoleTests {
     @Test("A census reads an engine with look-alikes and one without")
     func aCensusToleratesLookalikes() throws {
         let census = try Self.census()
-        #expect(try #require(census.capability("http")).lookalikes.isEmpty)
+        let http = try #require(census.capability("http"))
+        #expect(http.lookalikes.isEmpty)
         let with: CapabilitiesConsole.Capability = try Self.decode("""
         {"name": "http", "lookalikes": [{"place": "shop/old.py::fetch", "matched": ["body"]}]}
         """)
@@ -314,15 +315,15 @@ struct CapabilitiesConsoleTests {
 
     @Test("What promoting and demoting did is said")
     func whatPromotingAndDemotingDidIsSaid() throws {
-        #expect(CapabilitiesConsole.promotedSaid(try Self.value("""
+        #expect(try CapabilitiesConsole.promotedSaid(Self.value("""
         {"requirement": {"name": "one way to call out over HTTP"},
          "wrote": {"flow": true, "lock": true, "accepted": 3}, "waits_for_seal": true}
         """)) == "one way to call out over HTTP is written, 3 calls accepted as debt, and the lock records what its packages do. It waits for a seal: Approve it under Assertions")
-        #expect(CapabilitiesConsole.promotedSaid(try Self.value("""
+        #expect(try CapabilitiesConsole.promotedSaid(Self.value("""
         {"requirement": {"name": "one way to hash"}, "wrote": {"flow": true, "lock": false, "accepted": 0},
          "waits_for_seal": false}
         """)) == "one way to hash is written")
-        #expect(CapabilitiesConsole.demotedSaid(try Self.value("""
+        #expect(try CapabilitiesConsole.demotedSaid(Self.value("""
         {"capability": "http", "removed": ["one way to call out over HTTP"],
          "orphaned": [{"fingerprint": "a", "where": "x.py:1"}], "waits_for_seal": false}
         """)) == "one way to call out over HTTP is taken out. 1 entry it accepted is orphaned in .drift/accepted.toml: nothing breaks by it now, to take out under Accepted Breaks")
@@ -356,13 +357,13 @@ struct CapabilitiesConsoleTests {
         #expect(lists[0].items == ["fakehttp", "speedy"])
         #expect(lists[2].items == ["old: 1.0 is locked and 2.0 is installed"])
         #expect(CapabilitiesConsole.Packages(done: true).lists.isEmpty)
-        let written = CapabilitiesConsole.lockSaid(try Self.value("""
+        let written = try CapabilitiesConsole.lockSaid(Self.value("""
         {"written": true, "differs": true, "packages": 2,
          "changes": {"lines": ["fakehttp 1.2.3 is added (read), with 1 of its names"]}}
         """))
         #expect(written.heading == "The lock is written: 2 packages. It waits for a seal, as any change to .drift does")
         #expect(written.lines == ["fakehttp 1.2.3 is added (read), with 1 of its names"])
-        let same = CapabilitiesConsole.lockSaid(try Self.value(#"{"written": false, "differs": false, "packages": 2}"#))
+        let same = try CapabilitiesConsole.lockSaid(Self.value(#"{"written": false, "differs": false, "packages": 2}"#))
         #expect(same.heading == "The lock records the packages as they are: nothing to change")
     }
 
@@ -370,7 +371,8 @@ struct CapabilitiesConsoleTests {
 
     @Test("A line says which capability it carries, and why")
     func aLineSaysWhichCapabilityItCarries() throws {
-        let defined = try #require(try Self.config(requirements: "[]").capabilities)
+        let config = try Self.config(requirements: "[]")
+        let defined = try #require(config.capabilities)
         let effects: CapabilitiesConsole.Effects = try Self.decode("""
         {"language": "python", "effects": [
           {"effect": "env", "module": "os", "name": "getenv",
@@ -629,11 +631,11 @@ struct CapabilitiesConsoleTests {
 
     @Test("What defining did is said in words")
     func whatDefiningDidIsSaid() throws {
-        #expect(CapabilitiesConsole.definedSaid(try Self.value("""
+        #expect(try CapabilitiesConsole.definedSaid(Self.value("""
         {"did": "defined", "capability": "money-rounding", "place": "app/money.py::round_money",
          "fingerprint": "f1-0123456789ab", "written": true, "waits_for_seal": true}
         """)) == "app/money.py::round_money is the sanctioned way of money-rounding, a capability of the folder's own, by its fingerprint f1-0123456789ab. Nothing is held yet: Make This the One Way in Capabilities holds it. It waits for a seal")
-        #expect(CapabilitiesConsole.definedSaid(try Self.value("""
+        #expect(try CapabilitiesConsole.definedSaid(Self.value("""
         {"did": "sanctioned", "capability": "http", "place": "app/net/client.py::request", "written": false}
         """)) == "app/net/client.py::request is the sanctioned way of http. It was so already. Nothing is held yet: Make This the One Way in Capabilities holds it")
     }
