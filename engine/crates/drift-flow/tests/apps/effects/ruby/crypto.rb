@@ -19,3 +19,11 @@ def remember(password)
   today = Date.today
   [hashed, postgres, sqlite, through_a_gem, today]
 end
+
+def more(data)
+  sum = Digest::SHA3.hexdigest(data)
+  other = OpenSSL::Digest::SHA256.digest(data)
+  nonce = RbNaCl::Random.random_bytes(24)
+  inner = Digest::SHA256::Inner.hexdigest(data)
+  [sum, other, nonce, inner]
+end

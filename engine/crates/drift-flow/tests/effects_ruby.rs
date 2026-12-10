@@ -269,3 +269,66 @@ fn what_is_run_in_backticks_is_a_call_and_no_family_takes_it_for_a_name() {
     assert_eq!(kinds, ["subprocess"]);
     assert_eq!(files[0].facts.calls.len(), 1);
 }
+
+#[test]
+fn the_mode_a_file_is_opened_with_says_whether_it_is_written() {
+    let source = "\
+File.open(path) { |file| file.read }
+File.open(path, \"w\") { |file| file.write(text) }
+File.open(path, \"rb\")
+File.new(path, mode: \"a\")
+File.open(path, mode)
+open(path, \"r+\")
+File.open path, \"w\"
+";
+    assert_eq!(
+        found(source),
+        [
+            "1 fs.read File:open call",
+            "2 fs.write File:open call",
+            "3 fs.read File:open call",
+            "4 fs.write File:new call",
+            "5 fs.read File:open call unsure",
+            "6 fs.write :open call",
+            "7 fs.read File:open call unsure",
+        ]
+    );
+}
+
+#[test]
+fn a_value_put_in_the_environment_writes_it() {
+    let source = "\
+ENV[\"MODE\"] = \"test\"
+ENV[\"PATH\"] += extra
+same = ENV[\"MODE\"] == \"test\"
+ENV.store(\"MODE\", \"test\")
+";
+    assert_eq!(
+        found(source),
+        [
+            "1 env.write :ENV use",
+            "2 env.write :ENV use",
+            "3 env :ENV use",
+            "4 env.write ENV:store call",
+        ]
+    );
+}
+
+#[test]
+fn a_class_one_name_under_a_module_given_so_is_a_door_and_says_which() {
+    let source = "\
+a = Digest::SHA3.hexdigest(data)
+b = OpenSSL::Cipher::AES256.new(:CBC)
+c = Digest.hexdigest(data)
+d = Digest::SHA256::Inner.hexdigest(data)
+e = Digest::SHA2.new(256)
+";
+    assert_eq!(
+        found(source),
+        [
+            "1 crypto.digest Digest::SHA3:hexdigest call",
+            "2 crypto.cipher OpenSSL::Cipher::AES256:new call",
+            "5 crypto.digest Digest::SHA2:new call",
+        ]
+    );
+}

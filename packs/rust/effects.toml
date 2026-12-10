@@ -12,7 +12,8 @@
 # rustls, sqlx, diesel, clap are not here and must never be: drift
 # reads a crate where cargo put it and finds which of these doors it
 # reaches. A crate is here only when its work is done in C or
-# assembly that drift cannot read, and only for crypto.* and db.
+# assembly that drift cannot read, and only for crypto.*,
+# random.secure and db.
 #
 # What std does not have, so that nothing is looked for here: no
 # stable randomness (std::random is not stable), no cipher, digest,
@@ -476,28 +477,24 @@ module = "mysqlclient_sys"
 names = ["*"]
 native = true
 
-# needs-format-extensions
-#
-# What follows waits for keys this table's reader does not have yet,
-# and is commented out until it does: take the `#` off each line.
-#
-# `native = true` for random.secure: the compiled crates whose
+# --- random: compiled crates that are the door -------------------------
+
+# std has no randomness. These are the compiled crates whose
 # randomness is the operating system's, reached in C.
-#
-# [[door]]
-# effect = "random.secure"
-# module = "ring::rand"
-# names = ["*"]
-# native = true
-#
-# [[door]]
-# effect = "random.secure"
-# module = "aws_lc_rs::rand"
-# names = ["*"]
-# native = true
-#
-# [[door]]
-# effect = "random.secure"
-# module = "openssl::rand"
-# names = ["*"]
-# native = true
+[[door]]
+effect = "random.secure"
+module = "ring::rand"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "random.secure"
+module = "aws_lc_rs::rand"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "random.secure"
+module = "openssl::rand"
+names = ["*"]
+native = true

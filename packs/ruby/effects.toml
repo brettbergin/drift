@@ -30,12 +30,14 @@
 # made, where that is a call this table can name (`TCPSocket.new`,
 # `File.open`, `OpenSSL::PKey::RSA.new`).
 #
-# `File.open`, `File.new` and a bare `open` read or write by a mode
-# this table does not see. They are taken as reads, which they are
-# when no mode is given. A bare `open` was also a subprocess
-# (`open("|ls")`) and, with open-uri before Ruby 3.0, a request; it is
-# neither here. `URI.open` is a request for a URL and opens a file for
-# anything else: it is taken as the request.
+# `File.open`, `File.new` and a bare `open` read or write by the mode
+# they are handed second (`"w"`, `"a"`, `"r+"`, `mode: "wb"`), and
+# read when handed none. A mode that is not a string written out, or
+# a call written without brackets, leaves the site a read that is not
+# sure. A bare `open` was also a subprocess (`open("|ls")`) and, with
+# open-uri before Ruby 3.0, a request; it is neither here. `URI.open`
+# is a request for a URL and opens a file for anything else: it is
+# taken as the request.
 #
 # Left out on purpose: `exit`, `abort`, `at_exit`, `trap`; `gets` and
 # `$stdin` (read, not written); `require`, `load`, `eval`; `Time.new`
@@ -148,25 +150,32 @@ names = ["getaddress"]
 
 # --- fs ----------------------------------------------------------------
 
-# A bare `open`, as a read: see the top of this file.
+# `open` and `new`, and a bare `open`, are told apart by the mode they
+# are handed: see the top of this file.
 [[door]]
 effect = "fs.read"
 module = ""
 names = ["open"]
+mode = { arg = 1, name = "mode", write = "[wax+]" }
 
 [[door]]
 effect = "fs.read"
 module = "Kernel"
 names = ["open"]
+mode = { arg = 1, name = "mode", write = "[wax+]" }
 
-# `open` and `new` are for whatever mode they are handed, and for
-# reading when handed none: taken as reads.
+[[door]]
+effect = "fs.read"
+module = "File"
+names = ["open", "new"]
+mode = { arg = 1, name = "mode", write = "[wax+]" }
+
 [[door]]
 effect = "fs.read"
 module = "File"
 names = [
-  "open", "new", "read", "binread", "readlines", "foreach", "stat", "lstat",
-  "exist?", "file?", "directory?", "size", "mtime", "readlink",
+  "read", "binread", "readlines", "foreach", "stat", "lstat", "exist?",
+  "file?", "directory?", "size", "mtime", "readlink",
 ]
 
 [[door]]
@@ -253,11 +262,20 @@ module = ""
 names = ["ENV"]
 uses = true
 
-# Setting or removing a variable. `[]=` is what `ENV["X"] = "y"` calls.
+# A mention a value is put in sets a variable: `ENV["X"] = "y"`,
+# `ENV["PATH"] += extra`.
+[[door]]
+effect = "env.write"
+module = ""
+names = ["ENV"]
+uses = true
+writes = true
+
+# Setting or removing a variable by a method.
 [[door]]
 effect = "env.write"
 module = "ENV"
-names = ["[]=", "store", "delete", "update", "merge!", "replace", "clear"]
+names = ["store", "delete", "update", "merge!", "replace", "clear"]
 
 # --- proc --------------------------------------------------------------
 
@@ -358,11 +376,20 @@ effect = "random.secure"
 module = "OpenSSL::Random"
 names = ["random_bytes"]
 
+# rbnacl's randomness is libsodium's: compiled, and itself the door.
+[[door]]
+effect = "random.secure"
+module = "RbNaCl::Random"
+names = ["random_bytes"]
+native = true
+
 # --- crypto ------------------------------------------------------------
 
 # OpenSSL and Digest are part of Ruby (compiled, and Ruby's own: not
-# `native = true`). Each class is a door of its own, since a call is
-# matched by what it is sent to as written.
+# `native = true`). A call is matched by what it is sent to as
+# written, so every class straight under `OpenSSL::Cipher`,
+# `OpenSSL::Digest` and `Digest` is a door by a module that ends in
+# `::*` (`OpenSSL::Cipher::AES256`, `Digest::SHA3`).
 
 [[door]]
 effect = "crypto.cipher"
@@ -371,27 +398,7 @@ names = ["new"]
 
 [[door]]
 effect = "crypto.cipher"
-module = "OpenSSL::Cipher::AES"
-names = ["new"]
-
-[[door]]
-effect = "crypto.cipher"
-module = "OpenSSL::Cipher::AES128"
-names = ["new"]
-
-[[door]]
-effect = "crypto.cipher"
-module = "OpenSSL::Cipher::AES192"
-names = ["new"]
-
-[[door]]
-effect = "crypto.cipher"
-module = "OpenSSL::Cipher::AES256"
-names = ["new"]
-
-[[door]]
-effect = "crypto.cipher"
-module = "OpenSSL::Cipher::DES"
+module = "OpenSSL::Cipher::*"
 names = ["new"]
 
 [[door]]
@@ -401,33 +408,13 @@ names = ["new", "digest", "hexdigest", "base64digest"]
 
 [[door]]
 effect = "crypto.digest"
-module = "OpenSSL::Digest::MD5"
+module = "OpenSSL::Digest::*"
 names = ["new", "digest", "hexdigest", "base64digest"]
 
 [[door]]
 effect = "crypto.digest"
-module = "OpenSSL::Digest::SHA1"
-names = ["new", "digest", "hexdigest", "base64digest"]
-
-[[door]]
-effect = "crypto.digest"
-module = "OpenSSL::Digest::SHA224"
-names = ["new", "digest", "hexdigest", "base64digest"]
-
-[[door]]
-effect = "crypto.digest"
-module = "OpenSSL::Digest::SHA256"
-names = ["new", "digest", "hexdigest", "base64digest"]
-
-[[door]]
-effect = "crypto.digest"
-module = "OpenSSL::Digest::SHA384"
-names = ["new", "digest", "hexdigest", "base64digest"]
-
-[[door]]
-effect = "crypto.digest"
-module = "OpenSSL::Digest::SHA512"
-names = ["new", "digest", "hexdigest", "base64digest"]
+module = "Digest::*"
+names = ["new", "digest", "hexdigest", "base64digest", "file"]
 
 # A keyed digest (HMAC) is a digest here, as a plain one is.
 [[door]]
@@ -435,41 +422,11 @@ effect = "crypto.digest"
 module = "OpenSSL::HMAC"
 names = ["new", "digest", "hexdigest", "base64digest"]
 
-[[door]]
-effect = "crypto.digest"
-module = "Digest::MD5"
-names = ["new", "digest", "hexdigest", "base64digest", "file"]
-
-[[door]]
-effect = "crypto.digest"
-module = "Digest::SHA1"
-names = ["new", "digest", "hexdigest", "base64digest", "file"]
-
-[[door]]
-effect = "crypto.digest"
-module = "Digest::SHA256"
-names = ["new", "digest", "hexdigest", "base64digest", "file"]
-
-[[door]]
-effect = "crypto.digest"
-module = "Digest::SHA384"
-names = ["new", "digest", "hexdigest", "base64digest", "file"]
-
-[[door]]
-effect = "crypto.digest"
-module = "Digest::SHA512"
-names = ["new", "digest", "hexdigest", "base64digest", "file"]
-
 # `Digest::SHA2.new(256)`.
 [[door]]
 effect = "crypto.digest"
 module = "Digest::SHA2"
 names = ["new"]
-
-[[door]]
-effect = "crypto.digest"
-module = "Digest::RMD160"
-names = ["new", "digest", "hexdigest", "base64digest", "file"]
 
 # A key that signs and checks. Signing itself is a method of the key
 # (`key.sign(..)`): the door is where the key is made or read.
@@ -678,75 +635,3 @@ effect = "db"
 module = "SQLite3::Database"
 names = ["new", "open"]
 native = true
-
-# needs-format-extensions
-#
-# What follows waits for keys this table's reader does not have yet,
-# and is commented out until it does: take the `#` off each line, and
-# take out of the doors above what each one here says it stands for.
-#
-# `mode`: `File.open`, `File.new` and a bare `open` write where the
-# mode they are handed second says so ("w", "a", "r+", "wb"), and read
-# otherwise; a mode that is not written out is unsure. These stand for
-# `open` and `new` in File's fs.read door, and for the fs.read doors
-# of a bare `open` and of `Kernel.open`.
-#
-# [[door]]
-# effect = "fs.read"
-# module = "File"
-# names = ["open", "new"]
-# mode = { arg = 1, write = "[wax+]" }
-#
-# [[door]]
-# effect = "fs.read"
-# module = ""
-# names = ["open"]
-# mode = { arg = 1, write = "[wax+]" }
-#
-# [[door]]
-# effect = "fs.read"
-# module = "Kernel"
-# names = ["open"]
-# mode = { arg = 1, write = "[wax+]" }
-#
-# `writes`: `ENV["X"] = "y"` sets a variable. It is a mention of ENV
-# that something is put in, which is a read above.
-#
-# [[door]]
-# effect = "env.write"
-# module = ""
-# names = ["ENV"]
-# uses = true
-# writes = true
-#
-# A module wildcard: every class straight under `Digest`,
-# `OpenSSL::Digest` and `OpenSSL::Cipher` is a digest or a cipher of
-# its own (`Digest::SHA3`, `OpenSSL::Cipher::AES128`). These stand for
-# the doors above that name each class: `Digest::MD5` to
-# `Digest::RMD160` (and not `Digest::SHA2`, whose `new` alone is
-# there), `OpenSSL::Digest::MD5` to `OpenSSL::Digest::SHA512`, and
-# `OpenSSL::Cipher::AES` to `OpenSSL::Cipher::DES`.
-#
-# [[door]]
-# effect = "crypto.digest"
-# module = "Digest::*"
-# names = ["new", "digest", "hexdigest", "base64digest", "file"]
-#
-# [[door]]
-# effect = "crypto.digest"
-# module = "OpenSSL::Digest::*"
-# names = ["new", "digest", "hexdigest", "base64digest"]
-#
-# [[door]]
-# effect = "crypto.cipher"
-# module = "OpenSSL::Cipher::*"
-# names = ["new"]
-#
-# `native = true` for random.secure: rbnacl's randomness is
-# libsodium's.
-#
-# [[door]]
-# effect = "random.secure"
-# module = "RbNaCl::Random"
-# names = ["random_bytes"]
-# native = true

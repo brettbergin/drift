@@ -7,3 +7,5 @@ ENV.store("MODE", "test")
 environment = "ENV"
 env = { port: port, key: key, debug: debug, home: home }
 env.fetch(:port)
+ENV["MODE"] = "test"
+ENV["PATH"] += ":/opt/bin"

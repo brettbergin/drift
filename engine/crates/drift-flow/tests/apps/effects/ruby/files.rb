@@ -21,3 +21,8 @@ name = File.basename(joined)
 body = Pathname.new("notes.txt").read
 logger = Logger.new($stdout)
 store = PStore.new("state.pstore")
+File.open("out.log", "w") { |file| file.write("x") }
+File.open("notes.txt", "rb") { |file| file.read }
+mode = ARGV[0]
+File.open("out.log", mode) { |file| file.read }
+log = File.new("out.log", mode: "a")

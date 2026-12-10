@@ -24,3 +24,7 @@ pub fn home() -> bool {
     let found = unsafe { libc::getenv(name.as_ptr()) };
     !found.is_null()
 }
+
+pub fn nonce() -> ring::rand::SystemRandom {
+    ring::rand::SystemRandom::new()
+}

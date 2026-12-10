@@ -9,11 +9,16 @@ crypto.rb:15:crypto.kdf:BCrypt::Password:create
 crypto.rb:16:db:PG:connect
 crypto.rb:17:db:SQLite3::Database:new
 crypto.rb:19:clock:Date:today
+crypto.rb:24:crypto.digest:Digest::SHA3:hexdigest
+crypto.rb:25:crypto.digest:OpenSSL::Digest::SHA256:digest
+crypto.rb:26:random.secure:RbNaCl::Random:random_bytes
 env.rb:2:env::ENV
 env.rb:3:env::ENV
 env.rb:4:env::ENV
 env.rb:5:env::ENV
 env.rb:6:env.write:ENV:store
+env.rb:10:env.write::ENV
+env.rb:11:env.write::ENV
 files.rb:8:fs.read:File:read
 files.rb:9:fs.write:File:write
 files.rb:10:fs.read:File:open
@@ -27,6 +32,9 @@ files.rb:17:fs.write:Tempfile:create
 files.rb:18:fs.read:IO:read
 files.rb:22:stream:Logger:new
 files.rb:23:fs.write:PStore:new
+files.rb:24:fs.write:File:open
+files.rb:25:fs.read:File:open
+files.rb:28:fs.write:File:new
 http.rb:11:net.http:Net::HTTP:get
 http.rb:12:net.http:Net::HTTP:get_response
 http.rb:13:net.http:Net::HTTP:new
@@ -56,12 +64,14 @@ kernel.rb:27:stream::p
 shadow.rb:19:proc:Kernel:system
 shadow.rb:39:random:Random:rand
 # not: crypto.rb:18 Sequel.connect is a gem's, read where it is installed, in no table
+# not: crypto.rb:27 Digest::SHA256::Inner is two names under Digest, not one
 # not: env.rb:7 "ENV" in a string is not a mention of the constant
 # not: env.rb:8 env is a local variable, not ENV
 # not: env.rb:9 env.fetch is sent to a local variable, not to ENV
 # not: files.rb:19 File.join touches no file
 # not: files.rb:20 File.basename touches no file
 # not: files.rb:21 Pathname.new makes a value, and read is a method of it
+# not: files.rb:27 File.open with a mode that is not written out: a read that is not sure
 # not: http.rb:10 URI(url) makes a value
 # not: http.rb:14 Net::HTTP::Get.new is a request not yet sent; request is a method of a value
 # not: http.rb:24 write is a method of a value

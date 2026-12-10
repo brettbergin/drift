@@ -33,6 +33,7 @@ native.rs:8:crypto.digest:ring::digest:digest
 native.rs:13:crypto.digest:ring::hmac:Key::new
 native.rs:17:db:rusqlite:Connection::open
 native.rs:24:env:libc:getenv
+native.rs:29:random.secure:ring::rand:SystemRandom::new
 net.rs:22:net.raw:std::net:TcpStream::connect
 shadow.rs:31:fs.read:std::fs:read_to_string
 # not: imports.rs:25 std::io::stdin is read, not written: no door
