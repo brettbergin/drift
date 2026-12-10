@@ -132,21 +132,22 @@ effects = []
 language = "javascript"
 name = "minibundle"
 version = "5.0.0"
-digest = "242d6127191066e58162843e6a65ee1a"
+digest = "b9365e786b347b3df166003fa2355562"
 how = "read"
-reaches = ["net.http"]
+reaches = ["net.http", "proc"]
 
 [[package.name_used]]
 name = "minibundle.go"
-unresolved = true
 effects = [
     { effect = "net.http", certain = false, via = "minibundle" },
+    { effect = "proc", certain = true, via = "child_process.exec" },
 ]
 
 [[package.name_used]]
 name = "minibundle.ping"
 effects = [
     { effect = "net.http", certain = true, via = "https.get" },
+    { effect = "proc", certain = false, via = "minibundle" },
 ]
 
 [[package]]

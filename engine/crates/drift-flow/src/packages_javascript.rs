@@ -133,6 +133,13 @@ pub(crate) const CONDITIONS: &[&str] = &["import", "module", "node", "default", 
 /// is cut.
 pub(crate) const MINIFIED_LINE: usize = 32 * 1024;
 
+/// A file of more than 4 KiB whose lines are this long on average is
+/// minified too.
+pub(crate) const MINIFIED_AVERAGE: usize = 400;
+
+/// A minified file bigger than this is not read: the package is cut.
+const MOST_MINIFIED: u64 = 1024 * 1024;
+
 /// A file bigger than this is not read.
 const MOST_FILE: u64 = 4 * 1024 * 1024;
 
@@ -611,9 +618,13 @@ fn specifiers(text: &str) -> Vec<String> {
     found
 }
 
-/// The longest line of `text`, in bytes.
-fn longest_line(text: &str) -> usize {
-    text.split('\n').map(str::len).max().unwrap_or(0)
+/// Whether `text` is minified: a line of more than
+/// [`MINIFIED_LINE`] bytes, or more than 4 KiB with lines of more
+/// than [`MINIFIED_AVERAGE`] on average.
+fn minified_text(text: &str) -> bool {
+    let lines = text.split('\n').count();
+    text.split('\n').any(|line| line.len() > MINIFIED_LINE)
+        || (text.len() > 4096 && text.len() / lines.max(1) > MINIFIED_AVERAGE)
 }
 
 impl Locator for JavaScript {
@@ -687,20 +698,15 @@ impl Locator for JavaScript {
             return None;
         }
         let found = self.find(roots, name)?;
-        let held = if found
-            .main
-            .as_deref()
-            .is_none_or(|main| main.ends_with(".node"))
-        {
-            Held::Native(
-                all_files(&found.dir)
-                    .into_iter()
-                    .filter(|path| path.ends_with(".node"))
-                    .map(|path| found.dir.join(path))
-                    .collect(),
-            )
-        } else {
-            Held::Folder(found.dir.clone())
+        let compiled: Vec<PathBuf> = all_files(&found.dir)
+            .into_iter()
+            .filter(|path| path.ends_with(".node"))
+            .map(|path| found.dir.join(path))
+            .collect();
+        let held = match found.main.as_deref() {
+            Some(main) if main.ends_with(".node") => Held::Native(compiled),
+            None if !compiled.is_empty() => Held::Native(compiled),
+            _ => Held::Folder(found.dir.clone()),
         };
         let package = bare(name.rsplit("/node_modules/").next().unwrap_or(name)).unwrap_or(name);
         Some(Located {
@@ -768,17 +774,14 @@ impl Locator for JavaScript {
         if found.manifest.native || !natives.is_empty() {
             sources.natives.push(format!("{key}.{NATIVE}"));
         }
-        let Some(main) = found.main.clone().filter(|main| !main.ends_with(".node")) else {
-            // Nothing of it can be read: every name of it is compiled
-            // code, or unknown.
+        let main = found.main.clone().filter(|main| !main.ends_with(".node"));
+        if main.is_none() && !natives.is_empty() {
+            // Its entry is compiled: every name of it is.
             sources.natives.push(key.to_string());
-            sources.natives.sort();
-            sources.natives.dedup();
-            return sources;
-        };
+        }
         // What it leads to from its entries, nearest first; and where
         // it says nothing of what may be imported, all of it.
-        let mut entries: Vec<String> = vec![main.clone()];
+        let mut entries: Vec<String> = main.iter().cloned().collect();
         if let Some(exports) = &found.manifest.exports {
             for (from, to) in exports {
                 if let Some((before, after)) = to.split_once('*') {
@@ -826,9 +829,14 @@ impl Locator for JavaScript {
             let Ok(text) = fs::read_to_string(&file) else {
                 continue;
             };
-            if longest_line(&text) > MINIFIED_LINE {
+            if minified_text(&text) {
+                // Read within its own bound: its names say nothing,
+                // but what it reaches is what the package does.
+                if size > MOST_MINIFIED {
+                    left_out += 1;
+                    continue;
+                }
                 minified += 1;
-                continue;
             }
             bytes += size;
             for specifier in specifiers(&text) {
@@ -846,7 +854,7 @@ impl Locator for JavaScript {
             }
             sources.files.push(Source {
                 path: format!("{key}/{path}"),
-                module: module_name(key, &path, Some(&main)),
+                module: module_name(key, &path, main.as_deref()),
                 package: false,
                 file,
             });
@@ -854,9 +862,9 @@ impl Locator for JavaScript {
         let mut cut = Vec::new();
         if minified > 0 {
             cut.push(format!(
-                "{minified} of its files were not read: a file with a line of more than {} \
-                 bytes is minified",
-                MINIFIED_LINE
+                "{minified} of its files are minified (a line of more than {MINIFIED_LINE} \
+                 bytes, or of {MINIFIED_AVERAGE} on average): read for what it reaches, and its \
+                 names not followed"
             ));
         }
         if left_out > 0 {
@@ -1427,6 +1435,9 @@ struct ClassAt {
     name: String,
     bytes: Range<usize>,
     bases: Vec<String>,
+    /// The names it puts for others: an object written out's `{ a,
+    /// b: c }`.
+    aliases: Vec<(String, String)>,
 }
 
 /// What `text` says beyond its calls, and what it takes from other
@@ -1440,6 +1451,7 @@ fn outline(text: &str) -> (Outline, Vec<Import>) {
     // Prototypes: each name's statements, and what it inherits.
     let mut prototypes: BTreeMap<String, (Range<usize>, Vec<String>)> = BTreeMap::new();
     let mut bases_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut objects: BTreeMap<String, ClassAt> = BTreeMap::new();
     let value = |found: &mut Outline,
                  taken: &mut Vec<Import>,
                  name: &str,
@@ -1594,9 +1606,7 @@ fn outline(text: &str) -> (Outline, Vec<Import>) {
                 .get(class_at + 1)
                 .and_then(|token| token.word(text))
                 .filter(|name| *name != "extends");
-            if let Some((class, bytes_of)) =
-                class_from(&tokens, text, class_at, name.unwrap_or(DEFAULT))
-            {
+            if let Some(class) = class_from(&tokens, text, class_at, name.unwrap_or(DEFAULT)) {
                 if exported_default && let Some(name) = name {
                     value(
                         &mut found,
@@ -1611,11 +1621,7 @@ fn outline(text: &str) -> (Outline, Vec<Import>) {
                         },
                     );
                 }
-                classes.push(ClassAt {
-                    name: class,
-                    bytes: bytes_of,
-                    bases: Vec::new(),
-                });
+                classes.push(class);
             }
             at = next_at;
             continue;
@@ -1694,12 +1700,8 @@ fn outline(text: &str) -> (Outline, Vec<Import>) {
                 }
                 let to = end_of_value(&tokens, text, to);
                 if tokens.get(from).and_then(|token| token.word(text)) == Some("class") {
-                    if let Some((_, bytes_of)) = class_from(&tokens, text, from, name) {
-                        classes.push(ClassAt {
-                            name: name.to_string(),
-                            bytes: bytes_of,
-                            bases: Vec::new(),
-                        });
+                    if let Some(class) = class_from(&tokens, text, from, name) {
+                        classes.push(class);
                     }
                 } else {
                     // `var app = exports = module.exports = {}`.
@@ -1714,6 +1716,17 @@ fn outline(text: &str) -> (Outline, Vec<Import>) {
                         } else {
                             break;
                         }
+                    }
+                    // An object written out is a class of its own.
+                    if tokens
+                        .get(value_from)
+                        .is_some_and(|token| token.is(text, "{"))
+                        && closing(&tokens, value_from) == to
+                    {
+                        objects.insert(
+                            name.to_string(),
+                            object_class(&tokens, text, value_from, name),
+                        );
                     }
                     let of = value_of(&tokens, text, value_from, to);
                     let required = of.required.clone();
@@ -1779,6 +1792,47 @@ fn outline(text: &str) -> (Outline, Vec<Import>) {
                         && closing(&tokens, value_from) == to
                     {
                         object(&tokens, text, value_from, &bytes, &mut found, &mut taken);
+                    } else if tokens.get(value_from).and_then(|token| token.word(text))
+                        == Some("class")
+                    {
+                        // `module.exports = class X {}`.
+                        let named = tokens
+                            .get(value_from + 1)
+                            .and_then(|token| token.word(text))
+                            .filter(|name| *name != "extends")
+                            .unwrap_or(DEFAULT);
+                        if let Some(class) = class_from(&tokens, text, value_from, named) {
+                            classes.push(class);
+                        }
+                        if named != DEFAULT {
+                            value(
+                                &mut found,
+                                &mut taken,
+                                DEFAULT,
+                                bytes.clone(),
+                                Value {
+                                    alias: Some(named.to_string()),
+                                    made: None,
+                                    required: None,
+                                    loaded: false,
+                                },
+                            );
+                        }
+                    } else if function_at(&tokens, text, value_from, to) {
+                        // `module.exports = function () {}`: the pack
+                        // names the function `exports`.
+                        value(
+                            &mut found,
+                            &mut taken,
+                            DEFAULT,
+                            bytes.clone(),
+                            Value {
+                                alias: Some("exports".to_string()),
+                                made: None,
+                                required: None,
+                                loaded: false,
+                            },
+                        );
                     } else {
                         let of = value_of(&tokens, text, value_from, to);
                         if let Some((module, None)) = &of.required {
@@ -1789,6 +1843,15 @@ fn outline(text: &str) -> (Outline, Vec<Import>) {
                 } else if let Some(name) = exported {
                     let of = value_of(&tokens, text, value_from, to);
                     value(&mut found, &mut taken, name, bytes.clone(), of);
+                } else if let Some((object, _)) = target
+                    .split_once('.')
+                    .filter(|(object, rest)| objects.contains_key(*object) && !rest.contains('.'))
+                {
+                    // `app.listen = function () {}` of `var app = {}`.
+                    if let Some(class) = objects.get_mut(object) {
+                        class.bytes.start = class.bytes.start.min(bytes.start);
+                        class.bytes.end = class.bytes.end.max(bytes.end);
+                    }
                 } else if let Some((class, rest)) = target.split_once(".prototype") {
                     if class.contains('.') {
                         continue;
@@ -1935,8 +1998,10 @@ fn outline(text: &str) -> (Outline, Vec<Import>) {
             name: class,
             bytes,
             bases: all,
+            aliases: Vec::new(),
         });
     }
+    classes.extend(objects.into_values());
     for class in &mut classes {
         if let Some(more) = bases_of.get(&class.name) {
             for base in more {
@@ -1952,10 +2017,28 @@ fn outline(text: &str) -> (Outline, Vec<Import>) {
             name: class.name,
             bytes: class.bytes,
             bases: class.bases,
-            aliases: Vec::new(),
+            aliases: class.aliases,
         });
     }
     (found, taken)
+}
+
+/// Whether tokens `from..=to` are a function written out: `function
+/// () {}`, `async function`, `(a) => ..`, `a => ..`.
+fn function_at(tokens: &[Token], text: &str, from: usize, to: usize) -> bool {
+    let mut at = from;
+    if tokens.get(at).and_then(|token| token.word(text)) == Some("async") {
+        at += 1;
+    }
+    match tokens.get(at) {
+        Some(token) if token.word(text) == Some("function") => true,
+        Some(token) if token.is(text, "(") => {
+            let close = closing(tokens, at);
+            close < to && tokens[close + 1].is(text, "=>")
+        }
+        Some(token) if token.kind == Kind::Word => at < to && tokens[at + 1].is(text, "=>"),
+        _ => false,
+    }
 }
 
 /// The last token of a value that ends at `end`: without a `;`.
@@ -2038,19 +2121,51 @@ fn object(
 
 /// The class written at token `at` (`class`): its name, as given or
 /// as `name`, and its bytes; what it extends is not kept here.
-fn class_from(
-    tokens: &[Token],
-    text: &str,
-    at: usize,
-    name: &str,
-) -> Option<(String, Range<usize>)> {
+fn class_from(tokens: &[Token], text: &str, at: usize, name: &str) -> Option<ClassAt> {
     let open = (at..tokens.len())
         .find(|index| tokens[*index].is(text, "{") && tokens[*index].depth == tokens[at].depth)?;
     let close = closing(tokens, open);
-    Some((
-        name.to_string(),
-        tokens[at].bytes.start..tokens[close].bytes.end,
-    ))
+    // `extends Base`, where Base is a chain of names.
+    let bases = (at..open)
+        .find(|index| tokens[*index].word(text) == Some("extends"))
+        .and_then(|index| chain_at(tokens, text, index + 1))
+        .filter(|(_, after)| *after == open || tokens[*after].is(text, "<"))
+        .map(|(base, _)| vec![base])
+        .unwrap_or_default();
+    Some(ClassAt {
+        name: name.to_string(),
+        bytes: tokens[at].bytes.start..tokens[close].bytes.end,
+        bases,
+        aliases: Vec::new(),
+    })
+}
+
+/// An object written out at `open`, at a module's top, put in `name`:
+/// a class whose methods are the functions in it, and whose names
+/// for others are what it puts for them (`{ a, b: c }`).
+fn object_class(tokens: &[Token], text: &str, open: usize, name: &str) -> ClassAt {
+    let close = closing(tokens, open);
+    let mut aliases = Vec::new();
+    for (first, last) in pieces(tokens, text, open, close) {
+        let Some(key) = tokens[first].word(text) else {
+            continue;
+        };
+        if first == last {
+            aliases.push((key.to_string(), key.to_string()));
+        } else if tokens[first + 1].is(text, ":")
+            && let Some((chain, after)) = chain_at(tokens, text, first + 2)
+            && after == last + 1
+            && chain != key
+        {
+            aliases.push((key.to_string(), chain));
+        }
+    }
+    ClassAt {
+        name: name.to_string(),
+        bytes: tokens[open].bytes.start..tokens[close].bytes.end,
+        bases: Vec::new(),
+        aliases,
+    }
 }
 
 /// The names in `body` whose values are written to be made with
@@ -2184,7 +2299,10 @@ util.inherits(Old, EventEmitter);
             .iter()
             .map(|class| format!("{} {:?}", class.name, class.bases))
             .collect();
-        assert_eq!(classes, vec!["Session []", "Old [\"EventEmitter\"]"]);
+        assert_eq!(
+            classes,
+            vec!["Session [\"Base\"]", "Old [\"EventEmitter\"]"]
+        );
     }
 
     #[test]

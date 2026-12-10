@@ -196,7 +196,9 @@ fn each_name_a_folder_calls_has_what_its_package_reaches() {
             "logger.log: nothing",
             // Cut: its bundle is minified, so what all of it reaches.
             "minibundle.go: net.http (by name) via minibundle",
+            "minibundle.go: proc (certain) via child_process.exec",
             "minibundle.ping: net.http (certain) via https.get",
+            "minibundle.ping: proc (by name) via minibundle",
             // Its entry is compiled.
             "nativeonly.run: native (certain) via nativeonly.run",
             // Pure helpers stay clean, a class with a `get` and a
@@ -245,7 +247,7 @@ fn a_package_is_found_with_its_version_and_what_it_reaches_at_all() {
             "fasthash 1.4.0 read native [native]",
             "fetchy 2.1.0 read [net.http proc]",
             "logger 1.0.0 read []",
-            "minibundle 5.0.0 read [net.http]",
+            "minibundle 5.0.0 read [net.http proc]",
             "nativeonly 0.1.0 read native [native]",
             "tidy 3.0.0 read []",
             "vendored 1.0.0 read [proc]",
@@ -321,7 +323,9 @@ fn a_call_of_a_package_is_an_effect_site_with_where_it_comes_from() {
             "36: native fasthash.hash read",
             "36: native nativeonly.run read",
             "40: net.http minibundle.go read by-name",
+            "40: proc minibundle.go read",
             "40: net.http minibundle.ping read",
+            "40: proc minibundle.ping read by-name",
             "44: proc vendored.spawn read",
             "44: proc fetchy.later read by-name",
         ]
@@ -600,4 +604,187 @@ fn a_package_past_the_bounds_is_cut_and_says_so() {
         told.contains(&"fetchy.default: nothing".to_string()),
         "{told:?}"
     );
+}
+
+fn code_files(top: &Path, folder: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    entries.sort();
+    for path in entries {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            if !name.starts_with('.') && name != "node_modules" && name != "test" {
+                code_files(top, &path, found);
+            }
+        } else if [".js", ".mjs", ".cjs", ".ts", ".tsx"]
+            .iter()
+            .any(|ending| name.ends_with(ending))
+            && !name.ends_with(".d.ts")
+            && !name.ends_with(".min.js")
+        {
+            found.push(path.strip_prefix(top).unwrap().to_path_buf());
+        }
+    }
+}
+
+/// Real packages, read where they are installed: nothing here runs
+/// unless asked, since no test installs anything. With
+/// `DRIFT_PACKAGES_FOLDER` naming a folder whose `node_modules` is
+/// installed (or that its `.drift/flow.toml` lists), `cargo test -p
+/// drift-flow --test packages_js -- --ignored --nocapture` reads them
+/// twice, cold and then from what the first read kept, and prints what
+/// each name the folder calls reaches, to be read by eye.
+#[test]
+#[ignore = "reads packages that are installed: say where with DRIFT_PACKAGES_FOLDER"]
+fn real_packages_read_by_eye() {
+    let Some(folder) = std::env::var_os("DRIFT_PACKAGES_FOLDER") else {
+        eprintln!("DRIFT_PACKAGES_FOLDER is not set: nothing is read");
+        return;
+    };
+    let folder = PathBuf::from(folder);
+    let read = |store: Arc<dyn Lasting>| {
+        let mut languages = languages();
+        let (catalogs, _) = Catalogs::load(languages.packs());
+        let mut readers = Readers::new(catalogs.clone());
+        let mut paths = Vec::new();
+        code_files(&folder, &folder, &mut paths);
+        let mut files: Vec<File> = paths
+            .iter()
+            .filter_map(|path| {
+                let text = std::fs::read_to_string(folder.join(path)).ok()?;
+                readers.read(&mut languages, &path.to_string_lossy(), &text)
+            })
+            .collect();
+        let listed = std::fs::read_to_string(folder.join(".drift/flow.toml"))
+            .ok()
+            .and_then(|text| Project::parse(&text).ok())
+            .map(|project| project.dependencies().clone())
+            .unwrap_or_default();
+        let mut readers = Readers::new(catalogs);
+        let environment = Environment::default();
+        let asked = PackagesAsked {
+            folder: &folder,
+            listed: &listed,
+            environment: &environment,
+            lock: None,
+            live: false,
+            bounds: PackageBounds::default(),
+            lasting: Some(store),
+            left: &drift_flow::Left::default(),
+        };
+        let started = std::time::Instant::now();
+        let packages = read_packages(
+            &asked,
+            &files,
+            &mut languages,
+            &mut readers,
+            &|| true,
+            &|_, _, _| {},
+        );
+        let took = started.elapsed().as_secs_f64();
+        packages.apply(&mut files);
+        (files, packages, took)
+    };
+    let store: Arc<dyn Lasting> = Arc::new(Store::default());
+    let (files, cold, cold_took) = read(store.clone());
+    let (_, warm, warm_took) = read(store);
+    println!(
+        "{} files of the folder; packages: cold {cold_took:.2}s ({} files read through), warm \
+         {warm_took:.2}s ({} read through)",
+        files.len(),
+        cold.parsed,
+        warm.parsed
+    );
+    println!("unknown: {:?}", cold.unknown);
+    println!("problems: {:?}", cold.problems);
+    println!(
+        "\npackage | version | direct | files | parsed | cold ms | warm ms | dropped | reaches"
+    );
+    for package in &cold.packages {
+        let again = warm.package(&package.name).map_or(0, |warm| warm.millis);
+        println!(
+            "{} | {} | {} | {} | {} | {} | {} | {} | {}{}",
+            package.name,
+            package.version.as_deref().unwrap_or("-"),
+            package.direct,
+            package.files,
+            package.parsed,
+            package.millis,
+            again,
+            package.dropped,
+            package.reaches.join(" "),
+            package
+                .cut
+                .as_deref()
+                .map(|cut| format!(" CUT: {cut}"))
+                .unwrap_or_default(),
+        );
+    }
+    println!("\nname | calls | effect | certain | via");
+    for package in &cold.packages {
+        for name in &package.names {
+            if name.effects.is_empty() {
+                println!(
+                    "{} | {} | {} | |",
+                    name.name,
+                    name.calls,
+                    if name.unresolved {
+                        "(not found)"
+                    } else {
+                        "(nothing)"
+                    }
+                );
+            }
+            for effect in &name.effects {
+                println!(
+                    "{} | {} | {} | {} | {}",
+                    name.name, name.calls, effect.effect, effect.certain, effect.via
+                );
+                if std::env::var_os("DRIFT_PACKAGES_CHAINS").is_some() {
+                    for line in &effect.chain {
+                        println!("    {line}");
+                    }
+                }
+            }
+        }
+    }
+    let mut by: std::collections::BTreeMap<(String, &str, bool, bool), usize> =
+        std::collections::BTreeMap::new();
+    for file in &files {
+        for site in &file.facts.effects {
+            *by.entry((
+                site.effect.clone(),
+                site.origin.word(),
+                site.sure,
+                site.certain,
+            ))
+            .or_default() += 1;
+        }
+    }
+    println!("\neffect | origin | sure | certain | sites");
+    for ((effect, origin, sure, certain), count) in &by {
+        println!("{effect} | {origin} | {sure} | {certain} | {count}");
+    }
+    if std::env::var_os("DRIFT_PACKAGES_SITES").is_some() {
+        for file in &files {
+            for site in &file.facts.effects {
+                if site.origin.word() != "table" {
+                    println!(
+                        "SITE {}:{} {} {}.{} sure={} certain={} | {}",
+                        file.path,
+                        site.at.line + 1,
+                        site.effect,
+                        site.module,
+                        site.name,
+                        site.sure,
+                        site.certain,
+                        site.text
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(warm.parsed, 0);
 }
