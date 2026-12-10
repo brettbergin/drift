@@ -959,8 +959,15 @@ and what runs because a module is imported. What can be sure and
 wrong: a method called on `self` that a class written elsewhere
 replaces, and a name bound some way a file's text does not show at
 its top or in what a function is handed (a loop's name, a `with`).
-In a language whose imports are not read (Go, Rust, Ruby), a call
-from one file to another is by name, and so never sure.
+In a language whose imports are not read for calls (Go, Rust, Ruby),
+a call from one file to another is by name, and so never sure: Go's
+imports and Rust's `use`s say which door a call is (Effects, above),
+and not yet which function of the folder's. In Ruby what is called
+is kept as the method's name alone, so a call is a sure link only
+where it is sent to nothing or to `self`: to a function written at
+the top of the file, or, from a method, to a method of the same
+class of the same kind (`def self.` to `def self.`). A call sent to
+anything else (`store.load`) is to a value.
 
 ## A folder's own rules: .drift/flow.toml
 

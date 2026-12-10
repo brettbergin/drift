@@ -35,6 +35,12 @@
 //!   `cls.run()`, `Self::run()`), and the calling file has one function
 //!   of the name, a method written in what the caller is written in.
 //!
+//! Ruby keeps what is called as the method's name alone, so what a
+//! call is sent to is read from before it: one sent to anything but
+//! `self` is to a value, and never sure; one sent to nothing from a
+//! method is to a method of the same class of the same kind (`def
+//! self.` or not), as one sent to `self` is.
+//!
 //! Everything else a look would follow is followed and is not sure: a
 //! name matched in another file, a name several functions have, a
 //! method of a value (`worker.fetch()`). A site is sure as its file
@@ -82,6 +88,24 @@ const NONE: u32 = u32::MAX;
 
 /// What a function's own is called in the languages drift reads.
 const SELVES: [&str; 4] = ["self", "cls", "this", "Self"];
+
+/// The family of languages in which a bare name written in a method
+/// is sent to the method's own.
+const IMPLICIT: &str = "ruby";
+
+/// What `call` is sent to, where what is called is kept without it
+/// (Ruby keeps the method's name alone): what is written before the
+/// name, without its dot. None where nothing is, which is every call
+/// of a language whose calls are kept whole (`store.load`).
+fn sent_to<'a>(text: &'a str, call: &Call) -> Option<&'a str> {
+    let start = call.arguments.start.checked_sub(call.callee.len())?;
+    let before = text.get(call.bytes.start..start)?.trim();
+    let on = before
+        .strip_suffix("&.")
+        .or_else(|| before.strip_suffix('.'))
+        .or_else(|| before.strip_suffix("::"))?;
+    Some(on.trim_end())
+}
 
 /// A place effects are summed up for: a function of a file that has a
 /// name, or the top of the file.
@@ -458,6 +482,20 @@ impl Judge<'_> {
         }
     }
 
+    /// Whether `function` is written as a method of the class itself
+    /// and not of what the class makes: Ruby's `def self.name`.
+    fn of_the_class(&self, file: usize, function: usize) -> bool {
+        let read = &self.files[file];
+        read.facts
+            .text
+            .get(read.facts.functions[function].bytes.clone())
+            .is_some_and(|written| {
+                written
+                    .strip_prefix("def")
+                    .is_some_and(|rest| rest.trim_start().starts_with("self."))
+            })
+    }
+
     /// Whether a function the call at `from` is written in is handed
     /// something as `name`.
     fn handed(&self, from: Node, name: &str) -> bool {
@@ -569,10 +607,31 @@ impl Judge<'_> {
         let head = parts[0];
         // What the function is handed under a name is not the folder's
         // function of that name; its own (`self`) is what it is.
-        let own = parts.len() == 2 && SELVES.contains(&head);
+        // Where what is called is kept as the method's name alone
+        // (Ruby), what it is sent to is written before it: a call
+        // sent to anything but the function's own is to a value.
+        let sent = sent_to(&read.facts.text, call);
+        let own = match sent {
+            Some(on) => parts.len() == 1 && SELVES.contains(&on),
+            None => parts.len() == 2 && SELVES.contains(&head),
+        };
+        if sent.is_some() && !own {
+            return false;
+        }
         if !own && self.handed(from, head) {
             return false;
         }
+        // Whether the call is from a method to one of the class it is
+        // written in.
+        let beside = || {
+            let Some(caller) = self.named(from.file, from.function) else {
+                return false;
+            };
+            self.method(to, index)
+                && self
+                    .within(from.file, caller)
+                    .starts_with(&self.within(to, index))
+        };
         match target.resolved {
             Resolved::Server { .. } => true,
             Resolved::Written => false,
@@ -586,16 +645,19 @@ impl Judge<'_> {
                     return false;
                 }
                 match parts.len() {
-                    1 => !self.method(to, index) && !self.put(from.file, head),
-                    2 if own => {
-                        let Some(caller) = self.named(from.file, from.function) else {
-                            return false;
-                        };
-                        self.method(to, index)
-                            && self
-                                .within(from.file, caller)
-                                .starts_with(&self.within(to, index))
+                    1 | 2 if own => beside(),
+                    // A bare name in a method is sent to the method's
+                    // own in Ruby, and calls a method of its class
+                    // that is one of the same kind (`def self.`).
+                    1 if self.method(to, index) => {
+                        read.family == IMPLICIT
+                            && !self.put(from.file, head)
+                            && self.named(from.file, from.function).is_some_and(|caller| {
+                                self.of_the_class(from.file, caller) == self.of_the_class(to, index)
+                            })
+                            && beside()
                     }
+                    1 => !self.put(from.file, head),
                     _ => false,
                 }
             }
