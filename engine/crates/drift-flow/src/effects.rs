@@ -22,6 +22,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::said;
+use crate::link;
 use crate::own;
 use crate::{Call, Function, Import, Place};
 
@@ -54,6 +55,24 @@ pub const EFFECTS: &[&str] = &[
 /// longer than this is nobody's door.
 const MOST_USE_BYTES: usize = 200;
 
+/// The name that is a module itself, called or constructed: what
+/// `require("better-sqlite3")` hands back, or a default import.
+const DEFAULT: &str = "default";
+
+/// What one thing a door's call is handed says of it: which of
+/// `fs.read` and `fs.write` an `open` is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mode {
+    /// Which thing the call is handed decides, from 0.
+    pub arg: usize,
+    /// The name it may be handed by instead (`mode="w"`, `mode: "w"`).
+    pub name: Option<String>,
+    /// What a string written out there has when the call writes:
+    /// `[wax+]` is any one of those characters, anything else is
+    /// itself, somewhere in the string.
+    pub write: String,
+}
+
 /// Names of one module that are doors, with the one effect they have.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Door {
@@ -61,17 +80,34 @@ pub struct Door {
     pub effect: String,
     /// The module, as a file imports it: `http.client`. Empty for the
     /// language's own names, which no file imports (`open`, `print`).
+    /// One that ends in `.*` or `::*` is every module one name further
+    /// in (`Digest::*`: `Digest::SHA256`, and not `Digest::SHA256::X`).
     pub module: String,
     /// The names in the module: `urlopen`, or a member of one
     /// (`environ.get`). `*` is every name of the module, and of what
-    /// is in it.
+    /// is in it. `default` is the module itself, called or constructed.
     pub names: Vec<String>,
     /// Whether a mention of a name is the effect, and not only a call
     /// of it: `os.environ["HOME"]`.
     pub uses: bool,
     /// Whether it is a package drift cannot read (compiled code) that
-    /// is itself the door: only for `crypto.*` and `db`.
+    /// is itself the door: only for `crypto.*`, `random.secure` and
+    /// `db`.
     pub native: bool,
+    /// How many things a call must be handed to be the door: `new
+    /// Date()` reads the clock, `new Date(0)` does not. None: any.
+    pub args: Option<usize>,
+    /// What one thing the call is handed says of which effect it has.
+    pub mode: Option<Mode>,
+    /// With `uses`: only a mention that a value is put in, or that is
+    /// deleted, is the door (`os.environ["X"] = v`, `delete
+    /// process.env.X`).
+    pub writes: bool,
+    /// Whether each name is a method of a type (`Client.Do`): a door
+    /// only by what a value's type is, which nothing here knows. A
+    /// call of the method on anything, in a file that imports the
+    /// module, is said and is never sure.
+    pub typed: bool,
 }
 
 /// What a pack's `effects.toml` says.
@@ -79,6 +115,14 @@ pub struct Door {
 pub struct Effects {
     /// Its doors, in the order it writes them.
     pub doors: Vec<Door>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModeFile {
+    arg: usize,
+    name: Option<String>,
+    write: String,
 }
 
 #[derive(Deserialize)]
@@ -91,6 +135,12 @@ struct DoorFile {
     uses: bool,
     #[serde(default)]
     native: bool,
+    args: Option<usize>,
+    mode: Option<ModeFile>,
+    #[serde(default)]
+    writes: bool,
+    #[serde(default)]
+    typed: bool,
 }
 
 #[derive(Deserialize)]
@@ -98,6 +148,14 @@ struct DoorFile {
 struct EffectsFile {
     #[serde(default, rename = "door")]
     doors: Vec<DoorFile>,
+}
+
+/// `module` without the `.*` or `::*` it ends in, if it ends in one:
+/// every module one name further in.
+fn one_further(module: &str) -> Option<&str> {
+    module
+        .strip_suffix("::*")
+        .or_else(|| module.strip_suffix(".*"))
 }
 
 /// `door` as a table writes it, if it can find something.
@@ -136,19 +194,79 @@ fn checked(door: DoorFile) -> Result<Door, String> {
              (environ.get), or * alone"
         ));
     }
-    if module.is_empty() && names.iter().any(|name| name == "*") {
+    let star = names.iter().any(|name| name == "*");
+    if module.is_empty() && star {
         return Err(format!(
             "{of} ({effect}) has *: every name a file does not import cannot be a door"
         ));
     }
-    if door.native && !(effect.starts_with("crypto.") || effect == "db") {
+    let inner = one_further(&module).unwrap_or(&module);
+    if inner.contains('*') || (inner.is_empty() && !module.is_empty()) {
         return Err(format!(
-            "{of} ({effect}) is native: only a door of crypto.* or db is a package that cannot \
-             be read"
+            "{of} ({effect}) has a module that is none: * is only what a module ends in, after \
+             a name (Digest::*, a.*), and is every module one name further in"
+        ));
+    }
+    if door.native
+        && !(effect.starts_with("crypto.") || effect == "db" || effect == "random.secure")
+    {
+        return Err(format!(
+            "{of} ({effect}) is native: only a door of crypto.*, random.secure or db is a \
+             package that cannot be read"
         ));
     }
     if door.native && module.is_empty() {
         return Err(format!("{of} ({effect}) is native and names no package"));
+    }
+    if star && door.uses {
+        return Err(format!(
+            "{of} ({effect}) has * and uses: every name of a module is a door only where it is \
+             called"
+        ));
+    }
+    if door.writes && !door.uses {
+        return Err(format!(
+            "{of} ({effect}) has writes without uses: it is a mention that a value is put in"
+        ));
+    }
+    if door.uses && (door.args.is_some() || door.mode.is_some() || door.typed) {
+        return Err(format!(
+            "{of} ({effect}) has uses with args, mode or typed, which are said of a call"
+        ));
+    }
+    let mode = match door.mode {
+        None => None,
+        Some(mode) => {
+            if !effect.starts_with("fs.") {
+                return Err(format!(
+                    "{of} ({effect}) has a mode: only a door of fs.read or fs.write is told \
+                     apart by what it is handed"
+                ));
+            }
+            let write = mode.write.trim().to_string();
+            let name = mode.name.map(|name| name.trim().to_string());
+            if write.is_empty() || write == "[]" || name.as_ref().is_some_and(String::is_empty) {
+                return Err(format!(
+                    "{of} ({effect}) has a mode that says nothing: write is what a string has \
+                     when the call writes ([wax+]), and name a word"
+                ));
+            }
+            Some(Mode {
+                arg: mode.arg,
+                name,
+                write,
+            })
+        }
+    };
+    if door.typed
+        && (module.is_empty()
+            || one_further(&module).is_some()
+            || names.iter().any(|name| dotted(name).split('.').count() < 2))
+    {
+        return Err(format!(
+            "{of} ({effect}) is typed: each name is then a method of a type of one module \
+             (Client.Do)"
+        ));
     }
     Ok(Door {
         effect,
@@ -156,6 +274,10 @@ fn checked(door: DoorFile) -> Result<Door, String> {
         names,
         uses: door.uses,
         native: door.native,
+        args: door.args,
+        mode,
+        writes: door.writes,
+        typed: door.typed,
     })
 }
 
@@ -191,6 +313,10 @@ pub enum EffectHow {
     /// It is one of the language's own names, which no file imports,
     /// and the file makes nothing of that name.
     Global,
+    /// By a method's name alone, in a file that imports the module of
+    /// the type that has the method ([`Door::typed`]): `client.Do`.
+    /// Never sure.
+    Name,
 }
 
 impl EffectHow {
@@ -200,6 +326,7 @@ impl EffectHow {
         match self {
             Self::Import => "import",
             Self::Global => "global",
+            Self::Name => "name",
         }
     }
 }
@@ -211,7 +338,8 @@ pub struct EffectSite {
     /// The effect: one of [`EFFECTS`].
     pub effect: String,
     /// The door's module, as its table writes it. Empty for one of
-    /// the language's own names.
+    /// the language's own names. Of a door of every module one name
+    /// further in (`Digest::*`), the module it was.
     pub module: String,
     /// The door's name in that module, as the place was worked out to
     /// be: `urlopen`, `environ`, and under a table's `*` what was
@@ -226,12 +354,15 @@ pub struct EffectSite {
     pub text: String,
     /// Where `text` starts on the line, in UTF-16 units.
     pub indent: u32,
-    /// Whether it is certain to be the door: worked out by the file's
-    /// imports or as the language's own name. False where the file
-    /// imports the name from more than one place, of which the door
-    /// is one (`try: from Crypto.Cipher.DES import new as des`, and
-    /// `except ImportError: from pydes import des`). Only a sure site
-    /// can ever stop a commit.
+    /// Whether it is certain to be the door, with the effect said:
+    /// worked out by the file's imports or as the language's own
+    /// name. False where the file imports the name from more than one
+    /// place, of which the door is one (`try: from Crypto.Cipher.DES
+    /// import new as des`, and `except ImportError: from pydes import
+    /// des`); where what decides between reading and writing is not
+    /// written out (`open(path, mode)`, [`Door::mode`]); and where
+    /// only a method's name says so ([`EffectHow::Name`]). Only a sure
+    /// site can ever stop a commit.
     pub sure: bool,
     /// How it was worked out.
     pub how: EffectHow,
@@ -252,6 +383,16 @@ pub struct Use {
     pub written: String,
     /// All of it, as bytes of the file.
     pub bytes: Range<usize>,
+    /// Whether a value is put in what it names, or in a part of that
+    /// (`os.environ["X"] = v`, `process.env.X = "1"`), or it is
+    /// deleted (`del os.environ["X"]`).
+    #[serde(default)]
+    pub put: bool,
+    /// Whether it is the chain itself that a value is put in
+    /// (`process.env.X = "1"`), and no part of it written after
+    /// (`os.environ["X"] = v`).
+    #[serde(default)]
+    pub whole: bool,
 }
 
 /// One name of a door, made ready.
@@ -261,18 +402,55 @@ struct Named {
     module: String,
     uses: bool,
     native: bool,
+    args: Option<usize>,
+    mode: Option<Mode>,
+    writes: bool,
+}
+
+/// What kind of place is asked about.
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    /// A call, handed so many things: None where that cannot be told.
+    Call { args: Option<usize> },
+    /// A mention, and whether a value is put in it ([`Use::put`]).
+    Use { put: bool },
+}
+
+impl Named {
+    /// Whether it is a door of a place of `kind`.
+    fn fits(&self, kind: Kind) -> bool {
+        match kind {
+            Kind::Call { args } => {
+                !self.writes && self.args.is_none_or(|wanted| args == Some(wanted))
+            }
+            Kind::Use { put } => self.uses && self.writes == put,
+        }
+    }
 }
 
 /// A pack's doors made ready to judge what a file writes.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Doors {
-    /// By module and name together (`os.environ`, `os.path.exists`):
-    /// the doors of names a file imports.
-    imported: HashMap<String, Named>,
+    /// By module and name together (`os.environ`, `os.path.exists`),
+    /// and by the module alone for the name `default`: the doors of
+    /// names a file imports. Of several, the one of the longest
+    /// module first.
+    imported: HashMap<String, Vec<Named>>,
     /// By name: the doors that are the language's own names.
-    global: HashMap<String, Named>,
+    global: HashMap<String, Vec<Named>>,
+    /// The doors of every module one name further in than a module
+    /// (`Digest::*`), by that module and the door's name: the longest
+    /// module first.
+    further: Vec<(String, String, Named)>,
     /// The modules every name of which is a door, the longest first.
+    /// One that ends in `.*` is every module one name further in.
     whole: Vec<(String, Named)>,
+    /// The doors that are methods of a type, by the method's name:
+    /// each with its name in the module (`Client.Do`).
+    typed: HashMap<String, Vec<(String, Named)>>,
+    /// The names of the object every global name is a member of too:
+    /// `globalThis`, `window`.
+    globals: Vec<String>,
     /// Whether any door is one by a mention.
     any_uses: bool,
 }
@@ -317,6 +495,11 @@ enum Whose {
         short: usize,
         long: usize,
     },
+    /// A name of a module whose names the file takes in bare (Go's
+    /// `import . "os"`), if the file does not make the name itself:
+    /// all of it written out from the module, and how many names the
+    /// module is.
+    Poured { full: String, long: usize },
     /// The folder's own, by how its import is written.
     Folder,
     /// Nothing the file imports: one of the language's own names, if
@@ -324,10 +507,12 @@ enum Whose {
     Unbound,
 }
 
-/// Whose `chain` is, by `imports`: each thing it may be, where the
-/// file imports the name it starts with from more than one place
-/// (`try: from a import f` and `except ImportError: from b import f`).
-fn whose(chain: &str, imports: &[Import]) -> Vec<Whose> {
+/// Whose `chain` is, by `imports`: each thing it may be, and whether
+/// the file says only one thing its name is. It says more than one
+/// where it imports the name the chain starts with from more than one
+/// place (`try: from a import f` and `except ImportError: from b
+/// import f`).
+fn whose(chain: &str, imports: &[Import]) -> (Vec<Whose>, bool) {
     let parts: Vec<&str> = chain.split('.').collect();
     // The import whose name in the file is the most of the chain's
     // start: `os.path` before `os`.
@@ -349,13 +534,7 @@ fn whose(chain: &str, imports: &[Import]) -> Vec<Whose> {
         if beside(&import.module) {
             return Whose::Folder;
         }
-        let module = dotted(
-            import
-                .module
-                .strip_prefix("node:")
-                .unwrap_or(&import.module),
-        );
-        let mut full = module;
+        let mut full = dotted(&import.module);
         if let Some(name) = &import.name {
             full.push('.');
             full.push_str(&dotted(name));
@@ -368,7 +547,8 @@ fn whose(chain: &str, imports: &[Import]) -> Vec<Whose> {
         Whose::Imported { full, short, long }
     };
     if !best.is_empty() {
-        return best.into_iter().map(one).collect();
+        let sure = best.len() == 1;
+        return (best.into_iter().map(one).collect(), sure);
     }
     // `import os.path` makes `os` a name too: what follows it is
     // written out already.
@@ -379,14 +559,107 @@ fn whose(chain: &str, imports: &[Import]) -> Vec<Whose> {
             && dotted(&import.module).split('.').next() == Some(parts[0])
     });
     if bound {
-        return vec![Whose::Imported {
+        let all = vec![Whose::Imported {
             full: chain.to_string(),
             short: 1,
             long: 1,
         }];
+        return (all, true);
     }
-    vec![Whose::Unbound]
+    // Two modules taken in bare cannot both have the name: the
+    // language refuses the file.
+    let mut all = poured(chain, imports);
+    all.push(Whose::Unbound);
+    (all, true)
 }
+
+// ---- Go: a module whose names a file takes in bare ----
+
+/// What a file knows a module by whose names it takes in bare: Go's
+/// `import . "os"`.
+pub(crate) const BARE: &str = ".";
+
+/// `chain` as a name of each module `imports` takes in bare.
+fn poured(chain: &str, imports: &[Import]) -> Vec<Whose> {
+    imports
+        .iter()
+        .filter(|import| import.local == BARE && import.name.is_none() && !beside(&import.module))
+        .map(|import| {
+            let module = dotted(&import.module);
+            Whose::Poured {
+                long: module.split('.').count(),
+                full: format!("{module}.{chain}"),
+            }
+        })
+        .collect()
+}
+
+/// What a file knows the module at `path` by when it gives it no
+/// name, in Go: the last part of the path, or the one before where
+/// the last is a version (`math/rand/v2` is `rand`, `gopkg.in/yaml.v3`
+/// is `yaml`, `github.com/mattn/go-sqlite3` is `sqlite3`). A package
+/// may name itself otherwise; the standard library's do not.
+pub(crate) fn last_part(path: &str) -> String {
+    let version = |part: &str| {
+        part.strip_prefix('v')
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let mut parts = path.rsplit('/');
+    let mut last = parts.next().unwrap_or(path);
+    if version(last) {
+        last = parts.next().unwrap_or(last);
+    }
+    if let Some((name, after)) = last.rsplit_once('.')
+        && version(after)
+    {
+        last = name;
+    }
+    let last = last.strip_prefix("go-").unwrap_or(last);
+    let last = last.strip_suffix("-go").unwrap_or(last);
+    last.replace('-', "_")
+}
+
+/// Whether `function` is written as a method is in Go: with what it
+/// is a method of before its name (`func (s *store) Open(...)`). A
+/// bare call of the name is never a call of it.
+fn has_receiver(text: &str, function: &Function) -> bool {
+    text.get(function.bytes.clone()).is_some_and(|written| {
+        written
+            .strip_prefix("func")
+            .is_some_and(|rest| rest.trim_start().starts_with('('))
+    })
+}
+
+// ---- JavaScript: a module asked for where it is used ----
+
+/// What `callee` comes to if it is written from a module asked for in
+/// place: `require("fs").readFileSync` is `fs.readFileSync`. The name
+/// written out from the module, and how many names the module is.
+fn required(callee: &str) -> Option<(String, usize)> {
+    let spaced: String = callee.chars().filter(|c| !c.is_whitespace()).collect();
+    let rest = spaced.strip_prefix("require(")?;
+    let quote = rest
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '"' | '\'' | '`'))?;
+    let (module, rest) = rest[1..].split_once(quote)?;
+    let names = chain(rest.strip_prefix(")")?.strip_prefix('.')?)?;
+    if module.is_empty() || beside(module) || module.contains(['$', '\\']) {
+        return None;
+    }
+    let module = dotted(module);
+    Some((format!("{module}.{names}"), module.split('.').count()))
+}
+
+/// `full`, a name written out from its module, as each way the module
+/// may be a door's: as it is written, and a built-in of Node's asked
+/// for as `node:fs` as `fs` too. A door that says `node:` itself
+/// (`node:sqlite`) is one only for a module written so.
+fn spellings(full: &str) -> impl Iterator<Item = &str> {
+    std::iter::once(full).chain(full.strip_prefix("node:"))
+}
+
+// ---- Python: a method of a class ----
 
 /// Whether `function`, called `name`, is written as a method of a
 /// class is in Python: handed `self` or `cls` first. A bare call of
@@ -430,18 +703,18 @@ impl Written<'_> {
     /// itself: a function it defines, something it is handed or puts
     /// a value in.
     fn made_here(&self, name: &str, at: usize) -> bool {
+        let method = |function: &Function| {
+            function.name == name
+                && (handed_itself(self.text, function, name) || has_receiver(self.text, function))
+        };
         let methods: Vec<Function>;
-        let functions = if self
-            .functions
-            .iter()
-            .any(|function| function.name == name && handed_itself(self.text, function, name))
-        {
+        let functions = if self.functions.iter().any(method) {
             methods = self
                 .functions
                 .iter()
                 .map(|function| {
                     let mut function = function.clone();
-                    if function.name == name && handed_itself(self.text, &function, name) {
+                    if method(&function) {
                         function.name.clear();
                     }
                     function
@@ -463,13 +736,52 @@ impl Written<'_> {
                 && own::handed(self.text, &function.bytes, name)
         })
     }
+
+    /// Whether `name`, written at byte `at`, is declared before it in
+    /// a function round it, as a name of the function's own: `http :=
+    /// client()`, `http, err := dial()`, `const fs = fake()`. A name
+    /// declared to be what a module hands over (`const fs =
+    /// require("fs")`) is the module still.
+    fn declared(&self, name: &str, at: usize) -> bool {
+        self.functions
+            .iter()
+            .filter(|function| function.bytes.start <= at && at < function.bytes.end)
+            .filter_map(|function| self.text.get(function.bytes.start..at))
+            .any(|before| before.lines().any(|line| declares(line, name)))
+    }
 }
 
-/// A door found for what is written: its name ready, the name in the
-/// module the place has, how many of the chain's names name the door
-/// (None: all of them), and how it was worked out.
+/// Whether `line` declares `name`: `name := ...`, `a, name := ...`,
+/// `var name`, `let name`, `const name`.
+fn declares(line: &str, name: &str) -> bool {
+    if !line.contains(name) || line.contains("require(") || line.contains("import(") {
+        return false;
+    }
+    let line = line.trim_start();
+    if let Some(put) = line.find(":=") {
+        let names = &line[..put];
+        let names = names.rsplit([';', '{', '(']).next().unwrap_or(names);
+        let names = ["if ", "for ", "switch ", "else if "]
+            .iter()
+            .find_map(|lead| names.trim_start().strip_prefix(lead))
+            .unwrap_or(names);
+        if names.split(',').any(|had| had.trim() == name) {
+            return true;
+        }
+    }
+    ["var ", "let ", "const "].iter().any(|lead| {
+        line.strip_prefix(lead)
+            .and_then(|rest| rest.trim_start().strip_prefix(name))
+            .is_some_and(|rest| !rest.starts_with(|next: char| word(next as u8) && next.is_ascii()))
+    })
+}
+
+/// A door found for what is written: its name ready, the module and
+/// the name in it the place has, how many of the chain's names name
+/// the door (None: all of them), and how it was worked out.
 struct Hit<'a> {
     door: &'a Named,
+    module: String,
     name: String,
     names: Option<usize>,
     how: EffectHow,
@@ -478,31 +790,61 @@ struct Hit<'a> {
 }
 
 impl Doors {
-    /// `doors` made ready.
-    pub(crate) fn new(doors: &[Door]) -> Self {
-        let mut ready = Self::default();
+    /// `doors` made ready, with `globals` the names of the object
+    /// every global name is a member of.
+    pub(crate) fn new(doors: &[Door], globals: &[String]) -> Self {
+        let mut ready = Self {
+            globals: globals.to_vec(),
+            ..Self::default()
+        };
         for door in doors {
             let named = Named {
                 effect: door.effect.clone(),
                 module: door.module.clone(),
                 uses: door.uses,
                 native: door.native,
+                args: door.args,
+                mode: door.mode.clone(),
+                writes: door.writes,
             };
             ready.any_uses |= door.uses;
-            let module = dotted(door.module.strip_prefix("node:").unwrap_or(&door.module));
+            let module = dotted(&door.module);
+            let further = one_further(&module);
             for name in &door.names {
-                if name == "*" {
+                let name = dotted(name);
+                if door.typed {
+                    let method = name.rsplit('.').next().unwrap_or(&name).to_string();
+                    let methods = ready.typed.entry(method).or_default();
+                    methods.push((name, named.clone()));
+                } else if name == "*" {
                     ready.whole.push((module.clone(), named.clone()));
                 } else if module.is_empty() {
-                    ready.global.entry(dotted(name)).or_insert(named.clone());
+                    ready.global.entry(name).or_default().push(named.clone());
+                } else if let Some(module) = further {
+                    ready
+                        .further
+                        .push((module.to_string(), name, named.clone()));
                 } else {
+                    if name == DEFAULT {
+                        let itself = ready.imported.entry(module.clone()).or_default();
+                        itself.push(named.clone());
+                    }
                     ready
                         .imported
-                        .entry(format!("{module}.{}", dotted(name)))
-                        .or_insert(named.clone());
+                        .entry(format!("{module}.{name}"))
+                        .or_default()
+                        .push(named.clone());
                 }
             }
         }
+        // The longer module before the shorter, and otherwise as the
+        // table has them.
+        for doors in ready.imported.values_mut() {
+            doors.sort_by_key(|named| std::cmp::Reverse(named.module.len()));
+        }
+        ready
+            .further
+            .sort_by_key(|(module, _, _)| std::cmp::Reverse(module.len()));
         ready
             .whole
             .sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
@@ -511,7 +853,11 @@ impl Doors {
 
     /// Whether there is no door at all.
     pub(crate) fn is_empty(&self) -> bool {
-        self.imported.is_empty() && self.global.is_empty() && self.whole.is_empty()
+        self.imported.is_empty()
+            && self.global.is_empty()
+            && self.whole.is_empty()
+            && self.further.is_empty()
+            && self.typed.is_empty()
     }
 
     /// Whether any door is one by a mention.
@@ -519,33 +865,186 @@ impl Doors {
         self.any_uses
     }
 
-    /// The door of a module every name of which is one, that `full`
-    /// is a name of, and that name.
-    fn of_whole(&self, full: &str) -> Option<(&Named, String)> {
-        self.whole.iter().find_map(|(module, named)| {
-            let name = full.strip_prefix(module.as_str())?.strip_prefix('.')?;
-            Some((named, name.to_string()))
+    /// The door that `full`, a name written out from its module, is
+    /// by its name, for a place of `kind`: with the module and the
+    /// name the place has. A name written out in a table before one
+    /// of every module one name further in.
+    fn by_name(&self, full: &str, kind: Kind) -> Option<(&Named, String, String)> {
+        if let Some(named) = self
+            .imported
+            .get(full)
+            .and_then(|doors| doors.iter().find(|named| named.fits(kind)))
+        {
+            let module = dotted(&named.module);
+            let name = full
+                .get(module.len() + 1..)
+                .filter(|name| !name.is_empty())
+                .unwrap_or(DEFAULT);
+            return Some((named, named.module.clone(), name.to_string()));
+        }
+        self.further.iter().find_map(|(module, name, named)| {
+            let rest = full.strip_prefix(module.as_str())?.strip_prefix('.')?;
+            let (one, written) = rest.split_once('.')?;
+            (written == name && named.fits(kind)).then(|| {
+                let said = one_further(&named.module).unwrap_or(&named.module);
+                let between = if named.module.ends_with("::*") {
+                    "::"
+                } else {
+                    "."
+                };
+                (named, format!("{said}{between}{one}"), name.clone())
+            })
         })
     }
 
-    /// The door `chain`, written at byte `at`, is: all of it if
-    /// `mention` is false (a call is of the door itself), or its
-    /// start if it is a mention. `written` is None where only the
-    /// imports are known: a name of the language's own is then taken
-    /// to be nobody else's.
+    /// The door of a module every name of which is one, that `full`
+    /// is a name of, for a place of `kind`: with the module and the
+    /// name the place has.
+    fn of_whole(&self, full: &str, kind: Kind) -> Option<(&Named, String, String)> {
+        self.whole.iter().find_map(|(module, named)| {
+            if !named.fits(kind) {
+                return None;
+            }
+            let Some(inner) = one_further(module) else {
+                let name = full.strip_prefix(module.as_str())?.strip_prefix('.')?;
+                return Some((named, named.module.clone(), name.to_string()));
+            };
+            let rest = full.strip_prefix(inner)?.strip_prefix('.')?;
+            let (one, name) = rest.split_once('.')?;
+            let said = one_further(&named.module).unwrap_or(&named.module);
+            let between = if named.module.ends_with("::*") {
+                "::"
+            } else {
+                "."
+            };
+            Some((named, format!("{said}{between}{one}"), name.to_string()))
+        })
+    }
+
+    /// The door `chain`, written at byte `at`, is, for a place of
+    /// `kind`: all of it if that is a call (a call is of the door
+    /// itself), or its start if it is a mention. `written` is None
+    /// where only the imports are known: a name of the language's own
+    /// is then taken to be nobody else's.
     fn hit(
         &self,
         chain: &str,
         at: usize,
-        mention: bool,
+        kind: Kind,
         imports: &[Import],
         written: Option<&Written<'_>>,
     ) -> Option<Hit<'_>> {
-        let all = whose(chain, imports);
-        let sure = all.len() == 1;
+        let (all, sure) = whose(chain, imports);
+        let unbound = matches!(all.last(), Some(Whose::Unbound));
         all.into_iter()
-            .find_map(|one| self.hit_one(chain, one, at, mention, written))
-            .map(|hit| Hit { sure, ..hit })
+            .find_map(|one| self.hit_one(chain, one, at, kind, written))
+            .or_else(|| {
+                unbound
+                    .then(|| self.of_the_global(chain, at, kind, written))
+                    .flatten()
+            })
+            .map(|hit| Hit {
+                sure: sure && hit.sure,
+                ..hit
+            })
+    }
+
+    /// [`Doors::hit`], of a chain no import says anything of that
+    /// starts with a name of the object every global name is a member
+    /// of: `globalThis.fetch` is `fetch`, and nobody else's, whatever
+    /// the file calls `fetch`.
+    fn of_the_global(
+        &self,
+        chain: &str,
+        at: usize,
+        kind: Kind,
+        written: Option<&Written<'_>>,
+    ) -> Option<Hit<'_>> {
+        let (head, rest) = chain.split_once('.')?;
+        if !self.globals.iter().any(|global| global == head)
+            || written.is_some_and(|written| written.made_here(head, at))
+        {
+            return None;
+        }
+        let hit = self.global_hit(rest, kind)?;
+        Some(Hit {
+            names: hit.names.map(|names| names + 1),
+            ..hit
+        })
+    }
+
+    /// The door among the language's own names that `chain` is, for a
+    /// place of `kind`.
+    fn global_hit(&self, chain: &str, kind: Kind) -> Option<Hit<'_>> {
+        let fit = |name: &str| {
+            self.global
+                .get(name)
+                .and_then(|doors| doors.iter().find(|named| named.fits(kind)))
+        };
+        let (named, name, names) = match kind {
+            Kind::Call { .. } => (fit(chain)?, chain, None),
+            Kind::Use { .. } => {
+                // The most of it that is a door.
+                let mut end = chain.len();
+                loop {
+                    let start = &chain[..end];
+                    if let Some(named) = fit(start) {
+                        break (named, start, Some(start.split('.').count()));
+                    }
+                    end = start.rfind('.')?;
+                }
+            }
+        };
+        Some(Hit {
+            door: named,
+            module: String::new(),
+            name: name.to_string(),
+            names,
+            how: EffectHow::Global,
+            sure: true,
+        })
+    }
+
+    /// The door that `full`, a name written out from the module the
+    /// file imports, is, for a place of `kind`. The import stood for
+    /// `short` of the names written, and stands for `long` written
+    /// out.
+    fn imported_hit(&self, full: &str, short: usize, long: usize, kind: Kind) -> Option<Hit<'_>> {
+        let how = EffectHow::Import;
+        if matches!(kind, Kind::Use { .. }) {
+            // The most of it that is a door: `os.environ` of
+            // `os.environ.get`.
+            let mut end = full.len();
+            loop {
+                let start = &full[..end];
+                if let Some((named, module, name)) = self.by_name(start, kind) {
+                    // How many of the names written name it: the
+                    // import stands for `long` of them.
+                    let count = start.split('.').count();
+                    let names = (count >= long).then(|| count - long + short);
+                    return Some(Hit {
+                        door: named,
+                        module,
+                        name,
+                        names,
+                        how,
+                        sure: true,
+                    });
+                }
+                end = start.rfind('.')?;
+            }
+        }
+        let (named, module, name) = self
+            .by_name(full, kind)
+            .or_else(|| self.of_whole(full, kind))?;
+        Some(Hit {
+            door: named,
+            module,
+            name,
+            names: None,
+            how,
+            sure: true,
+        })
     }
 
     /// [`Doors::hit`], of one thing the chain may be.
@@ -554,107 +1053,119 @@ impl Doors {
         chain: &str,
         whose: Whose,
         at: usize,
-        mention: bool,
+        kind: Kind,
         written: Option<&Written<'_>>,
     ) -> Option<Hit<'_>> {
-        let wanted = |named: &&Named| !mention || named.uses;
         let head = chain.split('.').next().unwrap_or(chain);
         match whose {
             Whose::Folder => None,
             Whose::Imported { full, short, long } => {
-                if written.is_some_and(|written| written.handed(head, at)) {
+                let hit =
+                    spellings(&full).find_map(|full| self.imported_hit(full, short, long, kind))?;
+                if written
+                    .is_some_and(|written| written.handed(head, at) || written.declared(head, at))
+                {
                     return None;
                 }
-                let how = EffectHow::Import;
-                let name_of = |named: &Named, full: &str| {
-                    let module =
-                        dotted(named.module.strip_prefix("node:").unwrap_or(&named.module));
-                    full[module.len() + 1..].to_string()
-                };
-                if !mention {
-                    if let Some(named) = self.imported.get(&full) {
-                        return Some(Hit {
-                            door: named,
-                            name: name_of(named, &full),
-                            names: None,
-                            how,
-                            sure: true,
-                        });
-                    }
-                } else {
-                    // The most of it that is a door: `os.environ` of
-                    // `os.environ.get`.
-                    let mut end = full.len();
-                    loop {
-                        let start = &full[..end];
-                        if let Some(named) = self.imported.get(start).filter(wanted) {
-                            // How many of the names written name it:
-                            // the import stands for `long` of them.
-                            let count = start.split('.').count();
-                            let names = (count >= long).then(|| count - long + short);
-                            return Some(Hit {
-                                door: named,
-                                name: name_of(named, start),
-                                names,
-                                how,
-                                sure: true,
-                            });
-                        }
-                        match start.rfind('.') {
-                            Some(dot) => end = dot,
-                            None => break,
-                        }
-                    }
-                }
-                let (named, name) = self.of_whole(&full)?;
-                wanted(&named).then_some(Hit {
-                    door: named,
-                    name,
-                    names: None,
-                    how,
-                    sure: true,
-                })
+                Some(hit)
             }
-            Whose::Unbound => {
-                let how = EffectHow::Global;
-                let mut found: Option<(&Named, &str, Option<usize>)> = None;
-                if !mention {
-                    found = self.global.get(chain).map(|named| (named, chain, None));
-                } else {
-                    let mut end = chain.len();
-                    loop {
-                        let start = &chain[..end];
-                        if let Some(named) = self.global.get(start).filter(wanted) {
-                            found = Some((named, start, Some(start.split('.').count())));
-                            break;
-                        }
-                        match start.rfind('.') {
-                            Some(dot) => end = dot,
-                            None => break,
-                        }
-                    }
-                }
-                let (named, name, names) = found?;
+            Whose::Poured { full, long } => {
+                let hit =
+                    spellings(&full).find_map(|full| self.imported_hit(full, 0, long, kind))?;
                 if written.is_some_and(|written| written.made_here(head, at)) {
                     return None;
                 }
-                Some(Hit {
-                    door: named,
-                    name: name.to_string(),
-                    names,
-                    how,
-                    sure: true,
-                })
+                Some(hit)
+            }
+            Whose::Unbound => {
+                let hit = self.global_hit(chain, kind)?;
+                if written.is_some_and(|written| written.made_here(head, at)) {
+                    return None;
+                }
+                Some(hit)
             }
         }
     }
 
-    /// Whether `written`, a chain of names in a file with `imports`,
-    /// may be a mention of a door: what a scan keeps of a file.
-    pub(crate) fn mentions(&self, written: &str, imports: &[Import]) -> bool {
-        self.any_uses
-            && chain(written)
-                .is_some_and(|chain| self.hit(&chain, 0, true, imports, None).is_some())
+    /// The door that the call of `callee`, written at byte `at` and
+    /// handed `args` things, is by a module it asks for in place:
+    /// `require("fs").readFileSync(path)`.
+    fn required_hit(
+        &self,
+        callee: &str,
+        at: usize,
+        kind: Kind,
+        written: &Written<'_>,
+    ) -> Option<Hit<'_>> {
+        let (full, long) = required(callee)?;
+        if written.made_here("require", at) {
+            return None;
+        }
+        spellings(&full).find_map(|full| self.imported_hit(full, 0, long, kind))
+    }
+
+    /// The door that a call of `callee` may be by the name of the
+    /// method it calls alone ([`Door::typed`]): a method of a type of
+    /// a module the file imports, called on anything. Never sure.
+    fn typed_hit(&self, callee: &str, imports: &[Import]) -> Option<Hit<'_>> {
+        if self.typed.is_empty() {
+            return None;
+        }
+        let spaced: String = callee.chars().filter(|c| !c.is_whitespace()).collect();
+        let (on, method) = spaced.rsplit_once('.')?;
+        if on.is_empty() || method.is_empty() || !method.bytes().all(word) {
+            return None;
+        }
+        // A name of a package is no method of a value.
+        if imports.iter().any(|import| import.local == on) {
+            return None;
+        }
+        let (name, named) = self.typed.get(method)?.iter().find(|(_, named)| {
+            imports
+                .iter()
+                .any(|import| import.module == named.module && import.local != "_")
+        })?;
+        Some(Hit {
+            door: named,
+            module: named.module.clone(),
+            name: name.clone(),
+            names: None,
+            how: EffectHow::Name,
+            sure: false,
+        })
+    }
+
+    /// Whether `used`, a chain of names in a file with `imports`, may
+    /// be a mention of a door: what a scan keeps of a file.
+    pub(crate) fn mentions(&self, used: &Use, imports: &[Import]) -> bool {
+        self.any_uses && self.mention(used, imports, None).is_some()
+    }
+
+    /// The door `used` is a mention of. One a value is put in is a
+    /// door that says so (`writes`); where no door does, a part of it
+    /// that a value is put in (`os.environ["X"] = v`) is the mention
+    /// it would be without, and a chain a value is itself put in is
+    /// none.
+    fn mention(
+        &self,
+        used: &Use,
+        imports: &[Import],
+        written: Option<&Written<'_>>,
+    ) -> Option<Hit<'_>> {
+        let chain = chain(&used.written)?;
+        let hit = |put: bool| {
+            self.hit(
+                &chain,
+                used.bytes.start,
+                Kind::Use { put },
+                imports,
+                written,
+            )
+        };
+        if !used.put {
+            return hit(false);
+        }
+        hit(true).or_else(|| (!used.whole).then(|| hit(false)).flatten())
     }
 
     /// The effect sites among `calls` and `uses`, in the order of the
@@ -671,11 +1182,11 @@ impl Doors {
         if self.is_empty() {
             return Vec::new();
         }
-        let site = |hit: Hit<'_>, bytes: Range<usize>, at: Place, call: bool| {
+        let site = |hit: Hit<'_>, effect: Option<&str>, bytes: Range<usize>, at: Place, call| {
             let (text, indent) = shown(at.line);
             EffectSite {
-                effect: hit.door.effect.clone(),
-                module: hit.door.module.clone(),
+                effect: effect.unwrap_or(&hit.door.effect).to_string(),
+                module: hit.module,
                 name: hit.name,
                 bytes,
                 at,
@@ -689,18 +1200,37 @@ impl Doors {
         };
         let mut found: Vec<EffectSite> = Vec::new();
         for call in calls {
-            let Some(chain) = chain(&call.callee) else {
+            let handed = written
+                .text
+                .get(call.arguments.clone())
+                .and_then(handed_apart);
+            let kind = Kind::Call {
+                args: handed
+                    .as_ref()
+                    .filter(|handed| !handed.iter().any(|piece| spread(piece)))
+                    .map(Vec::len),
+            };
+            let at = call.bytes.start;
+            let hit = chain(&call.callee)
+                .and_then(|chain| self.hit(&chain, at, kind, written.imports, Some(written)))
+                .or_else(|| self.required_hit(&call.callee, at, kind, written))
+                .or_else(|| self.typed_hit(&call.callee, written.imports));
+            let Some(mut hit) = hit else {
                 continue;
             };
-            if let Some(hit) = self.hit(
-                &chain,
-                call.bytes.start,
-                false,
-                written.imports,
-                Some(written),
-            ) {
-                found.push(site(hit, call.bytes.clone(), call.at, true));
-            }
+            // Which of reading and writing it is, where what it is
+            // handed says.
+            let effect = hit.door.mode.as_ref().and_then(|mode| {
+                match handed.as_deref().and_then(|handed| writes(mode, handed)) {
+                    Some(true) => Some("fs.write"),
+                    Some(false) => Some("fs.read"),
+                    None => {
+                        hit.sure = false;
+                        None
+                    }
+                }
+            });
+            found.push(site(hit, effect, call.bytes.clone(), call.at, true));
         }
         let called = found.len();
         for used in uses {
@@ -711,16 +1241,7 @@ impl Doors {
             {
                 continue;
             }
-            let Some(chain) = chain(&used.written) else {
-                continue;
-            };
-            let Some(hit) = self.hit(
-                &chain,
-                used.bytes.start,
-                true,
-                written.imports,
-                Some(written),
-            ) else {
+            let Some(hit) = self.mention(used, written.imports, Some(written)) else {
                 continue;
             };
             // As much of it as names the door, where that can be
@@ -740,11 +1261,162 @@ impl Doors {
                 bytes.end = bytes.start + end.min(text.len());
             }
             let at = place(&bytes);
-            found.push(site(hit, bytes, at, false));
+            found.push(site(hit, None, bytes, at, false));
         }
         found.sort_by_key(|site| (site.bytes.start, std::cmp::Reverse(site.bytes.end)));
         found
     }
+}
+
+// ---- What a call is handed ----
+
+/// Where the bracket that opens at `open` of `text` closes: the byte
+/// after it. Strings are stepped over.
+fn closes(text: &str, open: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let (mut depth, mut index) = (0_usize, open);
+    while index < bytes.len() {
+        match bytes[index] {
+            quote @ (b'"' | b'\'' | b'`') => {
+                index += 1;
+                while index < bytes.len() && bytes[index] != quote {
+                    index += 1 + usize::from(bytes[index] == b'\\');
+                }
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(index + 1);
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Each thing a call is handed, where they can be told apart:
+/// `text` is what follows what is called (`(path, "w")`, and a block
+/// after it, or a type's own brackets before it). Empty for a call
+/// handed nothing, or written with no brackets and nothing after it
+/// (`new Date`). None where they cannot be told apart.
+fn handed_apart(text: &str) -> Option<Vec<&str>> {
+    let mut text = text.trim();
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    // What a type is handed: `new Map<string, Date>()`.
+    if text.starts_with('<') {
+        let mut depth = 0_usize;
+        let close = text.bytes().position(|byte| {
+            depth += usize::from(byte == b'<');
+            depth -= usize::from(byte == b'>' && depth > 0);
+            depth == 0
+        })?;
+        text = text[close + 1..].trim_start();
+    }
+    if !text.starts_with('(') {
+        return None;
+    }
+    let inside = &text[..closes(text, 0)?];
+    let (pieces, apart) = link::pieces(inside);
+    apart.then(|| {
+        pieces
+            .into_iter()
+            .map(|piece| inside[piece].trim())
+            .collect()
+    })
+}
+
+/// Whether `piece`, one thing a call is handed, is any number of
+/// things spread out: `*parts`, `...parts`.
+fn spread(piece: &str) -> bool {
+    piece.starts_with('*') || piece.starts_with("...")
+}
+
+/// What `piece` is if it is a string written out in full, with
+/// nothing put in it: `"w"`, `'rb'`.
+fn written_out(piece: &str) -> Option<&str> {
+    let piece = piece
+        .trim()
+        .trim_start_matches(['r', 'R', 'u', 'U', 'b', 'B']);
+    let quote = piece
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '"' | '\'' | '`'))?;
+    let inside = piece.get(1..)?.strip_suffix(quote)?;
+    (!inside.contains(quote) && !inside.contains("${") && !inside.contains("#{")).then_some(inside)
+}
+
+/// Whether a call handed `handed` writes, by `mode`: None where what
+/// decides it is not a string written out, so that it cannot be told.
+/// A call not handed it at all reads.
+fn writes(mode: &Mode, handed: &[&str]) -> Option<bool> {
+    fn by_name<'a>(mode: &Mode, piece: &'a str) -> Option<&'a str> {
+        let rest = piece.strip_prefix(mode.name.as_deref()?)?.trim_start();
+        let rest = rest.strip_prefix(['=', ':'])?;
+        (!rest.starts_with('=')).then(|| rest.trim_start())
+    }
+    let counted = || {
+        let piece = handed.get(mode.arg)?;
+        handed[..=mode.arg]
+            .iter()
+            .all(|piece| !link::placed(piece))
+            .then_some(*piece)
+    };
+    let Some(said) = handed
+        .iter()
+        .find_map(|piece| by_name(mode, piece))
+        .or_else(counted)
+    else {
+        // Not handed it, unless what it is handed is spread out.
+        return (!handed.iter().any(|piece| spread(piece))).then_some(false);
+    };
+    // A function is no mode: `fs.open(path, (err, fd) => ...)`.
+    if said.contains("=>") || said.starts_with("function") {
+        return Some(false);
+    }
+    let inside = written_out(said)?;
+    Some(
+        match mode
+            .write
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            Some(any) => inside.contains(|c: char| any.contains(c)),
+            None => inside.contains(&mode.write),
+        },
+    )
+}
+
+// ---- What a scan keeps of a file's mentions ----
+
+/// Whether a value is put in what was written just before `after`, a
+/// chain of names or a part of it: and whether it is put in the chain
+/// itself.
+fn put_in(after: &str) -> (bool, bool) {
+    let assigned = |rest: &str| {
+        let rest = ["||", "&&", "??", "+", "-", "*", "/", "%", "|", "&", "^"]
+            .iter()
+            .find_map(|lead| rest.strip_prefix(lead))
+            .unwrap_or(rest);
+        rest.starts_with('=') && !["==", "=>", "=~"].iter().any(|not| rest.starts_with(not))
+    };
+    let mut rest = after.trim_start_matches([' ', '\t']);
+    if assigned(rest) {
+        return (true, true);
+    }
+    let mut part = false;
+    while rest.starts_with('[') {
+        let Some(close) = closes(rest, 0) else {
+            return (false, false);
+        };
+        rest = rest[close..].trim_start_matches([' ', '\t']);
+        part = true;
+    }
+    (part && assigned(rest), false)
 }
 
 /// The chains among `captured`, places a catalog's `uses` query found
@@ -779,20 +1451,35 @@ pub(crate) fn uses(
         ) else {
             continue;
         };
-        // A name after a dot is a part of something else, and one
-        // that something is put in, or handed by, is not read.
-        if before.trim_end().ends_with('.') {
-            continue;
-        }
-        let after = after.trim_start_matches([' ', '\t']);
-        if after.starts_with('=') && !after.starts_with("==") {
+        // A name after a dot is a part of something else; one spread
+        // out (`...process.env`) is itself.
+        let before = before.trim_end();
+        if before.ends_with('.') && !before.ends_with("...") {
             continue;
         }
         let Some(written) = chain(written) else {
             continue;
         };
-        if doors.mentions(&written, imports) {
-            found.push(Use { written, bytes });
+        // One that a value is put in, or that is deleted, is not
+        // read.
+        let mut near = after.len().min(MOST_USE_BYTES);
+        while !after.is_char_boundary(near) {
+            near -= 1;
+        }
+        let (mut put, whole) = put_in(&after[..near]);
+        put |= ["del", "delete"].iter().any(|word_| {
+            before.strip_suffix(word_).is_some_and(|rest| {
+                rest.is_empty() || !rest.ends_with(|c: char| c.is_ascii() && word(c as u8))
+            })
+        });
+        let used = Use {
+            written,
+            bytes,
+            put,
+            whole,
+        };
+        if doors.mentions(&used, imports) {
+            found.push(used);
         }
     }
     found

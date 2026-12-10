@@ -177,6 +177,9 @@ struct Imports {
     module: usize,
     name: Option<usize>,
     local: Option<usize>,
+    /// Captured where a module given no name is known by the last
+    /// part of its path (Go's `import "net/http"`).
+    path: Option<usize>,
 }
 
 /// The query that finds what may be a mention of a door, and which of
@@ -428,6 +431,7 @@ impl Reader {
                     module: captures[0],
                     name: pattern.capture("name"),
                     local: pattern.capture("local"),
+                    path: pattern.capture("path"),
                     pattern,
                 }),
                 Err(why) => {
@@ -436,7 +440,7 @@ impl Reader {
                 }
             }
         });
-        let doors = Doors::new(&catalog.effects);
+        let doors = Doors::new(&catalog.effects, &catalog.globals);
         // Asked of a file only if a door is one by a mention.
         let uses = catalog
             .uses
@@ -786,8 +790,10 @@ impl Reader {
             };
             let name = written(imports.name);
             // Known by its own name, or the module's, if by no other.
+            let by_path = written(imports.path).map(|(at, path)| (at, effects::last_part(&path)));
             let Some((at, local)) = written(imports.local)
                 .or_else(|| name.clone())
+                .or(by_path)
                 .or_else(|| Some((module.start, text.slice_to_string(module.clone()))))
             else {
                 continue;

@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 
 use common::{languages, real, root, under};
 use drift_flow::{
-    Catalog, Catalogs, EFFECTS, EffectHow, EffectSite, Effects, Facts, File, Kept, Lasting, Reader,
-    Readers, Scanned,
+    Catalog, Catalogs, EFFECTS, EffectSite, Effects, Facts, File, Kept, Lasting, Reader, Readers,
+    Scanned,
 };
 use drift_rope::Rope;
 use drift_syntax::Syntax;
@@ -39,10 +39,7 @@ fn line(site: &EffectSite) -> String {
         site.module,
         site.name,
         if site.call { "call" } else { "use" },
-        match site.how {
-            EffectHow::Import => "import",
-            EffectHow::Global => "global",
-        },
+        site.how.word(),
         if site.sure { "" } else { " unsure" },
     )
 }
@@ -157,12 +154,14 @@ fn the_environment_is_read_by_a_mention_and_the_languages_own_names_are_doors() 
             "12 env os:getenv call import",
             "13 env os:getenv call import",
             "14 env os:environ use import",
-            "15 env os:environ use import",
+            // A value is put in it: the door that says `writes`.
+            "15 env.write os:environ use import",
             "16 env.write os:putenv call import",
             "21 stream :print call global",
-            "22 stream sys:stdout use import",
+            // Written to: `sys.stdout.write` is the door, and a
+            // mention of `sys.stderr` (`print(file=sys.stderr)`) none.
+            "22 stream sys:stdout.write call import",
             "23 stream :print call global",
-            "23 stream sys:stderr use import",
             "24 stream :input call global",
             "29 fs.read os.path:exists call import",
             "30 fs.read :open call global",
@@ -191,8 +190,6 @@ fn a_mention_is_where_the_door_is_written_and_no_more() {
             "environ",
             "os.environ",
             "os.environ",
-            "sys.stdout",
-            "sys.stderr",
         ]
     );
     let first = &config.facts.effects[0];
@@ -581,7 +578,7 @@ fn a_file_had_from_the_store_is_not_parsed_and_has_its_effects() {
         .iter()
         .find(|file| file.path == "app/config.py")
         .expect("it was read");
-    assert_eq!(config.facts.effects.len(), 16);
+    assert_eq!(config.facts.effects.len(), 15);
 }
 
 #[test]
@@ -640,4 +637,438 @@ fn pythons_table_names_a_door_for_every_effect_and_no_library() {
             "{door:?}"
         );
     }
+}
+
+// ---- What a door can say beyond its names ----
+
+#[test]
+fn a_door_of_so_many_arguments_is_only_a_call_handed_that_many() {
+    let table = r#"
+[[door]]
+effect = "clock"
+module = "time"
+names = ["time"]
+args = 0
+
+[[door]]
+effect = "clock.sleep"
+module = "time"
+names = ["time"]
+args = 2
+"#;
+    let source = "\
+import time
+time.time()
+time.time(1)
+time.time(1, 2)
+time.time(*parts)
+time.time(1, [2, 3])
+";
+    assert_eq!(
+        found(table, source),
+        [
+            "2 clock time:time call import",
+            "4 clock.sleep time:time call import",
+            "6 clock.sleep time:time call import",
+        ]
+    );
+}
+
+const OPENS: &str = r#"
+[[door]]
+effect = "fs.read"
+module = ""
+names = ["open"]
+mode = { arg = 1, name = "mode", write = "[wax+]" }
+
+[[door]]
+effect = "fs.write"
+module = "shutil"
+names = ["pack"]
+mode = { arg = 0, write = "out" }
+"#;
+
+#[test]
+fn what_an_open_is_handed_says_whether_it_reads_or_writes() {
+    let source = "\
+import shutil
+open(path)
+open(path, 'w')
+open(path, \"rb\")
+open(path, mode='a')
+open(path, encoding='utf-8')
+open(path, 'r+', encoding='utf-8')
+open(path, mode)
+open(path, mode=how)
+open(*parts)
+open(path, f'{kind}b')
+shutil.pack('output')
+shutil.pack('input')
+shutil.pack()
+shutil.pack(where)
+";
+    assert_eq!(
+        found(OPENS, source),
+        [
+            "2 fs.read :open call global",
+            "3 fs.write :open call global",
+            "4 fs.read :open call global",
+            "5 fs.write :open call global",
+            "6 fs.read :open call global",
+            "7 fs.write :open call global",
+            // Not written out: the door's own effect, and not sure.
+            "8 fs.read :open call global unsure",
+            "9 fs.read :open call global unsure",
+            "10 fs.read :open call global unsure",
+            "11 fs.read :open call global unsure",
+            // `write` that is no `[...]` is itself, somewhere in it.
+            "12 fs.write shutil:pack call import",
+            "13 fs.read shutil:pack call import",
+            "14 fs.read shutil:pack call import",
+            "15 fs.write shutil:pack call import unsure",
+        ]
+    );
+}
+
+const WRITES: &str = r#"
+[[door]]
+effect = "env"
+module = "os"
+names = ["environ"]
+uses = true
+
+[[door]]
+effect = "env.write"
+module = "os"
+names = ["environ"]
+uses = true
+writes = true
+"#;
+
+#[test]
+fn a_mention_a_value_is_put_in_or_that_is_deleted_is_the_door_that_writes() {
+    let source = "\
+import os
+from os import environ
+os.environ['A'] = '1'
+del os.environ['A']
+os.environ['A'] += ':more'
+environ['B'] = v
+a = os.environ['A']
+if os.environ['A'] == '1': pass
+os.environ.get('A')
+os.environ = {}
+model = os.environ
+";
+    assert_eq!(
+        found(WRITES, source),
+        [
+            "3 env.write os:environ use import",
+            "4 env.write os:environ use import",
+            "5 env.write os:environ use import",
+            "6 env.write os:environ use import",
+            "7 env os:environ use import",
+            "8 env os:environ use import",
+            "9 env os:environ use import",
+            "10 env.write os:environ use import",
+            "11 env os:environ use import",
+        ]
+    );
+    // A table with no door that writes: a part a value is put in is
+    // the mention it always was, and a name a value is put in is none.
+    let (plain, _) = WRITES.split_at(WRITES.find("[[door]]\neffect = \"env.write\"").expect("it"));
+    let source = "\
+import os
+os.environ['A'] = '1'
+del os.environ['A']
+os.environ = {}
+";
+    assert_eq!(
+        found(plain, source),
+        ["2 env os:environ use import", "3 env os:environ use import",]
+    );
+}
+
+#[test]
+fn a_module_that_ends_in_a_star_is_every_module_one_name_further_in() {
+    let table = r#"
+[[door]]
+effect = "crypto.digest"
+module = "Crypto.Hash.*"
+names = ["new"]
+
+[[door]]
+effect = "crypto.sign"
+module = "Crypto.Signature.*"
+names = ["*"]
+"#;
+    let source = "\
+import Crypto.Hash
+from Crypto.Hash import SHA256, new
+from Crypto.Hash.SHA256 import new as sha
+from Crypto.Signature import pss, deep
+import Crypto.Signature
+SHA256.new(b'')
+sha(b'')
+Crypto.Hash.MD5.new()
+new()
+Crypto.Hash.new()
+SHA256.inner.new()
+SHA256.other()
+pss.new(key)
+pss.inner.verify()
+Crypto.Signature.new()
+";
+    assert_eq!(
+        found(table, source),
+        [
+            "6 crypto.digest Crypto.Hash.SHA256:new call import",
+            "7 crypto.digest Crypto.Hash.SHA256:new call import",
+            "8 crypto.digest Crypto.Hash.MD5:new call import",
+            "13 crypto.sign Crypto.Signature.pss:new call import",
+            "14 crypto.sign Crypto.Signature.pss:inner.verify call import",
+        ]
+    );
+    // Written as Ruby and Rust write it.
+    let (effects, problems) = Effects::parse(
+        "[[door]]\neffect = \"crypto.digest\"\nmodule = \"Digest::*\"\nnames = [\"hexdigest\"]\n",
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(effects.doors[0].module, "Digest::*");
+}
+
+#[test]
+fn a_name_written_out_wins_over_a_star_and_the_longer_module_over_the_shorter() {
+    let table = r#"
+[[door]]
+effect = "crypto.digest"
+module = "hashlib"
+names = ["*"]
+
+[[door]]
+effect = "crypto.kdf"
+module = "hashlib"
+names = ["pbkdf2_hmac"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "cryptography"
+names = ["*"]
+
+[[door]]
+effect = "crypto.sign"
+module = "cryptography.hazmat"
+names = ["*"]
+
+[[door]]
+effect = "env"
+module = "os"
+names = ["path.exists"]
+
+[[door]]
+effect = "fs.read"
+module = "os.path"
+names = ["exists"]
+
+[[door]]
+effect = "crypto.kdf"
+module = "Crypto.*"
+names = ["new"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "Crypto.Cipher"
+names = ["new"]
+"#;
+    let source = "\
+import hashlib, os, cryptography.hazmat.hmac, cryptography.fernet
+import Crypto.Cipher, Crypto.Other
+hashlib.md5(b'')
+hashlib.pbkdf2_hmac('sha256', b'', b'', 1)
+cryptography.fernet.Fernet(key)
+cryptography.hazmat.hmac.HMAC(key)
+os.path.exists(path)
+Crypto.Cipher.new()
+Crypto.Other.new()
+";
+    assert_eq!(
+        found(table, source),
+        [
+            "3 crypto.digest hashlib:md5 call import",
+            "4 crypto.kdf hashlib:pbkdf2_hmac call import",
+            "5 crypto.cipher cryptography:fernet.Fernet call import",
+            "6 crypto.sign cryptography.hazmat:hmac.HMAC call import",
+            "7 fs.read os.path:exists call import",
+            "8 crypto.cipher Crypto.Cipher:new call import",
+            "9 crypto.kdf Crypto.Other:new call import",
+        ]
+    );
+}
+
+#[test]
+fn a_call_that_is_a_door_is_the_one_site_and_a_mention_under_it_none() {
+    let source = "\
+import os
+os.environ.get('A')
+os.environ.setdefault('A', '1')
+";
+    // By the mention alone, each is one site.
+    assert_eq!(
+        found(WRITES, source),
+        ["2 env os:environ use import", "3 env os:environ use import",]
+    );
+    // A door for the call takes its place: one site still, and the
+    // call's effect.
+    let more = format!(
+        "{WRITES}\n[[door]]\neffect = \"env.write\"\nmodule = \"os\"\nnames = \
+         [\"environ.setdefault\"]\n"
+    );
+    assert_eq!(
+        found(&more, source),
+        [
+            "2 env os:environ use import",
+            "3 env.write os:environ.setdefault call import",
+        ]
+    );
+}
+
+#[test]
+fn every_name_of_a_package_is_a_door_where_it_is_called_and_not_where_it_is_named() {
+    let table = r#"
+[[door]]
+effect = "crypto.digest"
+module = "cryptography.hazmat.primitives.hashes"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "random.secure"
+module = "nacl.utils"
+names = ["random"]
+native = true
+"#;
+    let source = "\
+from cryptography.hazmat.primitives import hashes
+from nacl.utils import random
+kind = hashes.SHA256
+sign(data, hashes.SHA256())
+isinstance(kind, hashes.HashAlgorithm)
+random(32)
+";
+    let (reader, problems) = python_with(table);
+    assert!(problems.is_empty(), "{problems:?}");
+    let facts = reader.judge(&scan(&reader, source), source);
+    assert_eq!(
+        lines(&facts),
+        [
+            "4 crypto.digest cryptography.hazmat.primitives.hashes:SHA256 call import",
+            "6 random.secure nacl.utils:random call import",
+        ]
+    );
+    assert!(facts.effects.iter().all(|site| site.native));
+}
+
+#[test]
+fn what_is_wrong_with_what_a_door_says_beyond_its_names_is_said() {
+    let door = |more: &str| {
+        let (effects, problems) = Effects::parse(&format!(
+            "[[door]]\neffect = \"fs.read\"\nmodule = \"os\"\nnames = [\"open\"]\n{more}\n"
+        ));
+        (effects.doors.len(), problems.join("; "))
+    };
+    assert_eq!(door("").0, 1);
+    assert_eq!(door("args = 0").0, 1);
+    assert_eq!(door("mode = { arg = 1, write = \"[wax+]\" }").0, 1);
+    assert_eq!(door("uses = true\nwrites = true").0, 1);
+    for (more, why) in [
+        ("writes = true", "writes without uses"),
+        ("uses = true\nargs = 0", "uses with args"),
+        (
+            "uses = true\nmode = { arg = 1, write = \"w\" }",
+            "uses with",
+        ),
+        ("mode = { arg = 1, write = \"\" }", "says nothing"),
+        ("mode = { arg = 1, write = \"w\", flags = 2 }", "flags"),
+        ("typed = true", "typed"),
+    ] {
+        let (doors, problems) = door(more);
+        assert_eq!(doors, 0, "{more}");
+        assert!(problems.contains(why), "{more}: {problems}");
+    }
+    let table = |text: &str| Effects::parse(text).1.join("; ");
+    assert!(
+        table("[[door]]\neffect = \"env\"\nmodule = \"os\"\nnames = [\"getenv\"]\nmode = { arg = 0, write = \"w\" }\n")
+            .contains("only a door of fs.read or fs.write")
+    );
+    assert!(
+        table("[[door]]\neffect = \"env\"\nmodule = \"a.*.b\"\nnames = [\"x\"]\n")
+            .contains("a module that is none")
+    );
+    assert!(
+        table("[[door]]\neffect = \"env\"\nmodule = \"*\"\nnames = [\"x\"]\n")
+            .contains("a module that is none")
+    );
+    assert!(
+        table("[[door]]\neffect = \"env\"\nmodule = \"os\"\nnames = [\"*\"]\nuses = true\n")
+            .contains("* and uses")
+    );
+    assert!(
+        table("[[door]]\neffect = \"net.http\"\nmodule = \"net/http\"\nnames = [\"Client.Do\", \"Get\"]\ntyped = true\n")
+            .contains("typed")
+    );
+    // A compiled package may be the door for randomness fit for
+    // secrets too, and for nothing but that, crypto and a database.
+    assert_eq!(
+        table(
+            "[[door]]\neffect = \"random.secure\"\nmodule = \"nacl.utils\"\nnames = [\"random\"]\nnative = true\n"
+        ),
+        ""
+    );
+    assert!(
+        table(
+            "[[door]]\neffect = \"random\"\nmodule = \"fastrand\"\nnames = [\"*\"]\nnative = true\n"
+        )
+        .contains("native")
+    );
+}
+
+#[test]
+fn pythons_own_table_tells_writing_from_reading_and_tls_is_the_network() {
+    let source = "\
+import io, os, ssl, sys
+from sys import stderr
+
+def keep(path, text, how):
+    with open(path, 'w') as out:
+        out.write(text)
+    io.open(path, mode='ab')
+    open(path, how)
+    os.fdopen(3, 'w')
+    os.environ['SEEN'] = '1'
+    del os.environ['SEEN']
+
+def tell(text):
+    if sys.stdout is None or not sys.stdout.isatty():
+        return
+    sys.stdout.write(text)
+    stderr.write(text)
+    context = ssl.create_default_context()
+    ssl.SSLContext()
+";
+    let files = real(&[("keep.py", source)]);
+    assert_eq!(
+        lines(&files[0].facts),
+        [
+            "5 fs.write :open call global",
+            "7 fs.write io:open call import",
+            "8 fs.read :open call global unsure",
+            "9 fs.write os:fdopen call import",
+            "10 env.write os:environ use import",
+            "11 env.write os:environ use import",
+            "16 stream sys:stdout.write call import",
+            "17 stream sys:stderr.write call import",
+            "18 net ssl:create_default_context call import",
+            "19 net ssl:SSLContext call import",
+        ]
+    );
 }

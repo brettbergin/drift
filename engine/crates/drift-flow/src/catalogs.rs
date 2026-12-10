@@ -43,6 +43,11 @@ fn over(base: &Catalog, own: &Catalog) -> Catalog {
             builtins
         },
         uses: own.uses.clone().or_else(|| base.uses.clone()),
+        globals: if own.globals.is_empty() {
+            base.globals.clone()
+        } else {
+            own.globals.clone()
+        },
         effects: {
             let mut doors = base.effects.clone();
             doors.extend(

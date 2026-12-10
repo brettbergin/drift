@@ -76,6 +76,10 @@ pub struct Catalog {
     /// (`crate::effects`): a name, or a chain of names, as `@use`, and
     /// what holds names that are no mention (an import) as `@skip`.
     pub uses: Option<String>,
+    /// The names of the object every global name is a member of too
+    /// (`globalThis`, `window`): `window.fetch` is the door `fetch`
+    /// is.
+    pub globals: Vec<String>,
     /// The runtime's doors: what the pack's `effects.toml` says, and
     /// not its `flow.toml`.
     pub effects: Vec<Door>,
@@ -255,6 +259,8 @@ struct CatalogFile {
     #[serde(default)]
     builtins: Vec<String>,
     uses: Option<String>,
+    #[serde(default)]
+    globals: Vec<String>,
     #[serde(default, rename = "source")]
     sources: Vec<RuleFile>,
     #[serde(default, rename = "sink")]
@@ -382,6 +388,7 @@ impl Catalog {
             imports: file.imports,
             builtins: file.builtins,
             uses: file.uses,
+            globals: file.globals,
             effects: Vec::new(),
             sources: rules("source", file.sources)?,
             sinks: rules("sink", file.sinks)?,

@@ -9,7 +9,9 @@
 # and are themselves the door for crypto and db.
 #
 # A door is a call the file's imports say is of the name; `uses = true`
-# makes any mention of it one. A method of a value (`conn.request()`,
+# makes any mention of it one, `writes = true` only a mention a value
+# is put in, and `mode` says which thing a call is handed tells
+# writing from reading (docs/packs.md). A method of a value (`conn.request()`,
 # `Path(p).read_text()`) is no door: the call that made the value is.
 
 # ---- net ----
@@ -27,10 +29,17 @@ names = [
   "getnameinfo", "getfqdn",
 ]
 
+# TLS set up is a network matter: the context is what a socket is
+# wrapped with.
 [[door]]
 effect = "net.raw"
 module = "ssl"
 names = ["wrap_socket", "get_server_certificate"]
+
+[[door]]
+effect = "net"
+module = "ssl"
+names = ["SSLContext", "create_default_context"]
 
 [[door]]
 effect = "net.raw"
@@ -104,22 +113,44 @@ names = ["NNTP", "NNTP_SSL"]
 
 # ---- fs ----
 
-# `open` is read here whatever mode it is handed: which it is handed
-# is not looked at.
+# `open` reads unless the mode it is handed says otherwise: the second
+# thing, or `mode=`, written out with a `w`, `a`, `x` or `+` in it. A
+# mode that is not written out (a name) leaves the site unsure. What
+# `os.open` is handed are numbers (`os.O_RDONLY`), which are not read.
 [[door]]
 effect = "fs.read"
 module = ""
 names = ["open"]
+mode = { arg = 1, name = "mode", write = "[wax+]" }
 
 [[door]]
 effect = "fs.read"
 module = "builtins"
 names = ["open"]
+mode = { arg = 1, name = "mode", write = "[wax+]" }
 
 [[door]]
 effect = "fs.read"
 module = "io"
-names = ["open", "open_code", "FileIO"]
+names = ["open", "FileIO"]
+mode = { arg = 1, name = "mode", write = "[wax+]" }
+
+[[door]]
+effect = "fs.read"
+module = "os"
+names = ["fdopen"]
+mode = { arg = 1, name = "mode", write = "[wax+]" }
+
+[[door]]
+effect = "fs.read"
+module = "codecs"
+names = ["open"]
+mode = { arg = 1, name = "mode", write = "[wax+]" }
+
+[[door]]
+effect = "fs.read"
+module = "io"
+names = ["open_code"]
 
 [[door]]
 effect = "fs.read"
@@ -204,6 +235,15 @@ names = ["expandvars"]
 effect = "env.write"
 module = "os"
 names = ["putenv", "unsetenv"]
+
+# One a value is put in, or that is deleted: `os.environ["X"] = v`,
+# `del os.environ["X"]`.
+[[door]]
+effect = "env.write"
+module = "os"
+names = ["environ", "environb"]
+uses = true
+writes = true
 
 # ---- proc ----
 
@@ -331,12 +371,6 @@ effect = "crypto.sign"
 module = "hmac"
 names = ["new", "digest", "HMAC"]
 
-# The runtime's only cipher is the one it speaks TLS with.
-[[door]]
-effect = "crypto.cipher"
-module = "ssl"
-names = ["SSLContext", "create_default_context"]
-
 # ---- db ----
 
 [[door]]
@@ -381,11 +415,17 @@ effect = "stream"
 module = "builtins"
 names = ["print", "input"]
 
+# Written to, and not only named: `sys.stdout is None` and
+# `sys.stdout.isatty()` write nothing. `print(text, file=sys.stderr)`
+# is the site `print` is.
 [[door]]
 effect = "stream"
 module = "sys"
-names = ["stdout", "stderr", "__stdout__", "__stderr__"]
-uses = true
+names = [
+  "stdout.write", "stderr.write", "stdout.writelines", "stderr.writelines",
+  "stdout.buffer.write", "stderr.buffer.write", "__stdout__.write",
+  "__stderr__.write",
+]
 
 # The runtime's logger. `getLogger` makes the value whose methods
 # write, so it is the door; where a logger writes is its handlers'.

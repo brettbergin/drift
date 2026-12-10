@@ -202,6 +202,16 @@ fn put_in(name: &str, at: usize, functions: &[Function], text: &str) -> bool {
         if !(assigned(rest) || apart()) {
             continue;
         }
+        // The type something is said to have is not what the value is
+        // put in: `const at: Date = new Date()`.
+        let lead = text[..found].trim_end_matches([' ', '\t']);
+        if assigned(rest)
+            && lead
+                .strip_suffix(':')
+                .is_some_and(|name| name.bytes().next_back().is_some_and(word))
+        {
+            continue;
+        }
         // The library's own, under its own name: `urlopen =
         // urllib.request.urlopen`.
         let put = rest.trim_start_matches([':', '=', ' ', '\t']);

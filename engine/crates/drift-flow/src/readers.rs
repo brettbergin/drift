@@ -300,6 +300,7 @@ impl Readers {
                         &catalog.imports,
                         &catalog.builtins,
                         &catalog.uses,
+                        &catalog.globals,
                         // What is kept of a file's mentions is what
                         // these doors made of them.
                         catalog
