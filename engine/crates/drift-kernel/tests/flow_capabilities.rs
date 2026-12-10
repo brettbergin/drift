@@ -781,6 +781,12 @@ fn promoting_writes_the_way_and_accepts_what_is_there_so_only_what_is_new_breaks
         json!("http"),
         "{found}"
     );
+    // The configuration says it is over a capability, so a window does
+    // not take it for a requirement of paths.
+    let config = run(&mut engine, "flow.config", json!({"workspace": workspace}));
+    assert_eq!(config["requirements"][0]["capability"], json!("http"));
+    assert_eq!(config["requirements"][0]["no_unrecorded"], json!(false));
+    assert_eq!(config["requirements"][0]["only_in"], json!([CLIENT]));
     // Choosing again adds a place to the one requirement.
     let id = counted(&mut engine, json!({"workspace": workspace}));
     let again = run(
