@@ -1733,6 +1733,9 @@ pub fn style(theme: &ThemeColors) -> String {
          .drift-flow-small {{ font-size: 0.82em; color: {subtext}; }}
          .drift-flow-code {{ font-family: monospace; font-size: 0.82em; color: {subtext}; }}
          .drift-flow-arrow {{ color: {subtext}; min-width: 12px; }}
-         .drift-history-text {{ font-family: monospace; }}"
+         .drift-history-text {{ font-family: monospace; }}
+         .drift-caps-group {{ color: {subtext}; font-weight: bold; font-size: 0.86em; }}
+         .drift-caps-site {{ min-height: 0; padding: 1px 6px; }}
+         .drift-caps-why {{ font-family: monospace; font-size: 0.86em; }}"
     )
 }

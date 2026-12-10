@@ -1484,12 +1484,13 @@ pub struct Shown {
     pub steps: Vec<Step>,
 }
 
-/// What Why Is This shows of `why`: each effect of the call on the line
-/// (or, where no call is written there, of the function round it) with
-/// the capabilities it carries and its chain; and a line when there is
-/// none.
+/// What Why Is This shows of `why`, asked at `line` (from 0): each
+/// effect of the call on the line (or, where no call is written there,
+/// of the function round it, those whose chain starts on the line if
+/// any does) with the capabilities it carries and its chain; and a line
+/// when there is none.
 #[must_use]
-pub fn why_shown(why: &Why, defined: &[Defined]) -> (String, Vec<Shown>) {
+pub fn why_shown(why: &Why, defined: &[Defined], line: u64) -> (String, Vec<Shown>) {
     let of = why
         .call
         .as_ref()
@@ -1506,9 +1507,24 @@ pub fn why_shown(why: &Why, defined: &[Defined]) -> (String, Vec<Shown>) {
         (None, Some(function)) => format!("{function} reaches"),
         (None, None) => format!("The top of {} reaches", of.file),
     };
-    let shown = of
+    let here: Vec<&Reached> = of
         .effects
         .iter()
+        .filter(|reached| {
+            reached
+                .lines
+                .first()
+                .and_then(|first| Step::parse(first).line)
+                == Some(line)
+        })
+        .collect();
+    let effects: Vec<&Reached> = if why.call.is_none() && !here.is_empty() {
+        here
+    } else {
+        of.effects.iter().collect()
+    };
+    let shown = effects
+        .into_iter()
         .map(|reached| {
             let titles: Vec<&str> = carried(&reached.effect, defined)
                 .into_iter()

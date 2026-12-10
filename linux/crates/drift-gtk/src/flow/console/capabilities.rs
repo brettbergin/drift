@@ -593,6 +593,9 @@ impl Console {
         let Some(window) = self.window.upgrade() else {
             return;
         };
+        // The dialog offers Approve itself, so the status line's pointer
+        // to Assertions is left out.
+        let said = said.split(". It waits for a seal").next().unwrap_or(said);
         let alert = adw::AlertDialog::new(
             Some("Written: It Waits for a Seal"),
             Some(&format!(
@@ -774,7 +777,8 @@ impl Console {
             let quiet = adw::PreferencesGroup::new();
             quiet.set_title("Everywhere by Nature");
             quiet.set_description(Some(&esc(&format!(
-                "{said}. What a program does everywhere by its nature: counted like the rest, and seldom what to hold to one way."
+                "{}. What a program does everywhere by its nature: counted like the rest, and seldom what to hold to one way.",
+                said.trim_start_matches("Everywhere by nature: ")
             ))));
             let toggle = button(if shown { "Hide" } else { "Show" }, false);
             let weak = Rc::downgrade(self);
@@ -973,6 +977,8 @@ impl Console {
                 go.add_css_class("flat");
                 go.add_css_class("monospace");
                 go.add_css_class("caption");
+                go.add_css_class("drift-caps-site");
+                go.set_tooltip_text(Some("Go to this call"));
                 go.set_halign(gtk::Align::Start);
                 if let Some(label) = go.child().and_downcast::<gtk::Label>() {
                     label.set_ellipsize(gtk::pango::EllipsizeMode::End);

@@ -475,7 +475,7 @@ fn a_line_says_which_capability_it_carries_and_why() {
         "truncated": false,
     }))
     .unwrap();
-    let (heading, shown) = why_shown(&why, &config.capabilities);
+    let (heading, shown) = why_shown(&why, &config.capabilities, 8);
     assert_eq!(heading, "request reaches");
     assert_eq!(shown[0].heading, "HTTP calls: net.http, sure");
     assert_eq!(
@@ -487,7 +487,21 @@ fn a_line_says_which_capability_it_carries_and_why() {
         }
     );
     assert_eq!(Step::parse("nothing here").file, None);
-    let (heading, shown) = why_shown(&Why::default(), &config.capabilities);
+    // A mention, no call: of the function's effects, those from the line.
+    let mention: Why = serde_json::from_value(json!({
+        "call": null,
+        "function": {"file": "shop/report.py", "function": "send_report", "effects": [
+            {"effect": "env", "sure": true, "lines": ["shop/report.py:9  send_report reaches os.environ: env"]},
+            {"effect": "net.http", "sure": true, "lines": ["shop/report.py:10  send_report calls request"]},
+        ]},
+    }))
+    .unwrap();
+    let (heading, shown) = why_shown(&mention, &config.capabilities, 8);
+    assert_eq!(heading, "send_report reaches");
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].heading, "Configuration and secrets: env, sure");
+    assert_eq!(why_shown(&mention, &config.capabilities, 2).1.len(), 2);
+    let (heading, shown) = why_shown(&Why::default(), &config.capabilities, 0);
     assert!(heading.starts_with("Nothing on this line"));
     assert!(shown.is_empty());
 }

@@ -219,7 +219,8 @@ fn answer(window: &Window, summary: u64, file: &str, line: u64, column: u64) {
         }
     };
     let defined = defined(window, workspace);
-    let (heading, shown) = capabilities::why_shown(&why, &defined);
+    let (heading, shown) = capabilities::why_shown(&why, &defined, line);
+    window.say("");
     show(window, &root, &heading, &shown);
 }
 
@@ -234,6 +235,7 @@ fn show(window: &Window, root: &Path, heading: &str, shown: &[Shown]) {
     column.set_margin_bottom(8);
     column.set_margin_start(10);
     column.set_margin_end(10);
+    column.set_width_request(620);
     let title = gtk::Label::new(Some(heading));
     title.set_xalign(0.0);
     title.add_css_class("heading");
