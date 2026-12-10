@@ -195,6 +195,10 @@ fn not_done(id: u64) -> CommandError {
     )
 }
 
+/// How many files a summary had to read, how many it read, and how
+/// many tests it left out.
+pub(crate) type ReadCounts = (usize, usize, usize);
+
 impl Engine {
     /// What summary `id` came to, for a census of folder `workspace`
     /// to count the ways of, with how many files it had to read, how
@@ -203,7 +207,7 @@ impl Engine {
         &self,
         id: u64,
         workspace: u64,
-    ) -> Result<(Arc<Taken>, (usize, usize, usize)), CommandError> {
+    ) -> Result<(Arc<Taken>, ReadCounts), CommandError> {
         let summed = self.summaries.get(&id).ok_or_else(|| no_such_summary(id))?;
         if summed.workspace != workspace {
             return Err(CommandError::new(

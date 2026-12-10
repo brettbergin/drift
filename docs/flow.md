@@ -1608,6 +1608,185 @@ A place that makes no call of the family is refused: every call would
 break it. A mark of kind `sanctioned` is the answer, not a family, and
 the census leaves it out.
 
+## Capabilities
+
+A capability is a kind of work a codebase wants done one way (calling
+out over HTTP, reading configuration, running another program), told
+by the effects a place has (Effects, above) and not by a list of
+libraries. docs/capabilities.md says what they are for. drift ships a
+short list, the same for every language, in `packs/capabilities.toml`
+(docs/packs.md):
+
+| Name | Title | Effects |
+|---|---|---|
+| `http` | HTTP calls | `net.http` |
+| `network` | Other network | `net`, except `net.http` |
+| `database` | Database access | `db` |
+| `config` | Configuration and secrets | `env`, except `env.write` |
+| `subprocess` | Subprocesses | `proc` |
+| `random` | Randomness | `random` |
+| `encryption` | Encryption | `crypto.cipher` |
+| `hashing` | Hashing | `crypto.digest`, `crypto.kdf` |
+| `signing` | Signing | `crypto.sign` |
+| `files-write` | File storage | `fs.write` |
+| `clock` | Clock (quiet) | `clock`, except `clock.sleep` |
+| `logging` | Logging and output (quiet) | `stream` |
+| `files-read` | Files read (quiet) | `fs.read` |
+
+A place **carries** a capability if its effect is one the capability
+lists or is under one (`net.raw` and `net.smtp` are under `net`), and
+is not one it excepts or under one of those: "other network" is `net`
+less `net.http`. A **quiet** capability is one a program does
+everywhere by its nature; it is counted like any other and said after
+all the others, for a window to fold away.
+
+A folder changes these, and adds its own, in `.drift/flow.toml`:
+
+```toml
+# One drift ships, by its name: the keys written here take the place
+# of drift's, and the rest stay as drift ships them.
+[[capability]]
+name = "http"
+title = "Calls out over HTTP"
+sanctioned = ["app/net/client.py::request"]
+
+# One of the folder's own, told by effects.
+[[capability]]
+name = "feature-flags"
+title = "Feature flags"
+does = "check a feature flag"      # after "one way to"
+effects = ["env"]
+quiet = false
+
+# One no effect tells: a person points at the functions that are it.
+[[capability]]
+name = "money"
+title = "Money arithmetic"
+functions = ["app/money.py::add", "app/money.py::Money.round"]
+```
+
+- **`name`** is lower-case words with hyphens between. Of a name drift
+  ships, `title`, `does`, `effects`, `except` and `quiet` each take
+  the place of drift's where they are written, and the capability
+  keeps its place in the list. A new name adds a capability after
+  drift's: called by its name where it gives no `title`, and left out
+  and said (`problems`) if it has neither `effects` nor `functions`.
+- **`sanctioned`** are the ways the folder has chosen, each
+  `file::function` as `only_in` writes one, or a file for its top. It
+  marks those ways in the census and holds nothing yet: a requirement
+  does (docs/capabilities.md, C6).
+- **`functions`** are the functions a person pointed at, each
+  `file::function`. They are ways of the capability whatever they do.
+  What a function looks like (a fingerprint) is not read yet and will
+  be a key of its own.
+- A capability that is wrong refuses the file, as any entry does: a
+  name that is not such a name, two of one name, an effect that is
+  none, something excepted that is under none of the effects, an empty
+  place, a key that is not one of these.
+- **A drift from before capabilities refuses a file that has a
+  `[[capability]]` table**: it reads `.drift/flow.toml` strictly, and
+  a table it does not know is an error for the whole file ("unknown
+  field `capability`"). Its `drift check` then cannot say (exit 2),
+  so every drift that checks a folder (each person's, and CI's) has to
+  be this one or later before a folder writes one.
+
+`flow.config` says the capabilities as they stand (`capabilities`,
+each with `folder` where the folder wrote or changed it), and
+`flow.config_edit` writes them as it writes the rest, leaving every
+other line as it is: `capability` puts one (the table then says what
+the entry says, and a key the entry leaves out is taken out), under
+the last one, or changes the one called `was`; `uncapability` takes
+one out; `sanction` sets the sanctioned ways of one and leaves the
+rest of it, making a table with only the name for a capability drift
+ships that the folder has said nothing of, and taking the line out
+(and such a table with it) when handed no places.
+
+## The census over capabilities
+
+`flow.capabilities_start` says every way a folder does each capability
+today. It is the census (above) taken over capabilities instead of
+families, and what choosing a sanctioned way will start from; the
+family census and its commands are as they were.
+
+- **A way** is a function of the folder's, or the top of a file, with
+  a site of its own that carries the capability: its own call of a
+  door, not one it reaches through the functions it calls. It is where
+  the folder's code crosses its edge for that kind of work. Its
+  `place` is as `sanctioned` writes it.
+- **What it goes through** (`via`) is the package its doors are of:
+  `urllib` for `urllib.request.urlopen`, `http` for
+  `http.client.HTTPSConnection`, and nothing for the language's own
+  names (`open`, `fetch`, `ENV`). With it go the language (by its
+  family: `javascript` for TypeScript too) and where the door comes
+  from: `own` (one of the language's own names), `runtime` (its
+  runtime or standard library), `native` (a compiled package the
+  boundary table names, such as `psycopg2`), or `pointed` (a function
+  a person pointed at). Ways are grouped by these three. A function
+  that crosses through two packages is two ways, one in each group.
+  Today every door is one a pack's `effects.toml` names, so a call of
+  a library (`requests.get`) is not seen; when libraries are read
+  where they are installed (docs/capabilities.md, C3) their name is
+  what a way goes through.
+- **Who calls it.** `callers` is how many calls elsewhere in the
+  folder are worked out to be to the function, `unsure_callers` how
+  many of those are not sure, and `caller_files` how many files they
+  are in, as Effect summaries count them. One with callers is a
+  `wrapper`, and the rest are `direct`. That says the function is
+  called, not what for: a function that reads the clock in passing and
+  is called everywhere is a wrapper of the clock by this count.
+- **Who reaches it.** `users` is how many functions (and tops of
+  files) reach the way through any number of calls: its callers, their
+  callers, and so on. `unsure_users` of them reach it only through a
+  call that is not sure, and `user_files` is how many files they are
+  in. It is how far a way has spread, and what would have to change if
+  another way were chosen. Where many calls are matched by name alone
+  the number that is not sure is large, and is to be read as such.
+- **Sure.** A way's `sure_sites` are its sites that are sure
+  (Effect summaries, "A sure site"), and `sure` is whether all are. A
+  function pointed at has no sites and is what a person said.
+- **The order of capabilities** is by spread: the ways with a sure
+  site (and those pointed at), most first; then how many things they
+  go through; then how many files; then every way; then the order of
+  `packs/capabilities.toml`. The quiet ones come after all the others,
+  in the same order among themselves.
+- **The order of ways** in one capability: the sanctioned ones; then
+  the ways with a sure site, by how many sure calls there are of each,
+  then by all calls, by users, and by sites; and last the ways none of
+  whose sites is sure, however many call them.
+- **Pages.** A folder can have hundreds of ways of one capability, so
+  each capability comes with at most `limit` of them (10 unless
+  asked, at most 200), grouped, with how many `more` there are;
+  `capability` with `offset` asks for the rest of one. A group says
+  how many ways go through it in all (`total`), on the page or not. A
+  way's chains (`flow.why`'s, one for each effect of its sites) come
+  only with `chains`.
+- **What is read.** Tests are left out unless the folder says
+  `tests = true`, and text open and not saved is read as it is, as a
+  look reads. Handed a `summary` that is done, the census reads
+  nothing and sums nothing up again: it counts the ways in what that
+  summary read.
+- **`phase`** is `reading`, then `counting` (the effects summed up,
+  then the ways), then `done`, or `cancelled`.
+
+It is a query over what summaries hold. On a GitLab checkout (8,464
+files read) the folder is read and summed up in 19 s from nothing, and
+the census over that takes 0.02 s; on sqlmap (597 files) 0.025 s.
+
+What it gets wrong, read by hand on flask, sqlmap, juice-shop and
+that checkout:
+
+- **Libraries are not seen yet.** GitLab's HTTP is three ways through
+  `Net::HTTP`; what goes through a gem is not there. sqlmap reaches
+  `urllib` through a module of its own (`thirdparty.six.moves`), so
+  its HTTP is four ways, none sure.
+- **Code that is not the program's.** Vendored code (`thirdparty/`),
+  `scripts/`, `examples/`, and test helpers in a folder the pack does
+  not call tests (JavaScript's `test/`) are counted as the program is.
+- **A wrapper is a function with callers.** See "Who calls it".
+- **Configuration is everywhere.** The environment is read in many
+  functions that are each called once; the count is true, and the
+  ways worth reading are the first few.
+
 ## The configuration as one thing
 
 What sets what flow looks for in a folder is in several places: each
@@ -1791,8 +1970,12 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.summary_cancel` | `summary`                                  | Calls it off and forgets it |
 | `flow.summary_wait` | `summary`                                    | For tests: does not answer until the summaries are done |
 | `flow.config`  | `workspace`                                       | Everything that sets what is looked for, as one thing (above) |
-| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire` |
+| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire`, `capability`, `uncapability`, `sanction` |
 | `flow.config_try` | `workspace`, `as`, `language`, `query?`, `symbols?` | `{places, truncated, problem}`: where the rule would find its places, nothing written |
+| `flow.capabilities_start` | `workspace`, `summary?`, `depth?`      | `{capabilities, listing}`: a number for the census over capabilities (above). A folder has one at a time |
+| `flow.capabilities_poll` | `capabilities`, and any of `capability`, `offset`, `limit`, `chains` | `{done, cancelled, phase, files, read, tests_left_out, problems, truncated, unfinished, total, capabilities}`: each capability as `{name, title, does, effects, except, quiet, folder, ways_total, ways_sure, vias, files, sanctioned, sanctioned_missing, offset, more, groups}`, each group `{via, language, from, total, ways}` |
+| `flow.capabilities_cancel` | `capabilities`                        | Calls it off and forgets it |
+| `flow.capabilities_wait` | `capabilities`                          | For tests: does not answer until the census is over |
 | `flow.census_start` | `workspace`, `kinds?`                        | `{census, listing}`: a number for the census. A folder has one at a time |
 | `flow.census_poll` | `census`                                      | `{done, cancelled, phase, files, read, tests_left_out, families, problems}`: `phase` is what it is doing (`reading`, `counting`, `done`, `cancelled`); each family as `{kind, title, calls, uses, ways, libraries, callees}`, and each way as `{kind, function, file, place, at, calls, direct, callers, unsure, caller_sites}` (The census, above) |
 | `flow.census_propose` | `census`, `kind`, `places`                 | `{kind, requirement, mark, edits, written, allowed, breaks, already, path, problem}`: what choosing would write and would break, nothing written |

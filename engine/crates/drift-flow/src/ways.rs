@@ -274,6 +274,17 @@ struct Gathered {
     pointed: bool,
 }
 
+/// What is counted of one place, whichever capabilities it is a way
+/// of: what it is called, where its name is, the calls of it (and how
+/// many are not sure), the files they are in, and who reaches it.
+struct Counted {
+    function: Option<String>,
+    at: Option<Place>,
+    callers: (usize, usize),
+    caller_files: usize,
+    users: Users,
+}
+
 /// The one function `place` (`file::function`) names in `files`.
 fn pointed_at(files: &[File], all: &Summaries, place: &str) -> Option<Scope> {
     let (path, function) = place.split_once("::")?;
@@ -431,8 +442,7 @@ pub fn capability_census(
         }
     }
     // A place is in several capabilities, and is counted once.
-    let mut counted: HashMap<Scope, (Option<String>, Option<Place>, (usize, usize), usize, Users)> =
-        HashMap::new();
+    let mut counted: HashMap<Scope, Counted> = HashMap::new();
     let mut found: Vec<(usize, CapabilityWays)> = Vec::new();
     for (at, (capability, gathered)) in defined.iter().zip(gathered).enumerate() {
         if gathered.is_empty() {
@@ -441,17 +451,28 @@ pub fn capability_census(
         let mut ways: Vec<CapabilityWay> = gathered
             .into_iter()
             .map(|((scope, from, via), way)| {
-                let (function, name_at, callers, caller_files, users) =
-                    counted.entry(scope).or_insert_with(|| {
-                        let (function, at) = named(files, scope);
-                        let callers = all.callers(scope);
-                        let (caller_files, users) = if callers.0 == 0 {
-                            (0, Users::default())
-                        } else {
-                            (all.caller_files(scope), all.users(scope))
-                        };
-                        (function, at, callers, caller_files, users)
-                    });
+                let Counted {
+                    function,
+                    at: name_at,
+                    callers,
+                    caller_files,
+                    users,
+                } = counted.entry(scope).or_insert_with(|| {
+                    let (function, at) = named(files, scope);
+                    let callers = all.callers(scope);
+                    let (caller_files, users) = if callers.0 == 0 {
+                        (0, Users::default())
+                    } else {
+                        (all.caller_files(scope), all.users(scope))
+                    };
+                    Counted {
+                        function,
+                        at,
+                        callers,
+                        caller_files,
+                        users,
+                    }
+                });
                 let file = &files[scope.file];
                 let place = match function {
                     Some(function) => format!("{}::{function}", file.path),

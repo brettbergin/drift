@@ -240,6 +240,30 @@ except = ["db"]
     assert!(problems.is_empty());
 }
 
+#[test]
+fn packs_from_before_there_were_capabilities_have_none_and_nothing_is_wrong() {
+    // A folder of packs with a pack in it and no capabilities.toml.
+    let folder = std::env::temp_dir().join(format!("drift-flow-old-packs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("json")).expect("made");
+    std::fs::copy(
+        root().join("packs/json/language.toml"),
+        folder.join("json/language.toml"),
+    )
+    .expect("copied");
+    let (packs, problems) = drift_syntax::Packs::load(&folder, &root().join("build/grammars"));
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(packs.names(), ["json"]);
+    let (none, problems) = Capabilities::load(&packs);
+    assert!(none.all().is_empty());
+    assert!(problems.is_empty(), "{problems:?}");
+    // And no packs at all.
+    let (packs, _) = drift_syntax::Packs::load(&folder.join("nowhere"), &folder);
+    let (none, problems) = Capabilities::load(&packs);
+    assert!(none.all().is_empty() && problems.is_empty());
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 // ---- a folder's own ----
 
 #[test]
