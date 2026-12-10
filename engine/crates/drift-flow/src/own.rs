@@ -100,7 +100,7 @@ pub(crate) fn made_here(
 /// Whether `function`, called `name`, is written as a method is in a
 /// class or an object (`fetch(id) {`, `async fetch(id) {`): one that
 /// a bare `fetch()` does not call.
-fn method(text: &str, function: &Function, name: &str) -> bool {
+pub(crate) fn method(text: &str, function: &Function, name: &str) -> bool {
     let Some(mut written) = text.get(function.bytes.clone()) else {
         return false;
     };

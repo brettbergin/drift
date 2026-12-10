@@ -246,7 +246,7 @@ fn owner(file: &File, site: &Site) -> Option<usize> {
 /// by an import, a server, or a name in its own file; or, in a
 /// language whose imports are not read, by a bare name only one
 /// function has.
-fn sure(target: &Target, call: &Call, family: &str) -> bool {
+pub(crate) fn sure(target: &Target, call: &Call, family: &str) -> bool {
     match target.resolved {
         Resolved::Written => true,
         Resolved::Import { candidates } | Resolved::Server { candidates } => candidates == 1,
@@ -395,7 +395,7 @@ fn family(files: &[File], map: &Map, kind: &str, group: Group) -> Family {
 /// `file` (`json.loads` is not `signing.py`'s `loads`), or of another
 /// type than the one `function` is written in (`HeaderMap::new()` is
 /// not `impl Client`'s `new`).
-fn anothers(call: &Call, from: &File, file: &File, function: &crate::Function) -> bool {
+pub(crate) fn anothers(call: &Call, from: &File, file: &File, function: &crate::Function) -> bool {
     let callee: String = call.callee.chars().filter(|c| !c.is_whitespace()).collect();
     let callee = callee.replace("?.", ".").replace("::", ".");
     let mut parts: Vec<&str> = callee.split('.').collect();

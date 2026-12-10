@@ -144,6 +144,9 @@ fn workspace_close(engine: &mut Engine, args: Value) -> Result<Value, CommandErr
     engine
         .censuses
         .retain(|_, census| census.workspace != workspace);
+    engine
+        .summaries
+        .retain(|_, summed| summed.workspace != workspace);
     Ok(Value::Null)
 }
 

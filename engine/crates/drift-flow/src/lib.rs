@@ -62,6 +62,7 @@ mod only;
 mod own;
 mod readers;
 mod review;
+mod summary;
 mod value;
 
 pub use ask::{Asked, AskedOf, ask, function_at, function_named};
@@ -82,3 +83,6 @@ pub use graph::{
 pub use lasting::Lasting;
 pub use readers::{Kept, Read, Readers};
 pub use review::{Review, Reviews, Verdict, shape};
+pub use summary::{
+    Arrival, Carried, Count, Crossing, Link, Reach, Reached, Scope, Summaries, Summary, summaries,
+};
