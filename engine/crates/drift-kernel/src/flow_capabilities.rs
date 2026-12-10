@@ -30,18 +30,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use drift_flow::{
-    Bounds, Capabilities, CapabilityCensus, CapabilityWay, CapabilityWays, Project, Readers,
-    capability_census, summaries,
+    Bounds, Capabilities, CapabilityCensus, CapabilityWay, CapabilityWays, Lasting, Project,
+    capability_census,
 };
-use drift_syntax::{Languages, Packs};
+use drift_syntax::Packs;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::commands::parse;
-use crate::flow::{
-    KeptFiles, PROJECT, Progress, Shared, catalogs_for, look_wanted, read_folder, tests_wanted,
-};
-use crate::flow_summary::{Taken, reached_json};
+use crate::flow::{KeptFiles, PROJECT, Progress, Shared, look_wanted};
+use crate::flow_packages::Reading;
+use crate::flow_summary::{Taken, reached_json, sum_up};
 use crate::{CommandError, CommandSpec, Engine};
 
 /// The most calls a chain may be asked to be kept with, and how many
@@ -62,6 +61,8 @@ struct Found {
 pub(crate) struct Counted {
     pub(crate) workspace: u64,
     shared: Arc<Shared>,
+    /// How the read of the folder's packages is getting on.
+    reading: Arc<Mutex<Reading>>,
     found: Arc<Mutex<Option<Arc<Found>>>>,
 }
 
@@ -105,6 +106,9 @@ fn count(
     shared.finish(|progress| progress.problems = problems);
 }
 
+/// Reads the folder and sums it up as a summary does
+/// ([`sum_up`]: its packages' names are sites among its own), then
+/// counts the ways.
 #[allow(clippy::too_many_arguments)]
 fn take(
     root: &Path,
@@ -113,31 +117,27 @@ fn take(
     bounds: &Bounds,
     unsaved: &HashMap<String, String>,
     kept: &KeptFiles,
+    lasting: Option<Arc<dyn Lasting>>,
     shared: &Shared,
+    reading: &Mutex<Reading>,
     found: &Mutex<Option<Arc<Found>>>,
 ) {
-    let mut languages = Languages::new(packs.clone());
-    let (catalogs, mut problems) = catalogs_for(root, languages.packs());
-    let mut readers = Readers::new(catalogs);
-    let Some(read) = read_folder(
+    let Some((taken, problems)) = sum_up(
         root,
         files,
-        tests_wanted(root),
-        &mut languages,
-        &mut readers,
+        packs.clone(),
+        bounds,
+        &[],
         unsaved,
         kept,
+        lasting,
         shared,
+        reading,
     ) else {
         shared.finish(|progress| progress.cancelled = true);
         return;
     };
-    shared.change(|progress| progress.counting = true);
-    let all = summaries(&read, &[], bounds);
-    problems.extend(readers.take_problems());
-    problems.extend(languages.take_problems());
-    let taken = Arc::new(Taken { all, files: read });
-    count(root, &packs, taken, problems, shared, found);
+    count(root, &packs, Arc::new(taken), problems, shared, found);
 }
 
 #[derive(Deserialize)]
@@ -179,6 +179,7 @@ fn capabilities_start(engine: &mut Engine, args: Value) -> Result<Value, Command
     let packs = engine.languages.borrow().packs().clone();
     let shared = Arc::new(Shared::new());
     let found = Arc::new(Mutex::new(None));
+    let reading = Arc::new(Mutex::new(Reading::default()));
     let (running, from, into) = (shared.clone(), root.clone(), found.clone());
     let spawned = if let Some(id) = summary {
         let (taken, said) = engine.summary_taken(id, workspace)?;
@@ -212,13 +213,16 @@ fn capabilities_start(engine: &mut Engine, args: Value) -> Result<Value, Command
             ..usual
         };
         let kept = engine.kept_for(workspace);
+        let lasting = engine.lasting();
+        let told = reading.clone();
         thread::Builder::new()
             .name("drift-capabilities".to_owned())
             .spawn(move || {
                 let shared = running.clone();
                 shared.run("census over capabilities", || {
                     take(
-                        &from, &files, packs, &bounds, &unsaved, &kept, &running, &into,
+                        &from, &files, packs, &bounds, &unsaved, &kept, lasting, &running, &told,
+                        &into,
                     );
                 });
             })
@@ -239,22 +243,26 @@ fn capabilities_start(engine: &mut Engine, args: Value) -> Result<Value, Command
         Counted {
             workspace,
             shared,
+            reading,
             found,
         },
     );
     Ok(json!({"capabilities": id, "listing": listing}))
 }
 
-/// What a census is doing: `reading` the folder's files, `counting`
-/// (summing up what each function reaches, then the ways) once they
-/// are read, `done`, or `cancelled`.
-fn phase(progress: &Progress) -> &'static str {
+/// What a census is doing: `reading` the folder's files, reading its
+/// `packages` once a package is being read, `counting` (summing up
+/// what each function reaches, then the ways) once all is read,
+/// `done`, or `cancelled`.
+fn phase(progress: &Progress, reading: &Reading) -> &'static str {
     if progress.cancelled {
         "cancelled"
     } else if progress.done {
         "done"
     } else if progress.counting {
         "counting"
+    } else if !reading.package.is_empty() {
+        "packages"
     } else {
         "reading"
     }
@@ -281,7 +289,7 @@ fn way_json(way: &CapabilityWay, found: &Found, chains: bool) -> Value {
             .effects
             .iter()
             .filter_map(|effect| all.chain(files, way.scope, effect))
-            .map(|reached| reached_json(&reached))
+            .map(|reached| reached_json(&reached, &found.taken.packages))
             .collect();
         answer["chains"] = json!(reached);
     }
@@ -341,6 +349,11 @@ fn capabilities_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
+    let reading = counted
+        .reading
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
     let mut answer = {
         let progress = counted
             .shared
@@ -350,7 +363,7 @@ fn capabilities_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandE
         json!({
             "done": progress.done,
             "cancelled": progress.cancelled,
-            "phase": phase(&progress),
+            "phase": phase(&progress, &reading),
             "files": progress.files,
             "read": progress.read,
             "tests_left_out": progress.tests_left_out,
@@ -471,12 +484,20 @@ mod tests {
     #[test]
     fn a_census_over_capabilities_says_what_it_is_doing() {
         let mut progress = Progress::default();
-        assert_eq!(phase(&progress), "reading");
+        let none = Reading::default();
+        assert_eq!(phase(&progress, &none), "reading");
+        let one = Reading {
+            package: "requests".to_string(),
+            read: 0,
+            wanted: 1,
+        };
+        assert_eq!(phase(&progress, &one), "packages");
         progress.counting = true;
-        assert_eq!(phase(&progress), "counting");
+        assert_eq!(phase(&progress, &one), "counting");
+        assert_eq!(phase(&progress, &none), "counting");
         progress.done = true;
-        assert_eq!(phase(&progress), "done");
+        assert_eq!(phase(&progress, &none), "done");
         progress.cancelled = true;
-        assert_eq!(phase(&progress), "cancelled");
+        assert_eq!(phase(&progress, &none), "cancelled");
     }
 }

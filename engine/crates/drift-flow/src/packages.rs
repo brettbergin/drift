@@ -2243,6 +2243,8 @@ fn read_language(
             functions: &facts.functions,
             imports: &facts.imports,
             text: &facts.text,
+            // What a Rust file names (`use`), which no package read here has.
+            said: None,
         };
         for (at, call) in facts.calls.iter().enumerate() {
             let Some((names, sure)) =

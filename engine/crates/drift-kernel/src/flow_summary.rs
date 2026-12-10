@@ -83,6 +83,62 @@ impl Summed {
     }
 }
 
+/// Reads the folder at `root` and sums it up: its files as a look
+/// reads them, the packages it uses (by its effects lock, or as they
+/// are installed) made effect sites among the files' own, and what
+/// each function then reaches. This is the one way a folder is read
+/// for its effects, whoever asks: a summary, and a census over
+/// capabilities that was handed none. None if `shared` was called
+/// off; otherwise what it came to, and what was wrong on the way.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sum_up(
+    root: &Path,
+    files: &[String],
+    packs: Packs,
+    bounds: &Bounds,
+    known: &[Known],
+    unsaved: &HashMap<String, String>,
+    kept: &KeptFiles,
+    lasting: Option<Arc<dyn Lasting>>,
+    shared: &Shared,
+    reading: &Mutex<Reading>,
+) -> Option<(Taken, Vec<String>)> {
+    let mut languages = Languages::new(packs);
+    let (catalogs, mut problems) = catalogs_for(root, languages.packs());
+    let mut readers = Readers::new(catalogs);
+    let mut read = read_folder(
+        root,
+        files,
+        tests_wanted(root),
+        &mut languages,
+        &mut readers,
+        unsaved,
+        kept,
+        shared,
+    )?;
+    // What the folder's packages reach, by its lock or as they are
+    // installed: a call of one's name is then a site, as a call of
+    // one of the runtime's doors is.
+    let mut packages = packages_of(root, &read, &mut languages, lasting, false, shared, reading);
+    if shared.cancelled.load(Ordering::Relaxed) {
+        return None;
+    }
+    packages.apply(&mut read);
+    shared.change(|progress| progress.counting = true);
+    let all = summaries(&read, known, bounds);
+    problems.extend(readers.take_problems());
+    problems.append(&mut packages.problems);
+    problems.extend(languages.take_problems());
+    Some((
+        Taken {
+            all,
+            files: read,
+            packages,
+        },
+        problems,
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn take(
     root: &Path,
@@ -97,41 +153,13 @@ fn take(
     reading: &Mutex<Reading>,
     taken: &Mutex<Option<Arc<Taken>>>,
 ) {
-    let mut languages = Languages::new(packs);
-    let (catalogs, mut problems) = catalogs_for(root, languages.packs());
-    let mut readers = Readers::new(catalogs);
-    let Some(mut read) = read_folder(
-        root,
-        files,
-        tests_wanted(root),
-        &mut languages,
-        &mut readers,
-        unsaved,
-        kept,
-        shared,
+    let Some((summed, problems)) = sum_up(
+        root, files, packs, bounds, known, unsaved, kept, lasting, shared, reading,
     ) else {
         shared.finish(|progress| progress.cancelled = true);
         return;
     };
-    // What the folder's packages reach, by its lock or as they are
-    // installed: a call of one's name is then a site, as a call of
-    // one of the runtime's doors is.
-    let mut packages = packages_of(root, &read, &mut languages, lasting, false, shared, reading);
-    if shared.cancelled.load(Ordering::Relaxed) {
-        shared.finish(|progress| progress.cancelled = true);
-        return;
-    }
-    packages.apply(&mut read);
-    shared.change(|progress| progress.counting = true);
-    let all = summaries(&read, known, bounds);
-    problems.extend(readers.take_problems());
-    problems.append(&mut packages.problems);
-    problems.extend(languages.take_problems());
-    *taken.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(Taken {
-        all,
-        files: read,
-        packages,
-    }));
+    *taken.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(summed));
     shared.finish(|progress| progress.problems = problems);
 }
 
