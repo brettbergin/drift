@@ -428,7 +428,7 @@ pub(crate) fn header(text: &str, function: &Range<usize>) -> Vec<String> {
 
 /// Where the header of a function, all of it `written`, ends: at its
 /// body's brace, or the end of its first line, outside brackets.
-fn header_end(written: &str) -> usize {
+pub(crate) fn header_end(written: &str) -> usize {
     let bytes = written.as_bytes();
     let mut depth = 0_i32;
     let mut index = 0;
@@ -776,7 +776,7 @@ const PREFIXES: &[&str] = &["r", "b", "u", "c", "br", "rb", "f", "fr", "rf"];
 /// Where the string whose quote opens at `at` ends: the byte after
 /// its closing quote, and what is between the quotes. One of three
 /// quotes (`"""`) ends at three.
-fn string(bytes: &[u8], at: usize) -> (usize, Range<usize>) {
+pub(crate) fn string(bytes: &[u8], at: usize) -> (usize, Range<usize>) {
     let quote = bytes[at];
     let three = |index: usize| {
         bytes.get(index) == Some(&quote)

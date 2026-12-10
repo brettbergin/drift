@@ -167,6 +167,81 @@ fn found(path: &str, source: &str) -> Vec<String> {
         .collect()
 }
 
+// ---- What a function is handed ----
+
+/// What a function is handed is its parameters' names: a door's
+/// module named in a parameter's type or in the result's
+/// (`func gitCmd() *exec.Cmd`, `(a: http.Agent): http.ClientRequest`)
+/// is still the module in its body (docs/capabilities-proof.md, the
+/// miss). A parameter of the module's name is the function's own.
+#[test]
+fn a_type_in_a_functions_header_is_not_a_name_it_is_handed() {
+    let go = "\
+package main
+
+import (
+	\"net/http\"
+	\"os/exec\"
+)
+
+func gitCmd(dir string) *exec.Cmd {
+	return exec.Command(\"git\", \"-C\", dir, \"status\")
+}
+
+func fetch(url string) (*http.Response, error) {
+	return http.Get(url)
+}
+
+func (c *client) send(req *http.Request,
+	cmd *exec.Cmd) (*http.Response, error) {
+	return http.DefaultClient.Do(req)
+}
+
+func run(exec runner, http fake) {
+	exec.Command(\"x\")
+	http.Get(\"y\")
+}
+
+func (exec *runner) start() {
+	exec.Command(\"x\")
+}
+
+var later = func(r *http.Request) *exec.Cmd { return exec.Command(\"z\") }
+";
+    let lines = found("main.go", go);
+    let at: Vec<&str> = lines
+        .iter()
+        .map(|line| line.split(' ').next().unwrap_or(""))
+        .collect();
+    assert_eq!(at, ["9", "13", "18", "30"], "{lines:?}");
+
+    let ts = "\
+import * as http from \"node:http\";
+import * as https from \"node:https\";
+
+export function agent(a: http.Agent, b = https.globalAgent): http.ClientRequest {
+  return https.get(\"https://example.com\");
+}
+
+export const call = async (url: string): Promise<https.Agent> => https.get(url);
+
+export const own = (https: Fake) => https.get(\"y\");
+
+class Client {
+  constructor(private readonly https: Fake) {}
+  send(a: http.Agent): void {
+    https.get(\"z\");
+  }
+}
+";
+    let lines = found("main.ts", ts);
+    let at: Vec<&str> = lines
+        .iter()
+        .map(|line| line.split(' ').next().unwrap_or(""))
+        .collect();
+    assert_eq!(at, ["5", "8", "15"], "{lines:?}");
+}
+
 // ---- JavaScript ----
 
 #[test]

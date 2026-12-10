@@ -264,6 +264,37 @@ fn c() {
     assert_eq!(found(source), ["11 clock.sleep std::thread:sleep import"]);
 }
 
+/// A path is never what a function is handed: `env::var` is the
+/// module's whatever a parameter is called, and a type in the header
+/// (`e: env::VarError`, `-> fs::File`) hides nothing.
+#[test]
+fn a_type_in_a_functions_header_is_not_a_name_it_is_handed() {
+    let source = "\
+use std::{env, fs};
+
+fn g<P: AsRef<fs::File>>(p: P, e: env::VarError) -> fs::File {
+    env::var(\"A\");
+    fs::File::create(\"a\")
+}
+
+fn h(env: &Settings, mut fs: Fake) {
+    env::var(\"B\");
+    fs::write(\"b\", \"\");
+}
+
+pub(crate) fn k(&self, x: u8) -> env::Args {
+    let f = |fs: Fake| fs::write(\"c\", \"\");
+    env::var(\"C\")
+}
+";
+    let lines = found(source);
+    let at: Vec<&str> = lines
+        .iter()
+        .map(|line| line.split(' ').next().unwrap_or(""))
+        .collect();
+    assert_eq!(at, ["4", "5", "9", "10", "14", "15"], "{lines:?}");
+}
+
 #[test]
 fn a_method_of_a_value_is_no_site() {
     let source = "\

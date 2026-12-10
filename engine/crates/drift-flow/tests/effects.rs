@@ -344,6 +344,43 @@ def quiet():
     assert_eq!(found(TABLE, source), ["5 stream :print call global"]);
 }
 
+/// What a function is handed is its parameters' names, and nothing
+/// else its header says: a door's module named in a parameter's type,
+/// a default, or the result's type is still the module inside it
+/// (docs/capabilities-proof.md, the miss).
+#[test]
+fn a_type_or_a_default_in_a_functions_header_is_not_a_name_it_is_handed() {
+    let source = "\
+import os
+import hashlib
+
+def home(path: os.PathLike) -> str:
+    return os.environ['HOME']
+
+def digest(data: bytes = hashlib.sha256(b'').digest()) -> 'hashlib.Hash':
+    return hashlib.md5(data)
+
+def own(os, hashlib=None):
+    return os.environ['HOME'], hashlib.md5(b'')
+
+async def later(*, os: 'Fake', **rest) -> os.PathLike:
+    return os.getenv('X')
+
+def one_line(x: os.PathLike): return os.getenv('Y')
+
+f = lambda os: os.getenv('Z')
+";
+    assert_eq!(
+        found(TABLE, source),
+        [
+            "5 env os:environ use import",
+            "7 crypto.digest hashlib:sha256 call import",
+            "8 crypto.digest hashlib:md5 call import",
+            "16 env os:getenv call import",
+        ]
+    );
+}
+
 #[test]
 fn a_name_imported_from_two_places_is_a_door_drift_is_not_sure_of() {
     // Which of the two the file got is decided as it runs.
