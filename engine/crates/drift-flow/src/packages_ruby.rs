@@ -3326,6 +3326,7 @@ fn read(
             }
         }
     }
+    super::record_calls(all, language, &calls);
     // Which are the lock's, and which are read.
     let mut from_lock: BTreeMap<String, &Locked> = BTreeMap::new();
     let mut wanted: VecDeque<String> = VecDeque::new();
@@ -3406,6 +3407,17 @@ fn read(
         live.insert(gem, read);
     }
     all.problems.extend(readers.take_problems());
+    for (gem, found) in &live {
+        if calls.contains_key(gem) {
+            all.exported.insert(
+                (language.to_string(), gem.clone()),
+                super::exported(
+                    &found.read.places,
+                    found.read.spaces.keys().map(String::as_str),
+                ),
+            );
+        }
+    }
     let linker = Linker {
         live: &live,
         index: &index,

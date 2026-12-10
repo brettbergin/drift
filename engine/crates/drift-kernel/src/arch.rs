@@ -140,10 +140,13 @@ fn check_folder(
             shared.finish(|progress| progress.cancelled = true);
             return;
         }
-        packages.apply(&mut read);
         let (capabilities, wrong) =
             crate::flow_capabilities::capabilities_for(root, languages.packs());
         problems.extend(wrong);
+        // A package the folder claims that reaches no door is the
+        // capability where it says so.
+        packages.claim(&read, &capabilities);
+        packages.apply(&mut read);
         problems.append(&mut packages.problems);
         if of_families {
             drift_flow::families::apply(&mut read, &capabilities);

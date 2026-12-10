@@ -126,6 +126,11 @@ pub(crate) fn sum_up(
     if shared.cancelled.load(Ordering::Relaxed) {
         return None;
     }
+    // A package the folder claims that reaches no door is the
+    // capability where it says so (what was wrong with the
+    // capabilities is said where they are counted).
+    let (capabilities, _) = crate::flow_capabilities::capabilities_for(root, languages.packs());
+    packages.claim(&read, &capabilities);
     packages.apply(&mut read);
     shared.change(|progress| progress.counting = true);
     let all = summaries(&read, known, bounds);

@@ -58,6 +58,7 @@ pub mod toml;
 pub mod toml_edit;
 pub mod tree;
 pub mod tree_files;
+pub mod unclaimed;
 pub mod updates;
 pub mod window_folders;
 pub mod wrap;

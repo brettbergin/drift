@@ -2542,6 +2542,73 @@ pub struct Packages {
     /// says `no_unrecorded` is about.
     #[serde(skip)]
     pub unrecorded_calls: Vec<UnrecordedCall>,
+    /// Every call of a name of a package the folder's own files import,
+    /// whatever it reaches: how far a package has spread, and what a
+    /// claim of one that reaches no door is made of
+    /// ([`Packages::claim`]).
+    #[serde(skip)]
+    pub called: Vec<PackageCall>,
+    /// The names each package read where it is installed defines
+    /// (its functions, methods and classes, as `Client.query`), by
+    /// its language and name: what the words of a suggestion are
+    /// looked for in ([`crate::unclaimed_packages`]).
+    #[serde(skip)]
+    pub exported: BTreeMap<(String, String), Vec<String>>,
+}
+
+/// One call of a name of a package, in the folder's own code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackageCall {
+    /// Which of the files read it is in.
+    pub file: usize,
+    /// Which of that file's calls it is.
+    pub call: usize,
+    /// The language whose files import the package.
+    pub language: String,
+    /// The package, by the name it is imported by.
+    pub package: String,
+    /// The name, written out from its package: `pg.Client`.
+    pub name: String,
+    /// Whether the call is sure to be of the name.
+    pub sure: bool,
+}
+
+/// Where `calls`, each package's names and where each is called, are
+/// called: what [`Packages::called`] keeps.
+pub(crate) fn record_calls(
+    all: &mut Packages,
+    language: &str,
+    calls: &BTreeMap<String, BTreeMap<String, Vec<CallOf>>>,
+) {
+    for (package, names) in calls {
+        for (name, of) in names {
+            all.called.extend(of.iter().map(|call| PackageCall {
+                file: call.file,
+                call: call.call,
+                language: language.to_string(),
+                package: package.clone(),
+                name: name.clone(),
+                sure: call.sure,
+            }));
+        }
+    }
+}
+
+/// The names `places` and `more` (classes, modules) define, each once
+/// and in order: the evidence a package's own code gives of what it
+/// does.
+pub(crate) fn exported<'a>(
+    places: &'a [PlaceRead],
+    more: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    let names: BTreeSet<String> = places
+        .iter()
+        .map(|place| place.name.as_str())
+        .chain(more)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    names.into_iter().collect()
 }
 
 /// A call of a name of a package the folder's lock does not name.
@@ -2787,7 +2854,7 @@ fn package_named(packages: &BTreeSet<String>, name: &str) -> Option<String> {
 }
 
 /// Where one call of a name is.
-struct CallOf {
+pub(crate) struct CallOf {
     file: usize,
     call: usize,
     sure: bool,
@@ -2875,6 +2942,7 @@ fn read_language(
             }
         }
     }
+    record_calls(all, language, &calls);
     let read_as = |said: &str| -> String {
         as_read
             .get(said)
@@ -2987,6 +3055,17 @@ fn read_language(
         live.insert(package, read);
     }
     all.problems.extend(readers.take_problems());
+    for (package, found) in &live {
+        if imported.contains(package) {
+            all.exported.insert(
+                (language.to_string(), package.clone()),
+                exported(
+                    &found.read.places,
+                    found.read.classes.iter().map(|class| class.name.as_str()),
+                ),
+            );
+        }
+    }
     let world = World {
         packages: live
             .iter()
@@ -3384,6 +3463,90 @@ impl Packages {
                 .effects
                 .sort_by_key(|site| (site.bytes.start, std::cmp::Reverse(site.bytes.end)));
         }
+    }
+
+    /// Makes each call of a name of a package that one of
+    /// `capabilities` claims (`packages`), where the call is a site of
+    /// nothing, a site of that capability's own effect: the first of
+    /// its effects that its claims cover (`crypto.cipher` of
+    /// `encryption`). It is declared, as what a person says of a
+    /// package is, so it holds where the call is sure to be of the
+    /// name. This is how a package that reaches no door (a cipher
+    /// written in the language itself) is held at all: no effect says
+    /// what it does, and the folder does. A call that already reaches
+    /// an effect is claimed by its effects ([`Capabilities::carried`]),
+    /// and is left as it is. `files` are the files this was read
+    /// from; it is to be done before [`Packages::apply`].
+    pub fn claim(&mut self, files: &[File], capabilities: &crate::Capabilities) {
+        let mut made: Vec<(usize, EffectSite)> = Vec::new();
+        for called in &self.called {
+            let Some(file) = files.get(called.file) else {
+                continue;
+            };
+            let Some(call) = file.facts.calls.get(called.call) else {
+                continue;
+            };
+            let at_call = |site: &EffectSite| site.call && site.bytes.start == call.bytes.start;
+            if file.facts.effects.iter().any(at_call)
+                || self
+                    .sites
+                    .iter()
+                    .any(|(index, site)| *index == called.file && at_call(site))
+            {
+                continue;
+            }
+            for capability in capabilities.all() {
+                let named = capability.packages.iter().any(|named| {
+                    *named == called.package
+                        || called
+                            .package
+                            .strip_prefix(named.as_str())
+                            .is_some_and(|rest| rest.starts_with(['.', '/']))
+                });
+                if !named {
+                    continue;
+                }
+                let claimed = capability.claimed();
+                let Some(effect) = capability.effects.iter().find(|effect| {
+                    capability.carries(effect)
+                        && claimed.iter().any(|claim| {
+                            *effect == claim
+                                || effect
+                                    .strip_prefix(claim.as_str())
+                                    .is_some_and(|rest| rest.starts_with('.'))
+                        })
+                }) else {
+                    continue;
+                };
+                let (module, last) = called
+                    .name
+                    .rsplit_once('.')
+                    .unwrap_or(("", called.name.as_str()));
+                let (text, indent) = line_of(&file.facts.text, call.at.line);
+                made.push((
+                    called.file,
+                    EffectSite {
+                        effect: effect.clone(),
+                        module: module.to_string(),
+                        name: last.to_string(),
+                        bytes: call.bytes.clone(),
+                        at: call.at,
+                        text,
+                        indent,
+                        sure: called.sure,
+                        how: EffectHow::Import,
+                        call: true,
+                        native: false,
+                        origin: Origin::Declared,
+                        certain: true,
+                        inside: false,
+                    },
+                ));
+            }
+        }
+        self.sites.extend(made);
+        self.sites
+            .sort_by_key(|(file, site)| (*file, site.bytes.start));
     }
 
     /// The effect sites this makes in the file at `file` of those it

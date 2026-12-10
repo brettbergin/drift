@@ -287,6 +287,10 @@ fn a_folders_capability_of_a_shipped_name_changes_what_it_writes_and_keeps_the_r
             claims: Vec::new(),
             fingerprint: None,
             dismissed: Vec::new(),
+            words: ["http", "https", "fetch", "request", "header", "url"]
+                .map(String::from)
+                .to_vec(),
+            dismissed_packages: Vec::new(),
         }
     );
     // It keeps its place among the shipped, and the folder's new one

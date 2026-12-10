@@ -17,6 +17,11 @@
 //!   with `--check`, writes nothing, and exits 1 if it would change.
 //!   Calls already in the folder that the recorded packages make break
 //!   a held capability are said; `--accept` accepts them as debt.
+//! - `claim PACKAGE CAPABILITY`: claims a package the census suggests
+//!   (one whose calls carry no capability but other network, or none)
+//!   for a capability (`flow.capabilities_claim`); `dismiss PACKAGE
+//!   [CAPABILITY]` says it is not that capability's, or not any it was
+//!   suggested for (`dismiss_package` of `flow.config_edit`).
 //! - `choose CAP=PLACE[,PLACE]`: makes the places the one way of the
 //!   capability (`flow.capabilities_promote`): the capability and its
 //!   requirement in `.drift/flow.toml`, the lock where it is needed, and
@@ -42,6 +47,8 @@ Usage: drift capabilities [PATH] [options]
        drift capabilities point FILE:LINE [PATH] [options]
        drift capabilities sync [PATH] [--check] [--live] [options]
        drift capabilities choose CAP=PLACE[,PLACE] [PATH] [options]
+       drift capabilities claim PACKAGE CAPABILITY [PATH] [options]
+       drift capabilities dismiss PACKAGE [CAPABILITY] [PATH] [options]
 
 With no word, the census: each capability the folder does (calling out
 over HTTP, reading its configuration, running programs), the most
@@ -49,6 +56,11 @@ spread first, and every way it does each, grouped by what it goes
 through. A way drift is not sure of is said so. Under a capability a
 person pointed at or chose a way of, the functions shaped like that way
 are said as \"looks like\": suggestions, never counted, never blocking.
+Under Unclaimed packages, the packages the folder calls whose calls
+carry no capability but other network (a database driver written in
+the language reaches only a socket), or none (a cipher written in the
+language reaches no door), with what each could be claimed for:
+suggestions too.
 
   explain FILE:LINE   what the line does that carries a capability, how
                       drift knows (the door, or the package and how its
@@ -65,6 +77,11 @@ are said as \"looks like\": suggestions, never counted, never blocking.
     --accept          accept, as debt in .drift/accepted.toml, each call
                       in the folder that the lock makes break a held
                       capability (by default they are said, and block)
+  claim PACKAGE CAP   claim PACKAGE for CAP in .drift/flow.toml: its calls
+                      carry CAP from then on, and a requirement holds them
+  dismiss PACKAGE [CAP]
+                      PACKAGE is not CAP's (left out: not any it was
+                      suggested for): it is not suggested for it again
   choose CAP=PLACE    make PLACE (a way's place as the census lists it,
                       app/net/client.py::request, or files by glob) the
                       one way of CAP: the capability and its requirement
@@ -120,6 +137,20 @@ pub enum Doing {
     Sync,
     /// `choose CAP=PLACE`.
     Choose(Vec<(String, Vec<String>)>),
+    /// `claim PACKAGE CAPABILITY`.
+    Claim {
+        /// The package, by the name it is imported by.
+        package: String,
+        /// The capability, by its name.
+        capability: String,
+    },
+    /// `dismiss PACKAGE [CAPABILITY]`.
+    Dismiss {
+        /// The package, by the name it is imported by.
+        package: String,
+        /// The capability; none, every one it was suggested for.
+        capability: Option<String>,
+    },
 }
 
 /// What was asked.
@@ -189,6 +220,38 @@ impl Options {
             Some("sync") => {
                 args.next();
                 options.doing = Doing::Sync;
+            }
+            Some("claim") => {
+                args.next();
+                let wrong = "claim takes PACKAGE CAPABILITY, as: claim pg database";
+                let package = args.next().ok_or(wrong)?.clone();
+                let capability = args.next().ok_or(wrong)?.clone();
+                options.doing = Doing::Claim {
+                    package,
+                    capability,
+                };
+            }
+            Some("dismiss") => {
+                args.next();
+                let package = args
+                    .next()
+                    .ok_or("dismiss takes PACKAGE [CAPABILITY], as: dismiss pg database")?
+                    .clone();
+                // A capability's name is lower-case words with hyphens
+                // between; a folder is a path.
+                let capability = args
+                    .next_if(|word| {
+                        !word.is_empty()
+                            && word
+                                .chars()
+                                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                            && !std::path::Path::new(word.as_str()).exists()
+                    })
+                    .cloned();
+                options.doing = Doing::Dismiss {
+                    package,
+                    capability,
+                };
             }
             Some("choose") => {
                 args.next();
@@ -481,6 +544,61 @@ fn looks_like(lookalike: &Value) -> String {
     )
 }
 
+/// An unclaimed package on its lines: what drift knows of it, how far
+/// it is called, and what it could be claimed for.
+fn unclaimed_said(one: &Value) -> String {
+    let mut said = word(&one["package"]).to_string();
+    if let Some(version) = one["version"].as_str() {
+        let _ = write!(said, " {version}");
+    }
+    let _ = write!(
+        said,
+        ": {}; {}, {}",
+        word(&one["known"]),
+        counted(number(&one["files"]), "file", "files"),
+        counted(number(&one["calls"]), "call", "calls")
+    );
+    let could: Vec<String> = each(&one["could"])
+        .iter()
+        .map(|could| {
+            let words: Vec<&str> = each(&could["words"]).iter().map(word).collect();
+            if words.is_empty() {
+                word(&could["capability"]).to_string()
+            } else {
+                format!("{} ({})", word(&could["capability"]), words.join(", "))
+            }
+        })
+        .collect();
+    let _ = write!(said, "\n    could be: {}", could.join(", "));
+    said
+}
+
+/// The packages the census suggests claiming, where there are some.
+fn unclaimed_section(out: &mut String, found: &Value) {
+    let unclaimed = each(&found["unclaimed"]);
+    if !unclaimed.is_empty() {
+        out.push_str(
+            "\nUnclaimed packages (suggestions: never counted, never blocking; claim one or \
+             dismiss it):\n",
+        );
+        for one in unclaimed {
+            let _ = writeln!(out, "  {}", unclaimed_said(one));
+        }
+        let more = number(&found["unclaimed_more"]);
+        if more > 0 {
+            let _ = writeln!(out, "    and {more} more (--json lists them)");
+        }
+        if let Some(one) = unclaimed.first() {
+            let _ = writeln!(
+                out,
+                "  To claim one: drift capabilities claim {} {}",
+                word(&one["package"]),
+                word(&one["could"][0]["capability"])
+            );
+        }
+    }
+}
+
 /// The census as a person reads it.
 #[must_use]
 pub fn census_text(folder: &str, found: &Value, all: bool) -> String {
@@ -506,6 +624,7 @@ pub fn census_text(folder: &str, found: &Value, all: bool) -> String {
         .count();
     if capabilities.is_empty() {
         out.push_str("\nNothing here carries a capability drift knows.\n");
+        unclaimed_section(&mut out, found);
         return out;
     }
     for capability in capabilities {
@@ -590,6 +709,7 @@ pub fn census_text(folder: &str, found: &Value, all: bool) -> String {
             );
         }
     }
+    unclaimed_section(&mut out, found);
     if quiet > 0 && !all {
         let _ = writeln!(
             out,
@@ -637,6 +757,7 @@ fn census_main(options: &Options) -> Result<(String, i32), String> {
             "files": found["files"],
             "tests_left_out": found["tests_left_out"],
             "capabilities": found["capabilities"],
+            "unclaimed": unclaimed_all(&mut opened.engine, id)?,
             "problems": found["problems"],
         });
         return Ok((pretty(&report), EXIT_CLEAN));
@@ -1422,6 +1543,115 @@ fn choose_main(
     Ok((out, EXIT_CLEAN))
 }
 
+/// Every package the census `id` suggests claiming.
+fn unclaimed_all(engine: &mut Engine, id: u64) -> Result<Vec<Value>, String> {
+    let mut all = Vec::new();
+    loop {
+        let page = run(
+            engine,
+            "flow.capabilities_unclaimed",
+            json!({"capabilities": id, "offset": all.len(), "limit": PAGE}),
+        )?;
+        all.extend(each(&page["unclaimed"]).iter().cloned());
+        if number(&page["more"]) == 0 || each(&page["unclaimed"]).is_empty() {
+            return Ok(all);
+        }
+    }
+}
+
+/// What waits for a seal, said once something was written.
+fn seal_said(out: &mut String, answer: &Value) {
+    if answer["waits_for_seal"] == json!(true) {
+        let _ = writeln!(
+            out,
+            "This waits for a seal: it counts once an owner has read it and run: {}",
+            crate::seal::HOW
+        );
+    }
+}
+
+fn claim_main(options: &Options, package: &str, capability: &str) -> Result<(String, i32), String> {
+    let mut opened = open(options)?;
+    let id = census(&mut opened, None)?;
+    let answer = run(
+        &mut opened.engine,
+        "flow.capabilities_claim",
+        json!({"capabilities": id, "package": package, "capability": capability}),
+    )
+    .map_err(|why| format!("claim {package}: {why}"))?;
+    if options.json {
+        return Ok((pretty(&answer), EXIT_CLEAN));
+    }
+    let mut out = format!(
+        "{package} is claimed for {capability}: its calls carry it from now on{}.\n",
+        match each(&answer["claims"]) {
+            [] => String::new(),
+            claims => format!(
+                " where they reach {}",
+                claims.iter().map(word).collect::<Vec<_>>().join(" or ")
+            ),
+        }
+    );
+    if answer["written"] == json!(true) {
+        let _ = writeln!(out, "Written to {ASSERTIONS}.");
+        seal_said(&mut out, &answer);
+    } else {
+        out.push_str("It was claimed already: nothing was written.\n");
+    }
+    Ok((out, EXIT_CLEAN))
+}
+
+fn dismiss_main(
+    options: &Options,
+    package: &str,
+    capability: Option<&str>,
+) -> Result<(String, i32), String> {
+    let mut opened = open(options)?;
+    let capabilities: Vec<String> = match capability {
+        Some(capability) => vec![capability.to_string()],
+        None => {
+            let id = census(&mut opened, None)?;
+            let suggested = unclaimed_all(&mut opened.engine, id)?;
+            let one = suggested
+                .iter()
+                .find(|one| word(&one["package"]) == package)
+                .ok_or_else(|| {
+                    format!(
+                        "{package} is not suggested for any capability: say which to dismiss it \
+                         for (dismiss {package} CAPABILITY)"
+                    )
+                })?;
+            each(&one["could"])
+                .iter()
+                .map(|could| word(&could["capability"]).to_string())
+                .collect()
+        }
+    };
+    let edits: Vec<Value> = capabilities
+        .iter()
+        .map(|capability| {
+            json!({"op": "dismiss_package", "capability": capability, "package": package})
+        })
+        .collect();
+    let answer = run(
+        &mut opened.engine,
+        "flow.config_edit",
+        json!({"workspace": opened.workspace, "edits": edits}),
+    )
+    .map_err(|why| format!("dismiss {package}: {why}"))?;
+    if options.json {
+        return Ok((pretty(&answer), EXIT_CLEAN));
+    }
+    let mut out = format!(
+        "{package} is not suggested for {} again.\n",
+        capabilities.join(" or ")
+    );
+    if answer["changed"] == json!(true) {
+        let _ = writeln!(out, "Written to {ASSERTIONS}.");
+    }
+    Ok((out, EXIT_CLEAN))
+}
+
 /// What choosing one way wrote, or would write.
 fn choice_text(answer: &Value, options: &Options) -> String {
     let mut out = String::new();
@@ -1530,6 +1760,14 @@ pub fn main(args: &[String]) -> i32 {
         Doing::Point { file, line } => point_main(&options, file, *line),
         Doing::Sync => sync_main(&options),
         Doing::Choose(chosen) => choose_main(&options, chosen),
+        Doing::Claim {
+            package,
+            capability,
+        } => claim_main(&options, package, capability),
+        Doing::Dismiss {
+            package,
+            capability,
+        } => dismiss_main(&options, package, capability.as_deref()),
     };
     match done {
         Ok((said, exit)) => {
@@ -1605,6 +1843,62 @@ mod tests {
         assert!(Options::parse(&args(&["choose", "http"])).is_err());
         assert!(Options::parse(&args(&["choose"])).is_err());
         assert!(Options::parse(&args(&["--package", "httpx"])).is_err());
+    }
+
+    #[test]
+    fn claim_and_dismiss_are_read() {
+        let claim = Options::parse(&args(&["claim", "pg", "database", "--json"])).unwrap();
+        assert_eq!(
+            claim.doing,
+            Doing::Claim {
+                package: "pg".into(),
+                capability: "database".into()
+            }
+        );
+        assert!(claim.json);
+        assert!(Options::parse(&args(&["claim", "pg"])).is_err());
+        let dismiss = Options::parse(&args(&["dismiss", "crypto-js"])).unwrap();
+        assert_eq!(
+            dismiss.doing,
+            Doing::Dismiss {
+                package: "crypto-js".into(),
+                capability: None
+            }
+        );
+        let dismiss = Options::parse(&args(&["dismiss", "crypto-js", "hashing", "/x/y"])).unwrap();
+        assert_eq!(
+            dismiss.doing,
+            Doing::Dismiss {
+                package: "crypto-js".into(),
+                capability: Some("hashing".into())
+            }
+        );
+        assert_eq!(dismiss.path, Some("/x/y".into()));
+    }
+
+    #[test]
+    fn unclaimed_packages_are_said_after_the_census() {
+        let found = json!({
+            "files": 3,
+            "capabilities": [],
+            "unclaimed": [{
+                "package": "pg", "version": "8.11.0", "known": "reaches only a socket",
+                "files": 4, "calls": 9,
+                "could": [{"capability": "database", "words": ["query"]}, {"capability": "http", "words": []}],
+            }],
+            "unclaimed_more": 2,
+        });
+        let text = census_text("/app", &found, false);
+        assert!(
+            text.contains(
+                "  pg 8.11.0: reaches only a socket; 4 files, 9 calls\n    could be: database (query), http\n    and 2 more"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("drift capabilities claim pg database"),
+            "{text}"
+        );
     }
 
     #[test]

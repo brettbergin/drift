@@ -35,7 +35,8 @@ use drift_flow::accepted::{ACCEPTED, Accepted, AcceptedFile, append, now};
 use drift_flow::{
     Bounds, Capabilities, CapabilityCensus, CapabilityEntry, CapabilityLookalikes, CapabilityWay,
     CapabilityWays, Edit, Holding, LOCK, Lasting, LookalikeIndex, Origin, Project, Requirement,
-    RequirementEntry, capability_census_of, capability_lookalikes, check_capabilities,
+    RequirementEntry, Unclaimed, capability_census_of, capability_lookalikes, check_capabilities,
+    unclaimed_packages,
 };
 use drift_syntax::Packs;
 use serde::Deserialize;
@@ -54,6 +55,11 @@ const USUAL_WAYS: usize = 10;
 const MOST_WAYS: usize = 200;
 /// How many look-alikes a capability is answered with in the census.
 const CENSUS_LOOKALIKES: usize = 5;
+/// How many unclaimed packages the census is answered with, and how
+/// many a page of them has: if not asked, and at most.
+const CENSUS_UNCLAIMED: usize = 5;
+const USUAL_UNCLAIMED: usize = 20;
+const MOST_UNCLAIMED: usize = 200;
 
 /// What a census came to: the capabilities with their ways, and the
 /// summaries and files they were worked out from; the fingerprints of
@@ -66,6 +72,8 @@ pub(crate) struct Found {
     pub(crate) capabilities: Capabilities,
     pub(crate) index: LookalikeIndex,
     pub(crate) lookalikes: BTreeMap<String, CapabilityLookalikes>,
+    /// The packages it suggests claiming (`drift_flow::unclaimed_packages`).
+    pub(crate) unclaimed: Vec<Unclaimed>,
 }
 
 /// A census over capabilities under way or over, and the folder it is
@@ -124,12 +132,14 @@ fn count(
     // look-alikes are asked of.
     let index = LookalikeIndex::build(&taken.files, &taken.all, &taken.left);
     let lookalikes = capability_lookalikes(&index, &taken.files, &taken.all, &capabilities);
+    let unclaimed = unclaimed_packages(&taken.files, &taken.packages, &capabilities);
     *found.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(Found {
         census,
         taken,
         capabilities,
         index,
         lookalikes,
+        unclaimed,
     }));
     shared.finish(|progress| progress.problems = problems);
 }
@@ -482,7 +492,196 @@ fn capabilities_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandE
     answer["unfinished"] = json!(found.taken.all.unfinished);
     answer["total"] = json!(said.len());
     answer["capabilities"] = json!(said);
+    // The packages to claim: suggestions, counted in nothing above.
+    // Said only where there are some, so that a census without reads
+    // as it did before there were any.
+    if capability.is_none() && !found.unclaimed.is_empty() {
+        answer["unclaimed"] = json!(
+            found
+                .unclaimed
+                .iter()
+                .take(CENSUS_UNCLAIMED)
+                .map(unclaimed_json)
+                .collect::<Vec<_>>()
+        );
+        answer["unclaimed_more"] = json!(found.unclaimed.len().saturating_sub(CENSUS_UNCLAIMED));
+    }
     Ok(answer)
+}
+
+/// An unclaimed package as it is answered: a suggestion.
+fn unclaimed_json(one: &Unclaimed) -> Value {
+    let mut answer = json!(one);
+    answer["suggested"] = json!(true);
+    answer
+}
+
+/// The census it was asked of, done.
+fn done_census(engine: &Engine, id: u64) -> Result<(u64, Arc<Found>), CommandError> {
+    let counted = engine
+        .capability_censuses
+        .get(&id)
+        .ok_or_else(|| no_such(id))?;
+    let found = counted
+        .found
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .ok_or_else(|| {
+            CommandError::new(
+                "not_done",
+                format!("the census over capabilities {id} is not done, or was called off"),
+            )
+        })?;
+    Ok((counted.workspace, found))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnclaimedArgs {
+    capabilities: u64,
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+
+/// A page of the packages a census suggests claiming.
+fn capabilities_unclaimed(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let UnclaimedArgs {
+        capabilities,
+        offset,
+        limit,
+    } = parse(args)?;
+    let (_, found) = done_census(engine, capabilities)?;
+    let offset = offset.unwrap_or(0);
+    let limit = limit.unwrap_or(USUAL_UNCLAIMED).min(MOST_UNCLAIMED);
+    let page: Vec<Value> = found
+        .unclaimed
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .map(unclaimed_json)
+        .collect();
+    let more = found
+        .unclaimed
+        .len()
+        .saturating_sub(offset.saturating_add(page.len()));
+    Ok(json!({"offset": offset, "unclaimed": page, "more": more}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimArgs {
+    /// The census the package was suggested by.
+    capabilities: u64,
+    /// The package, by the name it is imported by.
+    package: String,
+    /// The capability, by its name.
+    capability: String,
+}
+
+/// Claims a package for a capability: puts it among the capability's
+/// `packages` in `.drift/flow.toml`, with what its calls are claimed
+/// by (`claims`) where the census read that they reach a socket and
+/// the capability's own claims do not cover it.
+fn capabilities_claim(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ClaimArgs {
+        capabilities,
+        package,
+        capability,
+    } = parse(args)?;
+    let (package, name) = (package.trim().to_string(), capability.trim().to_string());
+    let (workspace, found) = done_census(engine, capabilities)?;
+    let root = engine.workspace(workspace)?.root().to_path_buf();
+    let path = root.join(PROJECT);
+    let before = fs::read_to_string(&path).unwrap_or_default();
+    let project = Project::parse(&before)
+        .map_err(|why| CommandError::new("bad_rules", format!("{PROJECT}: {why}")))?;
+    let packs = engine.languages.borrow().packs().clone();
+    let (shipped, _) = Capabilities::load(&packs);
+    let (now, _) = shipped.over(&project);
+    let Some(claimed) = now.get(&name) else {
+        return Err(CommandError::new(
+            "no_such_capability",
+            format!(
+                "there is no capability called \"{name}\": the capabilities are {}",
+                now.all()
+                    .iter()
+                    .map(|capability| capability.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ));
+    };
+    if claimed.effects.is_empty() {
+        return Err(CommandError::new(
+            "bad_choice",
+            format!(
+                "the capability \"{name}\" is told by no effect: a package cannot be claimed for \
+                 it"
+            ),
+        ));
+    }
+    // What its calls are to be claimed by: a socket's, where it
+    // reaches one; otherwise what stands for the capability's own
+    // effect where no door is reached.
+    let suggested = found.unclaimed.iter().find(|one| one.package == package);
+    let needed: Vec<String> = match suggested {
+        Some(one) if one.reaches == drift_flow::Reaches::Socket => {
+            let mut roots: Vec<String> = Vec::new();
+            for effect in &one.effects {
+                let root = effect.split('.').next().unwrap_or(effect).to_string();
+                if !roots.contains(&root) {
+                    roots.push(root);
+                }
+            }
+            roots
+        }
+        _ => claimed
+            .effects
+            .first()
+            .map(|effect| vec![effect.split('.').next().unwrap_or(effect).to_string()])
+            .unwrap_or_default(),
+    };
+    let have = claimed.claimed();
+    let covered = needed.iter().all(|one| have.contains(one));
+    let claims: Vec<String> = if covered && claimed.claims.is_empty() {
+        Vec::new()
+    } else {
+        let mut all = if claimed.claims.is_empty() {
+            have
+        } else {
+            claimed.claims.clone()
+        };
+        for one in needed {
+            if !all.contains(&one) {
+                all.push(one);
+            }
+        }
+        all
+    };
+    let edits = vec![Edit::Claim {
+        capability: name.clone(),
+        package: package.clone(),
+        claims: claims.clone(),
+    }];
+    let after =
+        drift_flow::edit(&before, &edits).map_err(|why| bad_choice(format!("{PROJECT}: {why}")))?;
+    let written = after != before;
+    if written {
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder).map_err(|why| not_written(format!("{PROJECT}: {why}")))?;
+        }
+        fs::write(&path, &after).map_err(|why| not_written(format!("{PROJECT}: {why}")))?;
+    }
+    Ok(json!({
+        "capability": name,
+        "package": package,
+        "claims": claims,
+        "edits": edits,
+        "path": path,
+        "written": written,
+        "waits_for_seal": root.join(OWNERS).is_file(),
+    }))
 }
 
 /// Does not answer until a census is over. For tests.
@@ -1125,6 +1324,11 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         run: capabilities_cancel,
     },
     CommandSpec {
+        name: "flow.capabilities_claim",
+        title: "Claim a Package for a Capability",
+        run: capabilities_claim,
+    },
+    CommandSpec {
         name: "flow.capabilities_demote",
         title: "Hold a Capability to One Way No More",
         run: capabilities_demote,
@@ -1148,6 +1352,11 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         name: "flow.capabilities_start",
         title: "Take a Census of the Ways the Folder Does Each Capability",
         run: capabilities_start,
+    },
+    CommandSpec {
+        name: "flow.capabilities_unclaimed",
+        title: "Packages the Census Suggests Claiming",
+        run: capabilities_unclaimed,
     },
     CommandSpec {
         name: "flow.capabilities_wait",

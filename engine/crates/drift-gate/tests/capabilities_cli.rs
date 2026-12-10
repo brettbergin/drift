@@ -188,3 +188,84 @@ fn explain_says_a_package_reads_the_environment_only_for_itself() {
         "{ran:?}"
     );
 }
+
+/// A folder whose code calls a cipher written in JavaScript, which
+/// reaches no door: the census suggests claiming it, `claim` writes the
+/// claim, and the claim then holds in the gate. `dismiss` says a
+/// package is not a capability's.
+#[test]
+fn the_census_suggests_unclaimed_packages_and_claim_and_dismiss_write_them() {
+    let repo = Repo::new();
+    repo.write(
+        "node_modules/crypto-js/package.json",
+        "{\"name\": \"crypto-js\", \"version\": \"4.2.0\", \"main\": \"index.js\"}\n",
+    );
+    repo.write(
+        "node_modules/crypto-js/index.js",
+        "function encrypt(message, key) {\n  let out = '';\n  for (let i = 0; i < message.length; i++) {\n    out += String.fromCharCode(message.charCodeAt(i) ^ key.charCodeAt(i % key.length));\n  }\n  return out;\n}\n\nfunction decrypt(message, key) {\n  return encrypt(message, key);\n}\n\nexports.encrypt = encrypt;\nexports.decrypt = decrypt;\n",
+    );
+    repo.write(
+        "seal.js",
+        "const CryptoJS = require('crypto-js');\n\nfunction seal(data, key) {\n  return CryptoJS.encrypt(data, key);\n}\n\nmodule.exports = { seal };\n",
+    );
+    repo.write(
+        "open.js",
+        "const CryptoJS = require('crypto-js');\n\nfunction unseal(data, key) {\n  return CryptoJS.decrypt(data, key);\n}\n\nmodule.exports = { unseal };\n",
+    );
+    repo.commit("first");
+    let ran = repo.check(&["capabilities"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(ran.out.contains("Unclaimed packages"), "{}", ran.out);
+    assert!(
+        ran.out
+            .contains("crypto-js 4.2.0: reaches no door: code of its own; 2 files, 2 calls"),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.out.contains("could be: encryption (decrypt, encrypt)"),
+        "{}",
+        ran.out
+    );
+    // Dismissed for encryption, it is suggested for nothing else.
+    let ran = repo.check(&["capabilities", "dismiss", "crypto-js", "encryption"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(
+        repo.read(".drift/flow.toml")
+            .contains("dismissed_packages = [\"crypto-js\"]"),
+        "{}",
+        repo.read(".drift/flow.toml")
+    );
+    let ran = repo.check(&["capabilities"]);
+    assert!(!ran.out.contains("Unclaimed packages"), "{}", ran.out);
+    // Claimed: its calls are encryption, and a requirement holds them.
+    let ran = repo.check(&["capabilities", "claim", "crypto-js", "encryption"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(
+        ran.out.contains("crypto-js is claimed for encryption"),
+        "{}",
+        ran.out
+    );
+    let rules = repo.read(".drift/flow.toml");
+    assert!(rules.contains("packages = [\"crypto-js\"]"), "{rules}");
+    assert!(!rules.contains("dismissed_packages"), "{rules}");
+    let ran = repo.check(&["capabilities", "--capability", "encryption"]);
+    assert!(
+        ran.out.contains("Encryption (encryption): 2 ways, 2 sure"),
+        "{}",
+        ran.out
+    );
+    repo.write(
+        ".drift/flow.toml",
+        &format!(
+            "{rules}\n[[require]]\nname = \"one way to encrypt\"\ncapability = \"encryption\"\n\
+             only_in = [\"seal.js::seal\"]\n"
+        ),
+    );
+    let ran = repo.check(&["check"]);
+    assert_eq!(ran.code, 1, "{ran:?}");
+    assert!(ran.out.contains("open.js:4"), "{ran:?}");
+    // A word that is not one is refused.
+    let ran = repo.check(&["capabilities", "claim", "crypto-js"]);
+    assert_eq!(ran.code, 2, "{ran:?}");
+}

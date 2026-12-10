@@ -94,10 +94,11 @@ fn take(
         shared.finish(|progress| progress.cancelled = true);
         return;
     }
-    packages.apply(&mut read);
-    problems.append(&mut packages.problems);
     let (capabilities, wrong) = crate::flow_capabilities::capabilities_for(root, languages.packs());
     problems.extend(wrong);
+    packages.claim(&read, &capabilities);
+    packages.apply(&mut read);
+    problems.append(&mut packages.problems);
     drift_flow::families::apply(&mut read, &capabilities);
     let bounds = look_wanted(root).over(Bounds::default());
     shared.change(|progress| progress.counting = true);

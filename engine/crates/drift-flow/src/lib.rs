@@ -81,6 +81,7 @@ mod review;
 mod rust_names;
 mod shape;
 mod summary;
+mod unclaimed;
 mod value;
 mod ways;
 
@@ -117,9 +118,9 @@ pub use lookalike::{
 };
 pub use packages::{
     Asked as PackagesAsked, Binding, ClassOutline, ClassRead, Environment, Got, Held, Located,
-    Locator, ModuleRead, NameEffect, Outline, PackageBounds, PackageRead, Packages, PlaceRead,
-    Source, Sources, Stale, Step, StepHow, Typed, UnrecordedCall, Used, UsedName, ValueOutline,
-    locators, read as read_packages,
+    Locator, ModuleRead, NameEffect, Outline, PackageBounds, PackageCall, PackageRead, Packages,
+    PlaceRead, Source, Sources, Stale, Step, StepHow, Typed, UnrecordedCall, Used, UsedName,
+    ValueOutline, locators, read as read_packages,
 };
 pub use readers::{Kept, Read, Readers};
 pub use review::{Review, Reviews, Verdict, shape};
@@ -131,6 +132,7 @@ pub use summary::{
     Arrival, Carried, Count, Crossing, Link, Reach, Reached, Scope, Summaries, Summary, Users,
     summaries,
 };
+pub use unclaimed::{Claimable, FirstCall, Reaches, Unclaimed, unclaimed_packages};
 pub use ways::{
     CapabilityCensus, CapabilityWay, CapabilityWays, ViaFrom, ViaGroup, WayPackage, WaySite,
     WaysPage, capability_census, capability_census_of,

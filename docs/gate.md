@@ -607,6 +607,8 @@ drift capabilities point FILE:LINE [PATH] [--all] [--json]
 drift capabilities sync [PATH] [--check] [--live] [--accept] [--json]
 drift capabilities choose CAP=PLACE[,PLACE] [PATH] [--package NAME]...
                    [--no-accept] [--no-unrecorded] [--dry-run] [--json]
+drift capabilities claim PACKAGE CAPABILITY [PATH] [--json]
+drift capabilities dismiss PACKAGE [CAPABILITY] [PATH] [--json]
 ```
 
 - With no word, the census (`flow.capabilities_poll`): the
@@ -619,7 +621,23 @@ drift capabilities choose CAP=PLACE[,PLACE] [PATH] [--package NAME]...
   first five with how many more: the place, the score from 0 to 1,
   and what they share ("bodies 73% alike; both call `quantize`").
   They are suggestions: counted in no number above, never a break
-  (docs/flow.md, "Fingerprints and look-alikes").
+  (docs/flow.md, "Fingerprints and look-alikes"). After the
+  capabilities, Unclaimed packages: the first five packages the folder
+  calls whose calls carry no capability but other network (a database
+  driver written in the language reaches only a socket) or none (a
+  cipher written in the language reaches no door), each with what
+  drift knows of it, how many files and calls, and what it could be
+  claimed for with the words of each its names say ("could be:
+  database (query)"). Suggestions too (docs/flow.md, "Unclaimed
+  packages"); `--json` lists every one under `unclaimed`.
+- `claim pg database` writes the package among the capability's
+  `packages` in `.drift/flow.toml` (`flow.capabilities_claim`), with
+  `claims` where its calls reach a socket, so that they carry the
+  capability from then on and a requirement over it holds them;
+  `dismiss pg database` writes it among the capability's
+  `dismissed_packages`, and it is not suggested for it again (with no
+  capability: for none it was suggested for). Either waits for a seal
+  where the folder is sealed.
 - `point app/money.py:4` says what the function written on that line
   looks like (`flow.capability_point`): the effects it reaches, sure
   and not; what it takes, whether it hands a value back, whether it

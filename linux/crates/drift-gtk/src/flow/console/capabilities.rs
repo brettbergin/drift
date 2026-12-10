@@ -7,8 +7,10 @@
 //! Why (its chains) and Make This the One Way; on a held one, Add a
 //! Sanctioned Place and Stop Holding; after its ways, the functions that
 //! look like its sanctioned way, as suggestions with Confirm and Dismiss;
-//! and under it all the packages the folder uses, with Record in the
-//! Lock.
+//! after the capabilities, the packages no effect puts in one (Unclaimed
+//! Packages), as suggestions with Claim (a capability picked) and
+//! Dismiss; and under it all the packages the folder uses, with Record
+//! in the Lock.
 //!
 //! A census and a read of packages are started and asked after
 //! (`*_start`, `*_poll`) off the window's thread; what is drawn is a
@@ -34,6 +36,7 @@ use drift_shell::capabilities::{
 };
 use drift_shell::flow_console::{Config, Requirement, Section};
 use drift_shell::lookalikes;
+use drift_shell::unclaimed::{self, Unclaimed};
 
 /// What the section has asked of the engine, and what it answered.
 #[derive(Default)]
@@ -504,6 +507,136 @@ impl Console {
         }
     }
 
+    // MARK: Unclaimed packages
+
+    /// Claim `package` for `capability` (`flow.capabilities_claim`), or
+    /// with none, Dismiss it for each capability it was suggested for
+    /// (`flow.config_edit`); then the census is taken again.
+    fn decide_package(self: &Rc<Self>, one: &Unclaimed, capability: Option<&str>) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let Some((workspace, _)) = window.workspace() else {
+            return;
+        };
+        let answered = match capability {
+            Some(capability) => {
+                let Some(id) = self.caps.borrow().done else {
+                    self.say("The census is not done yet");
+                    return;
+                };
+                window.engine().run(
+                    "flow.capabilities_claim",
+                    unclaimed::claim_args(id, &one.package, capability),
+                )
+            }
+            None => window.engine().run(
+                "flow.config_edit",
+                json!({ "workspace": workspace, "edits": unclaimed::dismiss_edits(one) }),
+            ),
+        };
+        match answered {
+            Ok(_) => {
+                self.say(&unclaimed::decided_said(capability, &one.package));
+                adopt::changed(&window);
+                self.take_capabilities();
+            }
+            Err(failure) => self.tell("Not written", &failure.message),
+        }
+    }
+
+    /// Unclaimed Packages: after the capabilities and apart from them,
+    /// the packages the census suggests claiming, each with what drift
+    /// knows of it, Claim with the capability picked, and Dismiss.
+    fn unclaimed_group(self: &Rc<Self>, page: &Page, found: &Census) {
+        if found.unclaimed.is_empty() {
+            return;
+        }
+        let group = adw::PreferencesGroup::new();
+        group.set_title(&esc(&unclaimed::heading(
+            found.unclaimed.len(),
+            found.unclaimed_more,
+        )));
+        group.set_description(Some(&esc(unclaimed::SUGGESTIONS_ONLY)));
+        group.add_css_class("drift-caps-unclaimed");
+        let root = self.root();
+        for one in &found.unclaimed {
+            group.add(&self.unclaimed_row(one, root.as_deref()));
+        }
+        page.add(&group);
+    }
+
+    /// An unclaimed package's row: its name, what drift knows and how
+    /// far it is called, what it could be; a capability to pick, Claim
+    /// and Dismiss. Choosing it goes to where it is first called.
+    fn unclaimed_row(
+        self: &Rc<Self>,
+        one: &Unclaimed,
+        root: Option<&std::path::Path>,
+    ) -> adw::PreferencesRow {
+        let row = lines_row(
+            &format!("{}  (unclaimed)", one.title()),
+            &[&one.detail(), &one.could_said()],
+            None,
+            None,
+        );
+        row.set_tooltip_text(Some("A suggestion: not a way, never counted"));
+        if let Some(column) = row
+            .child()
+            .and_then(|across| across.last_child())
+            .and_downcast::<gtk::Box>()
+        {
+            let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            let names: Vec<String> = one.could.iter().map(|could| could.said()).collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let pick = gtk::DropDown::from_strings(&names);
+            pick.set_tooltip_text(Some("The capability to claim it for"));
+            buttons.append(&pick);
+            let claim = button("Claim", false);
+            claim.set_tooltip_text(Some(
+                "Write it among the capability's packages in .drift/flow.toml: its calls carry the capability, and a requirement holds them",
+            ));
+            let weak = Rc::downgrade(self);
+            let (chosen, picked) = (one.clone(), pick.clone());
+            claim.connect_clicked(move |button| {
+                let at = picked.selected() as usize;
+                let Some(could) = chosen.could.get(at) else {
+                    return;
+                };
+                button.set_sensitive(false);
+                if let Some(console) = weak.upgrade() {
+                    console.decide_package(&chosen, Some(&could.capability));
+                }
+            });
+            buttons.append(&claim);
+            let dismiss = button("Dismiss", false);
+            dismiss.set_tooltip_text(Some(
+                "Not any of these capabilities': never suggested for them again",
+            ));
+            let weak = Rc::downgrade(self);
+            let chosen = one.clone();
+            dismiss.connect_clicked(move |button| {
+                button.set_sensitive(false);
+                if let Some(console) = weak.upgrade() {
+                    console.decide_package(&chosen, None);
+                }
+            });
+            buttons.append(&dismiss);
+            column.append(&buttons);
+        }
+        if let Some(first) = &one.first {
+            let weak = self.window.clone();
+            let path = root.map(|root| root.join(&first.file));
+            let at = first.at;
+            goes(&row, move || {
+                if let (Some(window), Some(path)) = (weak.upgrade(), path.as_ref()) {
+                    window.go_to(path, at.line, at.column, true);
+                }
+            });
+        }
+        row
+    }
+
     // MARK: Choosing the one way
 
     /// Make This the One Way, and Add a Sanctioned Place: what choosing
@@ -825,6 +958,7 @@ impl Console {
             return;
         };
         if found.capabilities.is_empty() {
+            self.unclaimed_group(page, &found);
             return;
         }
         let group = adw::PreferencesGroup::new();
@@ -832,6 +966,7 @@ impl Console {
             group.add(&self.capability_row(capability, config, checked));
         }
         page.add(&group);
+        self.unclaimed_group(page, &found);
         if let Some(said) = found.quiet_said() {
             let shown = self.open.borrow().contains("cap-quiet");
             let quiet = adw::PreferencesGroup::new();

@@ -329,16 +329,40 @@ does = "open a connection that is not HTTP"   # after "one way to"
 effects = ["net"]                # these, and every effect under them
 except = ["net.http"]            # but not these, or what is under them
 quiet = false                    # true: said after every other
+weight = 90                      # which a call of a package carries
 ```
 
-- `name`, `title`, `does` and `effects` are required; `except` and
-  `quiet` are not. An effect is one of those `effects.toml` may name.
+and, of a capability a library written in the language itself may do,
+its `words`:
+
+```toml
+[[capability]]
+name = "database"
+title = "Database access"
+does = "reach the database"
+effects = ["db"]
+weight = 100
+words = ["query", "sql", "execute", "transaction", "cursor"]
+```
+
+- `name`, `title`, `does` and `effects` are required; `except`,
+  `quiet`, `weight` and `words` are not. `weight` (50 left out) decides
+  which capabilities a call of a package's name carries where its
+  effects fit several: only the heaviest (docs/flow.md, Capabilities). An effect is one of those `effects.toml` may name.
 - A place carries the capability if its effect is one of `effects` or
   under one, and is not one of `except` or under one.
 - `quiet = true` is for what a program does everywhere by its nature
   (reading a file, reading the clock, printing): the census counts it
   as any other and says it last. It is a flag and not a rank: among
   the quiet, and among the rest, the order is by what the folder does.
+- `words` are words, in lower case, that a package's own names use
+  for this kind of work (`query` for `database`, `encrypt` for
+  `encryption`). They tell nothing by themselves and no call carries a
+  capability by them: the census suggests a package whose calls carry
+  no capability but other network, or none, as one a folder might
+  claim for each capability whose words its names say (docs/flow.md,
+  "Unclaimed packages"). They are words of a kind of work, never names
+  of libraries.
 - An entry that is wrong is left out and said (a name that is not
   lower-case words with hyphens, an effect that is none, no effects,
   something excepted that is under none of them, a second of one
@@ -347,8 +371,8 @@ quiet = false                    # true: said after every other
   nothing else orders them.
 
 A folder's own `.drift/flow.toml` takes the same keys in its
-`[[capability]]` tables, with `sanctioned` and `functions`, over
-these (docs/flow.md, Capabilities).
+`[[capability]]` tables, with `sanctioned`, `functions`, `packages`
+and `dismissed_packages`, over these (docs/flow.md, Capabilities).
 
 A family that was retired is read as one of these, and some of an
 effect of it (docs/flow.md, "Families, read as capabilities"):

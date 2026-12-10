@@ -733,6 +733,13 @@ pub struct Census {
     pub problems: Vec<String>,
     #[serde(default)]
     pub capabilities: Vec<Capability>,
+    /// Packages no effect puts in a capability, to claim
+    /// (`crate::unclaimed`): suggestions, never ways.
+    #[serde(default)]
+    pub unclaimed: Vec<crate::unclaimed::Unclaimed>,
+    /// How many more there are than those said.
+    #[serde(default)]
+    pub unclaimed_more: u64,
 }
 
 impl Census {

@@ -2365,6 +2365,15 @@ functions = ["app/money.py::add", "app/money.py::Money.round"]
 - **`dismissed`** are look-alikes a person said are not ways of it,
   each `file::function`: never suggested again, wherever their lines
   move.
+- **`dismissed_packages`** are packages, by the name they are imported
+  by, that a person said are not this capability's: never suggested
+  for it again (Unclaimed packages, below).
+- **`words`** are words a package's own names use for this kind of
+  work (shipped: `query`, `sql`, `execute`, ... for `database`;
+  `encrypt`, `decrypt`, `cipher`, ... for `encryption`; `hash`,
+  `digest`, `sha`, ... for `hashing`): what Unclaimed packages, below,
+  looks for, and nothing else. Of a name drift ships, a folder's take
+  the place of drift's.
 - A capability that is wrong refuses the file, as any entry does: a
   name that is not such a name, two of one name, an effect that is
   none, something excepted that is under none of the effects, an empty
@@ -2387,7 +2396,10 @@ rest of it, making a table with only the name for a capability drift
 ships that the folder has said nothing of, and taking the line out
 (and such a table with it) when handed no places; `confirm` puts a
 look-alike among a capability's `functions` (once) and out of its
-`dismissed`, and `dismiss` puts one among its `dismissed` (once).
+`dismissed`, and `dismiss` puts one among its `dismissed` (once);
+`claim` puts a package among a capability's `packages` (once), out of
+its `dismissed_packages`, and what it is handed among its `claims`, and
+`dismiss_package` puts one among its `dismissed_packages` (once).
 
 ## The census over capabilities
 
@@ -2655,6 +2667,126 @@ GitLab checkout (64 suggestions, at 0.6 and over):
   Ruby) is kept by its name, and a renamed copy then looks less alike
   than it is.
 
+## Unclaimed packages
+
+Some libraries are written in the language itself, and no effect puts
+them in their capability. A database driver of that kind (a pure `pg`,
+`mysql`, Go's `pgx`, Rust's `sqlx`) reaches only a socket, so its calls
+are other network; a cipher of that kind (`crypto-js`, RustCrypto, Go's
+`x/crypto`) reaches no door at all, so its calls are nothing. A folder
+says what such a package does by claiming it (`packages` of a
+`[[capability]]`, Capabilities, above), and the census says which
+packages might want a claim: **unclaimed packages**. Like look-alikes,
+they are suggestions and nothing more: never a way, never counted in
+`ways_total` or `ways_sure`, never a break, never blocking.
+
+**Which are suggested.** A package the folder's own code imports and
+calls (code left out of the ways is not counted), read where it is
+installed or recorded in the effects lock, whose calls, weighed as the
+census weighs a call of a package (`Capabilities::carried`), carry
+either
+
+- no capability but those under `net` and not `net.http`: it
+  **reaches only a socket** ("reaches only a socket", or "...through a
+  call worked out by a method's name" where no link to the socket is
+  sure); or
+- no capability that is not quiet: it **reaches no door** ("reaches no
+  door: code of its own").
+
+Not one a capability already claims, one whose calls carry another
+capability (an HTTP client is HTTP already), one a person declared in
+the lock, a compiled one, one known by no lock and not installed, nor
+one whose every name the folder calls was not found in it. A file of
+the folder's own is no package, and never suggested.
+
+**What it could be claimed for.** Each capability that is not quiet,
+told by an effect, not one the package's calls carry already (nor,
+for a socket, another under `net`; nor, for what reaches no door, one
+of the network, HTTP or other: what calls out reaches a socket, and
+drift would have read it), and not one that has the package among its
+`dismissed_packages`, is looked for in what the package
+says of itself: the names its own code defines as drift read it (its
+functions, methods and classes: `Client.query`, `AES.encrypt`), and
+the names of it the folder calls. Each name is split into lower-case
+words (`queryStream` is `query` and `stream`, `HmacSHA256` is `hmac`
+and `sha256`), and a capability's word is said by a word that is it,
+or it with a number after it (`sha256` of `sha`) or one of a few
+endings (`s`, `es`, `ed`, `er`, `ers`, `ing`, `ion`, `ions`, `or`,
+`ors`: `encrypted`, `signer`; not `signal`). The words are the
+capability's `words` (Capabilities, above), kinds of work and never
+names of libraries. A capability any of whose words a name says is
+offered (of a package that reaches no door, where two of its names or
+more say them: one word alone is too little), the one most of its
+names say first, then the heaviest.
+Where its names say none: a package that reaches only a socket is
+offered every capability as heavy as other network or heavier (HTTP,
+database) with no words, as a guess; one that reaches no door is not
+suggested, as nothing says what it could be.
+
+**The order** is: those whose names say a capability's words before
+those that say none; among them, one that reaches no door and is
+called from one file only after the rest; then by how many files call
+it, then how many calls there are, then how many of its names say the
+words, then the language and the name. So a cipher of its own called
+from one file does not rank high, and a driver called from twenty files
+does.
+
+**Claiming.** `flow.capabilities_claim` writes the package among the
+capability's `packages`. Where the census read that its calls reach a
+socket, it writes `claims` too: the capability's own (the roots of its
+effects, `db` of `database`, or what it claims already) and the
+socket's (`net`), so that its calls carry the capability and not other
+network. A package that reaches no door has no effect to claim it by,
+so a claim of one stands for the capability's own effect: each call of
+a name of it that is a site of nothing is made a site of the first of
+the capability's effects its claims cover (`crypto.cipher` of
+`encryption`), declared, as what a person says of a package is
+(`Packages::claim`, done wherever the folder's packages are made sites
+of its files: a summary, the census, and a check). It holds where the
+call is sure to be of the name, and a requirement over the capability
+holds it as any other way; it needs the package neither installed nor in
+the lock where a call of it is known by the file's imports (Ruby's
+gems are known only where installed or locked). A package
+claimed by two capabilities (a cipher and a digest in one) makes each
+call of it a site of both.
+
+**Dismissing** writes the package among a capability's
+`dismissed_packages` (`dismiss_package` of `flow.config_edit`); it is
+not suggested for that capability again, and not at all once every
+capability it was suggested for has it.
+
+`flow.capabilities_poll`, asked of all capabilities, says the first
+five (`unclaimed`, each `suggested: true`) and how many more
+(`unclaimed_more`), left out where there are none;
+`flow.capabilities_unclaimed` pages through all of them. Each says
+`{language, package, version, how, reaches, known, effects, certain,
+files, calls, names, first, could}`, and each of `could`
+`{capability, title, words, names, claims}`.
+
+Read on juice-shop with its packages installed (`npm install
+--omit=dev`, 586 packages, the first 200 read): 13 suggested, from 22
+before what reaches no door was kept from the network's capabilities
+and held to two names. Right, or near enough to show: `jsonwebtoken`,
+`jws` and `otplib` as signing, `sequelize` and `marsdb` as database
+(sequelize reaches its driver by data), `proxy-agent` (a socket) as
+HTTP, `unzipper` as encryption (it decrypts zips). To dismiss:
+`ethers` offered database first (127 of its names say `transaction`
+or `query`), `prom-client`, `zod`, `ai` and `winston`, whose names say
+`hash`, `sha`, `execute` or `query` in passing, and `socket.io` (a
+socket, offered HTTP).
+
+What it gets wrong:
+
+- **Words are evidence, not proof.** A package whose names say
+  `query` may query anything; one that says `sign` may sign in a user.
+  The person claiming decides.
+- **A package with many names says many words.** Its own code read
+  whole, a large framework says a little of everything; what the
+  folder calls is in it too, and its spread decides the order before
+  the words do.
+- **What reaches no door reaches no door.** A helper library that
+  says no capability's words is not suggested, whatever it does.
+
 ## The configuration as one thing
 
 What sets what flow looks for in a folder is in several places: each
@@ -2886,6 +3018,16 @@ it is doing and the last census stays shown.
   and it is not suggested again (`dismiss`). Either takes the census
   again. Where the function pointed at changed shape since, it says
   so.
+- **Unclaimed packages.** After the capabilities and apart from
+  them, the packages the census suggests claiming (Unclaimed packages,
+  above), each with what drift knows of it, how many files and calls,
+  and what it could be: suggestions, counted in nothing and never
+  blocking. **Claim** writes it among the capability picked beside it
+  (`flow.capabilities_claim`); **Dismiss** writes it among the
+  `dismissed_packages` of each capability it was suggested for
+  (`dismiss_package` of `flow.config_edit`), and it is not suggested
+  again. Either takes the census again. Choosing one goes to where it
+  is first called. On Linux; the Mac does not show them yet.
 - **Make This the Sanctioned Way...** (`flow.point_capability`, in
   the editor's menu) points at the function the caret is in
   (`flow.capability_point`; a census is taken first if the folder
@@ -2945,11 +3087,13 @@ HTTP Calls? on `requests.get(url)`.
 | `flow.summary_cancel` | `summary`                                  | Calls it off and forgets it |
 | `flow.summary_wait` | `summary`                                    | For tests: does not answer until the summaries are done |
 | `flow.config`  | `workspace`                                       | Everything that sets what is looked for, as one thing (above) |
-| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire`, `capability`, `uncapability`, `sanction`, `confirm`, `dismiss` |
+| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire`, `capability`, `uncapability`, `sanction`, `confirm`, `dismiss`, `claim`, `dismiss_package` |
 | `flow.config_try` | `workspace`, `as`, `language`, `query?`, `symbols?` | `{places, truncated, problem}`: where the rule would find its places, nothing written |
 | `flow.capabilities_start` | `workspace`, `summary?`, `depth?`      | `{capabilities, listing}`: a number for the census over capabilities (above). A folder has one at a time |
 | `flow.capabilities_poll` | `capabilities`, and any of `capability`, `offset`, `limit`, `chains` | `{done, cancelled, phase, files, read, tests_left_out, problems, truncated, unfinished, total, capabilities}`: each capability as `{name, title, does, effects, except, quiet, folder, ways_total, ways_sure, vias, files, sanctioned, sanctioned_missing, offset, more, groups}`, each group `{via, language, from, total, ways}` |
 | `flow.capabilities_cancel` | `capabilities`                        | Calls it off and forgets it |
+| `flow.capabilities_unclaimed` | `capabilities`, `offset?`, `limit?` | `{offset, unclaimed, more}`: a page of the packages the census suggests claiming (Unclaimed packages, above) |
+| `flow.capabilities_claim` | `capabilities`, `package`, `capability` | `{capability, package, claims, edits, path, written, waits_for_seal}`: writes the package among the capability's `packages`, and `claims` where its calls reach a socket |
 | `flow.capabilities_propose` | `capabilities`, `capability`, `sanctioned`, `packages?`, `no_unrecorded?` | `{capability, title, entry, requirement, edits, written, path, allowed, blocking, not_sure, files, lock, lock_changes, already, problems}`: what making the places the capability's one way would write and break (Only here, above), nothing written |
 | `flow.capabilities_promote` | as propose, and `accept?`, `by?`      | What propose says, and `{wrote, accepted, waits_for_seal}`: writes the rules, the lock where needed, and what breaks it today as accepted |
 | `flow.capabilities_demote` | `workspace`, `capability`             | `{capability, removed, edits, orphaned, path, waits_for_seal}`: takes the requirement over the capability out, keeps the capability, says its accepted entries orphaned |

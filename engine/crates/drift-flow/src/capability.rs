@@ -80,6 +80,18 @@ pub struct Capability {
     /// `file::function`. A folder's own only.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dismissed: Vec<String>,
+    /// Words a package's own names use for this kind of work
+    /// (`query`, `encrypt`): where the names of a package no capability
+    /// carries use them, it is suggested as one that may do this
+    /// ([`crate::unclaimed_packages`]). Nothing else reads them, and
+    /// they are not said where the capabilities are (`flow.config`).
+    #[serde(skip)]
+    pub words: Vec<String>,
+    /// The packages a person said are not this capability's, by the
+    /// name they are imported by: never suggested for it again. A
+    /// folder's own only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dismissed_packages: Vec<String>,
 }
 
 /// The weight of a capability a folder adds and says none of.
@@ -165,6 +177,14 @@ pub struct CapabilityEntry {
     /// The look-alikes dismissed for good, each `file::function`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dismissed: Vec<String>,
+    /// Words a package's own names use for this kind of work
+    /// (`Capability::words`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<Vec<String>>,
+    /// The packages dismissed for good as this capability's
+    /// (`Capability::dismissed_packages`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dismissed_packages: Vec<String>,
 }
 
 /// Whether `name` is lower-case words and numbers with hyphens
@@ -247,13 +267,29 @@ fn wrong(entry: &CapabilityEntry) -> Option<String> {
             ));
         }
     }
-    if let Some(package) = entry.packages.iter().find(|package| {
-        let package = package.trim();
-        package.is_empty() || package.contains(char::is_whitespace)
+    for (key, packages) in [
+        ("packages", &entry.packages),
+        ("dismissed_packages", &entry.dismissed_packages),
+    ] {
+        if let Some(package) = packages.iter().find(|package| {
+            let package = package.trim();
+            package.is_empty() || package.contains(char::is_whitespace)
+        }) {
+            return Some(format!(
+                "the capability \"{name}\" has \"{package}\" among its {key}: a package is the \
+                 name it is imported by (\"httpx\")"
+            ));
+        }
+    }
+    if let Some(word) = entry.words.iter().flatten().find(|word| {
+        word.is_empty()
+            || !word
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
     }) {
         return Some(format!(
-            "the capability \"{name}\" has \"{package}\" among its packages: a package is the \
-             name it is imported by (\"httpx\")"
+            "the capability \"{name}\" has \"{word}\" among its words: a word is lower-case \
+             letters and numbers (\"query\")"
         ));
     }
     if entry.claims.is_some() && entry.packages.is_empty() {
@@ -317,6 +353,8 @@ struct ShippedEntry {
     quiet: bool,
     #[serde(default)]
     weight: Option<u32>,
+    #[serde(default)]
+    words: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -353,6 +391,7 @@ impl Capabilities {
                 effects: Some(entry.effects.clone()),
                 except: Some(entry.except.clone()),
                 weight: entry.weight,
+                words: Some(entry.words.clone()),
                 ..CapabilityEntry::default()
             };
             if let Some(why) = wrong(&as_entry) {
@@ -388,6 +427,8 @@ impl Capabilities {
                 claims: Vec::new(),
                 fingerprint: None,
                 dismissed: Vec::new(),
+                words: entry.words,
+                dismissed_packages: Vec::new(),
             });
         }
         (Self { all }, problems)
@@ -414,7 +455,8 @@ impl Capabilities {
 
     /// These with `project`'s own over them, and what of the folder's
     /// could not be used. An entry of a name these have changes the
-    /// keys it writes (`title`, `does`, `effects`, `except`, `quiet`)
+    /// keys it writes (`title`, `does`, `effects`, `except`, `quiet`,
+    /// `weight`, `words`)
     /// and keeps the rest, where it stands; one of a new name is added
     /// after them, called by its name where it gives no title, and is
     /// left out and said if it has neither effects nor functions.
@@ -453,6 +495,9 @@ impl Capabilities {
             if let Some(weight) = entry.weight {
                 made.weight = weight;
             }
+            if let Some(words) = &entry.words {
+                made.words.clone_from(words);
+            }
             made.functions.clone_from(&entry.functions);
             made.sanctioned.clone_from(&entry.sanctioned);
             made.packages = entry
@@ -463,6 +508,11 @@ impl Capabilities {
             made.claims = entry.claims.clone().unwrap_or_default();
             made.fingerprint.clone_from(&entry.fingerprint);
             made.dismissed.clone_from(&entry.dismissed);
+            made.dismissed_packages = entry
+                .dismissed_packages
+                .iter()
+                .map(|package| package.trim().to_string())
+                .collect();
             made.folder = true;
             if made.effects.is_empty() && made.functions.is_empty() {
                 problems.push(format!(

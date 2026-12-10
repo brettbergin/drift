@@ -483,6 +483,21 @@ impl Tree {
 /// over the packs', as the engine does before it checks or takes a
 /// census. Paths are from `app/`.
 pub fn installed(name: &str, written: &[(&str, &str)]) -> Vec<File> {
+    installed_read(name, written).files
+}
+
+/// What [`installed`] reads: the folder's files, its packages, and
+/// its capabilities with its own over the packs'.
+pub struct Installed {
+    pub files: Vec<File>,
+    pub packages: drift_flow::Packages,
+    pub capabilities: drift_flow::Capabilities,
+}
+
+/// As [`installed`], with the packages and the capabilities: a claim
+/// of a package that reaches no door is made a site
+/// (`Packages::claim`) as the engine makes it.
+pub fn installed_read(name: &str, written: &[(&str, &str)]) -> Installed {
     let tree = Tree::new(name);
     for (path, text) in written {
         tree.write(path, text);
@@ -522,7 +537,7 @@ pub fn installed(name: &str, written: &[(&str, &str)]) -> Vec<File> {
     };
     let (catalogs, _) = Catalogs::load(languages.packs());
     let mut readers = Readers::new(catalogs);
-    let packages = drift_flow::read_packages(
+    let mut packages = drift_flow::read_packages(
         &asked,
         &files,
         &mut languages,
@@ -530,7 +545,6 @@ pub fn installed(name: &str, written: &[(&str, &str)]) -> Vec<File> {
         &|| true,
         &|_, _, _| {},
     );
-    packages.apply(&mut files);
     let (capabilities, problems) = drift_flow::Capabilities::load(languages.packs());
     assert!(problems.is_empty(), "{problems:?}");
     let capabilities = match &project {
@@ -541,6 +555,12 @@ pub fn installed(name: &str, written: &[(&str, &str)]) -> Vec<File> {
         }
         None => capabilities,
     };
+    packages.claim(&files, &capabilities);
+    packages.apply(&mut files);
     drift_flow::families::apply(&mut files, &capabilities);
-    files
+    Installed {
+        files,
+        packages,
+        capabilities,
+    }
 }
