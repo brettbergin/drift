@@ -509,13 +509,19 @@ impl Capabilities {
                 .iter()
                 .enumerate()
                 .filter(|(_, capability)| {
-                    capability.packages.iter().any(|named| named == package)
-                        && indices.iter().any(|index| {
-                            capability
-                                .claimed()
-                                .iter()
-                                .any(|claim| under(claim, &sites[*index].effect))
-                        })
+                    capability.packages.iter().any(|named| {
+                        // By its first name, or by its whole name where
+                        // that is a path (Go's `github.com/a/b`).
+                        named == package
+                            || module
+                                .strip_prefix(named.as_str())
+                                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '/']))
+                    }) && indices.iter().any(|index| {
+                        capability
+                            .claimed()
+                            .iter()
+                            .any(|claim| under(claim, &sites[*index].effect))
+                    })
                 })
                 .map(|(at, _)| at)
                 .collect();

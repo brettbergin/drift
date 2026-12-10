@@ -505,10 +505,18 @@ pub fn capability_census_of(
             if by.is_empty() {
                 continue;
             }
-            // Of a package read, its name, which may be a path (Go's).
-            let via = match packages.owner(&site.module) {
-                Some(used) if site.origin != Origin::Table => used.name.as_str(),
-                _ => package(&site.module),
+            // Of a package read, its name, which may be a path (Go's)
+            // or not what the call writes (Ruby's `Webby` of `webby`).
+            let of_package = (site.origin != Origin::Table)
+                .then(|| {
+                    packages
+                        .owner(&site.module)
+                        .or_else(|| packages.package(package(&site.module)))
+                })
+                .flatten();
+            let via = match of_package {
+                Some(used) => used.name.as_str(),
+                None => package(&site.module),
             };
             // Sure to be the door, and whether it counts: neither
             // where the folder has a file of the package's name.

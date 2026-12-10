@@ -2211,8 +2211,9 @@ functions = ["app/money.py::add", "app/money.py::Money.round"]
   none is said). `requests.get` reads the environment and opens a
   socket on its way to HTTP: it is `http` alone. A call of a door of
   the runtime carries every capability it fits.
-- **`packages`** are packages, by the name they are imported by, whose
-  calls are this capability and no other of what it **`claims`**
+- **`packages`** are packages, by the name they are imported by
+  (`httpx`, `@scope/pkg`, Go's whole path `github.com/go-resty/resty/v2`),
+  whose calls are this capability and no other of what it **`claims`**
   (effects; left out, the roots of its effects: `net` for `http`): a
   call of `httpx` with an effect under `net` is `http` and not
   `network`, whatever weights say. `claims` without `packages` is
