@@ -482,25 +482,22 @@ pub fn capability_census_of(
     type Key = (Scope, ViaFrom, String);
     let mut gathered: Vec<BTreeMap<Key, Gathered>> = Vec::new();
     gathered.resize_with(defined.len(), BTreeMap::new);
-    // Which capabilities an effect is carried by, worked out once for
-    // each effect.
-    let mut carried: HashMap<&str, Vec<usize>> = HashMap::new();
+    // Which capabilities each site of a file carries, worked out once
+    // for each file ([`Capabilities::carried`]: a call of a package's
+    // name carries only the heaviest it fits).
+    let mut carried: HashMap<usize, Vec<Vec<usize>>> = HashMap::new();
     for scope in all.scopes() {
         let own = all.sites(scope);
         if own.is_empty() || left.out(&files[scope.file].path) {
             continue;
         }
         let effects = &files[scope.file].facts.effects;
+        let of_file = carried
+            .entry(scope.file)
+            .or_insert_with(|| capabilities.carried(effects));
         for (index, _) in own {
             let site = &effects[*index as usize];
-            let by = carried.entry(site.effect.as_str()).or_insert_with(|| {
-                defined
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, capability)| capability.carries(&site.effect))
-                    .map(|(at, _)| at)
-                    .collect()
-            });
+            let by = &of_file[*index as usize];
             if by.is_empty() {
                 continue;
             }

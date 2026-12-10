@@ -739,6 +739,21 @@ fn capable(
     ] {
         set_or_remove(table, key, (!places.is_empty()).then(|| words(places)));
     }
+    set_or_remove(
+        table,
+        "weight",
+        entry.weight.map(|weight| Value::from(i64::from(weight))),
+    );
+    set_or_remove(
+        table,
+        "packages",
+        (!entry.packages.is_empty()).then(|| words(&entry.packages)),
+    );
+    set_or_remove(
+        table,
+        "claims",
+        entry.claims.as_ref().map(|claims| words(claims)),
+    );
     Ok(())
 }
 

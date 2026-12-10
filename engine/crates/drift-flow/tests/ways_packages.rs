@@ -506,3 +506,109 @@ fn ways_are_ordered_by_how_many_files_call_each_surely_before_how_many_calls() {
         .collect();
     assert_eq!(order, [("net.py::two", 2, 2, 2), ("net.py::one", 1, 1, 5)]);
 }
+
+/// The fixture's packages with two more written here: `heavy`, which
+/// on its way to the network reads the environment, a file, and
+/// randomness, and writes to standard output, as a real HTTP library
+/// does; and `wirey`, which speaks HTTP over a socket of its own and
+/// so reaches only `net.raw`. And a file of the app that calls each.
+fn heavy_and_wirey(name: &str) -> Tree {
+    let tree = Tree::packages(name);
+    tree.write(
+        "site-packages/heavy-2.0.dist-info/METADATA",
+        "Metadata-Version: 2.1\nName: heavy\nVersion: 2.0\n",
+    );
+    tree.write(
+        "site-packages/heavy/__init__.py",
+        "import http.client\nimport os\nimport random\nimport sys\n\n\ndef get(url):\n    proxy = os.environ.get(\"HTTP_PROXY\")\n    nonce = random.random()\n    with open(\"/etc/hosts\") as hosts:\n        hosts.read()\n    sys.stdout.write(\"get\\n\")\n    return http.client.HTTPSConnection(url)\n",
+    );
+    tree.write(
+        "site-packages/wirey-0.1.dist-info/METADATA",
+        "Metadata-Version: 2.1\nName: wirey\nVersion: 0.1\n",
+    );
+    tree.write(
+        "site-packages/wirey/__init__.py",
+        "import os\nimport socket\n\n\ndef get(host):\n    home = os.environ.get(\"HOME\")\n    return socket.create_connection((host, 80))\n",
+    );
+    tree.write(
+        "app/calls.py",
+        "import heavy\nimport wirey\n\n\ndef fetch(url):\n    return heavy.get(url)\n\n\ndef speak(host):\n    return wirey.get(host)\n",
+    );
+    tree
+}
+
+/// The capabilities `census` found `place` a way of.
+fn ways_of(census: &CapabilityCensus, place: &str) -> Vec<String> {
+    census
+        .capabilities
+        .iter()
+        .filter(|found| found.ways.iter().any(|way| way.place == place))
+        .map(|found| found.name.clone())
+        .collect()
+}
+
+#[test]
+fn a_call_of_a_packages_name_carries_only_the_heaviest_capability_it_fits() {
+    let tree = heavy_and_wirey("weight");
+    let taken = take(&tree.app(), None);
+    // What the call reaches is all of it.
+    let calls = taken
+        .files
+        .iter()
+        .find(|file| file.path == "calls.py")
+        .expect("calls.py");
+    let mut effects: Vec<&str> = calls
+        .facts
+        .effects
+        .iter()
+        .filter(|site| site.name == "get" && site.module == "heavy")
+        .map(|site| site.effect.as_str())
+        .collect();
+    effects.sort_unstable();
+    assert_eq!(
+        effects,
+        ["env", "fs.read", "net.http", "random", "stream"],
+        "{:?}",
+        calls.facts.effects
+    );
+    // And it is one kind of work: HTTP.
+    let census = census(&taken);
+    assert_eq!(ways_of(&census, "calls.py::fetch"), ["http"]);
+    // The socket of its own is other network, and not configuration.
+    assert_eq!(ways_of(&census, "calls.py::speak"), ["network"]);
+    // A door of the runtime's own is as it was: the fixture's
+    // `elsewhere` reads the environment through `os.getenv`.
+    assert!(ways_of(&census, "main.py::elsewhere").contains(&"config".to_string()));
+}
+
+#[test]
+fn a_folder_says_a_package_is_http_and_its_calls_are_http_and_no_other_network() {
+    let tree = heavy_and_wirey("claims");
+    let taken = take(&tree.app(), None);
+    let project = Project::parse(
+        "[[capability]]\nname = \"http\"\npackages = [\"wirey\"]\n\n[dependencies]\npython = [\"../site-packages\"]\n",
+    )
+    .expect("rules");
+    let (shipped, _) = Capabilities::load(languages().packs());
+    let (capabilities, problems) = shipped.over(&project);
+    assert_eq!(problems, Vec::<String>::new());
+    let http = capabilities.get("http").expect("http");
+    assert_eq!(http.packages, ["wirey"]);
+    assert_eq!(http.claimed(), ["net"]);
+    let all = summaries(&taken.files, &[], &Bounds::default());
+    let census =
+        capability_census_of(&taken.files, &all, &capabilities, &taken.packages, &taken.left);
+    assert_eq!(ways_of(&census, "calls.py::speak"), ["http"]);
+    assert_eq!(ways_of(&census, "calls.py::fetch"), ["http"]);
+    let speak = way(found(&census, "http"), "calls.py::speak");
+    assert_eq!((speak.via.as_str(), speak.from), ("wirey", ViaFrom::Package));
+    // Claims that name what the package does not reach claim nothing.
+    let project = Project::parse(
+        "[[capability]]\nname = \"http\"\npackages = [\"wirey\"]\nclaims = [\"db\"]\n",
+    )
+    .expect("rules");
+    let (capabilities, _) = shipped.over(&project);
+    let census =
+        capability_census_of(&taken.files, &all, &capabilities, &taken.packages, &taken.left);
+    assert_eq!(ways_of(&census, "calls.py::speak"), ["network"]);
+}
