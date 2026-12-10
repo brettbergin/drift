@@ -69,6 +69,14 @@ struct LauncherGateTests {
         #expect(ran.said == "<check>\n<--staged>\n<--base>\n<HEAD>\n")
     }
 
+    @Test("drift capabilities hands what follows to the helper's capabilities")
+    func capabilities() throws {
+        let drift = try StandIn(status: 1)
+        let ran = try drift.launch(["capabilities", "sync", "--check"])
+        #expect(ran.status == 1)
+        #expect(ran.said == "<capabilities>\n<sync>\n<--check>\n")
+    }
+
     @Test("drift gate hands what follows to the helper's gate, standard input too")
     func gate() throws {
         let drift = try StandIn(status: 0)

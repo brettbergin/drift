@@ -1,0 +1,1219 @@
+//! `drift capabilities`: how a folder does each capability today, and
+//! choosing one way of it (docs/capabilities.md, docs/gate.md).
+//!
+//! - With no word after it, the census (`flow.capabilities_start`):
+//!   each capability the folder does, ranked by spread, with its ways
+//!   grouped by what they go through, and whether drift is sure of each.
+//! - `explain FILE:LINE`: what the line does that carries a capability,
+//!   how drift knows it, and what a requirement says of it there.
+//! - `sync`: writes `.drift/effects.lock` from what the folder's
+//!   packages are read to do (`flow.lock_write`), and says what changed;
+//!   with `--check`, writes nothing, and exits 1 if it would change.
+//! - `choose CAP=PLACE[,PLACE]`: makes the places the one way of the
+//!   capability (`flow.capabilities_promote`): the capability and its
+//!   requirement in `.drift/flow.toml`, the lock where it is needed, and
+//!   what breaks it today accepted as debt, so only what is new blocks.
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use drift_kernel::Engine;
+use serde_json::{Value, json};
+
+use crate::check::{self, ASSERTIONS};
+use crate::resources::{self, Asked};
+use crate::{EXIT_BAD, EXIT_BLOCKED, EXIT_CLEAN};
+
+/// What `drift capabilities --help` says.
+pub const USAGE: &str = "\
+drift capabilities: how a folder does each capability today, and
+choosing one way of it.
+
+Usage: drift capabilities [PATH] [options]
+       drift capabilities explain FILE:LINE [PATH] [options]
+       drift capabilities sync [PATH] [--check] [--live] [options]
+       drift capabilities choose CAP=PLACE[,PLACE] [PATH] [options]
+
+With no word, the census: each capability the folder does (calling out
+over HTTP, reading its configuration, running programs), the most
+spread first, and every way it does each, grouped by what it goes
+through. A way drift is not sure of is said so.
+
+  explain FILE:LINE   what the line does that carries a capability, how
+                      drift knows (the door, or the package and how its
+                      effect is known), and what a requirement says there
+  sync                write .drift/effects.lock from what the folder's
+                      packages are read to do, and say what changed
+    --check           write nothing; exit 1 if the lock would change
+    --live            read every installed package again, not only what
+                      the lock lacks
+  choose CAP=PLACE    make PLACE (a way's place as the census lists it,
+                      app/net/client.py::request, or files by glob) the
+                      one way of CAP: the capability and its requirement
+                      are written to .drift/flow.toml, the lock where a
+                      package's calls are to hold, and what breaks it
+                      today is accepted in .drift/accepted.toml, so only
+                      what is new blocks
+    --package NAME    a package whose calls are CAP and nothing else it
+                      claims (httpx is HTTP); may be given more than once
+    --no-accept       accept nothing: what breaks it today blocks
+    --no-unrecorded   a call of a package the lock does not record breaks
+                      the requirement too
+    --dry-run         write nothing; say what would be written
+
+  --capability NAME   only this capability (the census)
+  --all               every way, and the quiet capabilities too
+  --json              as JSON
+  --packs DIR         the language packs (or DRIFT_PACKS)
+  --grammars DIR      their built grammars (or DRIFT_GRAMMARS)
+  -h, --help          this
+
+Exit status: 0 done; 1 sync --check found the lock would change; 2 the
+folder or what was asked cannot be read, or a choice names a place
+where nothing carries the capability.
+";
+
+/// How many ways of a capability are listed without `--all`.
+const MOST_WAYS: u64 = 10;
+/// How many are asked for at a time with `--all`.
+const PAGE: u64 = 200;
+
+/// What `drift capabilities` is asked to do.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Doing {
+    /// The census.
+    #[default]
+    Census,
+    /// `explain FILE:LINE`.
+    Explain {
+        /// The file, as given.
+        file: String,
+        /// The line, from 1.
+        line: u64,
+    },
+    /// `sync`.
+    Sync,
+    /// `choose CAP=PLACE`.
+    Choose(Vec<(String, Vec<String>)>),
+}
+
+/// What was asked.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// What to do.
+    pub doing: Doing,
+    /// The folder, as given.
+    pub path: Option<PathBuf>,
+    /// `--capability`.
+    pub capability: Option<String>,
+    /// `--all`.
+    pub all: bool,
+    /// `--json`.
+    pub json: bool,
+    /// `--check`, for sync.
+    pub check: bool,
+    /// `--live`, for sync.
+    pub live: bool,
+    /// `--package`, for choose.
+    pub packages: Vec<String>,
+    /// `--no-accept`, for choose.
+    pub no_accept: bool,
+    /// `--no-unrecorded`, for choose.
+    pub no_unrecorded: bool,
+    /// `--dry-run`, for choose.
+    pub dry_run: bool,
+    /// `--packs` and `--grammars`.
+    pub resources: Asked,
+    /// `--help`.
+    pub help: bool,
+}
+
+impl Options {
+    /// Reads `args`, with `capabilities` left out.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with them, for a person.
+    pub fn parse(args: &[String]) -> Result<Self, String> {
+        let mut options = Self::default();
+        let mut args = args.iter().peekable();
+        match args.peek().map(|word| word.as_str()) {
+            Some("explain") => {
+                args.next();
+                let at = args
+                    .next()
+                    .ok_or("explain needs a place: FILE:LINE, as app/sync.py:4")?;
+                let (file, line) = at
+                    .rsplit_once(':')
+                    .and_then(|(file, line)| Some((file, line.parse::<u64>().ok()?)))
+                    .filter(|(file, line)| !file.is_empty() && *line > 0)
+                    .ok_or_else(|| {
+                        format!("explain takes FILE:LINE, as app/sync.py:4, not {at:?}")
+                    })?;
+                options.doing = Doing::Explain {
+                    file: file.to_string(),
+                    line,
+                };
+            }
+            Some("sync") => {
+                args.next();
+                options.doing = Doing::Sync;
+            }
+            Some("choose") => {
+                args.next();
+                let said = args
+                    .next()
+                    .ok_or("choose needs CAP=PLACE, as http=app/net/client.py::request")?;
+                options.doing = Doing::Choose(Vec::new());
+                options.chosen(said)?;
+            }
+            _ => {}
+        }
+        while let Some(arg) = args.next() {
+            let mut value = |name: &str| {
+                args.next()
+                    .cloned()
+                    .ok_or_else(|| format!("{name} needs a value"))
+            };
+            match arg.as_str() {
+                "-h" | "--help" => options.help = true,
+                "--all" => options.all = true,
+                "--json" => options.json = true,
+                "--check" => options.check = true,
+                "--live" => options.live = true,
+                "--no-accept" => options.no_accept = true,
+                "--no-unrecorded" => options.no_unrecorded = true,
+                "--dry-run" | "-n" => options.dry_run = true,
+                "--capability" => options.capability = Some(value("--capability")?),
+                "--package" => options.packages.push(value("--package")?),
+                "--packs" => options.resources.packs = Some(value("--packs")?.into()),
+                "--grammars" => options.resources.grammars = Some(value("--grammars")?.into()),
+                other if matches!(options.doing, Doing::Choose(_)) && other.contains('=') => {
+                    options.chosen(other)?;
+                }
+                other if other.starts_with('-') && other != "-" => {
+                    return Err(format!("{other} is not an option of drift capabilities"));
+                }
+                path => {
+                    if options.path.is_some() {
+                        return Err("drift capabilities takes one folder".into());
+                    }
+                    options.path = Some(path.into());
+                }
+            }
+        }
+        let only = |what: &str, asked: bool, fits: bool| {
+            if asked && !fits {
+                Err(format!("{what} is not an option here"))
+            } else {
+                Ok(())
+            }
+        };
+        let choosing = matches!(options.doing, Doing::Choose(_));
+        only("--check", options.check, options.doing == Doing::Sync)?;
+        only("--live", options.live, options.doing == Doing::Sync)?;
+        only("--package", !options.packages.is_empty(), choosing)?;
+        only("--no-accept", options.no_accept, choosing)?;
+        only("--no-unrecorded", options.no_unrecorded, choosing)?;
+        only("--dry-run", options.dry_run, choosing)?;
+        Ok(options)
+    }
+
+    /// Takes one `CAP=PLACE[,PLACE]`.
+    fn chosen(&mut self, said: &str) -> Result<(), String> {
+        let wrong =
+            || format!("choose takes CAP=PLACE, as http=app/net/client.py::request, not {said:?}");
+        let (capability, places) = said.split_once('=').ok_or_else(wrong)?;
+        let capability = capability.trim();
+        let places: Vec<String> = places
+            .split(',')
+            .map(|place| place.trim().to_string())
+            .filter(|place| !place.is_empty())
+            .collect();
+        if capability.is_empty() || places.is_empty() {
+            return Err(wrong());
+        }
+        let Doing::Choose(chosen) = &mut self.doing else {
+            return Err(wrong());
+        };
+        match chosen.iter_mut().find(|(had, _)| had == capability) {
+            Some((_, had)) => had.extend(places),
+            None => chosen.push((capability.to_string(), places)),
+        }
+        Ok(())
+    }
+}
+
+fn run(engine: &mut Engine, name: &str, args: Value) -> Result<Value, String> {
+    engine
+        .run(name, args)
+        .map_err(|error| format!("{name}: {}", error.message))
+}
+
+fn word(value: &Value) -> &str {
+    value.as_str().unwrap_or("")
+}
+
+fn each(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+
+fn number(value: &Value) -> u64 {
+    value.as_u64().unwrap_or(0)
+}
+
+fn counted(count: u64, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+/// An engine with the folder open.
+struct Opened {
+    engine: Engine,
+    workspace: u64,
+    folder: PathBuf,
+}
+
+fn open(options: &Options) -> Result<Opened, String> {
+    let folder = check::folder_of(&check::Options {
+        path: options.path.clone(),
+        ..check::Options::default()
+    })
+    .map_err(|why| why.0)?;
+    let resources = resources::find(
+        &options.resources,
+        |name| std::env::var(name).ok(),
+        std::env::current_exe().ok().as_deref(),
+    );
+    if let Some(missing) = resources.missing() {
+        return Err(missing);
+    }
+    let mut engine = Engine::new();
+    run(
+        &mut engine,
+        "syntax.configure",
+        json!({"packs": resources.packs, "grammars": resources.grammars}),
+    )
+    .map_err(|why| format!("the language packs could not be read: {why}"))?;
+    crate::drive::keep_findings(&mut engine);
+    let workspace = run(&mut engine, "workspace.open", json!({"path": folder}))?["id"]
+        .as_u64()
+        .ok_or("workspace.open gave no folder")?;
+    run(
+        &mut engine,
+        "workspace.wait",
+        json!({"workspace": workspace}),
+    )?;
+    Ok(Opened {
+        engine,
+        workspace,
+        folder,
+    })
+}
+
+/// Takes the census, over a summary that is done when one is given.
+fn census(opened: &mut Opened, summary: Option<u64>) -> Result<u64, String> {
+    let mut args = json!({"workspace": opened.workspace});
+    if let Some(summary) = summary {
+        args["summary"] = json!(summary);
+    }
+    let id = run(&mut opened.engine, "flow.capabilities_start", args)?["capabilities"]
+        .as_u64()
+        .ok_or("flow.capabilities_start gave no census")?;
+    run(
+        &mut opened.engine,
+        "flow.capabilities_wait",
+        json!({"capabilities": id}),
+    )?;
+    Ok(id)
+}
+
+/// The census as it is polled: each capability, with every way when
+/// `all`, page by page.
+fn polled(
+    engine: &mut Engine,
+    id: u64,
+    capability: Option<&str>,
+    all: bool,
+) -> Result<Value, String> {
+    let mut args = json!({"capabilities": id, "limit": if all { PAGE } else { MOST_WAYS }});
+    if let Some(capability) = capability {
+        args["capability"] = json!(capability);
+    }
+    let mut found = run(engine, "flow.capabilities_poll", args)?;
+    if !all {
+        return Ok(found);
+    }
+    let names: Vec<String> = each(&found["capabilities"])
+        .iter()
+        .filter(|one| number(&one["more"]) > 0)
+        .map(|one| word(&one["name"]).to_string())
+        .collect();
+    for name in names {
+        let mut offset = PAGE;
+        loop {
+            let page = run(
+                engine,
+                "flow.capabilities_poll",
+                json!({"capabilities": id, "capability": name, "offset": offset, "limit": PAGE}),
+            )?;
+            let Some(more) = page["capabilities"].get(0).cloned() else {
+                break;
+            };
+            let Some(into) = found["capabilities"]
+                .as_array_mut()
+                .and_then(|all| all.iter_mut().find(|one| one["name"] == json!(name)))
+            else {
+                break;
+            };
+            for group in each(&more["groups"]) {
+                let groups = into["groups"].as_array_mut();
+                let Some(groups) = groups else { break };
+                match groups
+                    .iter_mut()
+                    .find(|had| had["via"] == group["via"] && had["from"] == group["from"])
+                {
+                    Some(had) => {
+                        if let Some(ways) = had["ways"].as_array_mut() {
+                            ways.extend(each(&group["ways"]).iter().cloned());
+                        }
+                    }
+                    None => groups.push(group.clone()),
+                }
+            }
+            into["more"] = more["more"].clone();
+            if number(&more["more"]) == 0 {
+                break;
+            }
+            offset += PAGE;
+        }
+    }
+    Ok(found)
+}
+
+/// How a way is called, on its line.
+fn called(way: &Value) -> String {
+    if way["kind"] == "wrapper" {
+        let mut said = counted(number(&way["callers"]), "caller", "callers");
+        let unsure = number(&way["unsure_callers"]);
+        if unsure > 0 {
+            let _ = write!(said, " ({unsure} not sure)");
+        }
+        said
+    } else {
+        "direct".to_string()
+    }
+}
+
+fn way_said(way: &Value) -> String {
+    if way["function"].is_null() {
+        format!("{} (top level)", word(&way["file"]))
+    } else {
+        word(&way["place"]).to_string()
+    }
+}
+
+/// What a group goes through, in words.
+fn through(group: &Value) -> String {
+    let via = word(&group["via"]);
+    let from = word(&group["from"]);
+    let language = word(&group["language"]);
+    match (via, from) {
+        ("", "pointed") => "functions a person pointed at".to_string(),
+        ("", _) => format!("{language}'s own names"),
+        (via, "package") => match group["version"].as_str() {
+            Some(version) => format!("{via} {version} (a package)"),
+            None => format!("{via} (a package)"),
+        },
+        (via, "native") => format!("{via} (compiled)"),
+        (via, _) => format!("{via} ({language}'s runtime)"),
+    }
+}
+
+/// The census as a person reads it.
+#[must_use]
+pub fn census_text(folder: &str, found: &Value, all: bool) -> String {
+    let mut out = String::new();
+    let _ = write!(
+        out,
+        "drift capabilities: how {folder} does each capability today ({} read",
+        counted(number(&found["files"]), "file", "files")
+    );
+    let left_out = number(&found["tests_left_out"]);
+    if left_out > 0 {
+        let _ = write!(
+            out,
+            ", {} left out",
+            counted(left_out, "test file", "test files")
+        );
+    }
+    out.push_str(").\n");
+    let capabilities = each(&found["capabilities"]);
+    let quiet = capabilities
+        .iter()
+        .filter(|one| one["quiet"] == json!(true))
+        .count();
+    if capabilities.is_empty() {
+        out.push_str("\nNothing here carries a capability drift knows.\n");
+        return out;
+    }
+    for capability in capabilities {
+        if capability["quiet"] == json!(true) && !all {
+            continue;
+        }
+        let total = number(&capability["ways_total"]);
+        let sure = number(&capability["ways_sure"]);
+        let _ = writeln!(
+            out,
+            "\n{} ({}): {}, {} sure, through {}, in {}{}",
+            word(&capability["title"]),
+            word(&capability["name"]),
+            counted(total, "way", "ways"),
+            sure,
+            counted(number(&capability["vias"]), "thing", "things"),
+            counted(number(&capability["files"]), "file", "files"),
+            if capability["quiet"] == json!(true) {
+                " (quiet)"
+            } else {
+                ""
+            }
+        );
+        let sanctioned = each(&capability["sanctioned"]);
+        if !sanctioned.is_empty() {
+            let places: Vec<&str> = sanctioned.iter().map(word).collect();
+            let _ = writeln!(out, "  sanctioned: {}", places.join(", "));
+        }
+        let mut index = 0;
+        for group in each(&capability["groups"]) {
+            let ways = each(&group["ways"]);
+            if ways.is_empty() {
+                continue;
+            }
+            let _ = writeln!(
+                out,
+                "  through {}: {}",
+                through(group),
+                counted(number(&group["total"]), "way", "ways")
+            );
+            for way in ways {
+                index += 1;
+                let mut marks = Vec::new();
+                if way["sanctioned"] == json!(true) {
+                    marks.push("sanctioned".to_string());
+                }
+                marks.push(if way["sure"] == json!(true) {
+                    "sure".to_string()
+                } else {
+                    "not sure".to_string()
+                });
+                let _ = writeln!(
+                    out,
+                    "    {index:>2}. {}   {}   {}",
+                    way_said(way),
+                    called(way),
+                    marks.join(", ")
+                );
+            }
+        }
+        let more = number(&capability["more"]);
+        if more > 0 {
+            let _ = writeln!(
+                out,
+                "      and {} more (--all lists them)",
+                counted(more, "way", "ways")
+            );
+        }
+    }
+    if quiet > 0 && !all {
+        let _ = writeln!(
+            out,
+            "\nAnd {} every program does (logging, the clock): --all lists them.",
+            counted(quiet as u64, "quiet capability", "quiet capabilities")
+        );
+    }
+    let example = capabilities
+        .iter()
+        .find(|one| one["quiet"] != json!(true) && number(&one["ways_total"]) > 1)
+        .and_then(|one| {
+            let way = each(&one["groups"])
+                .iter()
+                .flat_map(|group| each(&group["ways"]))
+                .find(|way| way["kind"] == "wrapper")?;
+            Some(format!("{}={}", word(&one["name"]), word(&way["place"])))
+        });
+    if let Some(example) = example {
+        let _ = writeln!(
+            out,
+            "\nTo make one way the only way: drift capabilities choose {example}"
+        );
+    }
+    out
+}
+
+fn census_main(options: &Options) -> Result<(String, i32), String> {
+    let mut opened = open(options)?;
+    let id = census(&mut opened, None)?;
+    let found = polled(
+        &mut opened.engine,
+        id,
+        options.capability.as_deref(),
+        options.all,
+    )?;
+    for problem in each(&found["problems"]) {
+        eprintln!("drift capabilities: warning: {}", word(problem));
+    }
+    let folder = opened.folder.to_string_lossy().into_owned();
+    if options.json {
+        let report = json!({
+            "schema": 1,
+            "drift": drift_kernel::version(),
+            "folder": folder,
+            "files": found["files"],
+            "tests_left_out": found["tests_left_out"],
+            "capabilities": found["capabilities"],
+            "problems": found["problems"],
+        });
+        return Ok((pretty(&report), EXIT_CLEAN));
+    }
+    Ok((census_text(&folder, &found, options.all), EXIT_CLEAN))
+}
+
+fn pretty(value: &Value) -> String {
+    let mut text = serde_json::to_string_pretty(value).unwrap_or_default();
+    text.push('\n');
+    text
+}
+
+/// The file as the folder names it.
+fn from_folder(file: &str, folder: &std::path::Path) -> String {
+    let path = std::path::Path::new(file);
+    let whole = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|here| here.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let whole = std::fs::canonicalize(&whole).unwrap_or(whole);
+    match whole.strip_prefix(folder) {
+        Ok(inside) => inside.to_string_lossy().replace('\\', "/"),
+        Err(_) => file.trim_start_matches("./").to_string(),
+    }
+}
+
+fn explain_main(options: &Options, file: &str, line: u64) -> Result<(String, i32), String> {
+    let mut opened = open(options)?;
+    let file = from_folder(file, &opened.folder);
+    let text = std::fs::read_to_string(opened.folder.join(&file))
+        .map_err(|why| format!("{file}: {why}"))?;
+    let Some(written) = text
+        .lines()
+        .nth(usize::try_from(line - 1).unwrap_or(usize::MAX))
+    else {
+        return Err(format!("{file} has no line {line}"));
+    };
+    let summary = run(
+        &mut opened.engine,
+        "flow.summary_start",
+        json!({"workspace": opened.workspace}),
+    )?["summary"]
+        .as_u64()
+        .ok_or("flow.summary_start gave no summary")?;
+    run(
+        &mut opened.engine,
+        "flow.summary_wait",
+        json!({"summary": summary}),
+    )?;
+    let id = census(&mut opened, Some(summary))?;
+    let found = polled(&mut opened.engine, id, None, true)?;
+    // Each site of a way of the file on the line, with its capability.
+    let mut carried: Vec<Value> = Vec::new();
+    for capability in each(&found["capabilities"]) {
+        for group in each(&capability["groups"]) {
+            for way in each(&group["ways"]) {
+                if word(&way["file"]) != file {
+                    continue;
+                }
+                for site in each(&way["shown"]) {
+                    if number(&site["at"]["line"]) + 1 == line {
+                        carried.push(json!({
+                            "capability": capability["name"],
+                            "title": capability["title"],
+                            "quiet": capability["quiet"],
+                            "way": way["place"],
+                            "sanctioned": way["sanctioned"],
+                            "site": site,
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    // How drift knows: the chain of what the line calls to its door.
+    let column = written.chars().take_while(|c| c.is_whitespace()).count();
+    let why = run(
+        &mut opened.engine,
+        "flow.why",
+        json!({"summary": summary, "file": file, "line": line - 1, "column": column}),
+    )
+    .unwrap_or(Value::Null);
+    let mut chains: Vec<Value> = Vec::new();
+    let effects = if why["call"].is_object() {
+        each(&why["call"]["effects"]).to_vec()
+    } else {
+        each(&why["function"]["effects"])
+            .iter()
+            .filter(|effect| {
+                let first = &effect["chain"][0];
+                let at = if first.is_object() {
+                    &first["at"]
+                } else {
+                    &effect["door"]["at"]
+                };
+                at.is_object() && number(&at["line"]) + 1 == line
+            })
+            .cloned()
+            .collect()
+    };
+    for effect in &effects {
+        chains.push(json!({
+            "effect": effect["effect"],
+            "sure": effect["sure"],
+            "lines": effect["lines"],
+        }));
+    }
+    // What the requirements say of it there.
+    let check = run(
+        &mut opened.engine,
+        "arch.start",
+        json!({"workspace": opened.workspace}),
+    )?["check"]
+        .as_u64()
+        .ok_or("arch.start gave no check")?;
+    run(&mut opened.engine, "arch.wait", json!({"check": check}))?;
+    let checked = run(&mut opened.engine, "arch.poll", json!({"check": check}))?;
+    let broken: Vec<Value> = each(&checked["broken"])
+        .iter()
+        .filter(|broken| {
+            word(&broken["file"]) == file
+                && number(&broken["at"]["line"]) + 1 == line
+                && broken["capability"].is_object()
+        })
+        .cloned()
+        .collect();
+    let requirements: Vec<Value> = each(&checked["requirements"])
+        .iter()
+        .filter(|requirement| !requirement["capability"].is_null())
+        .cloned()
+        .collect();
+    if options.json {
+        return Ok((
+            pretty(&json!({
+                "schema": 1,
+                "file": file,
+                "line": line,
+                "text": written.trim(),
+                "carries": carried,
+                "chains": chains,
+                "broken": broken,
+                "requirements": requirements,
+            })),
+            EXIT_CLEAN,
+        ));
+    }
+    let mut out = format!("{file}:{line}: {}\n", written.trim());
+    if carried.is_empty() && chains.is_empty() {
+        out.push_str("Nothing on this line carries a capability drift knows.\n");
+        return Ok((out, EXIT_CLEAN));
+    }
+    for one in &carried {
+        let site = &one["site"];
+        let callee = if word(&site["name"]).is_empty() {
+            word(&site["module"]).to_string()
+        } else if word(&site["module"]).is_empty() {
+            word(&site["name"]).to_string()
+        } else {
+            format!("{}.{}", word(&site["module"]), word(&site["name"]))
+        };
+        let _ = writeln!(
+            out,
+            "carries: {} ({}): {} reaches {}{}",
+            word(&one["capability"]),
+            word(&one["title"]),
+            callee,
+            word(&site["effect"]),
+            if site["sure"] == json!(true) && site["holds"] != json!(false) {
+                ""
+            } else {
+                " (not sure)"
+            }
+        );
+        if let Some(package) = site["package"].as_object() {
+            let how = match word(&site["origin"]) {
+                "lock" => "recorded in .drift/effects.lock",
+                "declared" => "declared in .drift/effects.lock by a person",
+                _ => "read where it is installed, not yet recorded (drift capabilities sync)",
+            };
+            let _ = writeln!(
+                out,
+                "  package: {}{}, {how}{}",
+                package.get("name").and_then(Value::as_str).unwrap_or(""),
+                package
+                    .get("version")
+                    .and_then(Value::as_str)
+                    .map(|version| format!(" {version}"))
+                    .unwrap_or_default(),
+                if site["certain"] == json!(false) {
+                    "; worked out through a call by a method's name inside it"
+                } else {
+                    ""
+                }
+            );
+        }
+        let _ = writeln!(
+            out,
+            "  in the way {}{}",
+            word(&one["way"]),
+            if one["sanctioned"] == json!(true) {
+                ", which is sanctioned"
+            } else {
+                ""
+            }
+        );
+    }
+    for chain in &chains {
+        let lines = each(&chain["lines"]);
+        if lines.is_empty() {
+            continue;
+        }
+        let _ = writeln!(
+            out,
+            "why {}{}:",
+            word(&chain["effect"]),
+            if chain["sure"] == json!(true) {
+                ""
+            } else {
+                " (not sure)"
+            }
+        );
+        for said in lines {
+            let _ = writeln!(out, "  {}", word(said));
+        }
+    }
+    for broken in &broken {
+        let carrying = &broken["capability"];
+        let state = if broken["accepted"] == json!(true) {
+            "accepted"
+        } else if broken["uncertain"] == json!(true) {
+            "not sure: does not block"
+        } else {
+            "blocks"
+        };
+        let _ = writeln!(
+            out,
+            "breaks \"{}\" ({state}): {}",
+            word(&broken["requirement"]),
+            word(&carrying["why"])
+        );
+        let uses: Vec<String> = each(&carrying["use"])
+            .iter()
+            .map(|way| match (way["file"].as_str(), way["line"].as_u64()) {
+                (Some(file), Some(line)) => {
+                    format!("{}, defined at {file}:{line}", word(&way["said"]))
+                }
+                _ => word(&way["said"]).to_string(),
+            })
+            .collect();
+        if !uses.is_empty() {
+            let _ = writeln!(out, "  use: {}", uses.join("; or "));
+        }
+    }
+    if broken.is_empty() {
+        for one in &carried {
+            let held: Vec<&Value> = requirements
+                .iter()
+                .filter(|requirement| requirement["capability"] == one["capability"])
+                .collect();
+            for requirement in held {
+                let _ = writeln!(
+                    out,
+                    "\"{}\" lets it be here (only in {})",
+                    word(&requirement["name"]),
+                    each(&requirement["only_in"])
+                        .iter()
+                        .map(word)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+        }
+    }
+    Ok((out, EXIT_CLEAN))
+}
+
+fn sync_main(options: &Options) -> Result<(String, i32), String> {
+    let mut opened = open(options)?;
+    let read = run(
+        &mut opened.engine,
+        "flow.packages_start",
+        json!({"workspace": opened.workspace, "live": options.live}),
+    )?["packages"]
+        .as_u64()
+        .ok_or("flow.packages_start gave no read")?;
+    run(
+        &mut opened.engine,
+        "flow.packages_wait",
+        json!({"packages": read}),
+    )?;
+    let wrote = run(
+        &mut opened.engine,
+        "flow.lock_write",
+        json!({"workspace": opened.workspace, "packages": read, "dry_run": options.check}),
+    )?;
+    let differs = wrote["differs"] == json!(true);
+    let exit = if options.check && differs {
+        EXIT_BLOCKED
+    } else {
+        EXIT_CLEAN
+    };
+    if options.json {
+        return Ok((pretty(&wrote), exit));
+    }
+    let lock = drift_flow::LOCK;
+    let mut out = String::new();
+    let lines = each(&wrote["changes"]["lines"]);
+    match (differs, options.check) {
+        (false, _) => {
+            let _ = writeln!(
+                out,
+                "drift capabilities sync: {lock} is as the packages are ({}).",
+                counted(number(&wrote["packages"]), "package", "packages")
+            );
+        }
+        (true, true) => {
+            let _ = writeln!(
+                out,
+                "drift capabilities sync: {lock} is not as the packages are; drift capabilities \
+                 sync would change it:"
+            );
+        }
+        (true, false) => {
+            let _ = writeln!(
+                out,
+                "drift capabilities sync: wrote {lock} ({}):",
+                counted(number(&wrote["packages"]), "package", "packages")
+            );
+        }
+    }
+    for line in lines {
+        let _ = writeln!(out, "  {}", word(line));
+    }
+    let unknown: Vec<&str> = each(&wrote["unknown"]).iter().map(word).collect();
+    if !unknown.is_empty() {
+        let _ = writeln!(
+            out,
+            "Not installed here and in no lock, so what they do is not known: {}",
+            unknown.join(", ")
+        );
+    }
+    if differs && !options.check {
+        let sealing = opened.folder.join(crate::owners::OWNERS).is_file();
+        if sealing {
+            let _ = writeln!(
+                out,
+                "This waits for a seal: it counts once an owner has read it and run: {}",
+                crate::seal::HOW
+            );
+        }
+    }
+    Ok((out, exit))
+}
+
+fn choose_main(
+    options: &Options,
+    chosen: &[(String, Vec<String>)],
+) -> Result<(String, i32), String> {
+    let mut opened = open(options)?;
+    let id = census(&mut opened, None)?;
+    let by = crate::init::who(&opened.folder);
+    let mut answers = Vec::new();
+    for (capability, places) in chosen {
+        let mut args = json!({
+            "capabilities": id,
+            "capability": capability,
+            "sanctioned": places,
+        });
+        if !options.packages.is_empty() {
+            args["packages"] = json!(options.packages);
+        }
+        if options.no_unrecorded {
+            args["no_unrecorded"] = json!(true);
+        }
+        let answer = if options.dry_run {
+            run(&mut opened.engine, "flow.capabilities_propose", args)
+        } else {
+            args["accept"] = json!(!options.no_accept);
+            args["by"] = json!(by);
+            run(&mut opened.engine, "flow.capabilities_promote", args)
+        }
+        .map_err(|why| format!("choose {capability}: {why}"))?;
+        answers.push(answer);
+    }
+    if options.json {
+        return Ok((
+            pretty(&json!({
+                "schema": 1,
+                "drift": drift_kernel::version(),
+                "folder": opened.folder.to_string_lossy(),
+                "dry_run": options.dry_run,
+                "chosen": answers,
+            })),
+            EXIT_CLEAN,
+        ));
+    }
+    let mut out = String::new();
+    for answer in &answers {
+        out.push_str(&choice_text(answer, options));
+    }
+    let wrote = answers
+        .iter()
+        .any(|answer| answer["wrote"]["flow"] == json!(true));
+    if options.dry_run {
+        out.push_str("\nNothing was written (--dry-run).\n");
+    } else if wrote {
+        if answers
+            .iter()
+            .any(|answer| answer["waits_for_seal"] == json!(true))
+        {
+            let _ = writeln!(
+                out,
+                "\nThis waits for a seal: it counts once an owner has read it and run: {}",
+                crate::seal::HOW
+            );
+        }
+        out.push_str("Only what is new blocks now; commit what was written in .drift.\n");
+    }
+    Ok((out, EXIT_CLEAN))
+}
+
+/// What choosing one way wrote, or would write.
+fn choice_text(answer: &Value, options: &Options) -> String {
+    let mut out = String::new();
+    let requirement = &answer["requirement"];
+    let places: Vec<&str> = each(&requirement["only_in"]).iter().map(word).collect();
+    let _ = writeln!(
+        out,
+        "\n{}: {} ({}) only in {}",
+        word(&requirement["name"]),
+        word(&answer["title"]),
+        word(&answer["capability"]),
+        places.join(" and ")
+    );
+    let _ = writeln!(out, "  Its message: {}", word(&requirement["message"]));
+    if let Some(already) = answer["already"].as_str() {
+        let _ = writeln!(out, "  Added to the requirement there was: {already}");
+    }
+    let _ = writeln!(
+        out,
+        "  {} {ASSERTIONS}:",
+        if options.dry_run {
+            "Would be written to"
+        } else {
+            "Written to"
+        }
+    );
+    for line in word(&answer["written"]).trim().lines() {
+        let _ = writeln!(out, "    {line}");
+    }
+    let lock = each(&answer["lock_changes"]);
+    if !lock.is_empty() {
+        let _ = writeln!(
+            out,
+            "  {} {}:",
+            if options.dry_run {
+                "Would be recorded in"
+            } else {
+                "Recorded in"
+            },
+            drift_flow::LOCK
+        );
+        for line in lock {
+            let _ = writeln!(out, "    {}", word(line));
+        }
+    }
+    let blocking = each(&answer["blocking"]);
+    let unsure = each(&answer["not_sure"]);
+    let _ = writeln!(
+        out,
+        "  Today: {} would block, {} drift is not sure of, {} inside the way",
+        counted(blocking.len() as u64, "call", "calls"),
+        unsure.len(),
+        number(&answer["allowed"])
+    );
+    for broken in blocking.iter().chain(unsure) {
+        let within = match broken["function"].as_str() {
+            Some(name) if !name.is_empty() => format!(" in {name}"),
+            _ => String::new(),
+        };
+        let _ = writeln!(
+            out,
+            "    {}{within}  {}{}",
+            word(&broken["where"]),
+            word(&broken["callee"]),
+            if broken["holds"] == json!(true) {
+                ""
+            } else {
+                " (not sure)"
+            }
+        );
+    }
+    if !options.dry_run {
+        let accepted = number(&answer["wrote"]["accepted"]);
+        if options.no_accept {
+            out.push_str("  Nothing was accepted: what breaks it today blocks.\n");
+        } else if accepted > 0 {
+            let _ = writeln!(
+                out,
+                "  Accepted {} in {} as debt to pay down.",
+                counted(accepted, "break", "breaks"),
+                crate::accepted::ACCEPTED
+            );
+        }
+    }
+    out
+}
+
+/// `drift capabilities` with `args`: what it prints, and its exit
+/// status.
+#[must_use]
+pub fn main(args: &[String]) -> i32 {
+    let options = match Options::parse(args) {
+        Ok(options) => options,
+        Err(why) => {
+            eprintln!("drift capabilities: {why}\n\n{USAGE}");
+            return EXIT_BAD;
+        }
+    };
+    if options.help {
+        print!("{USAGE}");
+        return EXIT_CLEAN;
+    }
+    let done = match &options.doing {
+        Doing::Census => census_main(&options),
+        Doing::Explain { file, line } => explain_main(&options, file, *line),
+        Doing::Sync => sync_main(&options),
+        Doing::Choose(chosen) => choose_main(&options, chosen),
+    };
+    match done {
+        Ok((said, exit)) => {
+            print!("{said}");
+            exit
+        }
+        Err(why) => {
+            eprintln!("drift capabilities: {why}");
+            EXIT_BAD
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| (*word).to_string()).collect()
+    }
+
+    #[test]
+    fn what_is_asked_is_read() {
+        let census = Options::parse(&args(&["shop", "--capability", "http", "--all"])).unwrap();
+        assert_eq!(census.doing, Doing::Census);
+        assert_eq!(census.path, Some("shop".into()));
+        assert_eq!(census.capability.as_deref(), Some("http"));
+        assert!(census.all);
+        let explain = Options::parse(&args(&["explain", "app/sync.py:4", "--json"])).unwrap();
+        assert_eq!(
+            explain.doing,
+            Doing::Explain {
+                file: "app/sync.py".into(),
+                line: 4
+            }
+        );
+        assert!(Options::parse(&args(&["explain", "app/sync.py"])).is_err());
+        assert!(Options::parse(&args(&["explain", "app/sync.py:0"])).is_err());
+        let sync = Options::parse(&args(&["sync", "--check"])).unwrap();
+        assert_eq!(sync.doing, Doing::Sync);
+        assert!(sync.check);
+        assert!(Options::parse(&args(&["--check"])).is_err());
+        let choose = Options::parse(&args(&[
+            "choose",
+            "http=app/net/client.py::request, app/net/**",
+            "config=app/settings.py::setting",
+            "--package",
+            "httpx",
+            "--no-accept",
+        ]))
+        .unwrap();
+        assert_eq!(
+            choose.doing,
+            Doing::Choose(vec![
+                (
+                    "http".into(),
+                    vec!["app/net/client.py::request".into(), "app/net/**".into()]
+                ),
+                ("config".into(), vec!["app/settings.py::setting".into()]),
+            ])
+        );
+        assert_eq!(choose.packages, ["httpx"]);
+        assert!(choose.no_accept);
+        assert!(Options::parse(&args(&["choose", "http"])).is_err());
+        assert!(Options::parse(&args(&["choose"])).is_err());
+        assert!(Options::parse(&args(&["--package", "httpx"])).is_err());
+    }
+
+    #[test]
+    fn the_census_reads_at_a_glance() {
+        let way = |place: &str, kind: &str, callers: u64, sure: bool, sanctioned: bool| {
+            let (file, function) = place.split_once("::").unwrap_or((place, ""));
+            json!({"kind": kind, "file": file, "place": place,
+                   "function": if function.is_empty() { Value::Null } else { json!(function) },
+                   "callers": callers, "unsure_callers": 0, "sure": sure,
+                   "sanctioned": sanctioned})
+        };
+        let found = json!({
+            "files": 9, "tests_left_out": 1,
+            "capabilities": [
+                {"name": "http", "title": "Calls out over HTTP", "quiet": false,
+                 "ways_total": 3, "ways_sure": 2, "vias": 2, "files": 3, "more": 0,
+                 "sanctioned": ["app/net/client.py::request"],
+                 "groups": [
+                    {"via": "urllib.request", "language": "python", "from": "runtime", "total": 2,
+                     "ways": [way("app/net/client.py::request", "wrapper", 3, true, true),
+                              way("app/sync.py", "direct", 0, true, false)]},
+                    {"via": "loose", "language": "python", "from": "package", "version": "0.3",
+                     "total": 1, "ways": [way("app/feed.py::pull", "direct", 0, false, false)]},
+                 ]},
+                {"name": "logging", "title": "Logs", "quiet": true, "ways_total": 1,
+                 "ways_sure": 1, "vias": 1, "files": 1, "more": 0, "sanctioned": [],
+                 "groups": []},
+            ],
+        });
+        assert_eq!(
+            census_text("/shop", &found, false),
+            "drift capabilities: how /shop does each capability today (9 files read, 1 test \
+             file left out).\n\
+             \n\
+             Calls out over HTTP (http): 3 ways, 2 sure, through 2 things, in 3 files\n  \
+             sanctioned: app/net/client.py::request\n  \
+             through urllib.request (python's runtime): 2 ways\n     \
+             1. app/net/client.py::request   3 callers   sanctioned, sure\n     \
+             2. app/sync.py (top level)   direct   sure\n  \
+             through loose 0.3 (a package): 1 way\n     \
+             3. app/feed.py::pull   direct   not sure\n\
+             \n\
+             And 1 quiet capability every program does (logging, the clock): --all lists them.\n\
+             \n\
+             To make one way the only way: drift capabilities choose \
+             http=app/net/client.py::request\n"
+        );
+    }
+}
