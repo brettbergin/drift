@@ -498,8 +498,9 @@ try "$check" capabilities choose http=app/net/client.py::request,web/net.js::req
 gate_said 'one way to call out|would block|Accepted|Recorded' 4
 try "$check" capabilities choose config=app/config.py || bad "choose config"
 gate_said 'one way to read|Accepted' 2
-[ -f .drift/effects.lock ] && grep -q 'name = "fakehttp"' .drift/effects.lock \
-    || bad "the lock does not record fakehttp"
+if ! grep -q 'name = "fakehttp"' .drift/effects.lock 2>/dev/null; then
+    bad "the lock does not record fakehttp"
+fi
 try "$check" capabilities sync --check || bad "the lock is not as the packages are after choose"
 try "$check" gate seal --key "$work/owner_key" --yes || bad "the owner's seal of the capabilities"
 gate_said 'effects.lock|capability|[Ss]ealed' 4
