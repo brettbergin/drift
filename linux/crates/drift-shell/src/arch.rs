@@ -53,6 +53,10 @@ pub struct Requirement {
     /// How many the folder's `.drift/accepted.toml` accepts.
     #[serde(default)]
     pub accepted: u64,
+    /// The capability it holds to its places, if it is one over a
+    /// capability (`capability =`).
+    #[serde(default)]
+    pub capability: Option<String>,
 }
 
 impl Requirement {
@@ -71,6 +75,9 @@ impl Requirement {
 
     /// What breaks one of its kind, in a word: a path, a write, a call.
     fn breaks(&self, many: bool) -> &'static str {
+        if self.capability.is_some() {
+            return if many { "calls" } else { "call" };
+        }
         match (
             assertions::Kind::of(&self.from, self.through.as_deref(), self.calls.as_deref()),
             many,
@@ -120,7 +127,100 @@ pub struct Broken {
     pub shown: Option<String>,
     #[serde(default)]
     pub only_in: Vec<String>,
+    /// For a call that carries a capability where it may not be: what
+    /// it carries, why, and what to use.
+    #[serde(default)]
+    pub capability: Option<CapabilityBreak>,
     pub path: Path,
+}
+
+/// A way to do a capability its requirement sanctions, as a break
+/// says it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct Use {
+    #[serde(default)]
+    pub place: String,
+    /// What to call, as code writes it: `app.net.client.request`.
+    #[serde(default)]
+    pub said: String,
+    #[serde(default)]
+    pub file: Option<String>,
+    /// The line its name is on, from 1.
+    #[serde(default)]
+    pub line: Option<u64>,
+}
+
+impl Use {
+    /// What to call, and where it is defined if that is known.
+    #[must_use]
+    pub fn line(&self) -> String {
+        match (&self.file, self.line) {
+            (Some(file), Some(line)) => format!("{}, defined at {file}:{line}", self.said),
+            _ => self.said.clone(),
+        }
+    }
+}
+
+/// What `arch.poll` says of a call that carries a capability outside
+/// its places (docs/flow.md, "Only here", over a capability).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct CapabilityBreak {
+    /// The capability, by its name: `http`.
+    #[serde(default)]
+    pub capability: String,
+    #[serde(default)]
+    pub title: String,
+    /// What is called, to show.
+    #[serde(default)]
+    pub shown: String,
+    #[serde(default)]
+    pub only_in: Vec<String>,
+    /// The door or the package's name it goes out by.
+    #[serde(default)]
+    pub door: String,
+    /// How drift knows the call carries it, in words.
+    #[serde(default)]
+    pub why: String,
+    #[serde(default)]
+    pub holds: bool,
+    #[serde(default, rename = "use")]
+    pub uses: Vec<Use>,
+    #[serde(default)]
+    pub unrecorded_package: Option<String>,
+}
+
+impl CapabilityBreak {
+    /// The three lines `drift check` says under such a break:
+    /// `breaks:`, `why:` and `use:`.
+    #[must_use]
+    pub fn lines(&self) -> Vec<String> {
+        let breaks = match &self.unrecorded_package {
+            Some(package) => format!(
+                "unrecorded package {package}: .drift/effects.lock does not say what it does"
+            ),
+            None => format!(
+                "{} ({}): {} is called here, outside {}",
+                self.capability,
+                self.title,
+                self.shown,
+                self.only_in.join(", ")
+            ),
+        };
+        let uses = if self.unrecorded_package.is_some() {
+            "run drift capabilities sync, and seal what it writes".to_owned()
+        } else {
+            self.uses
+                .iter()
+                .map(Use::line)
+                .collect::<Vec<_>>()
+                .join("; or ")
+        };
+        let mut lines = vec![format!("breaks: {breaks}"), format!("why:    {}", self.why)];
+        if !uses.is_empty() {
+            lines.push(format!("use:    {uses}"));
+        }
+        lines
+    }
 }
 
 impl Broken {
@@ -145,6 +245,22 @@ impl Broken {
                 .unwrap_or_else(|| format!("{}:{}", self.file, self.at.line))
         )
     }
+}
+
+/// What `progress` says under a problem at `at` in `file` (from the
+/// folder's root): for a call that carries a capability where it may
+/// not be, the `breaks:`, `why:` and `use:` lines; nothing for any other.
+#[must_use]
+pub fn capability_lines(progress: &Progress, file: &str, at: Place) -> Vec<String> {
+    progress
+        .broken
+        .iter()
+        .filter(|broken| {
+            broken.file == file && broken.at.line == at.line && broken.at.column == at.column
+        })
+        .find_map(|broken| broken.capability.as_ref())
+        .map(CapabilityBreak::lines)
+        .unwrap_or_default()
 }
 
 /// How a check is getting on, and, once it is done, what it found.
@@ -331,6 +447,7 @@ mod tests {
             callee: None,
             shown: None,
             only_in: Vec::new(),
+            capability: None,
             said: format!(
                 "{requirement}: Flask request data at app.py:7 reaches here by calls, passing no auth"
             ),

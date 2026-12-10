@@ -157,7 +157,7 @@ fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         .requirements()
         .iter()
         .map(|requirement| {
-            json!({
+            let mut said = json!({
                 "name": requirement.name,
                 "from": requirement.from,
                 "to": requirement.to,
@@ -167,7 +167,14 @@ fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
                 "only_in": requirement.only_in,
                 "by": requirement.by,
                 "unknown": requirement.unknown(&every),
-            })
+            });
+            // Said only of one over a capability, so a window does not
+            // take it for a path's.
+            if let Some(capability) = &requirement.capability {
+                said["capability"] = json!(capability);
+                said["no_unrecorded"] = json!(requirement.no_unrecorded);
+            }
+            said
         })
         .collect();
     let look = project.look();

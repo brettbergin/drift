@@ -161,7 +161,14 @@ fn show(window: &Window, editor: &EditorView, x: f64, y: f64) {
         return;
     }
     let catalog = drift_shell::commands::catalog();
+    // Why Is This names what the line carries, where its own sites say.
+    let why = crate::flow::why_title(window);
     let title = |id: &str| {
+        if id == "flow.why_capability"
+            && let Some(why) = &why
+        {
+            return why.clone();
+        }
         catalog
             .iter()
             .find(|command| command.id == id)

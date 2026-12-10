@@ -7,6 +7,7 @@ pub mod assertions;
 pub mod bench;
 pub mod bench_fixtures;
 pub mod breadcrumbs;
+pub mod capabilities;
 pub mod chrome;
 pub mod columns;
 pub mod commands;

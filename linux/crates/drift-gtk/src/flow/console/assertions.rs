@@ -106,7 +106,7 @@ fn gate_program() -> Option<PathBuf> {
 }
 
 impl Console {
-    fn root(&self) -> Option<PathBuf> {
+    pub(super) fn root(&self) -> Option<PathBuf> {
         self.window
             .upgrade()
             .and_then(|window| window.workspace())
@@ -180,13 +180,13 @@ impl Console {
         });
     }
 
-    fn say(&self, text: &str) {
+    pub(super) fn say(&self, text: &str) {
         if let Some(window) = self.window.upgrade() {
             window.say(text);
         }
     }
 
-    fn tell(&self, heading: &str, body: &str) {
+    pub(super) fn tell(&self, heading: &str, body: &str) {
         if let Some(window) = self.window.upgrade() {
             adopt::tell(&window, heading, body);
         }
@@ -290,7 +290,7 @@ impl Console {
     }
 
     /// Something long to read, as a program printed it.
-    fn tell_long(&self, heading: &str, text: &str) {
+    pub(super) fn tell_long(&self, heading: &str, text: &str) {
         let Some(window) = self.window.upgrade() else {
             return;
         };
@@ -310,7 +310,7 @@ impl Console {
     /// Approve, and Start Sealing: signs the assertions as they are with
     /// the person's key, as `drift gate seal` does. It has no terminal to
     /// ask at: where the key needs one, it says so and how.
-    fn seal(self: &Rc<Self>, starting: bool) {
+    pub(super) fn seal(self: &Rc<Self>, starting: bool) {
         self.work(
             if starting {
                 "Starting to seal: your key may ask for you"
@@ -382,7 +382,7 @@ impl Console {
     }
 
     /// Whether the folder's assertions are sealed at all.
-    fn seals(&self) -> bool {
+    pub(super) fn seals(&self) -> bool {
         matches!(&self.stands.borrow().seal, Seal::Status(status) if status.state != "none")
     }
 
@@ -508,6 +508,10 @@ impl Console {
             let group = adw::PreferencesGroup::new();
             group.set_title("This Folder's");
             for requirement in &config.requirements {
+                if requirement.capability.is_some() {
+                    group.add(&self.held_row(requirement, checked));
+                    continue;
+                }
                 let key = format!("req|{}", requirement.name);
                 let draft = self
                     .assert_changing
@@ -1204,7 +1208,7 @@ impl Console {
         rows
     }
 
-    fn break_rows(
+    pub(super) fn break_rows(
         self: &Rc<Self>,
         checked: Option<&arch::Progress>,
         name: &str,
@@ -1490,7 +1494,7 @@ impl Console {
 
 /// A line that says what is being done, beside a spinner that turns
 /// while it is.
-fn working(said: &str) -> gtk::Box {
+pub(super) fn working(said: &str) -> gtk::Box {
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     line.add_css_class("drift-working");
     let spinner = gtk::Spinner::new();
@@ -1518,7 +1522,7 @@ const MOST_LINES: i32 = 4;
 /// libadwaita's whose title wraps anywhere costs a hundred times as
 /// much to lay out, which a list of hundreds makes into a window that
 /// does not answer.
-fn lines_row(
+pub(super) fn lines_row(
     first: &str,
     under: &[&str],
     prefix: Option<&gtk::Widget>,
@@ -1567,7 +1571,7 @@ fn lines_row(
 }
 
 /// Makes choosing `row` (a click on it, or Return) run `go`.
-fn goes(row: &adw::PreferencesRow, go: impl Fn() + 'static) {
+pub(super) fn goes(row: &adw::PreferencesRow, go: impl Fn() + 'static) {
     let go = Rc::new(go);
     row.set_activatable(true);
     let click = gtk::GestureClick::new();

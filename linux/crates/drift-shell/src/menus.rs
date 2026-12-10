@@ -219,6 +219,7 @@ const EDITOR_GROUPS: &[&[(&str, Needs)]] = &[
         ("flow.mark_sink", Needs::Name),
         ("flow.mark_check", Needs::Name),
         ("flow.sanction", Needs::Nothing),
+        ("flow.why_capability", Needs::Nothing),
     ],
     &[
         ("git.blame_line", Needs::Nothing),
@@ -441,6 +442,12 @@ mod tests {
         assert!(!ids.contains(&"git.stage_change"));
         assert!(ids.contains(&"edit.paste"));
         assert!(ids.contains(&"code.format"));
+        // Why Is This asks of the line, whatever is on it.
+        let flow = nothing
+            .iter()
+            .find(|group| group.contains(&"flow.sanction"))
+            .unwrap();
+        assert_eq!(flow.last(), Some(&"flow.why_capability"));
         // The going group is gone whole.
         assert_eq!(nothing[0], vec!["code.quick_fix", "code.format"]);
     }
