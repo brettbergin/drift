@@ -24,9 +24,32 @@ use serde_json::json;
 
 const ADA: &str = "ada@example.com";
 
+/// Points the checks this process runs at this checkout's packs and
+/// grammars. In this process the engine looks beside the test program,
+/// which is in a checkout only while the target folder is: with
+/// `CARGO_TARGET_DIR` elsewhere (CI's `/cache/target`), it would find
+/// no packs. Set once, to the same values, before any test reads them.
+fn resources() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        for (name, path) in [
+            ("DRIFT_PACKS", common::checkout().join("packs")),
+            ("DRIFT_GRAMMARS", common::checkout().join("build/grammars")),
+        ] {
+            if std::env::var_os(name).is_none() {
+                // SAFETY: every test here calls this first (most
+                // through `own`), and `Once` holds the others until it
+                // is done, so nothing reads the environment meanwhile.
+                unsafe { std::env::set_var(name, path) };
+            }
+        }
+    });
+}
+
 /// A repository whose one commit holds `app`, which says for itself
 /// where its hooks are and who its person is.
 fn own(app: &str) -> Repo {
+    resources();
     let repo = committed(app);
     let hooks = repo.root().join(".git/hooks");
     repo.git(&["config", "core.hooksPath", &hooks.to_string_lossy()]);
@@ -57,6 +80,7 @@ fn program() -> PathBuf {
 
 #[test]
 fn a_folder_in_no_checkout_says_so() {
+    resources();
     let folder = Repo::folder();
     let why = status::of(&folder.root()).unwrap_err();
     assert!(why.contains("is not in a checkout"), "{why}");
