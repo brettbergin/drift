@@ -233,3 +233,65 @@ fn a_package_imported_outside_the_one_way_at_adoption_is_held_to_no_place() {
     assert_eq!(ran.code, 0, "{ran:?}");
     assert_eq!(ran.json()["counts"]["blocking"], json!(0), "{ran:?}");
 }
+
+/// A way chosen as the folder is adopted, with calls that break it
+/// today and imports that stand: both are accepted, in the one file,
+/// and neither takes the other's entries out.
+#[test]
+fn a_way_chosen_at_adoption_keeps_its_debt_beside_the_imports_that_stand() {
+    let repo = Repo::new();
+    repo.write("app/__init__.py", "");
+    repo.write("app/net/__init__.py", "");
+    repo.write(
+        "app/net/client.py",
+        "import http.client\n\n\ndef request(host):\n    \
+         return http.client.HTTPSConnection(host).request(\"GET\", \"/\")\n",
+    );
+    repo.write(
+        "app/billing.py",
+        "import http.client\n\nimport legacything\n\n\ndef charge(host):\n    legacything.run()\n    \
+         return http.client.HTTPSConnection(host).request(\"POST\", \"/charge\")\n",
+    );
+    repo.write(
+        "app/old.py",
+        "import http.client\n\nfrom dusty import thing\n\n\ndef old(host):\n    thing()\n    \
+         return http.client.HTTPConnection(host).request(\"HEAD\", \"/\")\n",
+    );
+    repo.commit("the service");
+    let ran = repo.check(&[
+        "gate",
+        "init",
+        "--capability",
+        "http=app/net/client.py::request",
+    ]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let rules = repo.read(".drift/flow.toml");
+    assert!(rules.contains("capability = \"http\""), "{rules}");
+    assert!(rules.contains("imports = \"recorded\""), "{rules}");
+    let accepted = repo.read(".drift/accepted.toml");
+    let of = |requirement: &str| {
+        accepted
+            .lines()
+            .filter(|line| line.starts_with("requirement = ") && line.contains(requirement))
+            .count()
+    };
+    assert_eq!(
+        of("Packages are imported where they are recorded"),
+        2,
+        "{accepted}"
+    );
+    let entries = accepted.matches("[[accepted]]").count();
+    assert!(
+        entries >= 4,
+        "the calls that break the way are accepted too: {accepted}"
+    );
+    let ran = repo.check(&["check", "--json"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let report = ran.json();
+    assert_eq!(report["counts"]["blocking"], json!(0), "{report}");
+    assert_eq!(report["counts"]["accepted"], json!(entries), "{report}");
+    // The same with a family chosen beside it: nothing is taken out.
+    let ran = repo.check(&["gate", "init", "--json"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert_eq!(repo.read(".drift/accepted.toml"), accepted);
+}

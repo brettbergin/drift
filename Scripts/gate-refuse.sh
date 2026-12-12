@@ -726,6 +726,42 @@ setup "a check of the adopted folder, with nothing to compare with, is not 0" "$
 cd "$work" || exit 1
 cp -R -p "$shop" "$template" || exit 1
 
+# The same of an adoption in one step, which the folder above is not: a
+# way chosen by its capability as gate init runs, with calls that break
+# it today, beside imports of packages installed nowhere. Each is
+# accepted, and neither takes the other's entries out of
+# .drift/accepted.toml.
+adopted_at_once() {
+    mkdir -p "$work/at-once/app/net" && cd "$work/at-once" && git init -q -b main . || return 1
+    : > app/__init__.py
+    : > app/net/__init__.py
+    put app/net/client.py <<'PY'
+import http.client
+
+
+def request(host):
+    return http.client.HTTPSConnection(host).request("GET", "/")
+PY
+    put app/billing.py <<'PY'
+import http.client
+
+import legacything
+
+
+def charge(host):
+    legacything.run()
+    return http.client.HTTPSConnection(host).request("POST", "/charge")
+PY
+    git add -A && git commit -q -m "a service" || return 1
+    "$check" gate init --capability http=app/net/client.py::request || return 1
+    grep -q 'Packages are imported where they are recorded' .drift/accepted.toml || return 1
+    grep '^requirement = ' .drift/accepted.toml \
+        | grep -v 'Packages are imported where they are recorded' | grep -q . || return 1
+    "$check" check
+}
+setup "an adoption with a way chosen by its capability and imports that stand does not check clean" adopted_at_once
+cd "$work" || exit 1
+
 # ---------------------------------------------------- how a case ends
 # What a case got is left in $work/got (one word) and $work/why (the
 # line that says why), for the table.

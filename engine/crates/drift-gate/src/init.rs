@@ -1125,11 +1125,27 @@ pub fn run_init(
             json!({"workspace": workspace, "edits": edits}),
         )?;
     }
-    if write_it && accepted_after != accepted_before {
-        if let Some(parent) = accepted_path.parent() {
-            fs::create_dir_all(parent).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+    // What is accepted is added to the file as it is now, not as it
+    // was read before anything was written: a way chosen by its
+    // capability (`flow.capabilities_promote`, above) has written what
+    // breaks it there meanwhile, and those entries stay.
+    let accept = |entries: &[Accepted]| -> Result<(), String> {
+        let had = match fs::read_to_string(&accepted_path) {
+            Ok(text) => text,
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(why) => return Err(format!("{ACCEPTED}: {why}")),
+        };
+        let with = accepted::append(&had, entries).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+        if with != had {
+            if let Some(parent) = accepted_path.parent() {
+                fs::create_dir_all(parent).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+            }
+            fs::write(&accepted_path, with).map_err(|why| format!("{ACCEPTED}: {why}"))?;
         }
-        fs::write(&accepted_path, &accepted_after).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+        Ok(())
+    };
+    if write_it && accepted_after != accepted_before {
+        accept(&debt)?;
     }
     // Where this wrote that the folder holds its imports: what is
     // imported today that the lock will not record stands, accepted as
@@ -1141,17 +1157,7 @@ pub fn run_init(
         Vec::new()
     };
     if !imports_debt.is_empty() {
-        let had = if write_it {
-            accepted_after.as_str()
-        } else {
-            accepted_before.as_str()
-        };
-        let with =
-            accepted::append(had, &imports_debt).map_err(|why| format!("{ACCEPTED}: {why}"))?;
-        if let Some(parent) = accepted_path.parent() {
-            fs::create_dir_all(parent).map_err(|why| format!("{ACCEPTED}: {why}"))?;
-        }
-        fs::write(&accepted_path, with).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+        accept(&imports_debt)?;
     }
 
     // Whether the folder's assertions are sealed: what was written
