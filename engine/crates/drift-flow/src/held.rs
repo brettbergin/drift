@@ -15,14 +15,18 @@
 //! ([`Left::in_file`]: a file, or what a Rust file writes for its
 //! tests).
 //!
-//! **What blocks** is what holds ([`crate::EffectSite::holds`]): the
-//! call is sure to be of the door, and what the door does is the
-//! table's, worked out with no link by a name alone, or recorded in
-//! the folder's effects lock. A call that carries the capability and
-//! does not hold is said as not sure (`uncertain`), as a path drift
-//! cannot tell of is, and never blocks. A site whose door's package is
-//! a file of the folder's own (`import random` beside a `random.py`)
-//! is no door, and is not sure.
+//! **What blocks** is what holds ([`crate::EffectSite::holds`]): only
+//! a lookup. The call is sure to be of the door, and the door is in
+//! the runtime's table, or a person said what it does: declared it in
+//! the folder's effects lock, confirmed there the effect drift read
+//! of its package, or claimed the package for the capability. A call
+//! that carries the capability and does not hold is said as not sure
+//! (`uncertain`), as a path drift cannot tell of is, and never blocks;
+//! one that would hold once a person confirmed what drift read of its
+//! package says so, with the package and the effects to confirm
+//! ([`Carrying::unconfirmed`]). A site whose door's package is a file
+//! of the folder's own (`import random` beside a `random.py`) is no
+//! door, and is not sure.
 //!
 //! A capability no effect tells, whose functions a person pointed at
 //! (`functions`, with the look-alikes they confirmed), is held over
@@ -140,6 +144,44 @@ pub struct Carrying {
     /// `no_unrecorded`: that package.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unrecorded_package: Option<String>,
+    /// Of a call that does not hold and would once a person confirmed
+    /// what drift read of its package: what to confirm.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unconfirmed: Option<Unconfirmed>,
+}
+
+/// What a person would confirm for a call to hold: its package, the
+/// effects of it drift read the call to reach, and whether the lock
+/// records the name called.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Unconfirmed {
+    /// The package, by the name it is imported by.
+    pub package: String,
+    /// The effects to confirm of it, by their exact names. Empty where
+    /// what the call reaches is confirmed of the package already, and
+    /// the lock does not record the name called.
+    pub effects: Vec<String>,
+    /// Whether `.drift/effects.lock` records the name called. If not,
+    /// `drift capabilities sync` records it first.
+    pub recorded: bool,
+    /// What to run: `drift capabilities confirm pg db`.
+    pub command: String,
+}
+
+impl Unconfirmed {
+    fn new(package: String, effects: Vec<String>, recorded: bool) -> Self {
+        let command = if !recorded && effects.is_empty() {
+            "drift capabilities sync".to_string()
+        } else {
+            crate::unconfirmed::confirm_command(&package, &effects, recorded)
+        };
+        Self {
+            package,
+            effects,
+            recorded,
+            command,
+        }
+    }
 }
 
 impl Carrying {
@@ -187,6 +229,14 @@ struct OneCall<'a> {
     /// Whether a heavier guess sits beside what it certainly does
     /// ([`crate::CarriedBy::outweighed`]).
     outweighed: bool,
+    /// Whether a site of it would hold once a person confirmed what
+    /// drift read of its package.
+    would: bool,
+    /// The effects of its sites that would hold once confirmed and are
+    /// not.
+    awaiting: BTreeSet<String>,
+    /// Whether such a site is of a name the lock does not record.
+    unrecorded: bool,
 }
 
 /// What a requirement over a capability is broken by in `files`, and
@@ -327,18 +377,35 @@ pub fn check_capabilities(
                     }
                     let holding = of_file.holds(effects, at);
                     let outweighed = of_file.outweighed[at];
-                    match calls.iter_mut().find(|call| call.bytes == site.bytes) {
-                        Some(call) => {
+                    let would = of_file.would_hold(effects, at);
+                    let awaits = would && !holding;
+                    let call = match calls.iter_mut().position(|call| call.bytes == site.bytes) {
+                        Some(found) => {
+                            let call = &mut calls[found];
                             call.sites.push(site);
                             call.holding |= holding;
                             call.outweighed |= outweighed;
+                            call.would |= would;
+                            call
                         }
-                        None => calls.push(OneCall {
-                            bytes: site.bytes.clone(),
-                            sites: vec![site],
-                            holding,
-                            outweighed,
-                        }),
+                        None => {
+                            calls.push(OneCall {
+                                bytes: site.bytes.clone(),
+                                sites: vec![site],
+                                holding,
+                                outweighed,
+                                would,
+                                awaiting: BTreeSet::new(),
+                                unrecorded: false,
+                            });
+                            calls.last_mut().expect("just pushed")
+                        }
+                    };
+                    if awaits {
+                        if !site.confirmed {
+                            call.awaiting.insert(site.effect.clone());
+                        }
+                        call.unrecorded |= site.origin == Origin::Read;
                     }
                 }
             }
@@ -405,6 +472,7 @@ pub fn check_capabilities(
                     ),
                     sanctioned: ways.clone(),
                     unrecorded_package: Some((*package_name).to_string()),
+                    unconfirmed: None,
                 };
                 found.push((bytes.start, broken(requirement, file, &site, carrying)));
             }
@@ -460,7 +528,21 @@ pub fn check_capabilities(
                     indent: first.indent,
                     ..Site::default()
                 };
+                // What a person would confirm for it to hold.
+                let unconfirmed = (call.would && !call.holding && sure && !own).then(|| {
+                    Unconfirmed::new(
+                        used.map_or_else(
+                            || package(&first.module).to_string(),
+                            |used| used.name.clone(),
+                        ),
+                        call.awaiting.iter().cloned().collect(),
+                        !call.unrecorded,
+                    )
+                });
                 let mut why = why(&door, &effects, first, used, &via, sure, certain, own);
+                if let Some(unconfirmed) = &unconfirmed {
+                    why.push_str(&awaiting_said(unconfirmed));
+                }
                 if call.outweighed && sure && !own {
                     why.push_str(
                         "; and it reaches more by a method's name, which may be its work and this \
@@ -489,6 +571,7 @@ pub fn check_capabilities(
                     why,
                     sanctioned: ways.clone(),
                     unrecorded_package: None,
+                    unconfirmed,
                 };
                 found.push((call.bytes.start, broken(requirement, file, &site, carrying)));
             }
@@ -529,6 +612,7 @@ pub fn check_capabilities(
                     callee: called,
                     sanctioned: ways.clone(),
                     unrecorded_package: None,
+                    unconfirmed: None,
                 };
                 found.push((call.bytes.start, broken(requirement, file, &site, carrying)));
             }
@@ -606,6 +690,35 @@ fn broken(requirement: &Requirement, file: &File, site: &Site, carrying: Carryin
         uncertain: !carrying.holds,
         breaks: Breaks::Capability(Box::new(carrying)),
     }
+}
+
+/// What a call that would hold once confirmed says of it: that drift
+/// read it, nobody confirmed it, and what to run.
+fn awaiting_said(unconfirmed: &Unconfirmed) -> String {
+    let what = if unconfirmed.effects.is_empty() {
+        format!(
+            "what it reaches is confirmed of {}, and .drift/effects.lock does not record the \
+             name called",
+            unconfirmed.package
+        )
+    } else if unconfirmed.recorded {
+        format!(
+            "drift read it, and no person confirmed {} of {} in .drift/effects.lock",
+            unconfirmed.effects.join(", "),
+            unconfirmed.package
+        )
+    } else {
+        format!(
+            "drift read it where the package is installed, and .drift/effects.lock neither \
+             records nor confirms {} of {}",
+            unconfirmed.effects.join(", "),
+            unconfirmed.package
+        )
+    };
+    format!(
+        "; not confirmed: {what}, so it does not block until a person confirms it ({})",
+        unconfirmed.command
+    )
 }
 
 /// Why a call carries a capability, in words: the door and the

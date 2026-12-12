@@ -1144,6 +1144,18 @@ pub fn demoted_said(answer: &Value) -> String {
 
 // MARK: Packages
 
+/// An effect a name of a package reaches, as drift read it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Hash)]
+pub struct NameEffect {
+    pub effect: String,
+    /// Whether it was worked out with no link by a name alone.
+    #[serde(default)]
+    pub certain: bool,
+    /// Whether the package uses what it reads only inside.
+    #[serde(default)]
+    pub inside: bool,
+}
+
 /// A name of a package the folder calls.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Hash)]
 pub struct PackageName {
@@ -1154,6 +1166,8 @@ pub struct PackageName {
     pub recorded: bool,
     #[serde(default)]
     pub unresolved: bool,
+    #[serde(default)]
+    pub effects: Vec<NameEffect>,
 }
 
 /// A package the folder's files import, or one a package imports.
@@ -1176,6 +1190,11 @@ pub struct Package {
     pub native: bool,
     #[serde(default)]
     pub names: Vec<PackageName>,
+    /// Of a package the lock records: the effects a person confirmed
+    /// of it there, by their exact names (docs/capabilities.md,
+    /// "Confirmed"). Only those block.
+    #[serde(default)]
+    pub confirmed: Vec<String>,
 }
 
 /// How a package is known, in words.
@@ -1219,9 +1238,100 @@ impl Package {
                 count(self.names.len() as u64, "name", "names")
             ));
         }
+        if !self.confirmed.is_empty() {
+            parts.push(format!("confirmed: {}", self.confirmed.join(", ")));
+        }
+        let waiting = self.unconfirmed();
+        if !waiting.is_empty() {
+            parts.push(format!("not confirmed: {}", waiting.join(", ")));
+        }
         parts.retain(|part| !part.is_empty());
         parts.join(DOT)
     }
+
+    /// Of a package the lock records as drift read it: the effects its
+    /// names reach certainly, and not only inside, that no person
+    /// confirmed. Its calls that reach them are said, and never block,
+    /// until one does. What Confirm confirms.
+    #[must_use]
+    pub fn unconfirmed(&self) -> Vec<String> {
+        if self.how != "lock" {
+            return Vec::new();
+        }
+        let mut waiting: Vec<String> = self
+            .names
+            .iter()
+            .flat_map(|name| &name.effects)
+            .filter(|effect| effect.certain && !effect.inside)
+            .map(|effect| effect.effect.clone())
+            .filter(|effect| !self.confirmed.contains(effect))
+            .collect();
+        waiting.sort();
+        waiting.dedup();
+        waiting
+    }
+
+    /// Whether Confirm has something to confirm.
+    #[must_use]
+    pub fn can_confirm(&self) -> bool {
+        !self.unconfirmed().is_empty()
+    }
+
+    /// Whether Unconfirm has something to take back.
+    #[must_use]
+    pub fn can_unconfirm(&self) -> bool {
+        self.how == "lock" && !self.confirmed.is_empty()
+    }
+}
+
+/// What `flow.capabilities_confirm` and `flow.capabilities_unconfirm`
+/// are asked for a package: every effect, as the lock records it.
+#[must_use]
+pub fn confirm_args(workspace: u64, package: &Package) -> Value {
+    json!({
+        "workspace": workspace,
+        "package": package.name,
+        "language": package.language,
+    })
+}
+
+/// What a confirmation, or one taken back, came to, in a sentence.
+#[must_use]
+pub fn confirmation_said(answer: &Value, confirm: bool) -> String {
+    let words = |key: &str| -> Vec<String> {
+        answer
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|word| word.as_str().map(str::to_owned))
+            .collect()
+    };
+    let package = answer.get("package").and_then(Value::as_str).unwrap_or("");
+    let changed = words(if confirm { "added" } else { "removed" });
+    if changed.is_empty() {
+        return if confirm {
+            format!("{package}: nothing more to confirm")
+        } else {
+            format!("{package}: nothing confirmed to take back")
+        };
+    }
+    let them = if changed.len() == 1 { "it" } else { "them" };
+    let mut said = if confirm {
+        format!(
+            "{package}: confirmed {}. Its calls that reach {them} block from now on where they break a requirement",
+            changed.join(", ")
+        )
+    } else {
+        format!(
+            "{package}: took back {}. Its calls that reach {them} are said from now on, and do not block",
+            changed.join(", ")
+        )
+    };
+    if answer.get("waits_for_seal").and_then(Value::as_bool) == Some(true) {
+        said.push_str(". It waits for a seal, as any change to .drift does");
+    }
+    said
 }
 
 /// A lock entry that is not what is installed.
@@ -1343,8 +1453,19 @@ impl Packages {
         let all = [
             PackageList {
                 title: "Unrecorded",
-                meaning: "Read where installed and not in the lock: one machine's answer, and a call through one never blocks until it is recorded.",
+                meaning: "Read where installed and not in the lock: one machine's answer, and a call through one never blocks until it is recorded and a person confirms it.",
                 items: unrecorded,
+            },
+            PackageList {
+                title: "Not confirmed",
+                meaning: "Recorded in the lock as drift read them, and confirmed by no person: calls of them are said and never block. Confirm what you vouch for.",
+                items: self
+                    .used()
+                    .filter(|package| package.can_confirm())
+                    .map(|package| {
+                        format!("{}: {}", package.name, package.unconfirmed().join(", "))
+                    })
+                    .collect(),
             },
             PackageList {
                 title: "Unknown",

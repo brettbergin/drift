@@ -691,7 +691,7 @@ fn a_lock_that_is_wrong_says_what_is() {
     assert!(none.packages.is_empty());
     assert_eq!(
         problems,
-        vec!["it is written in layout 9, and this drift reads layout 1"]
+        vec!["it is written in layout 9, and this drift reads layouts 1 and 2"]
     );
     // A folder's own rules say where its packages are.
     let project = Project::parse("[dependencies]\npython = [\"../deps\"]\n").unwrap();

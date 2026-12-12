@@ -20,6 +20,22 @@
 //! says `how = "declared"` for a package drift cannot read (compiled,
 //! or not installed where drift runs); a rewrite keeps those as they
 //! are said, though not their comments.
+//!
+//! **What drift read blocks nothing until a person confirms it.** Of
+//! each package read, the lock keeps the effects a person vouched for
+//! (`confirmed = ["net.http"]`, written by `drift capabilities
+//! confirm`), by package and exact effect: `net` does not confirm
+//! `net.http`, and an effect a new version reaches that nobody
+//! confirmed is not covered. A call of a recorded name holds only for
+//! an effect its package's entry confirms ([`crate::EffectSite::holds`]).
+//! A rewrite keeps a package's confirmations for the effects it still
+//! reaches, whatever its version.
+//!
+//! A lock of layout 1 was written before there were confirmations, and
+//! an owner sealed it as it is: every effect it records as certain
+//! counts as confirmed, so that no folder loses a block by updating
+//! drift. drift writes layout 2, with each confirmation said; a drift
+//! from before refuses it, as it refuses any layout it does not know.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,8 +47,13 @@ use crate::catalog::said;
 /// Where a folder's lock is, from its root.
 pub const LOCK: &str = ".drift/effects.lock";
 
-/// The layout a lock is written in.
-const VERSION: u32 = 1;
+/// The layout a lock is written in: 2, which says what a person
+/// confirmed of each package.
+pub const LOCK_LAYOUT: u32 = 2;
+
+/// The layout of a lock written before there were confirmations: every
+/// effect it records as certain counts as confirmed.
+pub const LOCK_LAYOUT_BEFORE_CONFIRMED: u32 = 1;
 
 /// How a package's effects are known.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -107,6 +128,53 @@ pub struct Locked {
     pub effects: Vec<String>,
     /// The names the folder calls, in order.
     pub names: Vec<LockedName>,
+    /// The effects of it a person confirmed, by their exact names, in
+    /// order: a call of one of its recorded names that certainly
+    /// reaches one of these may block. What drift read of it and
+    /// nobody confirmed is said, and never blocks.
+    pub confirmed: Vec<String>,
+}
+
+impl Locked {
+    /// Whether a person confirmed `effect` of it: by the effect's
+    /// exact name (`net` does not confirm `net.http`).
+    #[must_use]
+    pub fn confirms(&self, effect: &str) -> bool {
+        self.confirmed.iter().any(|had| had == effect)
+    }
+
+    /// The effects its recorded names reach certainly, and not only
+    /// inside: what confirming it with no effect named confirms, and
+    /// what a lock of layout 1 counts as confirmed.
+    #[must_use]
+    pub fn certain_effects(&self) -> Vec<String> {
+        self.names
+            .iter()
+            .flat_map(|name| &name.effects)
+            .filter(|effect| effect.certain && !effect.inside)
+            .map(|effect| effect.effect.clone())
+            .collect::<BTreeSet<String>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// Every effect it is recorded to reach: of all of it
+    /// (`reaches`), declared of every name (`effects`), and of each
+    /// name it records, certainly or not.
+    #[must_use]
+    pub fn recorded_effects(&self) -> BTreeSet<String> {
+        self.reaches
+            .iter()
+            .chain(&self.effects)
+            .cloned()
+            .chain(
+                self.names
+                    .iter()
+                    .flat_map(|name| &name.effects)
+                    .map(|effect| effect.effect.clone()),
+            )
+            .collect()
+    }
 }
 
 /// A folder's lock.
@@ -150,6 +218,7 @@ struct PackageFile {
     effects: Vec<String>,
     #[serde(default, rename = "name_used")]
     names: Vec<NameFile>,
+    confirmed: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -200,7 +269,7 @@ fn not_effects(of: &str, named: &[String]) -> Option<String> {
     })
 }
 
-fn checked(package: PackageFile) -> Result<Locked, String> {
+fn checked(package: PackageFile, layout: u32) -> Result<Locked, String> {
     let name = package.name.trim().to_string();
     let language = package.language.trim().to_string();
     if name.is_empty() || language.is_empty() {
@@ -220,6 +289,12 @@ fn checked(package: PackageFile) -> Result<Locked, String> {
         return Err(why);
     }
     if let Some(why) = not_effects(&of, &package.effects) {
+        return Err(why);
+    }
+    if let Some(why) = not_effects(
+        &format!("{of} has confirmed what is no effect:"),
+        package.confirmed.as_deref().unwrap_or_default(),
+    ) {
         return Err(why);
     }
     if how == LockedHow::Read && !package.effects.is_empty() {
@@ -273,7 +348,7 @@ fn checked(package: PackageFile) -> Result<Locked, String> {
         words.dedup();
         words
     };
-    Ok(Locked {
+    let mut locked = Locked {
         language,
         name,
         version: package.version,
@@ -282,7 +357,14 @@ fn checked(package: PackageFile) -> Result<Locked, String> {
         reaches: sorted(package.reaches),
         effects: sorted(package.effects),
         names,
-    })
+        confirmed: sorted(package.confirmed.unwrap_or_default()),
+    };
+    // Written before there were confirmations, and sealed as it is:
+    // what it records as certain is confirmed.
+    if layout == LOCK_LAYOUT_BEFORE_CONFIRMED && how == LockedHow::Read {
+        locked.confirmed = locked.certain_effects();
+    }
+    Ok(locked)
 }
 
 impl Lock {
@@ -296,20 +378,39 @@ impl Lock {
             Ok(file) => file,
             Err(wrong) => return (Self::default(), vec![said(&wrong, text)]),
         };
-        if let Some(version) = file.version
-            && version != VERSION
-        {
-            return (
-                Self::default(),
-                vec![format!(
-                    "it is written in layout {version}, and this drift reads layout {VERSION}"
-                )],
-            );
+        let says_confirmed = file
+            .packages
+            .iter()
+            .any(|package| package.confirmed.is_some());
+        let mut problems = Vec::new();
+        // With no layout said, one that says what is confirmed is of
+        // the layout that has it; one that says nothing is from
+        // before.
+        let layout = match file.version {
+            Some(version @ (LOCK_LAYOUT_BEFORE_CONFIRMED | LOCK_LAYOUT)) => version,
+            Some(version) => {
+                return (
+                    Self::default(),
+                    vec![format!(
+                        "it is written in layout {version}, and this drift reads layouts \
+                         {LOCK_LAYOUT_BEFORE_CONFIRMED} and {LOCK_LAYOUT}"
+                    )],
+                );
+            }
+            None if says_confirmed => LOCK_LAYOUT,
+            None => LOCK_LAYOUT_BEFORE_CONFIRMED,
+        };
+        if layout == LOCK_LAYOUT_BEFORE_CONFIRMED && says_confirmed {
+            problems.push(format!(
+                "it says version = {LOCK_LAYOUT_BEFORE_CONFIRMED} and a package says confirmed, \
+                 which only layout {LOCK_LAYOUT} has: in layout {LOCK_LAYOUT_BEFORE_CONFIRMED} \
+                 every effect recorded as certain is confirmed (write version = {LOCK_LAYOUT} \
+                 for confirmed to count)"
+            ));
         }
         let mut packages: Vec<Locked> = Vec::new();
-        let mut problems = Vec::new();
         for package in file.packages {
-            match checked(package) {
+            match checked(package, layout) {
                 Ok(package) => {
                     if packages
                         .iter()
@@ -338,6 +439,139 @@ impl Lock {
             .find(|package| package.language == language && package.name == name)
     }
 
+    /// The entry of the package called `name`, of `language` where it
+    /// is said: where two languages have a package of that name, the
+    /// language is to be said.
+    fn named_mut(&mut self, language: Option<&str>, name: &str) -> Result<&mut Locked, String> {
+        let name = name.trim();
+        let at: Vec<usize> = self
+            .packages
+            .iter()
+            .enumerate()
+            .filter(|(_, package)| {
+                package.name == name && language.is_none_or(|language| package.language == language)
+            })
+            .map(|(at, _)| at)
+            .collect();
+        match at.as_slice() {
+            [one] => Ok(&mut self.packages[*one]),
+            [] => Err(format!(
+                "{name} is not in {LOCK}: drift capabilities sync records the packages the folder \
+                 calls"
+            )),
+            _ => Err(format!(
+                "more than one language has a package called {name}: say which ({})",
+                at.iter()
+                    .map(|at| self.packages[*at].language.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        }
+    }
+
+    /// Confirms `effects` of the package `name` (of `language`, where
+    /// said): a person vouches that it does them, and calls of its
+    /// recorded names that certainly reach one may block from then
+    /// on. None named confirms every effect its recorded names reach
+    /// certainly ([`Locked::certain_effects`]). Answers with the
+    /// effects that were not confirmed before.
+    ///
+    /// # Errors
+    ///
+    /// The package is not in the lock, or is declared (a person's
+    /// already), or an effect named is none, or not one the lock
+    /// records of it.
+    pub fn confirm(
+        &mut self,
+        language: Option<&str>,
+        name: &str,
+        effects: &[String],
+    ) -> Result<Vec<String>, String> {
+        let package = self.named_mut(language, name)?;
+        if package.how == LockedHow::Declared {
+            return Err(format!(
+                "{} is declared in {LOCK}: what it does is a person's already, and holds",
+                package.name
+            ));
+        }
+        let wanted: Vec<String> = if effects.is_empty() {
+            package.certain_effects()
+        } else {
+            let wanted: Vec<String> = effects
+                .iter()
+                .map(|effect| effect.trim().to_string())
+                .collect();
+            if let Some(why) =
+                not_effects(&format!("what is confirmed of {}", package.name), &wanted)
+            {
+                return Err(why);
+            }
+            let recorded = package.recorded_effects();
+            let not: Vec<&str> = wanted
+                .iter()
+                .filter(|effect| !recorded.contains(*effect))
+                .map(String::as_str)
+                .collect();
+            if !not.is_empty() {
+                return Err(format!(
+                    "{LOCK} does not record that {} reaches {} (it records {}): a confirmation \
+                     is of what drift read, by the effect's exact name",
+                    package.name,
+                    not.join(", "),
+                    if recorded.is_empty() {
+                        "nothing".to_string()
+                    } else {
+                        recorded.into_iter().collect::<Vec<_>>().join(", ")
+                    }
+                ));
+            }
+            wanted
+        };
+        let added: Vec<String> = wanted
+            .into_iter()
+            .filter(|effect| !package.confirms(effect))
+            .collect::<BTreeSet<String>>()
+            .into_iter()
+            .collect();
+        package.confirmed.extend(added.iter().cloned());
+        package.confirmed.sort();
+        package.confirmed.dedup();
+        Ok(added)
+    }
+
+    /// Takes back what a person confirmed of the package `name`:
+    /// `effects`, or every one where none is named. Answers with the
+    /// effects that were confirmed and are not now.
+    ///
+    /// # Errors
+    ///
+    /// The package is not in the lock, or an effect named is none.
+    pub fn unconfirm(
+        &mut self,
+        language: Option<&str>,
+        name: &str,
+        effects: &[String],
+    ) -> Result<Vec<String>, String> {
+        let package = self.named_mut(language, name)?;
+        let wanted: Vec<String> = effects
+            .iter()
+            .map(|effect| effect.trim().to_string())
+            .collect();
+        if let Some(why) = not_effects(&format!("what is unconfirmed of {}", package.name), &wanted)
+        {
+            return Err(why);
+        }
+        let mut taken = Vec::new();
+        package.confirmed.retain(|effect| {
+            let take = wanted.is_empty() || wanted.contains(effect);
+            if take {
+                taken.push(effect.clone());
+            }
+            !take
+        });
+        Ok(taken)
+    }
+
     /// The lock as its file is written: the same bytes for the same
     /// packages, every time.
     #[must_use]
@@ -347,10 +581,12 @@ impl Lock {
         let mut out = String::from(
             "# What drift read of this folder's dependencies (docs/flow.md, \"The effects\n\
              # lock\"). An entry that says how = \"read\" is drift's: write it again\n\
-             # (flow.lock_write), do not edit it. One that says how = \"declared\" is a\n\
-             # person's, and is kept as it is said.\n",
+             # (flow.lock_write), do not edit it. What drift read blocks a commit only\n\
+             # for the effects a person confirmed (confirmed, written by drift\n\
+             # capabilities confirm). One that says how = \"declared\" is a person's,\n\
+             # and is kept as it is said.\n",
         );
-        out.push_str(&format!("version = {VERSION}\n"));
+        out.push_str(&format!("version = {LOCK_LAYOUT}\n"));
         for package in packages {
             out.push_str("\n[[package]]\n");
             out.push_str(&format!("language = {}\n", quoted(&package.language)));
@@ -373,6 +609,12 @@ impl Lock {
                 effects.sort();
                 effects.dedup();
                 out.push_str(&format!("effects = {}\n", list(&effects)));
+            }
+            if !package.confirmed.is_empty() {
+                let mut confirmed = package.confirmed.clone();
+                confirmed.sort();
+                confirmed.dedup();
+                out.push_str(&format!("confirmed = {}\n", list(&confirmed)));
             }
             let mut names: Vec<&LockedName> = package.names.iter().collect();
             names.sort_by(|a, b| a.name.cmp(&b.name));
@@ -469,23 +711,72 @@ impl Lock {
                     .collect()
             };
             let (old_reaches, new_reaches) = (reached(old), reached(package));
+            // Whether what calls of it reach may block: a person's
+            // entry, or an effect they confirmed.
+            let held = |package: &Locked, effect: &str| {
+                package.how == LockedHow::Declared || package.confirms(effect)
+            };
+            let moved = if old.version == package.version {
+                package.name.clone()
+            } else {
+                format!(
+                    "{} {} -> {}",
+                    package.name,
+                    old.version.as_deref().unwrap_or("of no version"),
+                    package.version.as_deref().unwrap_or("of no version"),
+                )
+            };
             for effect in new_reaches.difference(&old_reaches) {
                 changed = true;
                 changes
                     .effects_gained
                     .push(format!("{}: {effect}", package.name));
-                changes
-                    .lines
-                    .push(format!("{} now reaches {effect}", package.name));
+                if held(package, effect) {
+                    changes.lines.push(format!("{moved} now reaches {effect}"));
+                } else {
+                    changes
+                        .not_confirmed
+                        .push(format!("{}: {effect}", package.name));
+                    changes
+                        .lines
+                        .push(format!("{moved} now reaches {effect}: not confirmed"));
+                }
             }
             for effect in old_reaches.difference(&new_reaches) {
                 changed = true;
                 changes
                     .effects_lost
                     .push(format!("{}: {effect}", package.name));
+                if held(old, effect) {
+                    changes
+                        .confirmed_lost
+                        .push(format!("{}: {effect}", package.name));
+                }
                 changes
                     .lines
                     .push(format!("{} no longer reaches {effect}", package.name));
+            }
+            let (old_confirmed, new_confirmed): (BTreeSet<&String>, BTreeSet<&String>) = (
+                old.confirmed.iter().collect(),
+                package.confirmed.iter().collect(),
+            );
+            for effect in new_confirmed.difference(&old_confirmed) {
+                changed = true;
+                changes
+                    .confirmed
+                    .push(format!("{}: {effect}", package.name));
+                changes
+                    .lines
+                    .push(format!("{}: {effect} is confirmed", package.name));
+            }
+            for effect in old_confirmed.difference(&new_confirmed) {
+                changed = true;
+                changes
+                    .unconfirmed
+                    .push(format!("{}: {effect}", package.name));
+                changes
+                    .lines
+                    .push(format!("{}: {effect} is no longer confirmed", package.name));
             }
             let old_names: BTreeMap<&str, &LockedName> = old
                 .names
@@ -524,6 +815,9 @@ impl Lock {
                 for effect in old_effects.difference(&new_effects) {
                     changed = true;
                     changes.effects_lost.push(format!("{name}: {effect}"));
+                    if held(old, effect) {
+                        changes.confirmed_lost.push(format!("{name}: {effect}"));
+                    }
                     changes.lines.push(format!("{name} loses {effect}"));
                 }
                 for effect in &entry.effects {
@@ -585,6 +879,18 @@ pub struct LockChanges {
     pub effects_gained: Vec<String>,
     /// Each effect a name or a package had and has not.
     pub effects_lost: Vec<String>,
+    /// Of those, each that was confirmed of its package or declared:
+    /// calls that blocked by it no longer do.
+    pub confirmed_lost: Vec<String>,
+    /// Each effect a package now reaches that is not confirmed of it,
+    /// as `package: effect`: it blocks nothing until a person
+    /// confirms it.
+    pub not_confirmed: Vec<String>,
+    /// Each effect a person confirmed of a package that was not, as
+    /// `package: effect`.
+    pub confirmed: Vec<String>,
+    /// Each effect that was confirmed of a package and is not now.
+    pub unconfirmed: Vec<String>,
     /// All of it, a line each, to show.
     pub lines: Vec<String>,
 }

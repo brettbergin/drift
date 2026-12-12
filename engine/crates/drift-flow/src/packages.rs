@@ -2503,6 +2503,10 @@ pub struct Used {
     pub cut: Option<String>,
     /// How many calls by name alone were dropped in it.
     pub dropped: usize,
+    /// Of a package the folder's lock records: the effects a person
+    /// confirmed of it there (`confirmed`), by their exact names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub confirmed: Vec<String>,
 }
 
 /// A lock entry that is not what is installed.
@@ -3140,40 +3144,42 @@ fn read_language(
     };
     let no_calls: BTreeMap<String, Vec<CallOf>> = BTreeMap::new();
     let mut sites: Vec<(usize, EffectSite)> = Vec::new();
-    let mut site = |name: &str, effect: &NameEffect, origin: Origin, of: &CallOf| {
-        let file = &files[of.file];
-        let call = &file.facts.calls[of.call];
-        // A pack's table speaks first for a call it names.
-        if file
-            .facts
-            .effects
-            .iter()
-            .any(|site| site.call && site.bytes.start == call.bytes.start)
-        {
-            return;
-        }
-        let (module, last) = name.rsplit_once('.').unwrap_or(("", name));
-        let (text, indent) = line_of(&file.facts.text, call.at.line);
-        sites.push((
-            of.file,
-            EffectSite {
-                effect: effect.effect.clone(),
-                module: module.to_string(),
-                name: last.to_string(),
-                bytes: call.bytes.clone(),
-                at: call.at,
-                text,
-                indent,
-                sure: of.sure,
-                how: EffectHow::Import,
-                call: true,
-                native: effect.effect == "native",
-                origin,
-                certain: effect.certain,
-                inside: effect.inside,
-            },
-        ));
-    };
+    let mut site =
+        |name: &str, effect: &NameEffect, origin: Origin, confirmed: bool, of: &CallOf| {
+            let file = &files[of.file];
+            let call = &file.facts.calls[of.call];
+            // A pack's table speaks first for a call it names.
+            if file
+                .facts
+                .effects
+                .iter()
+                .any(|site| site.call && site.bytes.start == call.bytes.start)
+            {
+                return;
+            }
+            let (module, last) = name.rsplit_once('.').unwrap_or(("", name));
+            let (text, indent) = line_of(&file.facts.text, call.at.line);
+            sites.push((
+                of.file,
+                EffectSite {
+                    effect: effect.effect.clone(),
+                    module: module.to_string(),
+                    name: last.to_string(),
+                    bytes: call.bytes.clone(),
+                    at: call.at,
+                    text,
+                    indent,
+                    sure: of.sure,
+                    how: EffectHow::Import,
+                    call: true,
+                    native: effect.effect == "native",
+                    origin,
+                    certain: effect.certain,
+                    inside: effect.inside,
+                    confirmed,
+                },
+            ));
+        };
     for package in &imported {
         let names = calls.get(package).unwrap_or(&no_calls);
         let installed = live.get(package);
@@ -3292,8 +3298,11 @@ fn read_language(
                     }
                 };
                 for effect in &one.effects {
+                    // What a person confirmed of the package covers each
+                    // of its names: one recorded holds by it.
+                    let confirmed = locked.confirms(&effect.effect);
                     for call in of {
-                        site(name, effect, one.origin, call);
+                        site(name, effect, one.origin, confirmed, call);
                     }
                 }
                 used.push(one);
@@ -3326,6 +3335,7 @@ fn read_language(
                 millis: 0,
                 cut: None,
                 dropped: 0,
+                confirmed: locked.confirmed.clone(),
             });
             continue;
         }
@@ -3361,6 +3371,7 @@ fn read_language(
                     millis: 0,
                     cut: None,
                     dropped: 0,
+                    confirmed: Vec::new(),
                 });
             }
             continue;
@@ -3370,7 +3381,7 @@ fn read_language(
             let (reached, unresolved) = read_live(package, name);
             for effect in &reached {
                 for call in of {
-                    site(name, effect, Origin::Read, call);
+                    site(name, effect, Origin::Read, false, call);
                 }
             }
             used.push(UsedName {
@@ -3455,6 +3466,7 @@ fn used_live(
         millis: found.millis,
         cut: found.read.cut.clone(),
         dropped: found.read.dropped,
+        confirmed: Vec::new(),
     }
 }
 
@@ -3553,6 +3565,7 @@ impl Packages {
                         origin: Origin::Declared,
                         certain: true,
                         inside: false,
+                        confirmed: false,
                     },
                 ));
             }
@@ -3642,7 +3655,10 @@ impl Packages {
     /// The lock this comes to: an entry for each package the folder
     /// imports whose effects are known, with the names the folder
     /// calls. A person's entries in `before` stand as they are, and
-    /// so does an entry of a package that could not be read now.
+    /// so does an entry of a package that could not be read now; and
+    /// what a person confirmed of a package there stands for each
+    /// effect it still reaches. Nothing else is confirmed: a lock
+    /// written from a read alone blocks nothing of what drift read.
     #[must_use]
     pub fn lock(&self, before: Option<&Lock>) -> Lock {
         let mut packages: Vec<Locked> = before
@@ -3678,7 +3694,7 @@ impl Packages {
                     unresolved: name.unresolved,
                 })
                 .collect();
-            packages.push(Locked {
+            let mut locked = Locked {
                 language: used.language.clone(),
                 name: used.name.clone(),
                 version: used.version.clone(),
@@ -3687,7 +3703,21 @@ impl Packages {
                 reaches: used.reaches.clone(),
                 effects: Vec::new(),
                 names,
-            });
+                confirmed: Vec::new(),
+            };
+            // What a person confirmed of it stands, whatever its
+            // version, for each effect it still reaches. An effect it
+            // reaches now that nobody confirmed is not.
+            if let Some(had) = before.and_then(|lock| lock.package(&used.language, &used.name)) {
+                let recorded = locked.recorded_effects();
+                locked.confirmed = had
+                    .confirmed
+                    .iter()
+                    .filter(|effect| recorded.contains(*effect))
+                    .cloned()
+                    .collect();
+            }
+            packages.push(locked);
         }
         packages.sort_by(|a, b| (&a.language, &a.name).cmp(&(&b.language, &b.name)));
         Lock { packages }

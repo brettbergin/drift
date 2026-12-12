@@ -195,7 +195,30 @@ fn way<'a>(ways: &'a CapabilityWays, place: &str) -> &'a CapabilityWay {
 #[test]
 fn a_call_of_a_packages_name_is_a_way_through_that_package() {
     let tree = Tree::packages("via");
-    let taken = take(&tree.app(), None);
+    let live = take(&tree.app(), None);
+    assert_eq!(live.packages.problems, Vec::<String>::new());
+    // Read now, what drift read of a package counts as sure of nothing
+    // until a person confirms it.
+    let census_live = census(&live);
+    assert_eq!(
+        said(found(&census_live, "http")),
+        [
+            "main.py::relay via wrapper 0.5 (package) 0 of 1 sure",
+            "main.py::sync via fakehttp 1.2.3 (package) 0 of 2 sure",
+            "more.py::pull via loose 0.3 (package) 0 of 1 sure",
+        ]
+    );
+    let read_now = &way(found(&census_live, "http"), "main.py::sync").shown[0];
+    assert_eq!(
+        (read_now.origin, read_now.certain, read_now.holds),
+        (Origin::Read, Some(true), Some(false))
+    );
+    // Recorded, and confirmed by a person.
+    let mut lock = live.packages.lock(None);
+    for package in ["fakehttp", "wrapper", "loose"] {
+        lock.confirm(None, package, &[]).expect("confirmed");
+    }
+    let taken = take(&tree.app(), Some(&lock));
     assert_eq!(taken.packages.problems, Vec::<String>::new());
     let census = census(&taken);
     let http = found(&census, "http");
@@ -205,8 +228,8 @@ fn a_call_of_a_packages_name_is_a_way_through_that_package() {
             "main.py::relay via wrapper 0.5 (package) 1 of 1 sure",
             // Two calls of the package's names in one function.
             "main.py::sync via fakehttp 1.2.3 (package) 2 of 2 sure",
-            // By a name alone inside the package, and only read now:
-            // said, and not counted.
+            // By a name alone inside the package: a guess, said, and
+            // not counted, confirmed or not.
             "more.py::pull via loose 0.3 (package) 0 of 1 sure",
         ]
     );
@@ -222,7 +245,7 @@ fn a_call_of_a_packages_name_is_a_way_through_that_package() {
             site.certain,
             site.holds
         ),
-        ("fakehttp", "get", Origin::Read, Some(true), Some(true))
+        ("fakehttp", "get", Origin::Lock, Some(true), Some(true))
     );
     let package = site.package.as_ref().expect("its package");
     assert_eq!(
@@ -231,7 +254,7 @@ fn a_call_of_a_packages_name_is_a_way_through_that_package() {
             package.version.as_deref(),
             package.how.as_str()
         ),
-        ("fakehttp", Some("1.2.3"), "read")
+        ("fakehttp", Some("1.2.3"), "lock")
     );
     // The page groups by the package, with its version.
     let page = http.page(0, 10);
@@ -299,6 +322,15 @@ fn what_is_by_name_inside_a_package_counts_only_once_a_person_declares_it() {
     // (`certain = false`), and a guess recorded is still a guess. It
     // is said, and does not count.
     let mut lock = live.packages.lock(None);
+    // A person confirmed what drift read certainly; of `loose`, a
+    // guess, there is nothing to confirm.
+    for package in ["fakehttp", "wrapper", "loose"] {
+        lock.confirm(None, package, &[]).expect("confirmed");
+    }
+    assert!(
+        lock.package("python", "loose")
+            .is_some_and(|loose| !loose.confirms("net.http"))
+    );
     let locked = take(&tree.app(), Some(&lock));
     let after = census(&locked);
     let http = found(&after, "http");
@@ -356,7 +388,7 @@ fn what_is_by_name_inside_a_package_counts_only_once_a_person_declares_it() {
 }
 
 #[test]
-fn a_site_holds_where_it_is_sure_and_certain_or_declared() {
+fn a_site_holds_where_it_is_sure_and_of_the_table_confirmed_or_declared() {
     let tree = Tree::packages("holds");
     let live = take(&tree.app(), None);
     let site = |taken: &Taken, file: &str, name: &str| {
@@ -382,24 +414,45 @@ fn a_site_holds_where_it_is_sure_and_certain_or_declared() {
         }
         .holds()
     );
-    // Read now: only where certain.
-    assert!(site(&live, "main.py", "get").holds());
+    // Read now: never, certain or not. What drift read is said until
+    // a person confirms it.
+    let get = site(&live, "main.py", "get");
+    assert_eq!(
+        (get.origin, get.certain, get.holds()),
+        (Origin::Read, true, false)
+    );
+    assert!(get.awaits_confirmation());
     let fetch = site(&live, "more.py", "fetch");
     assert_eq!(
         (fetch.origin, fetch.certain, fetch.holds()),
         (Origin::Read, false, false)
     );
-    // By the lock: as the lock records it. What was worked out by a
-    // method's name is recorded as not certain, and a guess recorded
-    // is still a guess; what was certain when it was read holds.
+    assert!(!fetch.awaits_confirmation());
+    // By the lock: as the lock records it, once a person confirmed its
+    // effect of its package. What was worked out by a method's name is
+    // recorded as not certain, and a guess recorded is still a guess,
+    // confirmed or not; what was certain when it was read holds once
+    // confirmed.
     let locked = drift_flow::EffectSite {
         origin: Origin::Lock,
         ..fetch.clone()
     };
     assert!(!locked.holds());
-    let certain = drift_flow::EffectSite {
+    assert!(
+        !drift_flow::EffectSite {
+            confirmed: true,
+            ..locked.clone()
+        }
+        .holds()
+    );
+    let unconfirmed = drift_flow::EffectSite {
         certain: true,
         ..locked.clone()
+    };
+    assert!(!unconfirmed.holds() && unconfirmed.awaits_confirmation());
+    let certain = drift_flow::EffectSite {
+        confirmed: true,
+        ..unconfirmed
     };
     assert!(certain.holds());
     // Declared by a person: theirs, certain or not.

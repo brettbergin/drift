@@ -9,7 +9,9 @@
 //! look like its sanctioned way, as suggestions with Confirm and Dismiss;
 //! after the capabilities, the packages no effect puts in one (Unclaimed
 //! Packages), as suggestions with Claim (a capability picked) and
-//! Dismiss; and under it all the packages the folder uses, with Record
+//! Dismiss; and under it all the packages the folder uses, each the
+//! lock records as drift read it with Confirm and Unconfirm (only what
+//! a person confirmed blocks), with Record
 //! in the Lock.
 //!
 //! A census and a read of packages are started and asked after
@@ -32,7 +34,7 @@ use crate::flow::{POLL, adopt};
 use drift_shell::arch;
 use drift_shell::assertions::paged;
 use drift_shell::capabilities::{
-    self as model, Capability, Census, Packages, Proposal, Reached, Way,
+    self as model, Capability, Census, Package, Packages, Proposal, Reached, Way,
 };
 use drift_shell::flow_console::{Config, Requirement, Section};
 use drift_shell::lookalikes;
@@ -415,6 +417,96 @@ impl Console {
         }
         self.draw_part("caps_packages");
         false
+    }
+
+    /// Confirm and Unconfirm for a package the lock records as drift
+    /// read it: a person's word on what it does, which is what blocks
+    /// (docs/capabilities.md, "Confirmed"). None for a package with
+    /// nothing to confirm or take back.
+    fn confirm_buttons(self: &Rc<Self>, package: &Package) -> Option<gtk::Box> {
+        if !package.can_confirm() && !package.can_unconfirm() {
+            return None;
+        }
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        actions.set_valign(gtk::Align::Center);
+        for (label, confirm, can, tip) in [
+            (
+                "Confirm",
+                true,
+                package.can_confirm(),
+                format!(
+                    "Vouch in .drift/effects.lock that {} reaches {}: calls of it that do block from then on where they break a requirement. It waits for a seal like any change to .drift.",
+                    package.name,
+                    package.unconfirmed().join(", ")
+                ),
+            ),
+            (
+                "Unconfirm",
+                false,
+                package.can_unconfirm(),
+                format!(
+                    "Take back what was confirmed of {} ({}): calls of it are said, and do not block.",
+                    package.name,
+                    package.confirmed.join(", ")
+                ),
+            ),
+        ] {
+            if !can {
+                continue;
+            }
+            let one = button(label, false);
+            one.set_tooltip_text(Some(&tip));
+            let weak = Rc::downgrade(self);
+            let package = package.clone();
+            one.connect_clicked(move |button| {
+                button.set_sensitive(false);
+                if let Some(console) = weak.upgrade() {
+                    console.confirm_package(&package, confirm);
+                }
+            });
+            actions.append(&one);
+        }
+        Some(actions)
+    }
+
+    /// Confirms what drift read of a package, every effect the lock
+    /// records it reaches certainly, or takes it all back; says what
+    /// came of it, and takes the census again.
+    fn confirm_package(self: &Rc<Self>, package: &Package, confirm: bool) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let Some((workspace, _)) = window.workspace() else {
+            return;
+        };
+        let command = if confirm {
+            "flow.capabilities_confirm"
+        } else {
+            "flow.capabilities_unconfirm"
+        };
+        match window
+            .engine()
+            .run(command, model::confirm_args(workspace, package))
+        {
+            Ok(answer) => {
+                let mut said = model::confirmation_said(&answer, confirm);
+                if !self.seals() {
+                    said = said.replace(". It waits for a seal, as any change to .drift does", "");
+                }
+                self.say(&said);
+                adopt::changed(&window);
+                // The census reads the packages again once it is done.
+                self.take_capabilities();
+            }
+            Err(failure) => self.tell(
+                if confirm {
+                    "It was not confirmed"
+                } else {
+                    "It was not taken back"
+                },
+                &failure.message,
+            ),
+        }
     }
 
     /// Record in the Lock: writes `.drift/effects.lock` from the read of
@@ -1390,11 +1482,12 @@ impl Console {
                 .unwrap_or(0),
         );
         for package in used.iter().take(paged.shown) {
+            let actions = self.confirm_buttons(package);
             group.add(&lines_row(
                 &package.title(),
                 &[&package.detail()],
                 None,
-                None,
+                actions.as_ref().map(|actions| actions.upcast_ref()),
             ));
         }
         if let Some(more) = &paged.more {

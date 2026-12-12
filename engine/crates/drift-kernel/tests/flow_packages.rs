@@ -671,9 +671,11 @@ fn the_census_over_capabilities_counts_a_packages_names_as_ways_through_it() {
         (&sync["via"], &sync["from"], &sync["version"]),
         (&json!("fakehttp"), &json!("package"), &json!("1.2.3"))
     );
+    // Read now, and confirmed by no person: said, and not counted as
+    // sure (docs/capabilities.md, "Confirmed").
     assert_eq!(
         (&sync["sites"], &sync["sure_sites"]),
-        (&json!(2), &json!(2))
+        (&json!(2), &json!(0))
     );
     assert_eq!(
         sync["shown"][0],
@@ -689,7 +691,7 @@ fn the_census_over_capabilities_counts_a_packages_names_as_ways_through_it() {
             "sure": true,
             "origin": "read",
             "certain": true,
-            "holds": true,
+            "holds": false,
             "package": {"name": "fakehttp", "version": "1.2.3", "how": "read"},
         })
     );
@@ -954,4 +956,181 @@ fn a_files_effects_have_its_packages_sites_once_the_folders_read_is_done() {
     );
     assert_eq!(changed["table_only"], json!(true), "{changed}");
     assert_eq!(effect_lines(&changed), table);
+}
+
+/// The packages a census says are waiting for a person: their calls
+/// reach what a capability is, by what drift read, and nobody confirmed
+/// it (docs/capabilities.md, "Confirmed").
+fn waiting(polled: &Value) -> Vec<(String, String, Vec<String>)> {
+    polled["unconfirmed"]
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .map(|one| {
+                    (
+                        one["package"].as_str().unwrap_or("").to_string(),
+                        one["how"].as_str().unwrap_or("").to_string(),
+                        one["effects"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|effect| effect["effect"].as_str().unwrap_or("").to_string())
+                            .collect(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_person_confirms_what_drift_read_of_a_package_and_only_then_its_calls_count() {
+    let tree = Tree::new();
+    let (mut engine, workspace) = tree.open();
+    let fakehttp = (
+        "fakehttp".to_string(),
+        "read".to_string(),
+        vec!["net.http".to_string()],
+    );
+    // Read where it is installed: said as waiting, and not sure.
+    let live = census(&mut engine, json!({"workspace": workspace}));
+    assert!(waiting(&live).contains(&fakehttp), "{:?}", waiting(&live));
+    let (_, sync) = way(&live, "http", "main.py::sync");
+    assert_eq!(sync["sure_sites"], json!(0));
+    // Nothing to confirm before the lock records it.
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.capabilities_confirm",
+            json!({"workspace": workspace, "package": "fakehttp"})
+        ),
+        "bad_confirmation"
+    );
+    // Recorded: still waiting, now by the lock.
+    let id = packaged(&mut engine, json!({"workspace": workspace}));
+    run(
+        &mut engine,
+        "flow.lock_write",
+        json!({"workspace": workspace, "packages": id}),
+    );
+    let id = run(
+        &mut engine,
+        "flow.capabilities_start",
+        json!({"workspace": workspace}),
+    )["capabilities"]
+        .as_u64()
+        .unwrap();
+    run(
+        &mut engine,
+        "flow.capabilities_wait",
+        json!({"capabilities": id}),
+    );
+    let page = run(
+        &mut engine,
+        "flow.capabilities_review",
+        json!({"capabilities": id, "limit": 1}),
+    );
+    assert_eq!(page["offset"], json!(0));
+    assert_eq!(page["unconfirmed"].as_array().map(Vec::len), Some(1));
+    let all = run(
+        &mut engine,
+        "flow.capabilities_review",
+        json!({"capabilities": id}),
+    );
+    let listed = waiting(&all);
+    assert!(
+        listed.contains(&(
+            "fakehttp".to_string(),
+            "lock".to_string(),
+            vec!["net.http".to_string()]
+        )),
+        "{listed:?}"
+    );
+    assert_eq!(all["more"], json!(0));
+    let one = all["unconfirmed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["package"] == "fakehttp")
+        .unwrap();
+    assert_eq!(
+        one["command"],
+        json!("drift capabilities confirm fakehttp net.http")
+    );
+    // A confirmation is of an effect by its exact name.
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.capabilities_confirm",
+            json!({"workspace": workspace, "package": "fakehttp", "effects": ["net"]})
+        ),
+        "bad_confirmation"
+    );
+    let before = fs::read_to_string(tree.lock()).unwrap();
+    // Confirmed: written, and its calls count.
+    let confirmed = run(
+        &mut engine,
+        "flow.capabilities_confirm",
+        json!({"workspace": workspace, "package": "fakehttp", "effects": ["net.http"]}),
+    );
+    assert_eq!(
+        (
+            &confirmed["package"],
+            &confirmed["added"],
+            &confirmed["confirmed"],
+            &confirmed["written"],
+            &confirmed["waits_for_seal"]
+        ),
+        (
+            &json!("fakehttp"),
+            &json!(["net.http"]),
+            &json!(["net.http"]),
+            &json!(true),
+            &json!(false)
+        )
+    );
+    assert_eq!(
+        strings(&confirmed["lines"]),
+        ["fakehttp: net.http is confirmed"]
+    );
+    let lock = fs::read_to_string(tree.lock()).unwrap();
+    assert!(lock.contains("confirmed = [\"net.http\"]"), "{lock}");
+    let now = census(&mut engine, json!({"workspace": workspace}));
+    assert!(!waiting(&now).iter().any(|one| one.0 == "fakehttp"));
+    let (_, sync) = way(&now, "http", "main.py::sync");
+    assert_eq!(sync["sure_sites"], json!(2));
+    assert_eq!(
+        (&sync["shown"][0]["holds"], &sync["shown"][0]["confirmed"]),
+        (&json!(true), &json!(true))
+    );
+    // Again: nothing to write.
+    let again = run(
+        &mut engine,
+        "flow.capabilities_confirm",
+        json!({"workspace": workspace, "package": "fakehttp", "effects": ["net.http"]}),
+    );
+    assert_eq!(
+        (&again["added"], &again["written"]),
+        (&json!([]), &json!(false))
+    );
+    // Taken back: the lock is as it was.
+    let taken = run(
+        &mut engine,
+        "flow.capabilities_unconfirm",
+        json!({"workspace": workspace, "package": "fakehttp"}),
+    );
+    assert_eq!(
+        (&taken["removed"], &taken["confirmed"], &taken["written"]),
+        (&json!(["net.http"]), &json!([]), &json!(true))
+    );
+    assert_eq!(fs::read_to_string(tree.lock()).unwrap(), before);
+    // A package the lock does not have is refused.
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.capabilities_unconfirm",
+            json!({"workspace": workspace, "package": "requests"})
+        ),
+        "bad_confirmation"
+    );
 }

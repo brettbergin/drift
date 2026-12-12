@@ -19,9 +19,19 @@
 //!   said) and says how many `more` there are: `capability` and
 //!   `offset` ask for the rest of one. A way's chains come only if
 //!   asked for.
+//! - `flow.capabilities_review` pages through the packages the census
+//!   found waiting for a person: their calls reach what a capability
+//!   is by what drift read, and nobody confirmed it, so they do not
+//!   block (`drift_flow::unconfirmed_packages`). The poll says the
+//!   first five.
+//! - `flow.capabilities_confirm` and `flow.capabilities_unconfirm`
+//!   write a person's confirmation of a package's effects into
+//!   `.drift/effects.lock`, or take it back: from then on, calls of it
+//!   that reach those effects block, or are only said.
 //! - `flow.capabilities_wait` is for tests.
 //!
-//! Nothing here blocks anything, and the family census
+//! The census blocks nothing. A confirmation is a person's word, and
+//! what it confirms blocks from then on. The family census
 //! (`flow.census_*`) is as it was.
 
 use std::collections::{BTreeMap, HashMap};
@@ -35,8 +45,8 @@ use drift_flow::accepted::{ACCEPTED, Accepted, AcceptedFile, append, now};
 use drift_flow::{
     Bounds, Capabilities, CapabilityCensus, CapabilityEntry, CapabilityLookalikes, CapabilityWay,
     CapabilityWays, Edit, Holding, LOCK, Lasting, LookalikeIndex, Origin, Project, Requirement,
-    RequirementEntry, Unclaimed, capability_census_of, capability_lookalikes, check_capabilities,
-    unclaimed_packages,
+    RequirementEntry, ToConfirm, Unclaimed, capability_census_of, capability_lookalikes,
+    check_capabilities, unclaimed_packages, unconfirmed_packages,
 };
 use drift_syntax::Packs;
 use serde::Deserialize;
@@ -60,6 +70,11 @@ const CENSUS_LOOKALIKES: usize = 5;
 const CENSUS_UNCLAIMED: usize = 5;
 const USUAL_UNCLAIMED: usize = 20;
 const MOST_UNCLAIMED: usize = 200;
+/// How many packages waiting for a confirmation the census is answered
+/// with, and how many a page of them has: if not asked, and at most.
+const CENSUS_UNCONFIRMED: usize = 5;
+const USUAL_UNCONFIRMED: usize = 20;
+const MOST_UNCONFIRMED: usize = 200;
 
 /// What a census came to: the capabilities with their ways, and the
 /// summaries and files they were worked out from; the fingerprints of
@@ -74,6 +89,9 @@ pub(crate) struct Found {
     pub(crate) lookalikes: BTreeMap<String, CapabilityLookalikes>,
     /// The packages it suggests claiming (`drift_flow::unclaimed_packages`).
     pub(crate) unclaimed: Vec<Unclaimed>,
+    /// The packages whose calls wait for a person to confirm what drift
+    /// read of them (`drift_flow::unconfirmed_packages`).
+    pub(crate) unconfirmed: Vec<ToConfirm>,
 }
 
 /// A census over capabilities under way or over, and the folder it is
@@ -133,6 +151,7 @@ fn count(
     let index = LookalikeIndex::build(&taken.files, &taken.all, &taken.left);
     let lookalikes = capability_lookalikes(&index, &taken.files, &taken.all, &capabilities);
     let unclaimed = unclaimed_packages(&taken.files, &taken.packages, &capabilities);
+    let unconfirmed = unconfirmed_packages(&taken.files, &taken.packages, &capabilities);
     *found.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(Found {
         census,
         taken,
@@ -140,6 +159,7 @@ fn count(
         index,
         lookalikes,
         unclaimed,
+        unconfirmed,
     }));
     shared.finish(|progress| progress.problems = problems);
 }
@@ -506,6 +526,19 @@ fn capabilities_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandE
         );
         answer["unclaimed_more"] = json!(found.unclaimed.len().saturating_sub(CENSUS_UNCLAIMED));
     }
+    // The packages waiting for a person: said, and blocking nothing
+    // until one confirms them. Said only where there are some.
+    if capability.is_none() && !found.unconfirmed.is_empty() {
+        answer["unconfirmed"] = json!(
+            found
+                .unconfirmed
+                .iter()
+                .take(CENSUS_UNCONFIRMED)
+                .collect::<Vec<_>>()
+        );
+        answer["unconfirmed_more"] =
+            json!(found.unconfirmed.len().saturating_sub(CENSUS_UNCONFIRMED));
+    }
     Ok(answer)
 }
 
@@ -566,6 +599,124 @@ fn capabilities_unclaimed(engine: &mut Engine, args: Value) -> Result<Value, Com
         .len()
         .saturating_sub(offset.saturating_add(page.len()));
     Ok(json!({"offset": offset, "unclaimed": page, "more": more}))
+}
+
+/// A page of the packages a census says wait for a person to confirm
+/// what drift read of them.
+fn capabilities_review(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let UnclaimedArgs {
+        capabilities,
+        offset,
+        limit,
+    } = parse(args)?;
+    let (_, found) = done_census(engine, capabilities)?;
+    let offset = offset.unwrap_or(0);
+    let limit = limit.unwrap_or(USUAL_UNCONFIRMED).min(MOST_UNCONFIRMED);
+    let page: Vec<&ToConfirm> = found.unconfirmed.iter().skip(offset).take(limit).collect();
+    let more = found
+        .unconfirmed
+        .len()
+        .saturating_sub(offset.saturating_add(page.len()));
+    Ok(json!({"offset": offset, "unconfirmed": page, "more": more}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfirmArgs {
+    workspace: u64,
+    /// The package, by the name it is imported by.
+    package: String,
+    /// The effects, by their exact names. None: for a confirmation,
+    /// every effect the lock records its names reach certainly; for
+    /// taking one back, every one confirmed.
+    #[serde(default)]
+    effects: Vec<String>,
+    /// The language, where two have a package of that name.
+    #[serde(default)]
+    language: Option<String>,
+}
+
+fn bad_confirmation(why: impl Into<String>) -> CommandError {
+    CommandError::new("bad_confirmation", why)
+}
+
+/// Confirms what drift read of a package, or takes a confirmation
+/// back, in `.drift/effects.lock`: the lock as it was, changed only in
+/// the package's `confirmed`.
+fn confirmation(engine: &mut Engine, args: Value, confirm: bool) -> Result<Value, CommandError> {
+    let ConfirmArgs {
+        workspace,
+        package,
+        effects,
+        language,
+    } = parse(args)?;
+    let root = engine.workspace(workspace)?.root().to_path_buf();
+    let path = root.join(LOCK);
+    let before = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
+            return Err(bad_confirmation(format!(
+                "there is no {LOCK}: drift capabilities sync records the packages the folder \
+                 calls, and then what drift read of one can be confirmed"
+            )));
+        }
+        Err(why) => return Err(not_written(format!("{LOCK}: {why}"))),
+    };
+    let (was, problems) = drift_flow::Lock::parse(&before);
+    if let Some(why) = problems.first() {
+        return Err(not_written(format!(
+            "{LOCK} cannot be read as it is, and is left alone: {}",
+            why.trim()
+        )));
+    }
+    let mut lock = was.clone();
+    let changed = if confirm {
+        lock.confirm(language.as_deref(), &package, &effects)
+    } else {
+        lock.unconfirm(language.as_deref(), &package, &effects)
+    }
+    .map_err(bad_confirmation)?;
+    let after = lock.written();
+    // Written only where it changes: a lock of layout 1 is written
+    // as layout 2 then, with what it counted as confirmed said.
+    let written = !changed.is_empty() && after != before;
+    if written {
+        fs::write(&path, &after).map_err(|why| not_written(format!("{LOCK}: {why}")))?;
+    }
+    let entry = lock
+        .packages
+        .iter()
+        .find(|locked| {
+            locked.name == package.trim()
+                && language
+                    .as_deref()
+                    .is_none_or(|language| locked.language == language)
+        })
+        .ok_or_else(|| bad_confirmation(format!("{package} is not in {LOCK}")))?;
+    let changes = lock.changes(&was);
+    let mut answer = json!({
+        "package": entry.name,
+        "language": entry.language,
+        "confirmed": entry.confirmed,
+        "path": LOCK,
+        "written": written,
+        "lines": changes.lines,
+        "waits_for_seal": written && root.join(OWNERS).is_file(),
+    });
+    answer[if confirm { "added" } else { "removed" }] = json!(changed);
+    Ok(answer)
+}
+
+/// Confirms effects of a package in the lock: a person vouches that
+/// it does them, and calls of it that reach them block from then on.
+fn capabilities_confirm(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    confirmation(engine, args, true)
+}
+
+/// Takes back a confirmation: calls of the package that reach those
+/// effects are said, and do not block.
+fn capabilities_unconfirm(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    confirmation(engine, args, false)
 }
 
 #[derive(Deserialize)]
@@ -757,8 +908,9 @@ const MOST_PLACES: usize = 100;
 struct Would {
     broken: drift_flow::Broken,
     /// Whether it would block: it holds, or will once the lock records
-    /// what was read of its package, certainly (a guess recorded is
-    /// still a guess, and never blocks).
+    /// the name called of a package whose effect a person confirmed
+    /// before. What drift read and records alone is not confirmed,
+    /// and does not block.
     blocks: bool,
 }
 
@@ -842,6 +994,30 @@ fn break_json(would: &Would) -> Value {
         answer["origin"] = json!(carrying.origin);
     }
     answer
+}
+
+/// Whether a call that does not hold now would once `lock` is
+/// written: a person confirmed, before, what it reaches of its package
+/// (the lock keeps a confirmation across a rewrite), and the lock now
+/// records the name called. What drift reads and records alone never
+/// blocks (docs/capabilities.md, "Confirmed").
+fn confirmed_once_recorded(lock: &drift_flow::Lock, carrying: &drift_flow::Carrying) -> bool {
+    let Some(unconfirmed) = &carrying.unconfirmed else {
+        return false;
+    };
+    lock.packages
+        .iter()
+        .filter(|locked| locked.name == unconfirmed.package)
+        .any(|locked| {
+            if unconfirmed.effects.is_empty() {
+                !unconfirmed.recorded
+            } else {
+                unconfirmed
+                    .effects
+                    .iter()
+                    .any(|effect| locked.confirms(effect))
+            }
+        })
 }
 
 /// What choosing `args.sanctioned` as the one way of a capability
@@ -1071,7 +1247,6 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
             .unwrap_or_default();
         lock.changes(&before)
     });
-    let recording = lock.is_some();
     let breaks: Vec<Would> = checked
         .broken
         .into_iter()
@@ -1079,10 +1254,9 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
             let blocks = match &broken.breaks {
                 drift_flow::Breaks::Capability(carrying) => {
                     carrying.holds
-                        || (recording
-                            && carrying.origin == Origin::Read
-                            && carrying.sure
-                            && carrying.certain)
+                        || lock
+                            .as_ref()
+                            .is_some_and(|lock| confirmed_once_recorded(lock, carrying))
                 }
                 _ => !broken.uncertain,
             };
@@ -1329,6 +1503,11 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         run: capabilities_claim,
     },
     CommandSpec {
+        name: "flow.capabilities_confirm",
+        title: "Confirm What drift Read of a Package",
+        run: capabilities_confirm,
+    },
+    CommandSpec {
         name: "flow.capabilities_demote",
         title: "Hold a Capability to One Way No More",
         run: capabilities_demote,
@@ -1349,6 +1528,11 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         run: capabilities_propose,
     },
     CommandSpec {
+        name: "flow.capabilities_review",
+        title: "Packages Waiting for a Person to Confirm Them",
+        run: capabilities_review,
+    },
+    CommandSpec {
         name: "flow.capabilities_start",
         title: "Take a Census of the Ways the Folder Does Each Capability",
         run: capabilities_start,
@@ -1357,6 +1541,11 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         name: "flow.capabilities_unclaimed",
         title: "Packages the Census Suggests Claiming",
         run: capabilities_unclaimed,
+    },
+    CommandSpec {
+        name: "flow.capabilities_unconfirm",
+        title: "Take Back a Confirmation of a Package",
+        run: capabilities_unconfirm,
     },
     CommandSpec {
         name: "flow.capabilities_wait",

@@ -82,6 +82,7 @@ mod rust_names;
 mod shape;
 mod summary;
 mod unclaimed;
+mod unconfirmed;
 mod value;
 mod ways;
 
@@ -106,11 +107,14 @@ pub use graph::{
     Bounds, Changed, End, File, Found, Hop, HopKind, Known, MANIFEST, Path, Resolved, Spot,
     manifest_of, paths, paths_with,
 };
-pub use held::{Carrying, Holding, SanctionedWay, check_capabilities};
+pub use held::{Carrying, Holding, SanctionedWay, Unconfirmed, check_capabilities};
 pub use lasting::Lasting;
 pub use layout::{Layout, Said, Space, SpaceKind};
 pub use left::{KEPT_FOR_OTHERS, LISTED_LAST, Left, LeftIn};
-pub use lock::{LOCK, Lock, LockChanges, Locked, LockedEffect, LockedHow, LockedName};
+pub use lock::{
+    LOCK, LOCK_LAYOUT, LOCK_LAYOUT_BEFORE_CONFIRMED, Lock, LockChanges, Locked, LockedEffect,
+    LockedHow, LockedName,
+};
 pub use lookalike::{
     BANDS, BODY_WEIGHT, CALLEES_WEIGHT, CapabilityLookalikes, EFFECTS_WEIGHT, HASHES,
     Index as LookalikeIndex, LEAST_BODY, LEAST_BODY_OF_CONSTRUCTORS, LEAST_BODY_WITHOUT_CALLS,
@@ -133,6 +137,9 @@ pub use summary::{
     summaries,
 };
 pub use unclaimed::{Claimable, FirstCall, Reaches, Unclaimed, unclaimed_packages};
+pub use unconfirmed::{
+    ToConfirm, ToConfirmEffect, confirm_command, unconfirmed_in_lock, unconfirmed_packages,
+};
 pub use ways::{
     CapabilityCensus, CapabilityWay, CapabilityWays, ViaFrom, ViaGroup, WayPackage, WaySite,
     WaysPage, capability_census, capability_census_of,

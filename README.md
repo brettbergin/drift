@@ -44,7 +44,10 @@ How:
   Way in the editor) and drift writes the rule, accepts what is there
   today as debt, and from then on refuses a commit that adds a call
   carrying that capability anywhere else, with what to use instead. It
-  blocks only on what it is sure of; a guess is said, never enforced.
+  blocks only on a lookup: a door in the language's table, or what a
+  person declared or confirmed. What drift read of a package is said
+  until a person confirms it (`drift capabilities confirm`), and a
+  guess is never enforced.
 - **Sealed by its owners.** The rules and the accepted debt in `.drift/`
   count only once an owner signs them with their SSH key, so an agent
   cannot loosen what holds it.

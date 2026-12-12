@@ -3428,40 +3428,42 @@ fn read(
         going: RefCell::default(),
     };
     let mut sites: Vec<(usize, EffectSite)> = Vec::new();
-    let mut site = |name: &str, effect: &NameEffect, origin: Origin, of: &CallOf| {
-        let file = &files[of.file];
-        let call = &file.facts.calls[of.call];
-        // A pack's table speaks first for a call it names.
-        if file
-            .facts
-            .effects
-            .iter()
-            .any(|site| site.call && site.bytes.start == call.bytes.start)
-        {
-            return;
-        }
-        let (module, last) = name.rsplit_once('.').unwrap_or(("", name));
-        let (text, indent) = line_of(&file.facts.text, call.at.line);
-        sites.push((
-            of.file,
-            EffectSite {
-                effect: effect.effect.clone(),
-                module: module.to_string(),
-                name: last.to_string(),
-                bytes: call.bytes.clone(),
-                at: call.at,
-                text,
-                indent,
-                sure: of.sure,
-                how: EffectHow::Global,
-                call: true,
-                native: effect.effect == "native",
-                origin,
-                certain: effect.certain,
-                inside: effect.inside,
-            },
-        ));
-    };
+    let mut site =
+        |name: &str, effect: &NameEffect, origin: Origin, confirmed: bool, of: &CallOf| {
+            let file = &files[of.file];
+            let call = &file.facts.calls[of.call];
+            // A pack's table speaks first for a call it names.
+            if file
+                .facts
+                .effects
+                .iter()
+                .any(|site| site.call && site.bytes.start == call.bytes.start)
+            {
+                return;
+            }
+            let (module, last) = name.rsplit_once('.').unwrap_or(("", name));
+            let (text, indent) = line_of(&file.facts.text, call.at.line);
+            sites.push((
+                of.file,
+                EffectSite {
+                    effect: effect.effect.clone(),
+                    module: module.to_string(),
+                    name: last.to_string(),
+                    bytes: call.bytes.clone(),
+                    at: call.at,
+                    text,
+                    indent,
+                    sure: of.sure,
+                    how: EffectHow::Global,
+                    call: true,
+                    native: effect.effect == "native",
+                    origin,
+                    certain: effect.certain,
+                    inside: effect.inside,
+                    confirmed,
+                },
+            ));
+        };
     let version_of = |gem: &str| {
         specs
             .iter()
@@ -3582,8 +3584,11 @@ fn read(
                     }
                 };
                 for effect in &one.effects {
+                    // What a person confirmed of the package covers each
+                    // of its names: one recorded holds by it.
+                    let confirmed = locked.confirms(&effect.effect);
                     for call in of {
-                        site(name, effect, one.origin, call);
+                        site(name, effect, one.origin, confirmed, call);
                     }
                 }
                 names_used.push(one);
@@ -3614,6 +3619,7 @@ fn read(
                 millis: 0,
                 cut: None,
                 dropped: 0,
+                confirmed: locked.confirmed.clone(),
             });
             continue;
         }
@@ -3625,7 +3631,7 @@ fn read(
             let reached = linker.name(gem, name, 0);
             for effect in reached.iter() {
                 for call in of {
-                    site(name, effect, Origin::Read, call);
+                    site(name, effect, Origin::Read, false, call);
                 }
             }
             names_used.push(UsedName {
@@ -3682,6 +3688,7 @@ fn read(
             millis: 0,
             cut: None,
             dropped: 0,
+            confirmed: Vec::new(),
         });
     }
 }
@@ -3714,6 +3721,7 @@ fn used_live(
         millis: found.millis,
         cut: found.read.cut.clone(),
         dropped: found.read.dropped,
+        confirmed: Vec::new(),
     }
 }
 

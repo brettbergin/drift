@@ -151,6 +151,11 @@ public enum ArchRules {
         /// and nobody accepted it.
         public var blocks: Bool { !uncertain && !accepted }
 
+        /// Whether it would break once a person confirmed what drift read
+        /// of its package (docs/capabilities.md, "Confirmed"): said apart
+        /// from what drift is not sure of, and never blocking.
+        public var waitsForConfirmation: Bool { capability?.unconfirmed != nil }
+
         /// What it is known by from one check to the next: the
         /// requirement and its fingerprint, or where it is if it has
         /// none.
@@ -282,7 +287,7 @@ public enum ArchRules {
             let said = broken.said.hasPrefix(prefix) ? String(broken.said.dropFirst(prefix.count)) : broken.said
             return Row(
                 title: broken.requirement,
-                detail: "\(broken.file):\(broken.at.line + 1)   \(said)\(broken.uncertain ? "   (not sure)" : "")",
+                detail: "\(broken.file):\(broken.at.line + 1)   \(said)\(broken.waitsForConfirmation ? "   (not confirmed)" : broken.uncertain ? "   (not sure)" : "")",
                 file: broken.file,
                 at: broken.at.start
             )

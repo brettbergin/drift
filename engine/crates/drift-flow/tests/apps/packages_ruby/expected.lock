@@ -1,8 +1,10 @@
 # What drift read of this folder's dependencies (docs/flow.md, "The effects
 # lock"). An entry that says how = "read" is drift's: write it again
-# (flow.lock_write), do not edit it. One that says how = "declared" is a
-# person's, and is kept as it is said.
-version = 1
+# (flow.lock_write), do not edit it. What drift read blocks a commit only
+# for the effects a person confirmed (confirmed, written by drift
+# capabilities confirm). One that says how = "declared" is a person's,
+# and is kept as it is said.
+version = 2
 
 [[package]]
 language = "ruby"

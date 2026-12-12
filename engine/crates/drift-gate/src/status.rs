@@ -6,7 +6,11 @@
 //! hooks the gate was installed in, and which commits of the branch
 //! checked out, made since the gate was installed, the ledger does not
 //! speak for. `--check` (or `gate check-unchecked`) checks those now,
-//! each against the commit before it, and enters what passes.
+//! each against the commit before it, and enters what passes. It also
+//! counts the packages `.drift/effects.lock` records as drift read them
+//! whose effects that carry a capability no person confirmed: their
+//! calls are said, and do not block, until one does
+//! (docs/capabilities.md, "Confirmed").
 //!
 //! Exit status: 0 when all is in place and nothing is unchecked, 1
 //! otherwise, 2 when there is no checkout to ask about.
@@ -155,6 +159,37 @@ pub struct Status {
     pub unchecked: Vec<Unchecked>,
     /// How many entries the ledger has.
     pub entries: usize,
+    /// The packages the lock records as drift read them whose effects
+    /// that carry a capability that is not quiet no person confirmed,
+    /// each with those effects; None where the packs that say which
+    /// capabilities are quiet cannot be found.
+    pub unconfirmed: Option<Vec<(String, Vec<String>)>>,
+}
+
+/// The packages the folder at `root`'s lock records as drift read them
+/// that wait for a person's confirmation, by the capabilities the packs
+/// ship with the folder's own over them. None where the packs are not
+/// found; none at all where there is no lock.
+fn waiting(root: &Path) -> Option<Vec<(String, Vec<String>)>> {
+    let Ok(text) = fs::read_to_string(root.join(drift_flow::LOCK)) else {
+        return Some(Vec::new());
+    };
+    let (lock, _) = drift_flow::Lock::parse(&text);
+    let resources = crate::resources::find(
+        &crate::resources::Asked::default(),
+        |name| std::env::var(name).ok(),
+        std::env::current_exe().ok().as_deref(),
+    );
+    let shipped = fs::read_to_string(resources.packs.join(drift_flow::CAPABILITIES_FILE)).ok()?;
+    let (capabilities, _) = drift_flow::Capabilities::parse(&shipped);
+    let capabilities = match fs::read_to_string(root.join(crate::check::ASSERTIONS))
+        .ok()
+        .and_then(|text| drift_flow::Project::parse(&text).ok())
+    {
+        Some(project) => capabilities.over(&project).0,
+        None => capabilities,
+    };
+    Some(drift_flow::unconfirmed_in_lock(&lock, &capabilities))
 }
 
 fn same(one: &Path, other: &Path) -> bool {
@@ -218,6 +253,7 @@ fn look(repo: &Repo) -> Result<Status, String> {
         installed,
         branch: repo.git(&["symbolic-ref", "-q", "--short", "HEAD"]).ok(),
         entries: ledger::read(&git_dir).len(),
+        unconfirmed: waiting(repo.root()),
     })
 }
 
@@ -332,6 +368,7 @@ impl Status {
                 .map(|commit| commit.commit.clone())
                 .collect::<Vec<_>>(),
             "ledger": self.entries,
+            "unconfirmed_packages": self.unconfirmed.as_ref().map(Vec::len),
             "exit": if self.ok() { EXIT_CLEAN } else { EXIT_BLOCKED },
         })
     }
@@ -463,6 +500,29 @@ impl Status {
             if left.iter().any(|commit| commit.checked.is_none()) {
                 let _ = writeln!(text, "Check them now: drift gate status --check");
             }
+        }
+        if let Some(waiting) = self
+            .unconfirmed
+            .as_ref()
+            .filter(|waiting| !waiting.is_empty())
+        {
+            let _ = writeln!(
+                text,
+                "{} the lock records as drift read {} {} what a capability is, and nobody \
+                 confirmed it: {} calls do not block until a person does (drift capabilities \
+                 review).",
+                match waiting.len() {
+                    1 => "1 package".to_string(),
+                    n => format!("{n} packages"),
+                },
+                if waiting.len() == 1 { "it" } else { "them" },
+                if waiting.len() == 1 {
+                    "reaches"
+                } else {
+                    "reach"
+                },
+                if waiting.len() == 1 { "its" } else { "their" },
+            );
         }
         text
     }

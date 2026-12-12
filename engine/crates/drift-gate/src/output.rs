@@ -134,13 +134,27 @@ impl Report {
             .collect()
     }
 
+    /// How many of what drift could not tell of would break once a
+    /// person confirmed what their package reaches.
+    fn not_confirmed(&self) -> usize {
+        self.not_sure
+            .iter()
+            .filter(|broken| waits(broken).is_some())
+            .count()
+    }
+
     /// What a hook says of a check that lets a change through: a line
     /// for each thing drift could not tell of that the change brings,
-    /// and one that sums it up. Nothing of what was there before.
+    /// and for each call it brings that would break once a person
+    /// confirmed what its package reaches, apart; and one that sums it
+    /// up. Nothing of what was there before.
     #[must_use]
     pub fn passed(&self, who: &str) -> String {
         let mut text = String::new();
-        let new = self.new_not_sure();
+        let (waiting, new): (Vec<&Break>, Vec<&Break>) = self
+            .new_not_sure()
+            .into_iter()
+            .partition(|broken| waits(broken).is_some());
         for broken in &new {
             let _ = writeln!(
                 text,
@@ -151,14 +165,27 @@ impl Report {
                 let _ = writeln!(text, "  why: {}", carried.why);
             }
         }
+        for broken in &waiting {
+            let _ = writeln!(
+                text,
+                "drift gate: not confirmed: {}:{} {}",
+                broken.file,
+                broken.line,
+                waiting_said(broken)
+            );
+        }
+        let counted = match (new.len(), waiting.len()) {
+            (unsure, 0) => format!("{unsure} not sure"),
+            (0, waiting) => format!("{waiting} not confirmed"),
+            (unsure, waiting) => format!("{unsure} not sure and {waiting} not confirmed"),
+        };
         let _ = writeln!(
             text,
-            "drift gate ({who}): passed; {} not sure in this change{}.",
-            new.len(),
-            if new.is_empty() {
-                ""
-            } else {
-                " (said above; it does not block)"
+            "drift gate ({who}): passed; {counted} in this change{}.",
+            match new.len() + waiting.len() {
+                0 => "",
+                1 => " (said above; it does not block)",
+                _ => " (said above; they do not block)",
             }
         );
         text
@@ -207,8 +234,12 @@ impl Report {
         if self.count(Status::Accepted) > 0 {
             also.push(format!("{} accepted", self.count(Status::Accepted)));
         }
-        if !self.not_sure.is_empty() {
-            also.push(format!("{} not sure", self.not_sure.len()));
+        let waiting = self.not_confirmed();
+        if self.not_sure.len() > waiting {
+            also.push(format!("{} not sure", self.not_sure.len() - waiting));
+        }
+        if waiting > 0 {
+            also.push(format!("{waiting} not confirmed"));
         }
         if self.broken > self.breaks.len() {
             also.push(format!(
@@ -384,6 +415,9 @@ impl Report {
             self.not_sure.iter().collect()
         };
         let older = self.not_sure.len() - listed.len();
+        let (waiting, listed): (Vec<&Break>, Vec<&Break>) = listed
+            .into_iter()
+            .partition(|broken| waits(broken).is_some());
         let (carrying, handed): (Vec<&Break>, Vec<&Break>) = listed
             .into_iter()
             .partition(|broken| broken.capability.is_some());
@@ -419,10 +453,39 @@ impl Report {
             }
             text.push('\n');
         }
-        if older > 0 {
+        if !waiting.is_empty() {
             let _ = writeln!(
                 text,
-                "{older} not sure from before this change, not listed (--all lists them).\n"
+                "Not confirmed (drift read what these packages do, and no person confirmed it in \
+                 .drift/effects.lock; these do not block until one does):"
+            );
+            for broken in &waiting {
+                let _ = writeln!(
+                    text,
+                    "  {}:{}:{}: {}",
+                    broken.file,
+                    broken.line,
+                    broken.column,
+                    waiting_said(broken)
+                );
+            }
+            text.push('\n');
+        }
+        if older > 0 {
+            // Of those from before, how many wait for a confirmation.
+            let older_waiting = self.not_confirmed() - waiting.len();
+            let older_unsure = older - older_waiting;
+            let mut before = Vec::new();
+            if older_unsure > 0 {
+                before.push(format!("{older_unsure} not sure"));
+            }
+            if older_waiting > 0 {
+                before.push(format!("{older_waiting} not confirmed"));
+            }
+            let _ = writeln!(
+                text,
+                "{} from before this change, not listed (--all lists them).\n",
+                before.join(" and ")
             );
         }
         if let Some(base) = self.base_line() {
@@ -466,6 +529,7 @@ impl Report {
                 "existing": self.count(Status::Existing),
                 "accepted": self.count(Status::Accepted),
                 "not_sure": self.not_sure.len(),
+                "not_confirmed": self.not_confirmed(),
             },
             "breaks": self.breaks,
             "not_sure": self.not_sure,
@@ -614,6 +678,28 @@ impl Report {
             }],
         })
     }
+}
+
+/// What a call that does not hold waits for, if it is a person's
+/// confirmation of what its package reaches.
+fn waits(broken: &Break) -> Option<&crate::breaks::Unconfirmed> {
+    broken.capability.as_ref()?.unconfirmed.as_ref()
+}
+
+/// A call that waits for a confirmation, as one line says it: what it
+/// calls, the capability it would break, and what to run.
+fn waiting_said(broken: &Break) -> String {
+    let Some(carried) = &broken.capability else {
+        return broken.said.clone();
+    };
+    let Some(waiting) = &carried.unconfirmed else {
+        return broken.said.clone();
+    };
+    let shown = broken
+        .only_here
+        .as_ref()
+        .map_or(carried.door.as_str(), |only| only.shown.as_str());
+    format!("calls {shown}, {}", waiting.would(&carried.capability))
 }
 
 /// Where a step is: `file:line:column`.

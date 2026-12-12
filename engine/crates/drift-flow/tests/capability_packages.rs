@@ -1,7 +1,8 @@
 //! Capabilities through the packages of every language drift reads
 //! packages for: a call of a package's name in a folder's file is a
 //! site of the capability its package reaches, it holds once the
-//! folder's lock records it, the census counts it as a way through
+//! folder's lock records it and a person confirms its effect there,
+//! the census counts it as a way through
 //! the package, and a `capability =` requirement breaks there
 //! (docs/capabilities.md, "What blocks, exactly"). Python's is
 //! `capability_requirements.rs` and `ways_packages.rs`; these read the
@@ -148,13 +149,29 @@ impl Fixture {
         let live = self.take(None);
         let site = self.site(&live);
         assert_eq!(site.origin, Origin::Read, "{site:?}");
-        // The lock written: it is the record, and the site holds.
-        let lock = live.packages.lock(None);
+        assert!(!site.holds() && site.awaits_confirmation(), "{site:?}");
+        // The lock written: it is the record, and what drift read of the
+        // package holds nothing until a person confirms it.
+        let mut lock = live.packages.lock(None);
         assert!(
             lock.package(self.language(), self.package).is_some(),
             "{} is not in the lock",
             self.package
         );
+        let taken = self.take(Some(&lock));
+        let site = self.site(&taken);
+        assert_eq!(
+            (site.origin, site.holds()),
+            (Origin::Lock, false),
+            "{site:?}"
+        );
+        // Confirmed by a person: it holds.
+        lock.confirm(
+            Some(self.language()),
+            self.package,
+            &[self.effect.to_string()],
+        )
+        .expect("confirmed");
         let taken = self.take(Some(&lock));
         let site = self.site(&taken);
         assert_eq!(

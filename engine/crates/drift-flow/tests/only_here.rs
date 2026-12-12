@@ -332,17 +332,34 @@ fn file_of(pack: &str) -> &'static str {
 }
 
 /// The marks of `source`, in `pack`'s language, as the engine makes
-/// them with `packages` installed beside it (`common::installed`): the
-/// packs' own (`deserialize`), and the families, made of the calls that
-/// carry their capabilities. Each is its kind and its line from 1; the
-/// kind of a mark that does not hold, which is said and never blocks
-/// (a method of a value of a type drift does not know, matched by its
+/// them with `packages` installed beside it and what drift read of them
+/// confirmed by a person (`common::installed_confirmed`): the packs'
+/// own (`deserialize`), and the families, made of the calls that carry
+/// their capabilities. Each is its kind and its line from 1; the kind
+/// of a mark that does not hold, which is said and never blocks (a
+/// method of a value of a type drift does not know, matched by its
 /// name alone), ends with `?`.
 fn families_in(pack: &str, source: &str, packages: &[(&str, &str)]) -> Vec<(String, u32)> {
+    marks_in(pack, source, packages, true)
+}
+
+/// As [`families_in`], with what drift read of the packages confirmed
+/// where `confirmed` says, and otherwise read where they are installed.
+fn marks_in(
+    pack: &str,
+    source: &str,
+    packages: &[(&str, &str)],
+    confirmed: bool,
+) -> Vec<(String, u32)> {
     let file = file_of(pack);
     let mut written = vec![(file, source)];
     written.extend_from_slice(packages);
-    let files = common::installed(&format!("only-here-{pack}"), &written);
+    let name = format!("only-here-{pack}");
+    let files = if confirmed {
+        common::installed_confirmed(&name, &written)
+    } else {
+        common::installed(&name, &written)
+    };
     let path = file.strip_prefix("app/").expect("under app");
     files
         .iter()
@@ -454,6 +471,27 @@ const PYTHON_PACKAGES: &[(&str, &str)] = &[
         "import hashlib\n\n\ndef generate_password_hash(password):\n    return hashlib.scrypt(password, salt=b'', n=2, r=8, p=1)\n",
     ),
 ];
+
+#[test]
+fn a_family_call_through_a_package_holds_only_once_a_person_confirms_it() {
+    // The runtime's own door holds as it is; a call of a package holds
+    // once a person confirmed what drift read of it, and until then is
+    // said and never blocks.
+    let source = "import hashlib\nimport requests\n\n\ndef f(url):\n    hashlib.sha256(b\"\")\n    return requests.get(url)\n";
+    let found = |confirmed| {
+        let mut found = marks_in("python", source, PYTHON_PACKAGES, confirmed);
+        found.sort_by_key(|(kind, line)| (*line, kind.clone()));
+        found
+    };
+    assert_eq!(
+        found(false),
+        [("hash".to_string(), 6), ("http-client?".to_string(), 7)]
+    );
+    assert_eq!(
+        found(true),
+        [("hash".to_string(), 6), ("http-client".to_string(), 7)]
+    );
+}
 
 #[test]
 fn the_python_families_find_the_libraries_and_not_lookalikes() {

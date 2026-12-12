@@ -593,6 +593,7 @@ impl Capabilities {
         };
         let mut carried: Vec<Vec<usize>> = vec![Vec::new(); sites.len()];
         let mut outweighed: Vec<bool> = vec![false; sites.len()];
+        let mut claimed: Vec<bool> = vec![false; sites.len()];
         // The sites of one call of a package's name, together.
         let mut calls: std::collections::BTreeMap<(usize, usize, &str, &str), Vec<usize>> =
             std::collections::BTreeMap::new();
@@ -636,6 +637,7 @@ impl Capabilities {
                 .collect();
             if !claimers.is_empty() {
                 for index in &indices {
+                    claimed[*index] = true;
                     let effect = &sites[*index].effect;
                     carried[*index] = claimers
                         .iter()
@@ -708,6 +710,7 @@ impl Capabilities {
         CarriedBy {
             by: carried,
             outweighed,
+            claimed,
         }
     }
 }
@@ -725,15 +728,39 @@ pub struct CarriedBy {
     /// reads `HTTP_PROXY` on its way to the network, which it reaches
     /// by a method's name), and it does not hold whatever it is.
     pub outweighed: Vec<bool>,
+    /// For each site, whether a capability that names its package among
+    /// its `packages` claims it: a person said what calls of that
+    /// package are.
+    pub claimed: Vec<bool>,
 }
 
 impl CarriedBy {
     /// Whether the site at `index` of `sites` holds as what it
     /// carries: it holds ([`crate::EffectSite::holds`]) and is not
-    /// outweighed by a guess.
+    /// outweighed by a guess. A call of a package a person claimed for
+    /// a capability holds by the claim, as a confirmation of what it
+    /// reaches: sure, and certain or declared
+    /// ([`crate::EffectSite::holds_once_confirmed`]).
     #[must_use]
     pub fn holds(&self, sites: &[crate::EffectSite], index: usize) -> bool {
-        sites[index].holds() && !self.outweighed.get(index).copied().unwrap_or(false)
+        let holds = if self.claimed.get(index).copied().unwrap_or(false) {
+            sites[index].holds_once_confirmed()
+        } else {
+            sites[index].holds()
+        };
+        holds && !self.outweighed(index)
+    }
+
+    /// Whether the site at `index` would hold as what it carries once a
+    /// person confirmed its effect of its package: what the gate says
+    /// would block then.
+    #[must_use]
+    pub fn would_hold(&self, sites: &[crate::EffectSite], index: usize) -> bool {
+        sites[index].holds_once_confirmed() && !self.outweighed(index)
+    }
+
+    fn outweighed(&self, index: usize) -> bool {
+        self.outweighed.get(index).copied().unwrap_or(false)
     }
 }
 

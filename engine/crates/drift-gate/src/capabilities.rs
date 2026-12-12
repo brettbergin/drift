@@ -16,7 +16,16 @@
 //!   packages are read to do (`flow.lock_write`), and says what changed;
 //!   with `--check`, writes nothing, and exits 1 if it would change.
 //!   Calls already in the folder that the recorded packages make break
-//!   a held capability are said; `--accept` accepts them as debt.
+//!   a held capability are said; `--accept` accepts them as debt. So
+//!   are those that would, once a person confirms what their package
+//!   reaches.
+//! - `review`: the packages whose calls reach what a capability is by
+//!   what drift read of them, and no person confirmed
+//!   (`flow.capabilities_review`): said, and blocking nothing, until a
+//!   person confirms them.
+//! - `confirm PACKAGE [EFFECT...]` and `unconfirm`: a person's word on
+//!   what drift read of a package, in `.drift/effects.lock`
+//!   (`flow.capabilities_confirm`, `flow.capabilities_unconfirm`).
 //! - `claim PACKAGE CAPABILITY`: claims a package the census suggests
 //!   (one whose calls carry no capability but other network, or none)
 //!   for a capability (`flow.capabilities_claim`); `dismiss PACKAGE
@@ -46,6 +55,9 @@ Usage: drift capabilities [PATH] [options]
        drift capabilities explain FILE:LINE [PATH] [options]
        drift capabilities point FILE:LINE [PATH] [options]
        drift capabilities sync [PATH] [--check] [--live] [options]
+       drift capabilities review [PATH] [options]
+       drift capabilities confirm PACKAGE [EFFECT...] [PATH] [options]
+       drift capabilities unconfirm PACKAGE [EFFECT...] [PATH] [options]
        drift capabilities choose CAP=PLACE[,PLACE] [PATH] [options]
        drift capabilities claim PACKAGE CAPABILITY [PATH] [options]
        drift capabilities dismiss PACKAGE [CAPABILITY] [PATH] [options]
@@ -77,6 +89,22 @@ suggestions too.
     --accept          accept, as debt in .drift/accepted.toml, each call
                       in the folder that the lock makes break a held
                       capability (by default they are said, and block)
+  review              the packages whose calls reach what a capability is
+                      by what drift read of them, and no person confirmed:
+                      said, never blocking, until one does; each with how
+                      far it is called, what drift read to the door, and
+                      what to run
+  confirm PACKAGE [EFFECT...]
+                      vouch in .drift/effects.lock that PACKAGE does EFFECT
+                      (by its exact name: net does not confirm net.http;
+                      none named, every effect the lock records its names
+                      reach certainly): calls of it that reach one block
+                      from then on where they break a requirement
+    --accept          accept, as debt, each call in the folder that then
+                      breaks a held capability
+  unconfirm PACKAGE [EFFECT...]
+                      take a confirmation back (none named, every one)
+    --language NAME   the language, where two have a package of the name
   claim PACKAGE CAP   claim PACKAGE for CAP in .drift/flow.toml: its calls
                       carry CAP from then on, and a requirement holds them
   dismiss PACKAGE [CAP]
@@ -103,9 +131,15 @@ suggestions too.
   --grammars DIR      their built grammars (or DRIFT_GRAMMARS)
   -h, --help          this
 
+Only a lookup blocks: a door of the runtime's table, or what a person
+said (a declared entry of the lock, a claim, a confirmation). What drift
+works out by reading a package is said, and blocks nothing until a
+person confirms it.
+
 Exit status: 0 done; 1 sync --check found the lock would change; 2 the
-folder or what was asked cannot be read, or a choice names a place
-where nothing carries the capability.
+folder or what was asked cannot be read, a choice names a place where
+nothing carries the capability, or a confirmation names what the lock
+does not record.
 ";
 
 /// How many ways of a capability are listed without `--all`.
@@ -116,6 +150,24 @@ const PAGE: u64 = 200;
 /// What `drift capabilities` is asked to do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Doing {
+    /// `review`.
+    Review,
+    /// `confirm PACKAGE [EFFECT...]`.
+    Confirm {
+        /// The package, by the name it is imported by.
+        package: String,
+        /// The effects, by their exact names; none, every one the lock
+        /// records its names reach certainly.
+        effects: Vec<String>,
+    },
+    /// `unconfirm PACKAGE [EFFECT...]`.
+    Unconfirm {
+        /// The package, by the name it is imported by.
+        package: String,
+        /// The effects, by their exact names; none, every one
+        /// confirmed.
+        effects: Vec<String>,
+    },
     /// The census.
     #[default]
     Census,
@@ -181,6 +233,9 @@ pub struct Options {
     pub no_unrecorded: bool,
     /// `--dry-run`, for choose.
     pub dry_run: bool,
+    /// `--language`, for confirm and unconfirm: where two languages
+    /// have a package of the name.
+    pub language: Option<String>,
     /// `--packs` and `--grammars`.
     pub resources: Asked,
     /// `--help`.
@@ -220,6 +275,37 @@ impl Options {
             Some("sync") => {
                 args.next();
                 options.doing = Doing::Sync;
+            }
+            Some("review") => {
+                args.next();
+                options.doing = Doing::Review;
+            }
+            Some(asked @ ("confirm" | "unconfirm")) => {
+                let asked = asked.to_string();
+                args.next();
+                let package = args
+                    .next()
+                    .filter(|word| !word.starts_with('-'))
+                    .ok_or_else(|| {
+                        format!(
+                            "{asked} takes PACKAGE [EFFECT...], as: {asked} pg db (drift \
+                             capabilities review lists what waits)"
+                        )
+                    })?
+                    .clone();
+                // An effect is one of drift's (`net.http`); anything
+                // else is the folder.
+                let mut effects = Vec::new();
+                while let Some(effect) =
+                    args.next_if(|word| drift_flow::EFFECTS.contains(&word.as_str()))
+                {
+                    effects.push(effect.clone());
+                }
+                options.doing = if asked == "confirm" {
+                    Doing::Confirm { package, effects }
+                } else {
+                    Doing::Unconfirm { package, effects }
+                };
             }
             Some("claim") => {
                 args.next();
@@ -280,6 +366,7 @@ impl Options {
                 "--no-unrecorded" => options.no_unrecorded = true,
                 "--dry-run" | "-n" => options.dry_run = true,
                 "--capability" => options.capability = Some(value("--capability")?),
+                "--language" => options.language = Some(value("--language")?),
                 "--package" => options.packages.push(value("--package")?),
                 "--packs" => options.resources.packs = Some(value("--packs")?.into()),
                 "--grammars" => options.resources.grammars = Some(value("--grammars")?.into()),
@@ -305,12 +392,18 @@ impl Options {
             }
         };
         let choosing = matches!(options.doing, Doing::Choose(_));
+        let confirming = matches!(options.doing, Doing::Confirm { .. });
         only("--check", options.check, options.doing == Doing::Sync)?;
         only("--live", options.live, options.doing == Doing::Sync)?;
         only(
             "--accept",
             options.accept && !options.check,
-            options.doing == Doing::Sync,
+            options.doing == Doing::Sync || confirming,
+        )?;
+        only(
+            "--language",
+            options.language.is_some(),
+            confirming || matches!(options.doing, Doing::Unconfirm { .. }),
         )?;
         if options.accept && options.check {
             return Err("--accept writes, and --check writes nothing: ask for one".into());
@@ -1014,6 +1107,16 @@ fn point_main(options: &Options, file: &str, line: u64) -> Result<(String, i32),
     Ok((point_text(&pointed), EXIT_CLEAN))
 }
 
+/// Whether a site of a census, as JSON, is one drift read of a
+/// package, sure and certain, that holds once a person confirms what
+/// it reaches (docs/capabilities.md, "Confirmed").
+fn awaits_confirmation(site: &Value) -> bool {
+    matches!(word(&site["origin"]), "read" | "lock")
+        && site["sure"] == json!(true)
+        && site["certain"] == json!(true)
+        && site["holds"] == json!(false)
+}
+
 fn explain_main(options: &Options, file: &str, line: u64) -> Result<(String, i32), String> {
     let mut opened = open(options)?;
     let file = from_folder(file, &opened.folder);
@@ -1157,15 +1260,28 @@ fn explain_main(options: &Options, file: &str, line: u64) -> Result<(String, i32
             word(&site["effect"]),
             if site["sure"] == json!(true) && site["holds"] != json!(false) {
                 ""
+            } else if awaits_confirmation(site) {
+                " (not confirmed)"
             } else {
                 " (not sure)"
             }
         );
         if let Some(package) = site["package"].as_object() {
             let how = match word(&site["origin"]) {
-                "lock" => "recorded in .drift/effects.lock",
-                "declared" => "declared in .drift/effects.lock by a person",
-                _ => "read where it is installed, not yet recorded (drift capabilities sync)",
+                "lock" if site["confirmed"] == json!(true) => {
+                    "recorded in .drift/effects.lock, and confirmed by a person".to_string()
+                }
+                "lock" if awaits_confirmation(site) => format!(
+                    "recorded in .drift/effects.lock, and not confirmed by a person, so it does \
+                     not block (drift capabilities confirm {} {})",
+                    package.get("name").and_then(Value::as_str).unwrap_or(""),
+                    word(&site["effect"])
+                ),
+                "lock" => "recorded in .drift/effects.lock".to_string(),
+                "declared" => "declared in .drift/effects.lock by a person".to_string(),
+                _ => "read where it is installed, not yet recorded or confirmed, so it does not \
+                      block (drift capabilities sync, then drift capabilities confirm)"
+                    .to_string(),
             };
             let _ = writeln!(
                 out,
@@ -1270,7 +1386,16 @@ fn explain_main(options: &Options, file: &str, line: u64) -> Result<(String, i32
 /// The breaks of a held capability that block, by a call of a package
 /// the lock records, and are not accepted: what recording a package
 /// makes of calls already in the folder.
-fn through_the_lock(opened: &mut Opened) -> Result<Vec<Value>, String> {
+/// The calls already in the folder that break a held capability
+/// through what `.drift/effects.lock` says (not accepted): those that
+/// block, and those that would once a person confirmed what their
+/// package reaches (docs/capabilities.md, "Confirmed").
+struct ThroughTheLock {
+    breaking: Vec<Value>,
+    waiting: Vec<Value>,
+}
+
+fn through_the_lock(opened: &mut Opened) -> Result<ThroughTheLock, String> {
     let check = run(
         &mut opened.engine,
         "arch.start",
@@ -1280,18 +1405,130 @@ fn through_the_lock(opened: &mut Opened) -> Result<Vec<Value>, String> {
         .ok_or("arch.start gave no check")?;
     run(&mut opened.engine, "arch.wait", json!({"check": check}))?;
     let checked = run(&mut opened.engine, "arch.poll", json!({"check": check}))?;
-    Ok(each(&checked["broken"])
+    let mut found = ThroughTheLock {
+        breaking: Vec::new(),
+        waiting: Vec::new(),
+    };
+    for broken in each(&checked["broken"]) {
+        let carrying = &broken["capability"];
+        if !carrying.is_object() || broken["accepted"] == json!(true) {
+            continue;
+        }
+        if broken["uncertain"] != json!(true)
+            && carrying["holds"] == json!(true)
+            && matches!(carrying["origin"].as_str(), Some("lock" | "declared"))
+        {
+            found.breaking.push(broken.clone());
+        } else if carrying["unconfirmed"].is_object() {
+            found.waiting.push(broken.clone());
+        }
+    }
+    Ok(found)
+}
+
+/// Accepts `breaking` as debt in `.drift/accepted.toml`, with `why`.
+fn accept_breaking(opened: &mut Opened, breaking: &[Value], why: &str) -> Result<Value, String> {
+    let breaks: Vec<Value> = breaking
         .iter()
-        .filter(|broken| {
-            let carrying = &broken["capability"];
-            carrying.is_object()
-                && broken["accepted"] != json!(true)
-                && broken["uncertain"] != json!(true)
-                && carrying["holds"] == json!(true)
-                && matches!(carrying["origin"].as_str(), Some("lock" | "declared"))
+        .map(|broken| {
+            json!({
+                "fingerprint": broken["fingerprint"],
+                "requirement": broken["requirement"],
+                "where": format!(
+                    "{}:{}",
+                    word(&broken["file"]),
+                    number(&broken["at"]["line"]) + 1
+                ),
+            })
         })
-        .cloned()
-        .collect())
+        .collect();
+    run(
+        &mut opened.engine,
+        "flow.accept",
+        json!({
+            "workspace": opened.workspace,
+            "breaks": breaks,
+            "why": why,
+            "by": crate::init::who(&opened.folder),
+        }),
+    )
+}
+
+/// What `breaking` and `waiting` come to, for a person: the calls that
+/// block now, accepted or how to accept them, and those that wait for a
+/// confirmation.
+fn through_the_lock_said(out: &mut String, found: &ThroughTheLock, accepted: &Value) {
+    let lock = drift_flow::LOCK;
+    let breaking = &found.breaking;
+    if !breaking.is_empty() {
+        let _ = writeln!(
+            out,
+            "{} in the folder {} through what {lock} records, and {} a held capability:",
+            counted(breaking.len() as u64, "call", "calls"),
+            if breaking.len() == 1 { "holds" } else { "hold" },
+            if breaking.len() == 1 {
+                "breaks"
+            } else {
+                "break"
+            },
+        );
+        for broken in breaking {
+            let _ = writeln!(
+                out,
+                "  {}:{}: {}: {}",
+                word(&broken["file"]),
+                number(&broken["at"]["line"]) + 1,
+                word(&broken["requirement"]),
+                word(&broken["capability"]["why"])
+            );
+        }
+        if accepted.is_null() {
+            let _ = writeln!(
+                out,
+                "They block, as anything new would. To accept them as debt: drift capabilities \
+                 sync --accept (written to {}; it waits for a seal where the folder is sealed).",
+                crate::accepted::ACCEPTED
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "drift capabilities: accepted {} in {}{}.",
+                number(&accepted["written"]),
+                crate::accepted::ACCEPTED,
+                if accepted["waits_for_seal"] == json!(true) {
+                    "; it counts once an owner has sealed it"
+                } else {
+                    ""
+                }
+            );
+        }
+    }
+    let waiting = &found.waiting;
+    if !waiting.is_empty() {
+        let _ = writeln!(
+            out,
+            "{} in the folder would break a held capability once a person confirms what {} \
+             package reaches; until then {} said, and {} not block (drift capabilities review):",
+            counted(waiting.len() as u64, "call", "calls"),
+            if waiting.len() == 1 { "its" } else { "their" },
+            if waiting.len() == 1 {
+                "it is"
+            } else {
+                "they are"
+            },
+            if waiting.len() == 1 { "does" } else { "do" },
+        );
+        for broken in waiting {
+            let _ = writeln!(
+                out,
+                "  {}:{}: {}: {}",
+                word(&broken["file"]),
+                number(&broken["at"]["line"]) + 1,
+                word(&broken["requirement"]),
+                word(&broken["capability"]["unconfirmed"]["command"])
+            );
+        }
+    }
 }
 
 fn fs_text(path: &std::path::Path) -> Option<String> {
@@ -1333,36 +1570,20 @@ fn sync_main(options: &Options) -> Result<(String, i32), String> {
     // What the lock, as written, makes of calls already in the folder.
     let held = !options.check
         && fs_text(&opened.folder.join(ASSERTIONS)).is_some_and(|text| text.contains("capability"));
-    let breaking = if held {
+    let found = if held {
         through_the_lock(&mut opened)?
     } else {
-        Vec::new()
+        ThroughTheLock {
+            breaking: Vec::new(),
+            waiting: Vec::new(),
+        }
     };
     let mut accepted = Value::Null;
-    if options.accept && !breaking.is_empty() {
-        let breaks: Vec<Value> = breaking
-            .iter()
-            .map(|broken| {
-                json!({
-                    "fingerprint": broken["fingerprint"],
-                    "requirement": broken["requirement"],
-                    "where": format!(
-                        "{}:{}",
-                        word(&broken["file"]),
-                        number(&broken["at"]["line"]) + 1
-                    ),
-                })
-            })
-            .collect();
-        accepted = run(
-            &mut opened.engine,
-            "flow.accept",
-            json!({
-                "workspace": opened.workspace,
-                "breaks": breaks,
-                "why": "there when drift capabilities sync recorded its package",
-                "by": crate::init::who(&opened.folder),
-            }),
+    if options.accept && !found.breaking.is_empty() {
+        accepted = accept_breaking(
+            &mut opened,
+            &found.breaking,
+            "there when drift capabilities sync recorded its package",
         )?;
     }
     let exit = if options.check && differs {
@@ -1372,7 +1593,8 @@ fn sync_main(options: &Options) -> Result<(String, i32), String> {
     };
     if options.json {
         let mut said = wrote.clone();
-        said["breaking"] = json!(breaking);
+        said["breaking"] = json!(found.breaking);
+        said["not_confirmed"] = json!(found.waiting);
         said["accepted"] = accepted;
         return Ok((pretty(&said), exit));
     }
@@ -1420,49 +1642,7 @@ fn sync_main(options: &Options) -> Result<(String, i32), String> {
             unknown.join(", ")
         );
     }
-    if !breaking.is_empty() {
-        let _ = writeln!(
-            out,
-            "{} in the folder {} through what {lock} records, and {} a held capability:",
-            counted(breaking.len() as u64, "call", "calls"),
-            if breaking.len() == 1 { "holds" } else { "hold" },
-            if breaking.len() == 1 {
-                "breaks"
-            } else {
-                "break"
-            },
-        );
-        for broken in &breaking {
-            let _ = writeln!(
-                out,
-                "  {}:{}: {}: {}",
-                word(&broken["file"]),
-                number(&broken["at"]["line"]) + 1,
-                word(&broken["requirement"]),
-                word(&broken["capability"]["why"])
-            );
-        }
-        if accepted.is_null() {
-            let _ = writeln!(
-                out,
-                "They block, as anything new would. To accept them as debt: drift capabilities \
-                 sync --accept (written to {}; it waits for a seal where the folder is sealed).",
-                crate::accepted::ACCEPTED
-            );
-        } else {
-            let _ = writeln!(
-                out,
-                "drift capabilities sync: accepted {} in {}{}.",
-                number(&accepted["written"]),
-                crate::accepted::ACCEPTED,
-                if accepted["waits_for_seal"] == json!(true) {
-                    "; it counts once an owner has sealed it"
-                } else {
-                    ""
-                }
-            );
-        }
-    }
+    through_the_lock_said(&mut out, &found, &accepted);
     if differs && !options.check {
         let sealing = opened.folder.join(crate::owners::OWNERS).is_file();
         if sealing {
@@ -1568,6 +1748,235 @@ fn seal_said(out: &mut String, answer: &Value) {
             crate::seal::HOW
         );
     }
+}
+
+/// Every package the census `id` says waits for a person to confirm it.
+fn unconfirmed_all(engine: &mut Engine, id: u64) -> Result<Vec<Value>, String> {
+    let mut all = Vec::new();
+    loop {
+        let page = run(
+            engine,
+            "flow.capabilities_review",
+            json!({"capabilities": id, "offset": all.len(), "limit": PAGE}),
+        )?;
+        all.extend(each(&page["unconfirmed"]).iter().cloned());
+        if number(&page["more"]) == 0 || each(&page["unconfirmed"]).is_empty() {
+            return Ok(all);
+        }
+    }
+}
+
+/// A package waiting for a confirmation, on its lines: how far it is
+/// called, each effect with what drift read to the door, where it is
+/// first called, and what to run.
+fn unconfirmed_said(one: &Value) -> String {
+    let mut said = word(&one["package"]).to_string();
+    if let Some(version) = one["version"].as_str() {
+        let _ = write!(said, " {version}");
+    }
+    let _ = write!(
+        said,
+        " ({}): {}, {}",
+        if one["how"] == json!("lock") {
+            "recorded in the lock"
+        } else {
+            "read where it is installed, not recorded"
+        },
+        counted(number(&one["files"]), "file", "files"),
+        counted(number(&one["calls"]), "call", "calls")
+    );
+    for effect in each(&one["effects"]) {
+        let capabilities: Vec<&str> = each(&effect["capabilities"]).iter().map(word).collect();
+        let names: Vec<&str> = each(&effect["names"]).iter().map(word).collect();
+        let _ = write!(
+            said,
+            "\n    {} ({}): {}, {}; {} reaches it through {}",
+            word(&effect["effect"]),
+            capabilities.join(", "),
+            counted(number(&effect["files"]), "file", "files"),
+            counted(number(&effect["calls"]), "call", "calls"),
+            names.join(", "),
+            word(&effect["via"])
+        );
+        for line in each(&effect["chain"]) {
+            let _ = write!(said, "\n      {}", word(line));
+        }
+    }
+    let confirmed: Vec<&str> = each(&one["confirmed"]).iter().map(word).collect();
+    if !confirmed.is_empty() {
+        let _ = write!(said, "\n    confirmed already: {}", confirmed.join(", "));
+    }
+    if one["first"].is_object() {
+        let _ = write!(
+            said,
+            "\n    first called at {}:{}",
+            word(&one["first"]["file"]),
+            number(&one["first"]["at"]["line"]) + 1
+        );
+    }
+    let _ = write!(said, "\n    to confirm: {}", word(&one["command"]));
+    said
+}
+
+/// `drift capabilities review`: the packages whose calls wait for a
+/// person to confirm what drift read of them.
+fn review_main(options: &Options) -> Result<(String, i32), String> {
+    let mut opened = open(options)?;
+    let id = census(&mut opened, None)?;
+    let waiting = unconfirmed_all(&mut opened.engine, id)?;
+    if options.json {
+        let mut report = json!({
+            "schema": 1,
+            "drift": drift_kernel::version(),
+            "folder": opened.folder.to_string_lossy(),
+            "unconfirmed": waiting,
+        });
+        from_one(&mut report);
+        return Ok((pretty(&report), EXIT_CLEAN));
+    }
+    let lock = drift_flow::LOCK;
+    let mut out = String::new();
+    if waiting.is_empty() {
+        let _ = writeln!(
+            out,
+            "drift capabilities review: no package waits for a confirmation: what the folder's \
+             calls of its packages reach is confirmed or declared by a person, a guess, or \
+             quiet."
+        );
+        return Ok((out, EXIT_CLEAN));
+    }
+    let _ = writeln!(
+        out,
+        "drift capabilities review: {} the folder calls {} what a capability is by what drift \
+         read of {}, and no person confirmed it in {lock}. Until one does, {} said and never \
+         block. Read what drift read, then confirm what you vouch for:",
+        counted(waiting.len() as u64, "package", "packages"),
+        if waiting.len() == 1 {
+            "reaches"
+        } else {
+            "reach"
+        },
+        if waiting.len() == 1 { "it" } else { "them" },
+        if waiting.len() == 1 {
+            "its calls are"
+        } else {
+            "their calls are"
+        },
+    );
+    for one in &waiting {
+        let _ = writeln!(out, "\n  {}", unconfirmed_said(one));
+    }
+    let _ = writeln!(
+        out,
+        "\nA confirmation is of an effect by its exact name (net does not confirm net.http); \
+         drift capabilities unconfirm takes one back."
+    );
+    Ok((out, EXIT_CLEAN))
+}
+
+/// `drift capabilities confirm` and `unconfirm`: a person's word on
+/// what drift read of a package, written to `.drift/effects.lock`.
+fn confirmation_main(
+    options: &Options,
+    package: &str,
+    effects: &[String],
+    confirm: bool,
+) -> Result<(String, i32), String> {
+    let mut opened = open(options)?;
+    let asked = if confirm { "confirm" } else { "unconfirm" };
+    let mut args = json!({
+        "workspace": opened.workspace,
+        "package": package,
+        "effects": effects,
+    });
+    if let Some(language) = &options.language {
+        args["language"] = json!(language);
+    }
+    let answer = run(
+        &mut opened.engine,
+        &format!("flow.capabilities_{asked}"),
+        args,
+    )
+    .map_err(|why| format!("{asked} {package}: {why}"))?;
+    // What the lock, as written, makes of calls already in the folder.
+    let held =
+        fs_text(&opened.folder.join(ASSERTIONS)).is_some_and(|text| text.contains("capability"));
+    let found = if held && answer["written"] == json!(true) {
+        through_the_lock(&mut opened)?
+    } else {
+        ThroughTheLock {
+            breaking: Vec::new(),
+            waiting: Vec::new(),
+        }
+    };
+    let mut accepted = Value::Null;
+    if options.accept && !found.breaking.is_empty() {
+        accepted = accept_breaking(
+            &mut opened,
+            &found.breaking,
+            &format!("there when {package} was confirmed"),
+        )?;
+    }
+    if options.json {
+        let mut said = answer.clone();
+        said["breaking"] = json!(found.breaking);
+        said["not_confirmed"] = json!(found.waiting);
+        said["accepted"] = accepted;
+        return Ok((pretty(&said), EXIT_CLEAN));
+    }
+    let lock = drift_flow::LOCK;
+    let changed: Vec<&str> = each(&answer[if confirm { "added" } else { "removed" }])
+        .iter()
+        .map(word)
+        .collect();
+    let now: Vec<&str> = each(&answer["confirmed"]).iter().map(word).collect();
+    let name = word(&answer["package"]);
+    let mut out = String::new();
+    match (confirm, changed.is_empty()) {
+        (true, false) => {
+            let _ = writeln!(
+                out,
+                "{name}: confirmed {} in {lock}: calls of it that reach {} block from now on \
+                 where they break a requirement.",
+                changed.join(", "),
+                if changed.len() == 1 { "it" } else { "them" }
+            );
+        }
+        (true, true) => {
+            let _ = writeln!(
+                out,
+                "{name}: {} confirmed already: nothing was written.",
+                match now.len() {
+                    0 => "nothing it reaches certainly is".to_string(),
+                    1 => format!("{} is", now[0]),
+                    _ => format!("{} are", now.join(", ")),
+                }
+            );
+        }
+        (false, false) => {
+            let _ = writeln!(
+                out,
+                "{name}: took back {} in {lock}: calls of it that reach {} are said from now \
+                 on, and do not block.",
+                changed.join(", "),
+                if changed.len() == 1 { "it" } else { "them" }
+            );
+        }
+        (false, true) => {
+            let _ = writeln!(
+                out,
+                "{name}: nothing of what was asked is confirmed: nothing was written."
+            );
+        }
+    }
+    if answer["written"] == json!(true) {
+        for line in each(&answer["lines"]) {
+            let _ = writeln!(out, "  {}", word(line));
+        }
+        through_the_lock_said(&mut out, &found, &accepted);
+        seal_said(&mut out, &answer);
+    }
+    Ok((out, EXIT_CLEAN))
 }
 
 fn claim_main(options: &Options, package: &str, capability: &str) -> Result<(String, i32), String> {
@@ -1759,6 +2168,11 @@ pub fn main(args: &[String]) -> i32 {
         Doing::Explain { file, line } => explain_main(&options, file, *line),
         Doing::Point { file, line } => point_main(&options, file, *line),
         Doing::Sync => sync_main(&options),
+        Doing::Review => review_main(&options),
+        Doing::Confirm { package, effects } => confirmation_main(&options, package, effects, true),
+        Doing::Unconfirm { package, effects } => {
+            confirmation_main(&options, package, effects, false)
+        }
         Doing::Choose(chosen) => choose_main(&options, chosen),
         Doing::Claim {
             package,
@@ -1787,6 +2201,52 @@ mod tests {
 
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_string()).collect()
+    }
+
+    #[test]
+    fn review_confirm_and_unconfirm_are_read_with_their_effects_and_the_folder() {
+        assert_eq!(
+            Options::parse(&args(&["review", "--json"])).unwrap().doing,
+            Doing::Review
+        );
+        let confirm = Options::parse(&args(&[
+            "confirm", "pg", "db", "net.raw", "app", "--accept",
+        ]))
+        .unwrap();
+        assert_eq!(
+            confirm.doing,
+            Doing::Confirm {
+                package: "pg".to_string(),
+                effects: vec!["db".to_string(), "net.raw".to_string()],
+            }
+        );
+        assert_eq!(confirm.path, Some(PathBuf::from("app")));
+        assert!(confirm.accept);
+        // No effect named: every one recorded as certain.
+        let all = Options::parse(&args(&["confirm", "octokit"])).unwrap();
+        assert_eq!(
+            all.doing,
+            Doing::Confirm {
+                package: "octokit".to_string(),
+                effects: Vec::new(),
+            }
+        );
+        let unconfirm =
+            Options::parse(&args(&["unconfirm", "pg", "--language", "javascript"])).unwrap();
+        assert_eq!(
+            unconfirm.doing,
+            Doing::Unconfirm {
+                package: "pg".to_string(),
+                effects: Vec::new(),
+            }
+        );
+        assert_eq!(unconfirm.language.as_deref(), Some("javascript"));
+        // A package is needed, there is no blanket flag, and taking
+        // back accepts nothing.
+        assert!(Options::parse(&args(&["confirm"])).is_err());
+        assert!(Options::parse(&args(&["confirm", "--all"])).is_err());
+        assert!(Options::parse(&args(&["unconfirm", "pg", "--accept"])).is_err());
+        assert!(Options::parse(&args(&["review", "--language", "go"])).is_err());
     }
 
     #[test]

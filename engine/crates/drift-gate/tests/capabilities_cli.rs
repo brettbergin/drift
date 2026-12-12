@@ -1,9 +1,11 @@
 //! `drift capabilities sync`: what recording a folder's packages in
 //! `.drift/effects.lock` does to calls already in the folder. A call
-//! of a package the lock did not record is not held; once recorded, a
+//! of a package the lock did not record is not held; once recorded, it
+//! is still a suggestion, said and not blocking, until a person
+//! confirms what it reaches (`drift capabilities confirm`). Then a
 //! certain one holds, and where it is outside a held capability's
-//! places it breaks it. Sync says so, and `--accept` accepts them as
-//! debt.
+//! places it breaks it. Sync and confirm say so, and `--accept`
+//! accepts them as debt.
 
 mod common;
 
@@ -71,18 +73,47 @@ fn install(repo: &Repo) {
 }
 
 #[test]
-fn sync_says_which_calls_already_there_its_record_makes_break_and_accept_takes_them_as_debt() {
+fn sync_says_which_calls_already_there_a_confirmation_makes_break_and_accept_takes_them_as_debt() {
     let repo = folder();
     // Not installed and in no lock: what it does is not known, and
     // nothing blocks.
     let ran = repo.check(&["check"]);
     assert_eq!(ran.code, 0, "{ran:?}");
-    // Installed and recorded: the call that was there holds, and
-    // breaks the capability. Sync says so.
+    // Installed and recorded: what drift read is a suggestion until a
+    // person confirms it. Sync says the call that would break.
     install(&repo);
     let ran = repo.check(&["capabilities", "sync"]);
     assert_eq!(ran.code, 0, "{ran:?}");
     assert!(repo.read(".drift/effects.lock").contains("fakehttp"));
+    assert!(ran.out.contains("once a person confirms"), "{ran:?}");
+    assert!(ran.out.contains("app/reports.py:5"), "{ran:?}");
+    assert!(
+        ran.out
+            .contains("drift capabilities confirm fakehttp net.http"),
+        "{ran:?}"
+    );
+    assert!(!ran.out.contains("They block"), "{ran:?}");
+    assert_eq!(repo.check(&["check"]).code, 0);
+    // Review lists it, with what to run.
+    let ran = repo.check(&["capabilities", "review"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(
+        ran.out.contains("fakehttp 1.2.3 (recorded in the lock)"),
+        "{ran:?}"
+    );
+    assert!(
+        ran.out
+            .contains("to confirm: drift capabilities confirm fakehttp net.http"),
+        "{ran:?}"
+    );
+    // Confirmed by a person: the call that was there holds, and breaks
+    // the capability. Confirm says so.
+    let ran = repo.check(&["capabilities", "confirm", "fakehttp", "net.http"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(
+        repo.read(".drift/effects.lock")
+            .contains("confirmed = [\"net.http\"]")
+    );
     assert!(ran.out.contains("app/reports.py:5"), "{ran:?}");
     assert!(ran.out.contains("one way to call out over HTTP"), "{ran:?}");
     assert!(
@@ -103,6 +134,104 @@ fn sync_says_which_calls_already_there_its_record_makes_break_and_accept_takes_t
     let ran = repo.check(&["capabilities", "sync", "--accept"]);
     assert_eq!(ran.code, 0, "{ran:?}");
     assert!(!ran.out.contains("app/reports.py:5"), "{ran:?}");
+    // A confirmation of what the lock does not record is refused.
+    let ran = repo.check(&["capabilities", "confirm", "fakehttp", "net"]);
+    assert_eq!(ran.code, 2, "{ran:?}");
+    // Taken back: said again, and blocking nothing.
+    let ran = repo.check(&["capabilities", "unconfirm", "fakehttp"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(ran.out.contains("took back net.http"), "{ran:?}");
+    assert!(!repo.read(".drift/effects.lock").contains("confirmed ="));
+}
+
+/// A call that would break a held capability once a person confirmed
+/// what its package reaches is said apart from what is not sure, with
+/// what to run, and never blocks: by `drift check`, as JSON, and by the
+/// hook on a pass, which says only what the change brings.
+#[test]
+fn a_call_that_waits_for_a_confirmation_is_said_apart_and_never_blocks() {
+    let repo = folder();
+    install(&repo);
+    assert_eq!(repo.check(&["capabilities", "sync"]).code, 0);
+    repo.commit("record fakehttp");
+    let ran = repo.check(&["check"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(
+        ran.out
+            .contains("Not confirmed (drift read what these packages do"),
+        "{ran:?}"
+    );
+    assert!(
+        ran.out.contains(
+            "app/reports.py:5:12: calls fakehttp.get, would break 'http' if fakehttp net.http \
+             were confirmed: drift capabilities confirm fakehttp net.http"
+        ),
+        "{ran:?}"
+    );
+    assert!(!ran.out.contains("Not sure ("), "{ran:?}");
+    assert!(ran.out.contains("; 1 not confirmed."), "{ran:?}");
+    let report = repo.check(&["check", "--json"]).json();
+    assert_eq!(report["counts"]["not_confirmed"], 1, "{report}");
+    assert_eq!(report["counts"]["blocking"], 0, "{report}");
+    assert_eq!(
+        report["not_sure"][0]["capability"]["unconfirmed"]["command"],
+        "drift capabilities confirm fakehttp net.http",
+        "{report}"
+    );
+    // The hook, on a pass: what the change brings, a line each, apart.
+    assert_eq!(repo.check(&["gate", "install"]).code, 0);
+    repo.write(
+        "app/feed.py",
+        "import fakehttp\n\n\ndef feed(url):\n    return fakehttp.get(url)\n",
+    );
+    repo.git(&["add", "-A"]);
+    let ran = repo.try_git(&["commit", "-q", "-m", "feed"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(
+        ran.err.contains(
+            "drift gate: not confirmed: app/feed.py:5 calls fakehttp.get, would break 'http' if \
+             fakehttp net.http were confirmed: drift capabilities confirm fakehttp net.http"
+        ),
+        "{ran:?}"
+    );
+    assert!(!ran.err.contains("app/reports.py"), "{ran:?}");
+    assert!(
+        ran.err
+            .contains("drift gate (pre-commit): passed; 1 not confirmed in this change"),
+        "{ran:?}"
+    );
+}
+
+/// `drift gate status` counts the packages the lock records as drift
+/// read them whose effects that carry a capability nobody confirmed:
+/// their calls do not block until a person does.
+#[test]
+fn status_counts_the_packages_that_wait_for_a_confirmation() {
+    let repo = folder();
+    install(&repo);
+    assert_eq!(repo.check(&["capabilities", "sync"]).code, 0);
+    repo.commit("record fakehttp");
+    assert_eq!(repo.check(&["gate", "install"]).code, 0);
+    let ran = repo.check(&["gate", "status"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(
+        ran.out.contains(
+            "1 package the lock records as drift read it reaches what a capability is, and \
+             nobody confirmed it: its calls do not block until a person does (drift \
+             capabilities review)."
+        ),
+        "{ran:?}"
+    );
+    let status = repo.check(&["gate", "status", "--json"]).json();
+    assert_eq!(status["unconfirmed_packages"], 1, "{status}");
+    assert_eq!(status["ok"], true, "{status}");
+    // Confirmed: nothing waits.
+    let ran = repo.check(&["capabilities", "confirm", "fakehttp", "net.http"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let ran = repo.check(&["gate", "status"]);
+    assert!(!ran.out.contains("nobody confirmed"), "{ran:?}");
+    let status = repo.check(&["gate", "status", "--json"]).json();
+    assert_eq!(status["unconfirmed_packages"], 0, "{status}");
 }
 
 #[test]
@@ -182,9 +311,12 @@ fn explain_says_a_package_reads_the_environment_only_for_itself() {
         ran.out.contains("uses inside, and does not hand out"),
         "{ran:?}"
     );
+    // Token hands what it reads out, and so reads the configuration;
+    // read where it is installed, it holds once a person confirms it.
     let ran = repo.check(&["capabilities", "explain", "main.go:7"]);
     assert!(
-        ran.out.contains("fake.example/envpkg.Token reaches env\n"),
+        ran.out
+            .contains("fake.example/envpkg.Token reaches env (not confirmed)\n"),
         "{ran:?}"
     );
 }

@@ -1158,29 +1158,40 @@ more is read.
 
 **Whether a site holds.** One question is asked of a site wherever
 it is to count for more than being said, and it is asked in one place
-(`EffectSite::holds` in `engine/crates/drift-flow/src/effects.rs`):
+(`EffectSite::holds` in `engine/crates/drift-flow/src/effects.rs`).
+Only a lookup holds: a door of a pack's table, or a person's word.
 
-    holds = sure and (certain or origin is declared)
+    holds = sure and (origin is table    and certain
+                      or origin is declared
+                      or origin is lock     and certain and confirmed)
 
 `sure` is that the call is of the name. `certain` is that what the
 package does behind the name was worked out with no link by a name
-alone; every door of a pack's table is certain. A guess never holds,
-wherever it is written down. So:
+alone; every door of a pack's table is certain. `confirmed` is that a
+person confirmed that effect of the package in `.drift/effects.lock`
+(The effects lock, below). So:
 
-- an effect drift derived of a package's name through a link by name
-  (`certain` false) is said and never holds, whether it was read
-  where the package is installed now (`origin` `read`) or is in
-  `.drift/effects.lock` (`origin` `lock`). The lock records each
-  effect with its `certain`, as it was read: `drift capabilities
-  sync` and `choose` write what drift worked out, and a guess written
+- an effect drift read of a package where it is installed now
+  (`origin` `read`) never holds: it is a suggestion, said with what to
+  run;
+- an effect recorded in the lock as drift read it (`origin` `lock`)
+  holds only where it is certain and a person confirmed it, by its
+  exact name (`drift capabilities confirm PACKAGE EFFECT`). Until
+  then it is said, with the command, and does not block. A guess
+  (`certain` false) never holds, confirmed or not: a guess written
   down is still a guess;
-- an effect read with every link by an import (`certain` true) holds,
-  read live or from the lock;
 - an entry a person declared (`origin` `declared`) holds, as theirs.
   A person who knows what a name does, where drift only guessed, makes
   it hold by declaring it: the package's entry written `how =
   "declared"`, with the names and effects they say (The effects lock,
-  below), which a rewrite of the lock keeps as written.
+  below), which a rewrite of the lock keeps as written;
+- a call of a package a capability claims (`packages`) holds by the
+  claim, read or recorded, confirmed or not.
+
+A site that would hold once confirmed (`EffectSite::awaits_confirmation`)
+is said so wherever it is said: a requirement's break carries
+`unconfirmed`, with the package, the effects and the command, and
+does not block.
 
 The ways of a capability count by this (The census over capabilities,
 below), and what will block is to ask it too (docs/capabilities.md,
@@ -1236,8 +1247,8 @@ guess, and a class's union is every method, so `redis.Redis()` is
 said to reach what any of its commands may. Every effect of the
 network in `requests`, `httpx`, `urllib3` and `redis` is by name
 somewhere on its way, and so not certain: it does not hold, read
-live or recorded in the lock, until a person declares it (Whether a
-site holds, above). An import written inside a
+live or recorded in the lock, confirmed or not, until a person
+declares it (Whether a site holds, above). An import written inside a
 function is read as one at the top of its file. A person who knows
 better says so in the lock.
 
@@ -1689,10 +1700,11 @@ each was when it was read, and what each name the folder calls
 reaches. It is committed, and with it the same commit has the same
 answer on a laptop with everything installed and on a machine with
 nothing. `flow.lock_write` writes it from a read of the folder's
-packages; `flow.lock_read` answers with it.
+packages; `flow.lock_read` answers with it. What drift read blocks a
+commit only for the effects a person confirmed (`confirmed`, below).
 
 ```toml
-version = 1
+version = 2
 
 [[package]]
 language = "python"
@@ -1701,6 +1713,7 @@ version = "1.2.3"
 digest = "b67f4a35d9e83a3e93f84259d883e43e"
 how = "read"
 reaches = ["env", "net.http"]
+confirmed = ["net.http"]
 
 [[package.name_used]]
 name = "fakehttp.get"
@@ -1723,6 +1736,33 @@ compiled modules. A name the folder calls that reaches nothing is
 written with no effects: that it was read and found quiet is known,
 too. A name that was not found in the package says `unresolved =
 true`.
+
+**What a person confirms.** `confirmed` is the effects of a package
+drift read that a person vouches it does, by their exact names (`net`
+does not confirm `net.http`): only those of its recorded names'
+effects that are `certain` hold (Whether a site holds). drift writes
+none of it from a read: `drift capabilities confirm PACKAGE
+[EFFECT...]` (`flow.capabilities_confirm`) writes it, and `drift
+capabilities unconfirm` (`flow.capabilities_unconfirm`) takes it back;
+`drift capabilities review` (`flow.capabilities_review`) lists the
+packages whose calls wait for it. Writing the lock again keeps each
+confirmation for as long as the package still reaches the effect; an
+effect it newly reaches is not confirmed, and is said so:
+
+```text
+pg 8.11.0 -> 8.12.0 now reaches fs.write: not confirmed
+```
+
+**Layouts.** drift writes `version = 2`. A lock of layout 1, written
+before there were confirmations, has no `confirmed`; drift reads every
+effect such a lock records as certain, and not only inside, as
+confirmed, so a lock an owner sealed blocks what it blocked, and
+writes it as layout 2 with those confirmations said. A lock that says
+no version is layout 2 where it says `confirmed` and layout 1 where it
+does not. Layout 1 with `confirmed` in it is said as wrong (write
+`version = 2`), and a layout this drift does not know is refused whole.
+A drift from before 0.1.63 refuses a lock of layout 2: it warns,
+reads no package from it, and will not write over it.
 
 **What a person says.** An entry with `how = "declared"` is a
 person's, for a package drift cannot read or reads wrong:
@@ -1770,18 +1810,21 @@ changed in words, a line each:
 
 ```text
 requests was 2.31.0 and is 2.32.3
+requests 2.31.0 -> 2.32.3 now reaches fs.write: not confirmed
 requests.post is added: net.http
 requests.get gains fs.read
 single.stamp loses clock
+pg: db is confirmed
 ```
 
 A lock with something wrong in it is used as far as it can be read,
 says what is wrong, and is not written over.
 
 The gate reads a folder's packages the same way when the folder has a
-lock (`drive::check` in `engine/crates/drift-gate/src/drive.rs`), and
-refuses nothing for them yet: a requirement over capabilities is to
-come (docs/capabilities.md).
+lock (`drive::check` in `engine/crates/drift-gate/src/drive.rs`). A
+requirement over capabilities blocks a call of a package only where a
+person declared it, claimed it, or confirmed the effect
+(docs/capabilities.md, "What blocks, exactly").
 
 ## A folder's own rules: .drift/flow.toml
 
@@ -2769,7 +2812,16 @@ five (`unclaimed`, each `suggested: true`) and how many more
 `flow.capabilities_unclaimed` pages through all of them. Each says
 `{language, package, version, how, reaches, known, effects, certain,
 files, calls, names, first, could}`, and each of `could`
-`{capability, title, words, names, claims}`.
+`{capability, title, words, names, claims}`. In the same way the
+poll says the first five packages whose calls wait for a person to
+confirm what drift read of them (`unconfirmed`, `unconfirmed_more`),
+and `flow.capabilities_review` pages through them: those the folder
+calls whose names reach, certainly and not only inside, an effect a
+call of them carries a capability that is not quiet by, which no
+person confirmed, ranked by files and then calls, each `{language,
+package, version, how, recorded, effects, confirmed, files, calls,
+first, command}` and each effect `{effect, capabilities, via, chain,
+names, files, calls}`.
 
 Read on juice-shop with its packages installed (`npm install
 --omit=dev`, 586 packages, the first 200 read): 13 suggested, from 22
@@ -3036,6 +3088,26 @@ it is doing and the last census stays shown.
   (`dismiss_package` of `flow.config_edit`), and it is not suggested
   again. Either takes the census again. Choosing one goes to where it
   is first called. On Linux; the Mac does not show them yet.
+- **Packages.** Under it all, the packages the folder uses, each with
+  how it is known and what it reaches, and, for one the lock records
+  as drift read it, what a person confirmed and what waits:
+  **Confirm** confirms every effect the lock records its names reach
+  certainly (`flow.capabilities_confirm`), **Unconfirm** takes every
+  one back (`flow.capabilities_unconfirm`), and either takes the
+  census again. Record in the Lock writes the lock from the read of
+  the packages.
+- **Not confirmed** (on the Mac). After the capabilities, the packages
+  the census found waiting for a person (`unconfirmed`, and
+  `flow.capabilities_review` for more): each with what it reaches
+  that a held capability carries, how far it is called, and what is
+  confirmed of it already; **Confirm <effect>** confirms that effect
+  alone and **Confirm All** every one listed, by
+  `flow.capabilities_confirm`, and either takes the census again. One
+  the lock does not record as it is says the command to run first.
+  Choosing one goes to where it is first called. A call that waits
+  for a confirmation is said as "not confirmed" in a problem's lines
+  and in the list of what is broken, with what to run, and never
+  blocks.
 - **Make This the Sanctioned Way...** (`flow.point_capability`, in
   the editor's menu) points at the function the caret is in
   (`flow.capability_point`; a census is taken first if the folder
@@ -3102,6 +3174,9 @@ HTTP Calls? on `requests.get(url)`.
 | `flow.capabilities_cancel` | `capabilities`                        | Calls it off and forgets it |
 | `flow.capabilities_unclaimed` | `capabilities`, `offset?`, `limit?` | `{offset, unclaimed, more}`: a page of the packages the census suggests claiming (Unclaimed packages, above) |
 | `flow.capabilities_claim` | `capabilities`, `package`, `capability` | `{capability, package, claims, edits, path, written, waits_for_seal}`: writes the package among the capability's `packages`, and `claims` where its calls reach a socket |
+| `flow.capabilities_review` | `capabilities`, `offset?`, `limit?` | `{offset, unconfirmed, more}`: a page of the packages whose calls wait for a person to confirm what drift read of them (The effects lock, "What a person confirms") |
+| `flow.capabilities_confirm` | `workspace`, `package`, `effects?`, `language?` | `{package, language, added, confirmed, path, written, lines, waits_for_seal}`: writes the effects (none named: every one the lock records its names reach certainly) among the package's `confirmed` in `.drift/effects.lock` |
+| `flow.capabilities_unconfirm` | `workspace`, `package`, `effects?`, `language?` | `{package, language, removed, confirmed, path, written, lines, waits_for_seal}`: takes them out of `confirmed` (none named: every one) |
 | `flow.capabilities_propose` | `capabilities`, `capability`, `sanctioned`, `packages?`, `no_unrecorded?` | `{capability, title, entry, requirement, edits, written, path, allowed, blocking, not_sure, files, lock, lock_changes, already, problems}`: what making the places the capability's one way would write and break (Only here, above), nothing written |
 | `flow.capabilities_promote` | as propose, and `accept?`, `by?`      | What propose says, and `{wrote, accepted, waits_for_seal}`: writes the rules, the lock where needed, and what breaks it today as accepted |
 | `flow.capabilities_demote` | `workspace`, `capability`             | `{capability, removed, edits, orphaned, path, waits_for_seal}`: takes the requirement over the capability out, keeps the capability, says its accepted entries orphaned |
