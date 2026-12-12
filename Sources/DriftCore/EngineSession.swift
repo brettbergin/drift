@@ -253,6 +253,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case flowCapabilitiesPoll = "flow.capabilities_poll"
     case flowCapabilitiesPromote = "flow.capabilities_promote"
     case flowCapabilitiesPropose = "flow.capabilities_propose"
+    case flowCapabilitiesRecord = "flow.capabilities_record"
     case flowCapabilitiesReview = "flow.capabilities_review"
     case flowCapabilitiesStart = "flow.capabilities_start"
     case flowCapabilitiesUnclaimed = "flow.capabilities_unclaimed"

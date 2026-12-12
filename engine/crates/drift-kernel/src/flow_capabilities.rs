@@ -24,6 +24,9 @@
 //!   is by what drift read, and nobody confirmed it, so they do not
 //!   block (`drift_flow::unconfirmed_packages`). The poll says the
 //!   first five.
+//! - `flow.capabilities_record` records packages in the lock as a
+//!   person's, each declared to reach nothing: for a package the
+//!   folder's manifests list that is installed nowhere drift looks.
 //! - `flow.capabilities_confirm` and `flow.capabilities_unconfirm`
 //!   write a person's confirmation of a package's effects into
 //!   `.drift/effects.lock`, or take it back: from then on, calls of it
@@ -717,6 +720,141 @@ fn capabilities_confirm(engine: &mut Engine, args: Value) -> Result<Value, Comma
 /// effects are said, and do not block.
 fn capabilities_unconfirm(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     confirmation(engine, args, false)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordArgs {
+    workspace: u64,
+    /// The packages, by the names the folder's manifests list them by.
+    packages: Vec<String>,
+    /// Their language. None: the language of the manifest that lists
+    /// each.
+    #[serde(default)]
+    language: Option<String>,
+    /// That each reaches nothing: how a person records a package drift
+    /// cannot read (the only way this records one).
+    #[serde(default)]
+    none: bool,
+}
+
+fn bad_record(why: impl Into<String>) -> CommandError {
+    CommandError::new("bad_record", why)
+}
+
+/// Records packages in `.drift/effects.lock` as a person's: each
+/// declared to reach nothing (`drift capabilities record NAME --none`),
+/// for a package the folder's manifests list that drift cannot read
+/// because it is installed nowhere drift looks. All are recorded, or
+/// none is.
+fn capabilities_record(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let RecordArgs {
+        workspace,
+        packages,
+        language,
+        none,
+    } = parse(args)?;
+    if !none {
+        return Err(bad_record(
+            "a package is recorded here as reaching nothing (none: true, --none): what one              that is installed reaches is read and recorded by drift capabilities sync",
+        ));
+    }
+    if packages.iter().all(|name| name.trim().is_empty()) {
+        return Err(bad_record("name a package to record"));
+    }
+    let root = engine.workspace(workspace)?.root().to_path_buf();
+    let path = root.join(LOCK);
+    let before = match fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => None,
+        Err(why) => return Err(not_written(format!("{LOCK}: {why}"))),
+    };
+    let was = match &before {
+        Some(text) => {
+            let (lock, problems) = drift_flow::Lock::parse(text);
+            if let Some(why) = problems.first() {
+                return Err(not_written(format!(
+                    "{LOCK} cannot be read as it is, and is left alone: {}",
+                    why.trim()
+                )));
+            }
+            lock
+        }
+        None => drift_flow::Lock::default(),
+    };
+    let left = crate::flow::left_wanted(&root);
+    let listed = drift_flow::dependencies_on_disk(&root, &left);
+    let mut lock = was.clone();
+    let mut recorded: Vec<Value> = Vec::new();
+    for name in packages
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+    {
+        let language = match &language {
+            Some(language) => language.trim().to_string(),
+            None => {
+                let mut of: Vec<&str> = listed
+                    .iter()
+                    .filter(|one| one.named(name))
+                    .map(|one| one.language.as_str())
+                    .collect();
+                of.sort_unstable();
+                of.dedup();
+                // Listed in several languages, the one whose lock
+                // entry lacks is meant (a gem recorded, and a package
+                // of the same name that is not).
+                let lacking: Vec<&str> = of
+                    .iter()
+                    .copied()
+                    .filter(|language| !lock.records(language, name))
+                    .collect();
+                if of.len() > 1 && lacking.len() == 1 {
+                    of.clone_from(&lacking);
+                }
+                match of.as_slice() {
+                    [one] => (*one).to_string(),
+                    [] => {
+                        return Err(bad_record(format!(
+                            "no manifest of the folder lists {name}: say its language \
+                             (--language javascript, python, go, rust or ruby)"
+                        )));
+                    }
+                    many if lacking.is_empty() => {
+                        return Err(bad_record(format!(
+                            "the lock records {name} already, as a package of {}",
+                            many.join(" and ")
+                        )));
+                    }
+                    many => {
+                        return Err(bad_record(format!(
+                            "{name} is listed as a package of {}: say which (--language)",
+                            many.join(" and ")
+                        )));
+                    }
+                }
+            }
+        };
+        lock.record_none(&language, name).map_err(bad_record)?;
+        recorded.push(json!({"language": language, "name": name}));
+    }
+    let after = lock.written();
+    let written = before.as_deref() != Some(after.as_str());
+    if written {
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder).map_err(|why| not_written(format!("{LOCK}: {why}")))?;
+        }
+        fs::write(&path, &after).map_err(|why| not_written(format!("{LOCK}: {why}")))?;
+    }
+    let changes = lock.changes(&was);
+    Ok(json!({
+        "recorded": recorded,
+        "path": LOCK,
+        "written": written,
+        "lines": changes.lines,
+        "not_recorded": drift_flow::unrecorded_dependencies(&listed, Some(&lock)),
+        "waits_for_seal": written && root.join(OWNERS).is_file(),
+    }))
 }
 
 #[derive(Deserialize)]
@@ -1526,6 +1664,11 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         name: "flow.capabilities_propose",
         title: "What Choosing the One Way of a Capability Would Write",
         run: capabilities_propose,
+    },
+    CommandSpec {
+        name: "flow.capabilities_record",
+        title: "Record a Package as Reaching Nothing",
+        run: capabilities_record,
     },
     CommandSpec {
         name: "flow.capabilities_review",

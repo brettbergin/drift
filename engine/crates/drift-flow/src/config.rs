@@ -357,6 +357,14 @@ pub enum Edit {
         /// The package, by the name it is imported by.
         package: String,
     },
+    /// Whether a package the folder's manifests list that its effects
+    /// lock does not record blocks: `unrecorded = "block"` in
+    /// `[packages]`, or the line taken out (and the table, if that
+    /// leaves it empty).
+    Unrecorded {
+        /// Whether it blocks.
+        block: bool,
+    },
 }
 
 /// `text`, a `.drift/flow.toml`, with `edits` made to it in order.
@@ -408,6 +416,9 @@ fn apply(document: &mut DocumentMut, change: &Edit) -> Result<(), String> {
         Edit::Tests { value: false } => remove_key(document, "tests"),
         Edit::Look { bound, value } => look(document, bound.name(), *value)?,
         Edit::Servers { on } => look_value(document, "servers", on.then(|| Value::from(true)))?,
+        Edit::Unrecorded { block } => {
+            packages_value(document, "unrecorded", block.then(|| Value::from("block")))?
+        }
         Edit::Put { what, rule, was } => put(document, *what, rule, was.as_deref())?,
         Edit::Remove { what, name } => {
             if let Some(tables) = tables(document, what.table())? {
@@ -773,6 +784,33 @@ fn look_value(document: &mut DocumentMut, key: &str, value: Option<Value>) -> Re
     set_or_remove(table, key, value);
     if table.is_empty() {
         document.remove("look");
+    }
+    Ok(())
+}
+
+/// Sets `key` of `[packages]`, or with no value takes it out, and the
+/// table with it if that leaves it empty. A new table goes after what
+/// the file says.
+fn packages_value(
+    document: &mut DocumentMut,
+    key: &str,
+    value: Option<Value>,
+) -> Result<(), String> {
+    if document.get("packages").is_none() {
+        if value.is_none() {
+            return Ok(());
+        }
+        document.insert("packages", Item::Table(Table::new()));
+    }
+    let table = document
+        .get_mut("packages")
+        .and_then(Item::as_table_mut)
+        .ok_or_else(|| {
+            "packages is not a [packages] table: it is left as it is written".to_string()
+        })?;
+    set_or_remove(table, key, value);
+    if table.is_empty() {
+        document.remove("packages");
     }
     Ok(())
 }

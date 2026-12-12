@@ -291,12 +291,21 @@ struct Distribution {
     version: Option<String>,
 }
 
+/// What one `site-packages` holds.
+#[derive(Default)]
+struct Installed {
+    /// The distribution each import name is of: the first, where
+    /// several install into one namespace.
+    by_name: BTreeMap<String, Distribution>,
+    /// Each distribution's name, with the import names it installed.
+    provides: Vec<(String, Vec<String>)>,
+}
+
 /// Python's packages.
 #[derive(Default)]
 pub(crate) struct Python {
-    /// For each `site-packages` looked in, the distribution each
-    /// import name is of.
-    installed: Mutex<HashMap<PathBuf, BTreeMap<String, Distribution>>>,
+    /// For each `site-packages` looked in, what it holds.
+    installed: Mutex<HashMap<PathBuf, Installed>>,
 }
 
 /// The `site-packages` of the virtualenv at `venv`, if it is one.
@@ -355,9 +364,11 @@ fn normal(name: &str) -> String {
 }
 
 impl Python {
-    /// The distribution each import name found in `root` is of.
-    fn distributions(root: &Path) -> BTreeMap<String, Distribution> {
+    /// The distribution each import name found in `root` is of, and
+    /// what each distribution installed.
+    fn distributions(root: &Path) -> Installed {
         let mut by_name: BTreeMap<String, Distribution> = BTreeMap::new();
+        let mut provides: Vec<(String, Vec<String>)> = Vec::new();
         let mut infos: Vec<PathBuf> = fs::read_dir(root)
             .into_iter()
             .flatten()
@@ -423,11 +434,14 @@ impl Python {
             if names.is_empty() {
                 names.push(normal(&stem_name));
             }
-            for name in names {
-                by_name.entry(name).or_insert_with(|| distribution.clone());
+            for name in &names {
+                by_name
+                    .entry(name.clone())
+                    .or_insert_with(|| distribution.clone());
             }
+            provides.push((distribution.name.clone(), names));
         }
-        by_name
+        Installed { by_name, provides }
     }
 
     fn distribution(&self, root: &Path, name: &str) -> Option<Distribution> {
@@ -438,9 +452,10 @@ impl Python {
         let found = installed
             .entry(root.to_path_buf())
             .or_insert_with(|| Self::distributions(root));
-        found.get(name).cloned().or_else(|| {
+        found.by_name.get(name).cloned().or_else(|| {
             // By the same name, written another way.
             found
+                .by_name
                 .iter()
                 .find(|(import, distribution)| {
                     normal(import) == normal(name) || normal(&distribution.name) == normal(name)
@@ -536,6 +551,33 @@ impl Locator for Python {
             }
         }
         roots
+    }
+
+    fn listed_as(&self, roots: &[PathBuf], listed: &str) -> Vec<String> {
+        // What the distribution installed, in the first root that has
+        // it: `yaml` of `PyYAML`.
+        let wanted = crate::lock::python_normal(listed);
+        for root in roots {
+            let mut installed = self
+                .installed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let found = installed
+                .entry(root.clone())
+                .or_insert_with(|| Self::distributions(root));
+            // Every name it installed, though another distribution
+            // installed into it first (a namespace: `zope`).
+            let names: Vec<String> = found
+                .provides
+                .iter()
+                .filter(|(distribution, _)| crate::lock::python_normal(distribution) == wanted)
+                .flat_map(|(_, names)| names.iter().cloned())
+                .collect();
+            if !names.is_empty() {
+                return names;
+            }
+        }
+        vec![normal(listed)]
     }
 
     fn locate(&self, roots: &[PathBuf], name: &str) -> Option<Located> {

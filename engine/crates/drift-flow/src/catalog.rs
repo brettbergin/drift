@@ -333,6 +333,21 @@ struct ProjectFile {
     // What is left out of the folder's ways (`crate::left`).
     #[serde(default)]
     ignore: Vec<String>,
+    // What the folder holds of the packages its manifests list
+    // (`crate::manifests`).
+    #[serde(default)]
+    packages: PackagesFile,
+}
+
+/// `[packages]`: what a folder holds of the packages its manifests
+/// list.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PackagesFile {
+    /// `block`: a package a manifest lists that the effects lock does
+    /// not record breaks "New packages are recorded"; `allow`, or
+    /// left out: it does not.
+    unrecorded: Option<String>,
 }
 
 /// What is wrong with `text` as TOML, in one line: the line it is on,
@@ -456,6 +471,11 @@ pub struct Project {
     capabilities: Vec<crate::capability::CapabilityEntry>,
     /// What it leaves out of its ways, as it writes it (`ignore`).
     ignore: Vec<String>,
+    /// Whether a package its manifests list that its effects lock does
+    /// not record breaks "New packages are recorded" (`[packages]
+    /// unrecorded = "block"`, true; `"allow"`, false); None where it
+    /// says neither.
+    unrecorded: Option<bool>,
 }
 
 /// `file` as a requirement, if it can mean something.
@@ -691,7 +711,33 @@ impl Project {
                 }
                 file.ignore
             },
+            unrecorded: match file.packages.unrecorded.as_deref().map(str::trim) {
+                None => None,
+                Some("allow") => Some(false),
+                Some("block") => Some(true),
+                Some(other) => {
+                    return Err(format!(
+                        "[packages] unrecorded is \"{other}\": it is block or allow"
+                    ));
+                }
+            },
         })
+    }
+
+    /// Whether a package its manifests list that its effects lock does
+    /// not record blocks (`[packages] unrecorded = "block"`): the
+    /// requirement "New packages are recorded" (`crate::manifests`).
+    #[must_use]
+    pub fn unrecorded_blocks(&self) -> bool {
+        self.unrecorded == Some(true)
+    }
+
+    /// What the folder says of a package the lock does not record:
+    /// `Some(true)` it blocks, `Some(false)` it does not, None it says
+    /// nothing (and it does not).
+    #[must_use]
+    pub fn unrecorded(&self) -> Option<bool> {
+        self.unrecorded
     }
 
     /// Where the folder says its packages are installed, by language:

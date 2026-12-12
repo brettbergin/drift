@@ -72,6 +72,7 @@ mod left;
 mod link;
 mod lock;
 mod lookalike;
+mod manifests;
 mod only;
 mod own;
 mod packages;
@@ -120,11 +121,15 @@ pub use lookalike::{
     Index as LookalikeIndex, LEAST_BODY, LEAST_BODY_OF_CONSTRUCTORS, LEAST_BODY_WITHOUT_CALLS,
     Lookalike, MOST_TRIVIAL, ROWS, SHAPE_WEIGHT, THRESHOLD, capability_lookalikes, score,
 };
+pub use manifests::{
+    Dependency, NEW_PACKAGES, NewPackage, dependencies, dependencies_on_disk, is_manifest,
+    new_package_breaks, unrecorded_dependencies,
+};
 pub use packages::{
     Asked as PackagesAsked, Binding, ClassOutline, ClassRead, Environment, Got, Held, Located,
     Locator, ModuleRead, NameEffect, Outline, PackageBounds, PackageCall, PackageRead, Packages,
     PlaceRead, Source, Sources, Stale, Step, StepHow, Typed, UnrecordedCall, Used, UsedName,
-    ValueOutline, locators, read as read_packages,
+    ValueOutline, locators, read as read_packages, read_recording as read_packages_recording,
 };
 pub use readers::{Kept, Read, Readers};
 pub use review::{Review, Reviews, Verdict, shape};

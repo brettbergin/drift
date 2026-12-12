@@ -116,6 +116,12 @@ pub struct Locked {
     pub name: String,
     /// Its version, where one was found.
     pub version: Option<String>,
+    /// Of a Python package, what it was installed as where that is
+    /// another name than it is imported by (`PyYAML` of `yaml`): the
+    /// names its folder's manifests list it by. Several where several
+    /// distributions install into one namespace (`zope.event` and
+    /// `zope.interface` of `zope`), in order.
+    pub distributions: Vec<String>,
     /// What was read of it, as a number: its files' paths and text.
     pub digest: Option<String>,
     /// How its effects are known.
@@ -136,6 +142,23 @@ pub struct Locked {
 }
 
 impl Locked {
+    /// Whether it is the entry of the package `name` of `language`, as
+    /// a manifest lists it: by its name, and of Python by the name
+    /// written either way (`PyYAML`, `pyyaml`) or by what it was
+    /// installed as (`distributions`).
+    #[must_use]
+    pub fn records(&self, language: &str, name: &str) -> bool {
+        let name = name.trim();
+        self.language == language
+            && (self.name == name
+                || (language == "python"
+                    && (python_normal(&self.name) == python_normal(name)
+                        || self
+                            .distributions
+                            .iter()
+                            .any(|had| python_normal(had) == python_normal(name)))))
+    }
+
     /// Whether a person confirmed `effect` of it: by the effect's
     /// exact name (`net` does not confirm `net.http`).
     #[must_use]
@@ -210,6 +233,8 @@ struct PackageFile {
     language: String,
     name: String,
     version: Option<String>,
+    #[serde(default)]
+    distributions: Vec<String>,
     digest: Option<String>,
     how: Option<String>,
     #[serde(default)]
@@ -227,6 +252,22 @@ struct LockFile {
     version: Option<u32>,
     #[serde(default, rename = "package")]
     packages: Vec<PackageFile>,
+}
+
+/// A Python name as Python matches one: in small letters, with each
+/// run of `-`, `_` and `.` one `_` (PEP 503).
+pub(crate) fn python_normal(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for character in name.trim().chars() {
+        if matches!(character, '-' | '_' | '.') {
+            if !out.ends_with('_') {
+                out.push('_');
+            }
+        } else {
+            out.extend(character.to_lowercase());
+        }
+    }
+    out
 }
 
 /// `text` as TOML writes a string.
@@ -352,6 +393,14 @@ fn checked(package: PackageFile, layout: u32) -> Result<Locked, String> {
         language,
         name,
         version: package.version,
+        distributions: sorted(
+            package
+                .distributions
+                .iter()
+                .map(|distribution| distribution.trim().to_string())
+                .filter(|distribution| !distribution.is_empty())
+                .collect(),
+        ),
         digest: package.digest,
         how,
         reaches: sorted(package.reaches),
@@ -437,6 +486,49 @@ impl Lock {
         self.packages
             .iter()
             .find(|package| package.language == language && package.name == name)
+    }
+
+    /// Whether it records the package a folder's manifest lists as
+    /// `name` of `language`, however it is known (read, declared, or
+    /// reaching nothing): by its name, and of Python by the name its
+    /// distribution has too, each as Python matches one (case, and
+    /// `-`, `_` and `.`, alike).
+    #[must_use]
+    pub fn records(&self, language: &str, name: &str) -> bool {
+        self.packages
+            .iter()
+            .any(|package| package.records(language, name))
+    }
+
+    /// Records the package `name` of `language` as a person's: declared
+    /// to reach nothing (`drift capabilities record NAME --none`), for
+    /// a package drift cannot read, installed nowhere it looks. Its
+    /// calls then reach nothing, whatever is installed.
+    ///
+    /// # Errors
+    ///
+    /// The name or the language is empty, or the lock records the
+    /// package already.
+    pub fn record_none(&mut self, language: &str, name: &str) -> Result<(), String> {
+        let (language, name) = (language.trim(), name.trim());
+        if language.is_empty() || name.is_empty() {
+            return Err("a package to record has a name and a language".to_string());
+        }
+        if self.records(language, name) {
+            return Err(format!(
+                "{LOCK} records {name} already: what it records stands (drift capabilities \
+                 sync writes it again from a read; a person's entry is written by hand)"
+            ));
+        }
+        self.packages.push(Locked {
+            language: language.to_string(),
+            name: name.to_string(),
+            how: LockedHow::Declared,
+            ..Locked::default()
+        });
+        self.packages
+            .sort_by(|a, b| (&a.language, &a.name).cmp(&(&b.language, &b.name)));
+        Ok(())
     }
 
     /// The entry of the package called `name`, of `language` where it
@@ -594,6 +686,12 @@ impl Lock {
             if let Some(version) = &package.version {
                 out.push_str(&format!("version = {}\n", quoted(version)));
             }
+            if !package.distributions.is_empty() {
+                let mut distributions = package.distributions.clone();
+                distributions.sort();
+                distributions.dedup();
+                out.push_str(&format!("distributions = {}\n", list(&distributions)));
+            }
             if let Some(digest) = &package.digest {
                 out.push_str(&format!("digest = {}\n", quoted(digest)));
             }
@@ -669,6 +767,16 @@ impl Lock {
         for (at, package) in &is {
             let Some(old) = was.get(at) else {
                 changes.packages_added.push(package.name.clone());
+                if package.how == LockedHow::Declared
+                    && package.effects.is_empty()
+                    && package.names.is_empty()
+                {
+                    changes.lines.push(format!(
+                        "{} is added, declared to reach nothing",
+                        package.name
+                    ));
+                    continue;
+                }
                 changes.lines.push(format!(
                     "{} is added ({}), with {} of its names",
                     versioned(package),

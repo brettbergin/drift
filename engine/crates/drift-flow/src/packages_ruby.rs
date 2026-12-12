@@ -259,7 +259,7 @@ const RUNTIME: &[&str] = &[
 /// The gems that are Ruby's own standard library, as a gem too (a
 /// default or a bundled gem): what they define is the runtime's, which
 /// the pack's table speaks for, whatever the lock says.
-const RUNTIME_GEMS: &[&str] = &[
+pub(crate) const RUNTIME_GEMS: &[&str] = &[
     "base64",
     "benchmark",
     "bigdecimal",
@@ -2622,6 +2622,7 @@ impl Locator for Ruby {
     fn read_folder(
         &self,
         asked: &Asked<'_>,
+        listed: &[String],
         files: &[File],
         languages: &mut Languages,
         readers: &mut Readers,
@@ -2629,7 +2630,9 @@ impl Locator for Ruby {
         progress: &dyn Fn(&str, usize, usize),
         all: &mut Packages,
     ) -> bool {
-        read(self, asked, files, languages, readers, go_on, progress, all);
+        read(
+            self, asked, listed, files, languages, readers, go_on, progress, all,
+        );
         true
     }
 }
@@ -3126,6 +3129,7 @@ fn lock_owners<'a>(lock: Option<&'a crate::Lock>, path: &str, name: &str) -> Vec
 fn read(
     locator: &Ruby,
     asked: &Asked<'_>,
+    record: &[String],
     files: &[File],
     languages: &mut Languages,
     readers: &mut Readers,
@@ -3138,7 +3142,7 @@ fn read(
         .filter(|index| files[*index].family == locator.family())
         .filter(|index| !asked.left.out(&files[*index].path))
         .collect();
-    if written.is_empty() {
+    if written.is_empty() && record.is_empty() {
         return;
     }
     let empty: Vec<String> = Vec::new();
@@ -3225,7 +3229,7 @@ fn read(
                 .push((index, at));
         }
     }
-    if used.is_empty() {
+    if used.is_empty() && record.is_empty() {
         return;
     }
     // The gems installed, and what each opens.
@@ -3354,6 +3358,24 @@ fn read(
                     wanted.push_back(gem.clone());
                 }
             }
+        }
+    }
+    // What the Gemfile lists that nothing calls, to be recorded: read
+    // where it is installed.
+    let mut listed_only: BTreeSet<String> = BTreeSet::new();
+    for gem in record {
+        if calls.contains_key(gem)
+            || RUNTIME_GEMS.contains(&gem.as_str())
+            || index.position(gem).is_none()
+        {
+            continue;
+        }
+        let locked = asked.lock.and_then(|lock| lock.package(language, gem));
+        if locked.is_some_and(|locked| locked.how == LockedHow::Declared || !asked.live) {
+            continue;
+        }
+        if listed_only.insert(gem.clone()) {
+            wanted.push_back(gem.clone());
         }
     }
     // Read them, and the gems they call.
@@ -3647,13 +3669,15 @@ fn read(
             .push(used_live(language, gem, found, true, names_used, &linker));
     }
     all.sites.extend(sites);
-    // What was read only because a gem calls it.
+    // What was read only because a gem calls it, or only because the
+    // Gemfile lists it (which the folder uses directly).
     for (gem, found) in &live {
         if calls.contains_key(gem) {
             continue;
         }
+        let direct = listed_only.contains(gem);
         all.packages
-            .push(used_live(language, gem, found, false, Vec::new(), &linker));
+            .push(used_live(language, gem, found, direct, Vec::new(), &linker));
     }
     // What is in no lock and not installed.
     for (group, names) in unknown_names {
