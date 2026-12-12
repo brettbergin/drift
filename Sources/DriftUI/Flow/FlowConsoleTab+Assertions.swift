@@ -22,18 +22,80 @@ extension FlowConsoleTab {
     // MARK: The section
 
     func assertions(_ config: FlowConfig) -> [NSView] {
+        var views: [NSView] = [standCard(config, goes: false), panes(config)]
+        switch pane {
+        case .assertions: views += assertionsPane(config)
+        case .accepted: views += acceptedPart(checked: checked())
+        case .ways:
+            views += part("census", key: censusDrawn) { censusViews() }
+            if let census, census.done, !census.cancelled {
+                // Each family a part of its own: Show More draws only its own.
+                for (number, family) in census.families.enumerated() {
+                    let key: [AnyHashable] = [censusDrawn, folded.contains(family.kind), waysAsked[family.kind] ?? 0]
+                    views += part("census.\(number)", key: key) { [card { familyViews(family, number: number) }] }
+                }
+            }
+        }
+        return views
+    }
+
+    /// Shows `pane` of the Assertions page.
+    public func show(pane: Assertions.Pane) {
+        guard pane != self.pane else { return }
+        self.pane = pane
+        if section == .requirements { rebuild(keepScroll: true) }
+    }
+
+    /// The page's parts, to choose between, each with how many it lists.
+    private func panes(_ config: FlowConfig) -> NSView {
+        let all = Assertions.Pane.allCases
+        let counts: [Assertions.Pane: Int?] = [
+            .assertions: config.requirements.count, .accepted: acceptedCount(),
+            .ways: census.flatMap { $0.done && !$0.cancelled ? $0.families.count : nil },
+        ]
+        let chose = keep { [weak self] sender in
+            guard let control = sender as? NSSegmentedControl, all.indices.contains(control.selectedSegment) else { return }
+            self?.show(pane: all[control.selectedSegment])
+        }
+        let control = NSSegmentedControl(
+            labels: all.map { $0.tab(counts[$0] ?? nil) }, trackingMode: .selectOne, target: chose,
+            action: #selector(SettingsAction.fire(_:))
+        )
+        control.selectedSegment = all.firstIndex(of: pane) ?? 0
+        control.setAccessibilityLabel("Parts of the Assertions page")
+        register(control, "requirements.panes")
+        return control
+    }
+
+    /// How many breaks the folder's file accepts: counted when the file
+    /// changes, not at every draw.
+    private func acceptedCount() -> Int {
+        let text = try? String(contentsOfFile: workspace.path(of: ".drift/accepted.toml"), encoding: .utf8)
+        if text != acceptedCounted.text {
+            acceptedCounted = (text, text.flatMap { try? Assertions.readAccepted($0).count } ?? 0)
+        }
+        return acceptedCounted.count
+    }
+
+    /// The folder's assertions, each a row, and the form that writes one
+    /// once it is asked for.
+    private func assertionsPane(_ config: FlowConfig) -> [NSView] {
         var views: [NSView] = []
-        views += gateStrip()
-        views.append(heading("Assertions", size: 14))
-        views.append(note(
-            "What must stay true of this folder, held to as the code is typed and at every commit. What breaks one "
-                + "is underlined where it is. A break drift is not sure of is said, and never blocks."
-        ))
-        views.append(row([
-            button("Add an Assertion", "requirements.add") { [weak self] in self?.openForm("new", Assertions.Draft()) },
-            small("Paths pass a mark, every write goes through one, calls are made only here, or there is no path"),
-        ]))
-        if formKey == "new", let draft { views += form(draft, config: config, was: nil) }
+        let add = button("Add an Assertion", "requirements.add") { [weak self] in self?.openForm("new", Assertions.Draft()) }
+        if config.requirements.isEmpty, formKey == nil {
+            let stand = Assertions.summary([], checked: nil)
+            views.append(card {
+                let find = button("Find the Ways", "census.take") { [weak self] in
+                    self?.pane = .ways
+                    self?.takeCensus()
+                }
+                primary(find)
+                return [heading(stand.title, size: 14), note(stand.detail ?? ""), row([find, add])]
+            })
+        } else {
+            views.append(add)
+        }
+        if formKey == "new", let draft { views.append(card { form(draft, config: config, was: nil) }) }
         let checked = checked()
         let checking = checking()
         if checking.under {
@@ -46,19 +108,9 @@ extension FlowConsoleTab {
             checkingSaid = said
             views.append(row([spinner, said]))
         }
-        if !config.requirements.isEmpty { views.append(heading("This Folder's", size: 14)) }
         for (index, requirement) in config.requirements.enumerated() {
-            views += assertion(requirement, index: index, config: config, checked: checked)
+            views.append(card { assertion(requirement, index: index, config: config, checked: checked) })
         }
-        views += part("census", key: censusDrawn) { censusViews() }
-        if let census, census.done, !census.cancelled {
-            // Each family a part of its own: Show More draws only its own.
-            for (number, family) in census.families.enumerated() {
-                let key: [AnyHashable] = [censusDrawn, folded.contains(family.kind), waysAsked[family.kind] ?? 0]
-                views += part("census.\(number)", key: key) { familyViews(family, number: number) }
-            }
-        }
-        views += acceptedPart(checked: checked)
         return views
     }
 
@@ -75,40 +127,63 @@ extension FlowConsoleTab {
         checkingSaid.stringValue = Assertions.checkingSaid(checking.progress)
     }
 
+    /// An assertion's row: how it stands, its name and what it says, and
+    /// what can be done with it; what is under it (what it says where it
+    /// is broken, and each break) shows when there is something to do
+    /// about it, or on asking.
     private func assertion(_ requirement: FlowConfig.Requirement, index: Int, config: FlowConfig, checked: ArchRules.Progress?) -> [NSView] {
         let key = "requirement.\(index)"
         let stands = Assertions.standing(requirement, checked: checked)
-        let name = NSTextField(labelWithString: (stands.holds ? "\u{2713} " : "\u{26A0}\u{FE0E} ") + requirement.name)
+        let rows = Assertions.breakRows(checked, name: requirement.name)
+        let editing = formKey == requirement.name
+        let message = requirement.message.flatMap { $0.isEmpty ? nil : $0 }
+        let under = !rows.isEmpty || message != nil || requirement.capability != nil
+        let open = editing || (rowsOpen[requirement.name] ?? Assertions.opensAtFirst(stands))
+        let tone: Assertions.Tone = !stands.unknown.isEmpty || stands.broken > 0 ? .attention : stands.checked ? .good : .unknown
+        let name = NSTextField(labelWithString: requirement.name)
         name.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-        name.textColor = stands.holds ? .labelColor : .systemOrange
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         register(name, "\(key).name")
         let standing = small(stands.said)
         if stands.broken > 0 { standing.textColor = .systemRed }
         register(standing, "\(key).standing")
-        let open = formKey == requirement.name
         // One over a capability is chosen, added to, and let go of
         // under Capabilities: here it is read, not edited.
         let action: NSButton
         if let capability = requirement.capability {
             action = button("Show in Capabilities", "\(key).capability") { [weak self] in self?.showCapability(capability) }
         } else {
-            action = button(open ? "Close" : "Edit", "\(key).edit") { [weak self] in
+            action = button(editing ? "Close" : "Edit", "\(key).edit") { [weak self] in
                 guard let self else { return }
-                if open { closeForm() } else { openForm(requirement.name, Assertions.Draft(requirement)) }
+                if editing { closeForm() } else { openForm(requirement.name, Assertions.Draft(requirement)) }
             }
         }
-        var views: [NSView] = [row([name, standing, action])]
+        action.controlSize = .small
+        var left: [NSView] = [icon(tone), name, standing]
+        if under, !editing {
+            let toggle = disclosure(open ? "Hide" : Assertions.underSaid(rows.count), open: open, "\(key).toggle") { [weak self] in
+                self?.rowsOpen[requirement.name] = !open
+            }
+            left.append(toggle)
+        }
+        var views: [NSView] = [spread(left, [action])]
         let sentence = wrapping(requirement.sentence)
+        sentence.textColor = .secondaryLabelColor
         register(sentence, "\(key).sentence")
         views.append(sentence)
+        if editing, let draft {
+            views.append(separator())
+            views += form(draft, config: config, was: requirement.name)
+        }
+        guard open else { return views }
         if requirement.capability != nil {
             let held = small("Held over a capability: chosen, added to, and let go of under Capabilities")
             register(held, "\(key).held")
             views.append(held)
         }
-        if let message = requirement.message, !message.isEmpty { views.append(small("Says: \(message)")) }
-        if open, let draft { views += form(draft, config: config, was: requirement.name) }
-        let rows = Assertions.breakRows(checked, name: requirement.name)
+        if let message { views.append(small("Says: \(message)")) }
+        if !rows.isEmpty { views.append(separator()) }
         for (number, broken) in rows.prefix(Assertions.breaksShown).enumerated() {
             let mark = switch broken.state {
             case .broken: "\u{26A0}\u{FE0E}"
@@ -123,9 +198,11 @@ extension FlowConsoleTab {
             register(go, "\(key).break.\(number)")
             var parts: [NSView] = [go]
             if let accept = broken.accept {
-                parts.append(button("Accept...", "\(key).break.\(number).accept") { [weak self] in
+                let accepts = button("Accept...", "\(key).break.\(number).accept") { [weak self] in
                     self?.accept(accept, said: "\(broken.detail): \(broken.title)")
-                })
+                }
+                accepts.controlSize = .small
+                parts.append(accepts)
             }
             views.append(row(parts))
         }
@@ -143,6 +220,8 @@ extension FlowConsoleTab {
         formKey = key
         self.draft = draft
         preview = nil
+        formTouched = false
+        pane = .assertions
         rebuild(keepScroll: true)
     }
 
@@ -150,6 +229,7 @@ extension FlowConsoleTab {
         formKey = nil
         draft = nil
         preview = nil
+        formTouched = false
         rebuild(keepScroll: true)
     }
 
@@ -160,6 +240,7 @@ extension FlowConsoleTab {
         change(&draft)
         self.draft = draft
         preview = nil
+        formTouched = true
         refreshForm()
     }
 
@@ -170,6 +251,7 @@ extension FlowConsoleTab {
         change(&draft)
         self.draft = draft
         preview = nil
+        formTouched = true
         rebuild(keepScroll: true)
     }
 
@@ -177,12 +259,20 @@ extension FlowConsoleTab {
         guard let draft, let config else { return }
         readsAs?.stringValue = draft.sentence
         let problems = draft.problems(config, was: formKey == "new" ? nil : formKey)
-        problemsLabel?.stringValue = problems.map { "\u{26A0}\u{FE0E} \($0)" }.joined(separator: "\n")
+        problemsLabel?.stringValue = problemsSaid(problems)
+        problemsLabel?.textColor = formTouched ? .systemOrange : .secondaryLabelColor
         problemsLabel?.isHidden = problems.isEmpty
         saveButton?.isEnabled = problems.isEmpty
     }
 
+    /// What the form says is missing: quietly until something was typed
+    /// in it, as warnings after.
+    private func problemsSaid(_ problems: [String]) -> String {
+        formTouched ? problems.map { "\u{26A0}\u{FE0E} \($0)" }.joined(separator: "\n") : Assertions.stillNeeded(problems)
+    }
+
     private func form(_ draft: Assertions.Draft, config: FlowConfig, was: String?) -> [NSView] {
+        let label = formLabel
         func field(_ value: String, _ name: String, width: CGFloat, hint: String = "", _ set: @escaping (inout Assertions.Draft, String) -> Void) -> NSTextField {
             let field = NSTextField(string: value)
             field.placeholderString = hint
@@ -219,10 +309,10 @@ extension FlowConsoleTab {
             let box = NSButton(checkboxWithTitle: "By value", target: toggled, action: #selector(SettingsAction.fire(_:)))
             box.state = draft.byValue ? .on : .off
             register(box, "requirement.form.by_value")
-            return [box, small(about)]
+            return [row([label(""), box]), row([label(""), smallWrapping(about, width: contentWidth - 190)])]
         }
 
-        var views: [NSView] = [heading(was == nil ? "New assertion" : "Assertion: \(was ?? "")", size: 13)]
+        var views: [NSView] = [heading(was == nil ? "New Assertion" : "Edit \(was ?? "")", size: 14)]
         views.append(row([label("Name"), field(draft.name, "name", width: 320) { $0.name = $1 }]))
         let kinds = NSPopUpButton(frame: .zero, pullsDown: false)
         kinds.addItems(withTitles: Assertions.Kind.allCases.map(\.title))
@@ -235,28 +325,28 @@ extension FlowConsoleTab {
         kinds.action = #selector(SettingsAction.fire(_:))
         register(kinds, "requirement.form.kind")
         views.append(row([label("It says"), kinds]))
-        views.append(small(draft.kind.about))
+        views.append(row([label(""), smallWrapping(draft.kind.about, width: contentWidth - 190)]))
         switch draft.kind {
         case .through:
             views.append(row([label("Paths from"), chooser("source", draft.from, "from") { $0.from = $1 }]))
             views.append(row([label("To"), chooser("sink", draft.to, "to") { $0.to = $1 }]))
             views.append(row([label("Pass"), chooser("mark", draft.through, "through") { $0.through = $1 }]))
-            views.append(row(byValue("What reaches the sink came out of the mark: db.save(encrypt(row)). Off, a call of the mark on the way is enough.")))
+            views += byValue("What reaches the sink came out of the mark: db.save(encrypt(row)). Off, a call of the mark on the way is enough.")
         case .everyWrite:
             views.append(row([label("Every call of"), chooser("sink", draft.to, "to") { $0.to = $1 }]))
             let none = Assertions.Choice(value: "", title: "No mark: only what is written out")
             views.append(row([label("Is handed what this made"), chooser("mark", draft.through, "through", first: none) { $0.through = $1 }]))
-            views.append(row(byValue("The call is handed what the mark made: db.save(encrypt(row)). Off, a call of the mark above it is enough.")))
+            views += byValue("The call is handed what the mark made: db.save(encrypt(row)). Off, a call of the mark above it is enough.")
         case .noPath:
             views.append(row([label("No path from"), chooser("source", draft.from, "from") { $0.from = $1 }]))
             views.append(row([label("To"), chooser("sink", draft.to, "to") { $0.to = $1 }]))
         case .onlyHere:
             views.append(row([label("Calls of"), chooser("calls", draft.calls, "calls") { $0.calls = $1 }]))
             for (index, place) in draft.onlyIn.enumerated() {
-                let named = label(place)
+                let named = NSTextField(labelWithString: place)
                 register(named, "requirement.form.place.\(index)")
                 views.append(row([
-                    named, small(place.contains("::") ? "Only in this function" : "Anywhere in these files"),
+                    label(index == 0 ? "Only in" : ""), named, small(place.contains("::") ? "Only in this function" : "Anywhere in these files"),
                     button("Remove", "requirement.form.place.\(index).remove") { [weak self] in
                         self?.changeAndDraw { $0.onlyIn.removeAll { $0 == place } }
                     },
@@ -281,26 +371,28 @@ extension FlowConsoleTab {
             }
             addFile.isEnabled = !files.isEmpty
             addFile.toolTip = files.isEmpty ? "No file of this folder is open" : "A file open in this window: the calls may be made anywhere in it"
-            views.append(row([entry, addFile]))
+            views.append(row([label(draft.onlyIn.isEmpty ? "Only in" : ""), entry, addFile]))
         }
         views.append(row([
-            label("What to say where it is broken (optional)"),
-            field(draft.message, "message", width: 320) { $0.message = $1 },
+            label("Say where it is broken"),
+            field(draft.message, "message", width: 320, hint: "Optional: what to use instead") { $0.message = $1 },
         ]))
         let reads = wrapping(draft.sentence)
         register(reads, "requirement.form.reads_as")
         readsAs = reads
         views.append(row([label("Reads as"), reads]))
         let problems = draft.problems(config, was: was)
-        let problemsSaid = wrapping(problems.map { "\u{26A0}\u{FE0E} \($0)" }.joined(separator: "\n"))
-        problemsSaid.textColor = .systemOrange
+        let problemsSaid = wrapping(problemsSaid(problems))
+        problemsSaid.textColor = formTouched ? .systemOrange : .secondaryLabelColor
         problemsSaid.isHidden = problems.isEmpty
         register(problemsSaid, "requirement.form.problems")
         problemsLabel = problemsSaid
         views.append(problemsSaid)
         var buttons: [NSView] = []
         if let was {
-            buttons.append(button("Remove", "requirement.form.remove") { [weak self] in self?.removeAssertion(was) })
+            let remove = button("Remove", "requirement.form.remove") { [weak self] in self?.removeAssertion(was) }
+            remove.hasDestructiveAction = true
+            buttons.append(remove)
         }
         if draft.kind == .onlyHere {
             let preview = button("What Would This Break?", "requirement.form.preview") { [weak self] in self?.previewDraft() }
@@ -309,6 +401,7 @@ extension FlowConsoleTab {
         }
         let save = button(was == nil ? "Add" : "Save", "requirement.form.save") { [weak self] in self?.saveDraft() }
         save.keyEquivalent = "\r"
+        primary(save)
         save.isEnabled = problems.isEmpty
         saveButton = save
         buttons.append(save)
@@ -476,41 +569,49 @@ extension FlowConsoleTab {
     }
 
     private func acceptedViews(_ text: String?, checked: ArchRules.Progress?) -> [NSView] {
-        guard let text else { return [] }
+        let about = note(
+            "Breaks someone said are known, in .drift/accepted.toml: debt to pay down. An accepted break never blocks. "
+                + "Remove one and the gate holds it again."
+        )
         let entries: [Assertions.AcceptedEntry]
-        var views: [NSView] = [heading("Accepted Breaks", size: 14)]
         do {
-            entries = try Assertions.readAccepted(text)
+            entries = try Assertions.readAccepted(text ?? "")
         } catch {
             let said = wrapping(".drift/accepted.toml cannot be read: \(error). Until it is fixed by hand, nothing is accepted.")
             said.textColor = .systemOrange
             register(said, "accepted.problem")
-            return views + [said]
+            return [about, said]
         }
-        guard !entries.isEmpty else { return [] }
-        views.append(note(
-            "Breaks someone said are known, in .drift/accepted.toml: debt to pay down. An accepted break never blocks. "
-                + "Remove one and the gate holds it again."
-        ))
+        guard !entries.isEmpty else {
+            let none = note("Nothing is accepted: every break blocks.")
+            register(none, "accepted.none")
+            return [about, none]
+        }
         let rows = Assertions.acceptedRows(entries, checked: checked)
         let paged = Assertions.paged(rows.count, asked: acceptedAsked, less: nil)
-        for (index, row) in rows.prefix(paged.shown).enumerated() {
-            let go = ClickLabel(Assertions.soft(row.title), wraps: true, width: contentWidth - 120) { [weak self] in
-                if let jump = row.jump { self?.onGo(jump.file, Int(jump.line)) }
+        return [about, card {
+            var views: [NSView] = []
+            for (index, row) in rows.prefix(paged.shown).enumerated() {
+                if index > 0 { views.append(separator()) }
+                let go = ClickLabel(Assertions.soft(row.title), wraps: true, width: contentWidth - 120) { [weak self] in
+                    if let jump = row.jump { self?.onGo(jump.file, Int(jump.line)) }
+                }
+                go.toolTip = row.title
+                register(go, "accepted.\(index)")
+                let detail = smallWrapping(Assertions.soft(row.detail), width: contentWidth - 120)
+                register(detail, "accepted.\(index).detail")
+                let remove = button("Remove", "accepted.\(index).remove") { [weak self] in
+                    self?.unaccept(row.fingerprint)
+                }
+                remove.controlSize = .small
+                views.append(spread([column([go, detail])], [remove]))
             }
-            go.toolTip = row.title
-            register(go, "accepted.\(index)")
-            let detail = smallWrapping(Assertions.soft(row.detail), width: contentWidth - 120)
-            register(detail, "accepted.\(index).detail")
-            let remove = button("Remove", "accepted.\(index).remove") { [weak self] in
-                self?.unaccept(row.fingerprint)
+            if let more = paged.more {
+                views.append(separator())
+                views.append(self.more(more, "accepted.more") { [weak self] in self?.acceptedAsked += 1 })
             }
-            views.append(row2(go, detail, remove))
-        }
-        if let more = paged.more {
-            views.append(self.more(more, "accepted.more") { [weak self] in self?.acceptedAsked += 1 })
-        }
-        return views
+            return views
+        }]
     }
 
     /// What ends a list not all shown: what is left, and a button that
@@ -642,7 +743,7 @@ extension FlowConsoleTab {
     }
 
     private func censusViews() -> [NSView] {
-        var views: [NSView] = [heading("Find the Ways", size: 14)]
+        var views: [NSView] = []
         let working = census?.working ?? false
         if let census, census.done, !census.cancelled {
             let said = note(census.said)
@@ -654,7 +755,9 @@ extension FlowConsoleTab {
                 register(line, "census.problem.\(index)")
                 views.append(line)
             }
-            views.append(button("Find Them Again", "census.take") { [weak self] in self?.takeCensus() })
+            let again = button("Find Them Again", "census.take") { [weak self] in self?.takeCensus() }
+            again.controlSize = .small
+            views.append(again)
         } else {
             views.append(note(working
                 ? "How this folder does each thing today."
@@ -664,6 +767,7 @@ extension FlowConsoleTab {
             let take = button("Find the Ways", "census.take") { [weak self] in self?.takeCensus() }
             take.isEnabled = !working
             take.keyEquivalent = working ? "" : "\r"
+            if !working { primary(take) }
             var parts: [NSView] = [take]
             if working {
                 let spinner = NSProgressIndicator()
@@ -704,21 +808,23 @@ extension FlowConsoleTab {
             guard open else { return views }
             let paged = Assertions.paged(family.ways.count, asked: waysAsked[family.kind] ?? 0)
             for (index, way) in family.ways.prefix(paged.shown).enumerated() {
-                let go = ClickLabel(Assertions.soft(way.name), wraps: true, width: width) { [weak self] in
+                let go = ClickLabel(Assertions.soft(way.name), wraps: true, width: width - 60) { [weak self] in
                     if let jump = way.jump { self?.onGo(jump.file, Int(jump.at.line)) }
                 }
                 var tip = "\(way.title)\nCalled from:\n" + way.callerSites.map(\.said).joined(separator: "\n")
                 if way.callers > way.callerSites.count { tip += "\n..." }
                 go.toolTip = tip
                 register(go, "\(key).way.\(index)")
-                let file = smallWrapping(Assertions.soft(way.fileSaid), width: width)
+                let file = smallWrapping(Assertions.soft(way.fileSaid), width: width - 60)
                 register(file, "\(key).way.\(index).file")
-                let detail = smallWrapping(Assertions.soft(way.detail), width: width)
+                let detail = smallWrapping(Assertions.soft(way.detail), width: width - 60)
                 register(detail, "\(key).way.\(index).detail")
                 let choose = button("Make This the One Way", "\(key).way.\(index).choose") { [weak self] in
                     self?.makeOneWay(kind: family.kind, places: [way.place])
                 }
-                views.append(row([column([go, file, detail]), choose]))
+                choose.controlSize = .small
+                if index > 0 { views.append(separator()) }
+                views.append(spread([column([go, file, detail])], [choose]))
             }
             if let more = paged.more {
                 views.append(self.more(more, "\(key).more") { [weak self] in self?.waysAsked[family.kind, default: 0] += 1 })
@@ -772,6 +878,8 @@ extension FlowConsoleTab {
             }
         }
         message = said
+        // Where the assertion just written is.
+        pane = .assertions
         reload()
         onChanged()
         afterWrite()
@@ -822,61 +930,117 @@ extension FlowConsoleTab {
 
     // MARK: The gate and the seal
 
-    private func gateStrip() -> [NSView] {
-        var views: [NSView] = [heading("The Gate", size: 14), note(
-            "The gate refuses a commit that newly breaks an assertion, whatever makes it. The seal is your signature "
-                + "over the assertions: a change to them counts only once you approve it."
-        )]
-        let strip = gate.strip()
-        let mark = gate == .unknown ? "" : strip.ok ? "\u{2713} " : "\u{26A0}\u{FE0E} "
-        let title = NSTextField(labelWithString: mark + strip.title)
-        title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-        title.textColor = gate == .unknown || strip.ok ? .labelColor : .systemOrange
-        register(title, "gate.title")
-        var buttons: [NSView] = [title]
-        if let install = strip.install {
-            buttons.append(button(install, "gate.install") { [weak self] in self?.installGate() })
-        }
-        if strip.check {
-            buttons.append(button("Check Them Now", "gate.check") { [weak self] in self?.checkRound() })
-        }
-        if strip.uninstall {
-            buttons.append(button("Uninstall", "gate.uninstall") { [weak self] in self?.uninstallGate() })
-        }
-        views.append(row(buttons))
-        if !strip.lines.isEmpty {
-            let lines = smallWrapping(strip.lines.joined(separator: "\n"))
-            register(lines, "gate.lines")
-            views.append(lines)
-        }
-        for (index, commit) in strip.unchecked.enumerated() {
-            let line = small(commit)
-            line.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-            register(line, "gate.unchecked.\(index)")
-            views.append(line)
-        }
+    /// How things stand, at the top of the page: the gate, the seal and
+    /// the assertions, each a row with its mark, one sentence, and what
+    /// can be done; the rest of what each says under Details, shown by
+    /// itself only where something wants doing. `goes`: with a button
+    /// that goes to the Assertions page, for the Overview.
+    func standCard(_ config: FlowConfig, goes: Bool) -> NSView {
+        card {
+            let strip = gate.strip()
+            let sealed = seal.strip()
+            var controls: [NSButton] = []
+            // The one thing to press, if anything wants doing.
+            var pressed = false
+            @MainActor func action(_ title: String, _ name: String, first: Bool = false, _ run: @escaping () -> Void) -> NSButton {
+                let button = button(title, name, run)
+                if first, !pressed {
+                    primary(button)
+                    pressed = true
+                }
+                controls.append(button)
+                return button
+            }
+            var sealButtons: [NSView] = []
+            if sealed.approve { sealButtons.append(action("Approve", "seal.approve", first: true) { [weak self] in self?.sealNow(starting: false) }) }
+            var gateButtons: [NSView] = []
+            if let install = strip.install {
+                gateButtons.append(action(install, "gate.install", first: true) { [weak self] in self?.installGate() })
+            }
+            if strip.check {
+                gateButtons.append(action("Check Them Now", "gate.check", first: true) { [weak self] in self?.checkRound() })
+            }
+            if strip.uninstall {
+                gateButtons.append(action("Uninstall", "gate.uninstall") { [weak self] in self?.uninstallGate() })
+            }
+            if sealed.start { sealButtons.append(action("Start Sealing", "seal.start") { [weak self] in self?.sealNow(starting: true) }) }
 
-        let sealed = seal.strip()
-        let sealMark = seal == .unknown ? "" : sealed.start && sealed.ok ? "\u{24D8} " : sealed.ok ? "\u{2713} " : "\u{26A0}\u{FE0E} "
-        let sealTitle = NSTextField(labelWithString: sealMark + sealed.title)
-        sealTitle.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-        sealTitle.textColor = seal == .unknown || sealed.ok ? (sealed.start ? .secondaryLabelColor : .labelColor) : .systemOrange
-        register(sealTitle, "seal.title")
-        var sealButtons: [NSView] = [sealTitle]
-        if sealed.approve { sealButtons.append(button("Approve", "seal.approve") { [weak self] in self?.sealNow(starting: false) }) }
-        if sealed.start { sealButtons.append(button("Start Sealing", "seal.start") { [weak self] in self?.sealNow(starting: true) }) }
-        views.append(row(sealButtons))
-        for (index, line) in sealed.lines.enumerated() {
-            let said = smallWrapping((line.weaker ? "\u{26A0}\u{FE0E} " : "") + line.text)
-            if line.weaker { said.textColor = .systemOrange }
-            register(said, "seal.line.\(index)")
-            views.append(said)
+            var views: [NSView] = []
+            let width = contentWidth - 250
+            // The gate.
+            let gateOpen = detailsOpen["gate"] ?? (strip.tone == .attention)
+            var gateUnder: [NSView] = []
+            if !strip.details.isEmpty {
+                gateButtons.insert(disclosure("Details", open: gateOpen, "gate.details") { [weak self] in self?.detailsOpen["gate"] = !gateOpen }, at: 0)
+                if gateOpen {
+                    let lines = smallWrapping(strip.details.joined(separator: "\n"))
+                    register(lines, "gate.lines")
+                    gateUnder.append(lines)
+                }
+            }
+            views.append(stand(strip.tone, strip.title, strip.summary, "gate", width: width, gateButtons))
+            for (index, notice) in strip.notices.enumerated() {
+                let said = smallWrapping(notice, width: contentWidth - 30)
+                said.textColor = .systemOrange
+                register(said, "gate.notice.\(index)")
+                views.append(row([icon(.attention), said]))
+            }
+            for (index, commit) in strip.unchecked.enumerated() {
+                let line = small(commit)
+                line.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+                register(line, "gate.unchecked.\(index)")
+                views.append(line)
+            }
+            views += gateUnder
+            views.append(separator())
+            // The seal.
+            let sealOpen = detailsOpen["seal"] ?? (sealed.tone == .attention)
+            var sealUnder: [NSView] = []
+            if !sealed.details.isEmpty {
+                sealButtons.insert(disclosure("Details", open: sealOpen, "seal.details") { [weak self] in self?.detailsOpen["seal"] = !sealOpen }, at: 0)
+                if sealOpen {
+                    for (index, line) in sealed.details.enumerated() {
+                        let said = smallWrapping((line.weaker ? "\u{26A0}\u{FE0E} " : "") + line.text)
+                        if line.weaker { said.textColor = .systemOrange }
+                        register(said, "seal.line.\(index)")
+                        sealUnder.append(said)
+                    }
+                }
+            }
+            views.append(stand(sealed.tone, sealed.title, sealed.summary, "seal", width: width, sealButtons))
+            views += sealUnder
+            views.append(separator())
+            // The assertions.
+            let all = Assertions.summary(config.requirements, checked: checked())
+            var go: [NSView] = []
+            if goes {
+                let open = button("Open Assertions", "overview.requirements") { [weak self] in self?.show(.requirements) }
+                open.controlSize = .small
+                go.append(open)
+            }
+            views.append(stand(all.tone, all.title, all.detail, "stand.assertions", width: width, go))
+            // Nothing of the strip runs twice at once.
+            for control in controls { control.isEnabled = !gateBusy }
+            return views
         }
-        // Nothing of the strip runs twice at once.
-        for case let control as NSButton in (buttons + sealButtons) {
-            control.isEnabled = !gateBusy
+    }
+
+    /// One row of how things stand: its mark, what it is in bold with a
+    /// sentence under it, and what can be done at its end.
+    private func stand(_ tone: Assertions.Tone, _ title: String, _ summary: String?, _ name: String, width: CGFloat, _ buttons: [NSView]) -> NSView {
+        let titled = NSTextField(labelWithString: title)
+        titled.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+        titled.lineBreakMode = .byTruncatingTail
+        titled.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        register(titled, "\(name).title")
+        var lines: [NSView] = [titled]
+        if let summary, !summary.isEmpty {
+            let said = smallWrapping(summary, width: width)
+            register(said, "\(name).summary")
+            lines.append(said)
         }
-        return views
+        for case let button as NSButton in buttons where button.isBordered { button.controlSize = .small }
+        return spread([icon(tone), column(lines)], buttons, alignment: .top)
     }
 
     /// Reads how the gate and the seal stand, and git's name, off the
@@ -948,7 +1112,7 @@ extension FlowConsoleTab {
                 self.gate = gate
                 self.seal = seal
                 gitName = name
-                if section == .requirements { rebuild(keepScroll: true) }
+                if section == .requirements || section == .overview { rebuild(keepScroll: true) }
             case let .ran(run, ran, seal):
                 gateBusy = false
                 gateThen.removeValue(forKey: run)?(ran, seal)

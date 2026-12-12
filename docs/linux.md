@@ -935,14 +935,39 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Linux, ahead of the Mac, which still says Requirements
   (`drift-gtk/src/flow/console/assertions.rs` and `flow/adopt.rs`; the
   model, with every word shown, in `drift-shell::assertions`; what it
-  does is in docs/flow.md, "Assertions"). Over the list, how the gate
-  and the seal stand, with Install, Uninstall, Check Them Now, Start
-  Sealing and Approve; every kind of assertion as a sentence with its
+  does is in docs/flow.md, "Assertions"). At its top, how things
+  stand, a row each: the gate, the seal, and the assertions all
+  together, with Install, Uninstall, Check Them Now, Start Sealing
+  and Approve. Under that, three parts, one shown at a time:
+  Assertions, every kind as a sentence with how it stands and its
   breaks broken, not sure and accepted, and a form for each kind;
-  Find the Ways, the census, with Make This the One Way; and Accepted
-  Breaks. Two commands: Gate Status (`flow.gate_status`) and Make
+  Accepted Breaks; and Find the Ways, the census, with Make This the
+  One Way. Two commands: Gate Status (`flow.gate_status`) and Make
   This the Sanctioned Way of a Family... (`flow.sanction`, in the
   editor's menu too).
+  - The top says one sentence for each row (`GateStrip::summary`,
+    `SealStrip::summary`, `assertions::summary`), with a mark for how
+    it stands. What more a row has to say (`details`) is under it,
+    open at first only when something wants doing; what asks for
+    something (`notices`: dependencies to record, packages to
+    confirm, a check of what is not pushed that does not pass) is
+    always said, and so is each commit that went round the gate. One
+    button is the marked one: Approve, else Install or Put It Back in
+    Place, else Check Them Now. Overview has the same three rows at
+    its top, to read, each going to Assertions.
+  - The parts are tabs that say how many each lists
+    (`assertions::Pane`); only the chosen one is built, and it stays
+    the chosen one. The form for a new assertion is there once Add an
+    Assertion is pressed, and an assertion's own once Edit is, under
+    its row. A form nobody has changed says what it still needs on
+    one quiet line (`assertions::still_needed`); once something in it
+    is changed, what is wrong is said as it was. An assertion's row
+    is open at first only when it is broken, not sure, or can never
+    be broken (`assertions::opens_at_first`). With no assertion the
+    part says so, with Find the Ways and Add an Assertion. Opening
+    the form, from Make This the Sanctioned Way too, and writing a
+    way as the one way show Assertions; taking back an accepted
+    break stays on Accepted Breaks.
   - The strip's gate is asked twice, and never on the thread that
     draws: by its hooks and ledger, which is quick, then with what is
     not pushed checked again (`drift_gate::status::rechecked`, as

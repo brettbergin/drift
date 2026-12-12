@@ -190,4 +190,106 @@ public extension Assertions {
         }
         return "Checking the assertions..."
     }
+
+    // MARK: The page: how things stand at its top, and its parts
+
+    /// How something stands, for the mark beside what says it.
+    enum Tone: String, Sendable {
+        /// As it should be.
+        case good
+        /// Something wants doing.
+        case attention
+        /// Nothing is wrong, and something could be done.
+        case info
+        /// Not known yet.
+        case unknown
+    }
+
+    /// One line of the summary at the top of the page.
+    struct Stand: Equatable, Sendable {
+        public var tone: Tone
+        public var title: String
+        public var detail: String?
+
+        public init(tone: Tone, title: String, detail: String? = nil) {
+            self.tone = tone
+            self.title = title
+            self.detail = detail
+        }
+    }
+
+    /// How the folder's assertions stand, all together, by the last check.
+    static func summary(_ requirements: [FlowConfig.Requirement], checked: ArchRules.Progress?) -> Stand {
+        let all = requirements.count
+        guard all > 0 else {
+            return Stand(
+                tone: .info, title: "Nothing is asserted yet",
+                detail: "Find the ways this folder does each thing today and choose one, or add an assertion of your own."
+            )
+        }
+        let named = count(all, "assertion", "assertions")
+        guard checked != nil else { return Stand(tone: .unknown, title: "\(named), not checked yet") }
+        let stands = requirements.map { standing($0, checked: checked) }
+        let broken = stands.reduce(0) { $0 + $1.broken }
+        let unsure = stands.reduce(0) { $0 + $1.unsure }
+        let accepted = stands.reduce(0) { $0 + $1.accepted }
+        if broken > 0 {
+            let which = stands.count { $0.broken > 0 }
+            return Stand(
+                tone: .attention, title: "\(which) of \(named) broken, in \(count(broken, "place", "places"))",
+                detail: "The gate refuses a commit that adds a break. Fix each, or accept it as debt with a reason."
+            )
+        }
+        var details: [String] = []
+        if accepted > 0 { details.append("\(count(accepted, "accepted break", "accepted breaks")) to pay down") }
+        if unsure > 0 { details.append("\(unsure) not sure, which never \(unsure == 1 ? "blocks" : "block")") }
+        return Stand(
+            tone: .good, title: all == 1 ? "The assertion holds" : "All \(all) assertions hold",
+            detail: details.isEmpty ? nil : details.joined(separator: dot)
+        )
+    }
+
+    /// The parts of the Assertions page, one shown at a time.
+    enum Pane: String, CaseIterable, Sendable {
+        /// The folder's assertions, and the form that writes one.
+        case assertions
+        /// The breaks the folder accepted as debt.
+        case accepted
+        /// The census of how the folder does each thing today.
+        case ways
+
+        public var title: String {
+            switch self {
+            case .assertions: "Assertions"
+            case .accepted: "Accepted Breaks"
+            case .ways: "Find the Ways"
+            }
+        }
+
+        /// What its tab says, with how many there are of what it lists.
+        public func tab(_ count: Int?) -> String {
+            guard let count, count > 0 else { return title }
+            return "\(title) (\(count))"
+        }
+    }
+
+    /// Whether an assertion's row shows what is under it before anyone
+    /// asks: only when there is something to do about it.
+    static func opensAtFirst(_ standing: Standing) -> Bool {
+        standing.broken > 0 || standing.unsure > 0 || !standing.unknown.isEmpty
+    }
+
+    /// What the button that shows what is under a row says, of a row with
+    /// `breaks` listed under it: "2 breaks", or "More" where there is
+    /// only what it says where it is broken.
+    static func underSaid(_ breaks: Int) -> String {
+        breaks == 0 ? "More" : count(breaks, "break", "breaks")
+    }
+
+    /// What the form says is still needed before anything was typed in
+    /// it: the problems as one quiet line, not warnings of a mistake
+    /// nobody made.
+    static func stillNeeded(_ problems: [String]) -> String {
+        problems.isEmpty ? "" : "Still needed: " + problems.joined(separator: dot)
+    }
 }

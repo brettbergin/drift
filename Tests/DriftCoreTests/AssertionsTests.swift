@@ -924,4 +924,81 @@ struct AssertionsTests {
             == "The break is no longer accepted: the gate holds it again")
         withExtendedLifetime(folder) {}
     }
+
+    // MARK: The page
+
+    @Test("The top of the page says how the assertions stand, all together")
+    func theSummarySaysHowTheAssertionsStand() throws {
+        let config = try Self.config()
+        let checked = try Self.checked()
+        let none = Assertions.summary([], checked: checked)
+        #expect(none.tone == .info && none.title == "Nothing is asserted yet")
+        #expect(Assertions.summary(config.requirements, checked: nil) == Assertions.Stand(tone: .unknown, title: "2 assertions, not checked yet"))
+        let broken = Assertions.summary(config.requirements, checked: checked)
+        #expect(broken.tone == .attention)
+        #expect(broken.title == "1 of 2 assertions broken, in 2 places")
+        #expect(Assertions.summary([config.requirements[0]], checked: checked) == Assertions.Stand(tone: .good, title: "The assertion holds"))
+        let every = try Self.requirement(#"{"name": "Every write is encrypted", "to": "datastore"}"#)
+        let holding = Assertions.summary([config.requirements[0], every], checked: checked)
+        #expect(holding.tone == .good && holding.title == "All 2 assertions hold")
+        #expect(holding.detail == "1 not sure, which never blocks")
+    }
+
+    @Test("The page has three parts, each tab with how many it lists")
+    func thePageHasThreeParts() {
+        #expect(Assertions.Pane.allCases.map(\.title) == ["Assertions", "Accepted Breaks", "Find the Ways"])
+        #expect(Assertions.Pane.accepted.tab(3) == "Accepted Breaks (3)")
+        #expect(Assertions.Pane.accepted.tab(0) == "Accepted Breaks")
+        #expect(Assertions.Pane.ways.tab(nil) == "Find the Ways")
+    }
+
+    @Test("A row opens by itself only when there is something to do about it")
+    func aRowOpensOnlyWhenThereIsSomethingToDo() throws {
+        let config = try Self.config()
+        let checked = try Self.checked()
+        #expect(Assertions.opensAtFirst(Assertions.standing(config.requirements[1], checked: checked)))
+        #expect(!Assertions.opensAtFirst(Assertions.standing(config.requirements[0], checked: checked)))
+        #expect(!Assertions.opensAtFirst(Assertions.standing(config.requirements[0], checked: nil)))
+    }
+
+    @Test("A form nobody typed in says what is still needed on one quiet line")
+    func aFormSaysWhatIsStillNeeded() {
+        #expect(Assertions.stillNeeded([]) == "")
+        #expect(Assertions.stillNeeded(["Give it a name", "Choose the mark"]) == "Still needed: Give it a name  \u{b7}  Choose the mark")
+    }
+
+    @Test("Each strip has one sentence to show with its title, a mark, and the rest as details")
+    func eachStripHasASummary() throws {
+        let none = Assertions.Gate.noRepository.strip()
+        #expect(none.tone == .info && none.summary == none.lines[0] && none.details.isEmpty)
+        #expect(Assertions.Gate.unknown.strip().tone == .unknown)
+        #expect(Assertions.Gate.failed("git is not installed").strip().tone == .attention)
+        let good = [Self.hook("pre-commit", "drift", true), Self.hook("reference-transaction", "drift", true), Self.hook("pre-push", "drift", true)]
+            .joined(separator: ",")
+        let installed = try Self.gate("""
+        {"schema": 1, "ok": true, "in_place": true,
+         "installed": {"at": "2026-12-09T10:00:00Z", "drift": "0.1.49", "commit": "abc", "hooks": "/r/.git/hooks"},
+         "hooks_dir": "/r/.git/hooks", "hooks_path": {"set": null, "away": false},
+         "hooks": [\(good)], "branch": "main", "unchecked": [], "checked_now": [], "ledger": 3,
+         "unrecorded_dependencies": 19, "new_packages": "allow"}
+        """).strip()
+        #expect(installed.tone == .good)
+        #expect(installed.summary == "Every commit of main made since was checked.")
+        #expect(installed.notices.count == 1 && installed.notices[0].hasPrefix("19 dependencies the manifests list are not recorded"))
+        #expect(installed.details == ["pre-commit, reference-transaction and pre-push are drift's, and their program is there."])
+
+        let unsealed = try Self.seal(#"{"state": "none", "changes": []}"#).strip()
+        #expect(unsealed.tone == .info && unsealed.summary == unsealed.lines[0].text && unsealed.details.isEmpty)
+        let stale = try Self.seal(#"{"state": "stale", "why": "flow.toml changed", "changes": [{"file": "flow.toml", "effect": "weaker", "said": "an assertion was removed"}], "since": null}"#).strip()
+        #expect(stale.tone == .attention)
+        #expect(stale.summary == "This waits for a seal: until an owner approves it, the gate refuses every commit.")
+        #expect(stale.details.count == stale.lines.count - 1 && stale.details.contains { $0.weaker })
+    }
+
+    @Test("The button that opens a row says how many breaks are under it")
+    func whatIsUnderARow() {
+        #expect(Assertions.underSaid(0) == "More")
+        #expect(Assertions.underSaid(1) == "1 break")
+        #expect(Assertions.underSaid(12) == "12 breaks")
+    }
 }

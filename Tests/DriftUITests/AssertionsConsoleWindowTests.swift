@@ -111,12 +111,15 @@ struct AssertionsConsoleWindowTests {
         #expect(folder.read(".drift/accepted.toml").contains("the export is rewritten next month"))
         try settle(controller)
         #expect(text(console, "requirement.0.standing") == "Holds\(Assertions.dot)1 accepted")
+        console.show(pane: .accepted)
         #expect(text(console, "accepted.0.detail")?.contains("the export is rewritten next month") == true)
 
         // Taken back, the gate holds it again.
         try click(console, "accepted.0.remove")
         #expect(console.message == "The break is no longer accepted: the gate holds it again")
         try settle(controller)
+        #expect(text(console, "accepted.none") == "Nothing is accepted: every break blocks.")
+        console.show(pane: .assertions)
         #expect(text(console, "requirement.0.standing") == "1 broken")
         #expect(kept.told == [])
     }
@@ -223,6 +226,11 @@ struct AssertionsConsoleWindowTests {
         #expect(console.message == "The gate is installed: a commit that newly breaks an assertion is refused here")
         #expect(text(console, "gate.title")?.hasSuffix("The gate is installed") == true)
         #expect(FileManager.default.fileExists(atPath: root + "/.git/hooks/pre-commit"))
+        // What it says in a sentence shows; the rest waits under Details.
+        #expect(text(console, "gate.summary") == "Every commit of main made since was checked.")
+        #expect(console.control("gate.lines") == nil)
+        try click(console, "gate.details")
+        #expect(text(console, "gate.lines")?.hasPrefix("pre-commit, reference-transaction and pre-push") == true)
 
         var asked = false
         console.confirmUninstall = {
@@ -249,6 +257,86 @@ struct AssertionsConsoleWindowTests {
         console.finishGateWork()
         #expect(text(console, "gate.title")?.hasSuffix("This folder is not in a git repository") == true)
         #expect(console.control("gate.install") == nil)
+    }
+
+    // MARK: The page
+
+    private func parts(_ console: FlowConsoleTab) throws -> [String] {
+        let control = try #require(console.control("requirements.panes") as? NSSegmentedControl)
+        return (0 ..< control.segmentCount).map { control.label(forSegment: $0) ?? "" }
+    }
+
+    @Test("The page opens on how things stand and its three parts; with nothing asserted it offers Find the Ways and Add an Assertion")
+    func thePageOpensOnHowThingsStand() throws {
+        let (controller, _) = try window()
+        let console = try console(controller)
+        #expect(console.pane == .assertions)
+        #expect(text(console, "stand.assertions.title") == "Nothing is asserted yet")
+        #expect(console.control("gate.title") != nil && console.control("seal.title") != nil)
+        #expect(try parts(console) == ["Assertions", "Accepted Breaks", "Find the Ways"])
+        // The census and the accepted are not drawn until asked for.
+        #expect(console.control("census.said") == nil && console.control("accepted.none") == nil)
+        #expect(console.control("requirements.add") != nil)
+        // No form until one is asked for.
+        #expect(console.control("requirement.form.save") == nil)
+        try click(console, "census.take")
+        #expect(console.pane == .ways)
+        try console.finishCensus()
+        #expect(try parts(console).last?.hasPrefix("Find the Ways (") == true)
+        console.show(pane: .accepted)
+        #expect(text(console, "accepted.none") == "Nothing is accepted: every break blocks.")
+        #expect(console.control("census.take") == nil)
+        // The Overview says the same of how things stand.
+        console.show(.overview)
+        #expect(text(console, "stand.assertions.title") == "Nothing is asserted yet")
+        try click(console, "overview.requirements")
+        #expect(console.section == .requirements && console.pane == .accepted)
+        #expect(kept.told == [])
+    }
+
+    @Test("A way made the one way shows its assertion: a row that holds, its accepted breaks under it on asking")
+    func anAssertionThatHoldsIsARow() throws {
+        let (controller, _) = try window()
+        let console = try console(controller)
+        try click(console, "census.take")
+        try console.finishCensus()
+        let family = try #require((0 ..< 20).first { (console.control("census.\($0)") as? NSButton)?.title.contains("(cipher)") == true })
+        let way = try #require((0 ..< 5).first { (console.control("census.\(family).way.\($0)") as? ClickLabel)?.stringValue == "seal" })
+        console.confirmProposal = { _ in true }
+        try click(console, "census.\(family).way.\(way).choose")
+        // Where the assertion just written is.
+        #expect(console.pane == .assertions)
+        try settle(controller)
+        #expect(try parts(console) == ["Assertions (1)", "Accepted Breaks (1)", "Find the Ways (\(console.census?.families.count ?? 0))"])
+        #expect(text(console, "stand.assertions.title") == "The assertion holds")
+        #expect(text(console, "requirement.0.name") == "One way to encrypt")
+        #expect(console.control("requirement.0.break.0") == nil)
+        #expect((console.control("requirement.0.toggle") as? NSButton)?.title.hasSuffix("1 break") == true)
+        try click(console, "requirement.0.toggle")
+        #expect((console.control("requirement.0.break.0") as? ClickLabel)?.stringValue.contains(Assertions.soft("billing/export.py:5")) == true)
+        try click(console, "requirement.0.toggle")
+        #expect(console.control("requirement.0.break.0") == nil)
+        #expect(kept.told == [])
+    }
+
+    @Test("A form nobody typed in says what it still needs on one quiet line; once typed in, what is wrong is a warning")
+    func aFormWarnsOnlyOnceTypedIn() throws {
+        let (controller, _) = try window()
+        let console = try console(controller)
+        try click(console, "requirements.add")
+        let problems = try #require(console.control("requirement.form.problems") as? NSTextField)
+        #expect(problems.stringValue.hasPrefix("Still needed: Give it a name"))
+        #expect(!problems.stringValue.contains("\u{26A0}\u{FE0E}"))
+        #expect((console.control("requirement.form.save") as? NSButton)?.isEnabled == false)
+        try type("Encryption has one way", into: "requirement.form.name", of: console)
+        let after = try #require(console.control("requirement.form.problems") as? NSTextField)
+        #expect(after.stringValue.hasPrefix("\u{26A0}\u{FE0E}"))
+        #expect(!after.stringValue.contains("Give it a name"))
+        // Closed and opened again, it is as nobody typed in it.
+        try click(console, "requirement.form.cancel")
+        #expect(console.control("requirement.form.save") == nil)
+        try click(console, "requirements.add")
+        #expect(text(console, "requirement.form.problems")?.hasPrefix("Still needed:") == true)
     }
 
     // MARK: A large folder
@@ -317,14 +405,58 @@ struct AssertionsConsoleWindowTests {
         #expect(folder.read(".drift/accepted.toml").contains(Assertions.whyBefore))
         try settle(controller)
         // The accepted: ten, and the rest counted.
+        console.show(pane: .accepted)
         #expect(console.control("accepted.9") != nil)
         #expect(console.control("accepted.10") == nil)
         #expect(text(console, "accepted.more.said") == "109 more")
-        // Under the assertion: fifty, and how many more there are.
+        #expect(buttons(in: console.view) < 120)
+        // Under the assertion, once its row is opened: fifty, and how
+        // many more there are.
+        console.show(pane: .assertions)
+        #expect(console.control("requirement.0.break.0") == nil)
+        try click(console, "requirement.0.toggle")
         #expect(console.control("requirement.0.break.49") != nil)
         #expect(console.control("requirement.0.break.50") == nil)
         #expect(text(console, "requirement.0.more") == "and 69 more: Flow > Check Assertions lists every one")
         #expect(buttons(in: console.view) < 120)
+        #expect(kept.told == [])
+    }
+
+    /// The views under `view`.
+    private func views(in view: NSView) -> Int {
+        view.subviews.reduce(1) { $0 + views(in: $1) }
+    }
+
+    @Test("A folder of two thousand ways draws each part of the page quickly, and only the part shown")
+    func aLargeFolderDrawsQuickly() throws {
+        let (controller, _) = try many(2000)
+        let console = try console(controller)
+        try click(console, "census.take")
+        try console.finishCensus()
+        let family = try #require((0 ..< 20).first { (console.control("census.\($0)") as? NSButton)?.title.contains("(cipher)") == true })
+        console.confirmProposal = { _ in true }
+        try click(console, "census.\(family).way.0.choose")
+        try settle(controller)
+        let clock = ContinuousClock()
+        for pane in Assertions.Pane.allCases {
+            console.show(pane: pane)
+            // Drawn again from nothing, as after a change of width.
+            console.forgetParts()
+            let took = clock.measure { console.rebuild(keepScroll: true) }
+            let again = clock.measure { console.rebuild(keepScroll: true) }
+            let count = views(in: console.view.stack)
+            print("console draw: \(pane.rawValue) \(took) then \(again), \(count) views")
+            #expect(took < .milliseconds(250), "\(pane.rawValue) took \(took)")
+            #expect(again < .milliseconds(250), "\(pane.rawValue) took \(again) again")
+            #expect(count < 700, "\(pane.rawValue) has \(count) views")
+        }
+        // The row opened: fifty of its breaks, not two thousand.
+        console.show(pane: .assertions)
+        try click(console, "requirement.0.toggle")
+        let open = clock.measure { console.rebuild(keepScroll: true) }
+        print("console draw: row open \(open), \(views(in: console.view.stack)) views")
+        #expect(open < .milliseconds(250))
+        #expect(views(in: console.view.stack) < 700)
         #expect(kept.told == [])
     }
 }

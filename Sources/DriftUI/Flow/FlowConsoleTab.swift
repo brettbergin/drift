@@ -61,6 +61,23 @@ public final class FlowConsoleTab: PaneTab {
     /// the one it changes. One form is open at a time.
     var draft: Assertions.Draft?
     var formKey: String?
+    /// Whether anything was typed or chosen in the open form: until
+    /// then, what it still needs is said quietly, not as a mistake.
+    var formTouched = false
+    /// The part of the Assertions page shown.
+    public internal(set) var pane = Assertions.Pane.assertions
+    /// The assertions whose rows a person opened or closed, by name:
+    /// the rest open only when there is something to do about them.
+    var rowsOpen: [String: Bool] = [:]
+    /// Whether the details of the gate's and the seal's strips show,
+    /// where a person said: else only when something wants doing.
+    var detailsOpen: [String: Bool] = [:]
+    /// How many breaks .drift/accepted.toml accepts, and the text that
+    /// was counted from.
+    var acceptedCounted: (text: String?, count: Int) = (nil, 0)
+    /// How far the text of what is being drawn is in from the page's
+    /// edge: the padding of the cards it is in.
+    var cardInset: CGFloat = 0
     /// What the open form's What Would This Break? found.
     var preview: Result<Assertions.Proposal, any Error>?
     /// The parts of the open form that follow what is typed.
@@ -276,12 +293,8 @@ public final class FlowConsoleTab: PaneTab {
         }
         view.show(rows, selected: section)
         var views: [NSView] = [heading(section.title, size: 20)]
-        if let message {
-            let said = wrapping(message)
-            said.textColor = .secondaryLabelColor
-            register(said, "message")
-            views.append(said)
-        }
+        if let about = Self.about(section) { views.append(note(about)) }
+        if let message, !message.isEmpty { views.append(banner(message)) }
         guard let config else {
             let said = wrapping("The folder's rules could not be read: \(failure ?? "the engine did not answer")")
             said.textColor = .systemOrange
@@ -305,23 +318,29 @@ public final class FlowConsoleTab: PaneTab {
 
     private func overview(_ config: FlowConfig) -> [NSView] {
         let lines = FlowConsole.overview(config, found: found(), broken: checked().map { $0.requirements.reduce(0) { $0 + $1.broken } })
-        var views: [NSView] = lines.enumerated().map { index, line in
-            let label = wrapping(line)
-            register(label, "overview.\(index)")
-            return label
-        }
+        var views: [NSView] = []
         if !config.problems.isEmpty {
-            views.append(heading("Problems", size: 14))
-            for (index, problem) in config.problems.enumerated() {
-                let label = wrapping(problem)
-                label.textColor = .systemOrange
-                register(label, "overview.problem.\(index)")
-                views.append(label)
-            }
+            views.append(card {
+                var views: [NSView] = [spread([icon(.attention), heading("Problems", size: 14)], [])]
+                for (index, problem) in config.problems.enumerated() {
+                    let label = wrapping(problem)
+                    label.textColor = .systemOrange
+                    register(label, "overview.problem.\(index)")
+                    views.append(label)
+                }
+                return views
+            })
         }
+        views.append(standCard(config, goes: true))
+        views.append(card {
+            [heading("This Folder", size: 14)] + lines.enumerated().map { index, line in
+                let label = wrapping(line)
+                register(label, "overview.\(index)")
+                return label
+            }
+        })
         views.append(row([
             button("Sources & Sinks", "overview.rules") { [weak self] in self?.show(.rules) },
-            button("Assertions", "overview.requirements") { [weak self] in self?.show(.requirements) },
             button("Open flow.toml", "overview.open") { [weak self] in self?.onOpenFile(config.path) },
         ]))
         return views
@@ -358,7 +377,7 @@ public final class FlowConsoleTab: PaneTab {
             button("Add Sink", "rules.add.sink") { [weak self] in self?.startRule(.sink) },
             button("Add Mark", "rules.add.mark") { [weak self] in self?.startRule(.mark) },
         ]))
-        if let form = ruleForm { views += ruleFormViews(form, config: config) }
+        if let form = ruleForm { views.append(card { ruleFormViews(form, config: config) }) }
         let strays = FlowConsole.strays(config)
         if !strays.isEmpty {
             views.append(heading("Switched off, but no rule has the name", size: 14))
@@ -379,8 +398,7 @@ public final class FlowConsoleTab: PaneTab {
             views.append(note(filter.isEmpty ? "No rules are known." : "No rule is like \u{201C}\(filter)\u{201D}."))
         }
         for group in groups {
-            views.append(heading(group.title, size: 14))
-            for rule in group.rules { views.append(ruleRow(rule, counts: counts)) }
+            views.append(card { [heading(group.title, size: 14)] + group.rules.map { ruleRow($0, counts: counts) } })
         }
         return views
     }
@@ -410,13 +428,14 @@ public final class FlowConsoleTab: PaneTab {
             register(paths, "\(key).paths")
             parts.append(paths)
         }
+        var actions: [NSButton] = []
         if rule.isFolders {
-            parts.append(button("Edit", "\(key).edit") { [weak self] in self?.edit(rule) })
-            parts.append(button("Remove", "\(key).remove") { [weak self] in
+            actions.append(button("Edit", "\(key).edit") { [weak self] in self?.edit(rule) })
+            actions.append(button("Remove", "\(key).remove") { [weak self] in
                 self?.apply([.remove(rule.as, rule.name)], said: "\(rule.name) is taken out")
             })
         } else if !rule.overridden {
-            parts.append(button("Override in This Folder", "\(key).override") { [weak self] in
+            actions.append(button("Override in This Folder", "\(key).override") { [weak self] in
                 guard let self, let config, !config.rules.contains(where: { $0.isFolders && $0.name == rule.name && $0.as == rule.as }) else { return }
                 if apply([FlowConsole.override(rule)], said: "\(rule.name) is now this folder's own, in \(FlowRules.file)"),
                    let own = self.config?.rules.first(where: { $0.isFolders && $0.name == rule.name && $0.as == rule.as }) {
@@ -424,7 +443,10 @@ public final class FlowConsoleTab: PaneTab {
                 }
             })
         }
-        let line = row(parts)
+        for action in actions { action.controlSize = .small }
+        detail.lineBreakMode = .byTruncatingTail
+        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let line = spread(parts, actions)
         if rule.overridden { line.alphaValue = 0.5 }
         return line
     }
@@ -638,12 +660,16 @@ public final class FlowConsoleTab: PaneTab {
                 register(gone, "\(key).gone")
                 parts.append(gone)
             }
-            parts.append(button("Clear", "\(key).clear") { [weak self] in self?.clear(review) })
-            views.append(row(parts))
-            if !review.note.isEmpty { views.append(small(review.note)) }
-            let fingerprint = small(review.fingerprint)
-            fingerprint.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize - 1, weight: .regular)
-            views.append(fingerprint)
+            let clear = button("Clear", "\(key).clear") { [weak self] in self?.clear(review) }
+            clear.controlSize = .small
+            views.append(card {
+                var views: [NSView] = [spread(parts, [clear])]
+                if !review.note.isEmpty { views.append(small(review.note)) }
+                let fingerprint = small(review.fingerprint)
+                fingerprint.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize - 1, weight: .regular)
+                views.append(fingerprint)
+                return views
+            })
         }
         views.append(button("Open flow-reviews.toml", "reviews.open") { [weak self] in self?.onOpenFile(config.reviewsPath) })
         return views
@@ -663,9 +689,15 @@ public final class FlowConsoleTab: PaneTab {
     // MARK: Look
 
     private func look(_ config: FlowConfig) -> [NSView] {
-        var views: [NSView] = [note(
+        let about = note(
             "How far a look goes in this folder, kept in [look] in its flow.toml. Bigger bounds find more, and take longer."
-        )]
+        )
+        return [about, card { lookFolder(config) }, card { lookYours() }]
+    }
+
+    /// The bounds of a look in this folder, and what it looks through.
+    private func lookFolder(_ config: FlowConfig) -> [NSView] {
+        var views: [NSView] = [heading("This Folder", size: 14)]
         for bound in FlowConfig.Bound.allCases {
             let key = "look.\(bound.rawValue)"
             let value = config.look[bound]
@@ -722,7 +754,12 @@ public final class FlowConsoleTab: PaneTab {
         register(serversNote, "look.servers.note")
         views.append(serversNote)
 
-        views.append(heading("Yours, in every folder", size: 14))
+        return views
+    }
+
+    /// The person's own settings of a look, the same in every folder.
+    private func lookYours() -> [NSView] {
+        var views: [NSView] = [heading("Yours, in Every Folder", size: 14)]
         views.append(note("Kept with your settings, as flow.auto_look and flow.group_by."))
         let mine = settings()
         let auto = keep { [weak self] sender in
@@ -777,7 +814,7 @@ public final class FlowConsoleTab: PaneTab {
     /// The width text in the section takes: what there is, up to 1000.
     var contentWidth: CGFloat {
         let there = (view.detail.contentSize.width / 40).rounded(.down) * 40 - 44
-        return there > 200 ? min(there, 1000) : 640
+        return (there > 200 ? min(there, 920) : 640) - cardInset
     }
 
     // MARK: Making controls

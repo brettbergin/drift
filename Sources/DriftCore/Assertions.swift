@@ -1051,8 +1051,14 @@ public enum Assertions {
     /// The folder's accepted breaks as rows: those the last check still
     /// finds first, then those it does not, said as no longer broken.
     public static func acceptedRows(_ entries: [AcceptedEntry], checked: ArchRules.Progress?) -> [AcceptedRow] {
+        // The first break known by each fingerprint, looked up and not
+        // searched for: two thousand entries are not four million looks.
+        var known: [String: ArchRules.Broken] = [:]
+        for broken in checked?.broken ?? [] {
+            if let by = broken.knownBy, known[by] == nil { known[by] = broken }
+        }
         let rows = entries.map { entry -> AcceptedRow in
-            let found = checked?.broken.first { $0.knownBy == entry.fingerprint }
+            let found = known[entry.fingerprint]
             let current = checked.map { _ in found != nil }
             let place = found.map { whereOf($0.file, $0.at) } ?? entry.place
             let requirement = entry.requirement ?? found?.requirement
@@ -1214,6 +1220,15 @@ public enum Assertions {
             }
             return lines
         }
+
+        /// The ones of `packagesSaid` that ask for something to be done:
+        /// dependencies to record, packages to confirm.
+        public var packagesNotices: [String] {
+            var all = packagesSaid
+            // The one line that asks for nothing: all is recorded.
+            if (unrecordedDependencies ?? 0) == 0, newPackages == "block", !all.isEmpty { all.removeFirst() }
+            return all
+        }
     }
 
     /// The three hooks, by name.
@@ -1233,6 +1248,19 @@ public enum Assertions {
         public var unchecked: [String] = []
         /// Whether "Check Them Now" is offered.
         public var check = false
+        /// The one of `lines` that says how it stands in a sentence, shown
+        /// with the title; the rest are details, shown on asking.
+        public var summary: String?
+        /// The ones of `lines` that ask for something to be done, shown
+        /// whether or not the details are.
+        public var notices: [String] = []
+        /// How it stands, for the mark beside the title.
+        public var tone: Tone = .unknown
+
+        /// The lines that are neither the summary nor a notice.
+        public var details: [String] {
+            lines.filter { $0 != summary && !notices.contains($0) }
+        }
     }
 
     /// How the gate stands in a folder.
@@ -1252,19 +1280,15 @@ public enum Assertions {
             switch self {
             case .unknown: return GateStrip(title: "Reading how the gate stands", lines: [])
             case .noRepository:
-                return GateStrip(
-                    title: "This folder is not in a git repository",
-                    lines: ["The gate holds commits, so it needs one. Assertions are still checked as you type."]
-                )
-            case let .failed(why): return GateStrip(title: "How the gate stands could not be read", lines: [why])
+                let said = "The gate holds commits, so it needs one. Assertions are still checked as you type."
+                return GateStrip(title: "This folder is not in a git repository", lines: [said], summary: said, tone: .info)
+            case let .failed(why):
+                return GateStrip(title: "How the gate stands could not be read", lines: [why], summary: why, tone: .attention)
             case let .status(said): status = said
             }
             guard status.installed != nil else {
-                return GateStrip(
-                    title: "The gate is not installed",
-                    lines: ["Nothing holds a commit here. Install sets three git hooks (\(hooks)) that refuse a commit that newly breaks an assertion, whatever makes it."],
-                    install: "Install"
-                )
+                let said = "Nothing holds a commit here. Install sets three git hooks (\(hooks)) that refuse a commit that newly breaks an assertion, whatever makes it."
+                return GateStrip(title: "The gate is not installed", lines: [said], install: "Install", summary: said, tone: .attention)
             }
             let unchecked = status.unchecked.map(\.line)
             let on = status.branch ?? "what is checked out"
@@ -1285,22 +1309,28 @@ public enum Assertions {
                 if status.hooksPath.away {
                     lines.append("core.hooksPath points git at \(status.hooksDir), not where the gate was installed: git does not run its hooks.")
                 }
-                lines.append("Commits are not held until it is put back.")
+                let held = "Commits are not held until it is put back."
+                lines.append(held)
                 return GateStrip(
-                    title: "The gate is NOT in place", lines: lines, install: "Put It Back in Place", uninstall: true, unchecked: unchecked
+                    title: "The gate is NOT in place", lines: lines, install: "Put It Back in Place", uninstall: true, unchecked: unchecked,
+                    summary: held, tone: .attention
                 )
             }
             let said = "\(hooks) are drift's, and their program is there."
+            let notices = status.packagesNotices
             if unchecked.isEmpty {
+                let every = "Every commit of \(on) made since was checked."
                 return GateStrip(
-                    title: "The gate is installed", lines: [said, "Every commit of \(on) made since was checked."] + status.packagesSaid,
-                    ok: true, uninstall: true
+                    title: "The gate is installed", lines: [said, every] + status.packagesSaid,
+                    ok: true, uninstall: true, summary: every, notices: notices, tone: .good
                 )
             }
+            let never = "Never checked on \(on): made round the gate, or brought in from elsewhere."
             return GateStrip(
                 title: "The gate is installed, and \(count(unchecked.count, "commit", "commits")) went round it",
-                lines: [said, "Never checked on \(on): made round the gate, or brought in from elsewhere."] + status.packagesSaid,
-                uninstall: true, unchecked: unchecked, check: status.unchecked.contains { $0.checked == nil }
+                lines: [said, never] + status.packagesSaid,
+                uninstall: true, unchecked: unchecked, check: status.unchecked.contains { $0.checked == nil },
+                summary: never, notices: notices, tone: .attention
             )
         }
     }
@@ -1370,6 +1400,16 @@ public enum Assertions {
         public var approve = false
         /// Whether Start Sealing is offered: the folder does not seal yet.
         public var start = false
+        /// The one of `lines` that says how it stands in a sentence, shown
+        /// with the title; the rest are details, shown on asking.
+        public var summary: String?
+        /// How it stands, for the mark beside the title.
+        public var tone: Tone = .unknown
+
+        /// The lines that are not the summary.
+        public var details: [SealLine] {
+            lines.filter { $0.text != summary }
+        }
     }
 
     /// The command that seals, for where a window cannot.
@@ -1402,23 +1442,25 @@ public enum Assertions {
             let status: SealStatus
             switch self {
             case .unknown: return SealStrip(title: "Reading how the seal stands", lines: [], ok: true)
-            case let .failed(why): return SealStrip(title: "How the seal stands could not be read", lines: [SealLine(text: why)], ok: false)
+            case let .failed(why):
+                return SealStrip(
+                    title: "How the seal stands could not be read", lines: [SealLine(text: why)], ok: false, summary: why, tone: .attention
+                )
             case let .status(said): status = said
             }
             switch status.state {
             case "none":
-                return SealStrip(
-                    title: "Not sealed",
-                    lines: [SealLine(text: "Whoever can change .drift/flow.toml or .drift/accepted.toml can open the gate. Start sealing, and a change to them counts only once you have signed it with your SSH key.")],
-                    ok: true, start: true
-                )
+                let said = "Whoever can change .drift/flow.toml or .drift/accepted.toml can open the gate. Start sealing, and a change to them counts only once you have signed it with your SSH key."
+                return SealStrip(title: "Not sealed", lines: [SealLine(text: said)], ok: true, start: true, summary: said, tone: .info)
             case "sealed":
                 var lines: [SealLine] = []
                 if status.firstUse {
                     lines.append(SealLine(text: "The owners were first set here: no commit before lists any, so this folder's own .drift/owners is trusted."))
                 }
                 if status.pinned { lines.append(SealLine(text: "The owners that count are the pinned ones.")) }
-                return SealStrip(title: "Sealed by \(status.signer ?? "an owner") at \(status.at ?? "no time said")", lines: lines, ok: true)
+                return SealStrip(
+                    title: "Sealed by \(status.signer ?? "an owner") at \(status.at ?? "no time said")", lines: lines, ok: true, tone: .good
+                )
             case let state:
                 let title = switch state {
                 case "stale": "CHANGED SINCE SEAL"
@@ -1447,8 +1489,9 @@ public enum Assertions {
                 if weaker > 0 {
                     lines.append(SealLine(text: "\(weaker == 1 ? "1 of these makes" : "\(weaker) of these make") the gate hold less."))
                 }
-                lines.append(SealLine(text: "This waits for a seal: until an owner approves it, the gate refuses every commit."))
-                return SealStrip(title: title, lines: lines, ok: false, approve: true)
+                let waits = "This waits for a seal: until an owner approves it, the gate refuses every commit."
+                lines.append(SealLine(text: waits))
+                return SealStrip(title: title, lines: lines, ok: false, approve: true, summary: waits, tone: .attention)
             }
         }
     }

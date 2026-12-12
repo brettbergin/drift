@@ -1145,7 +1145,7 @@ impl Console {
         )));
         row.set_subtitle_lines(3);
         if held.is_some() {
-            let mark = gtk::Image::from_icon_name("emblem-ok-symbolic");
+            let mark = gtk::Image::from_icon_name("object-select-symbolic");
             mark.add_css_class(if held.as_ref().is_some_and(|held| held.broken == 0) {
                 "success"
             } else {
@@ -1615,24 +1615,7 @@ impl Console {
         requirement: &Requirement,
         checked: Option<&arch::Progress>,
     ) -> adw::ExpanderRow {
-        let row = adw::ExpanderRow::new();
-        row.set_title(&esc(&requirement.name));
-        let stands = drift_shell::assertions::standing(requirement, checked);
-        row.set_subtitle(&esc(&drift_shell::assertions::soft(&format!(
-            "{}. {}",
-            requirement.sentence(),
-            stands.said()
-        ))));
-        row.set_subtitle_lines(0);
-        if checked.is_some() {
-            let mark = gtk::Image::from_icon_name(if stands.holds() {
-                "emblem-ok-symbolic"
-            } else {
-                "dialog-warning-symbolic"
-            });
-            mark.add_css_class(if stands.holds() { "success" } else { "warning" });
-            row.add_prefix(&mark);
-        }
+        let row = self.assertion_head(requirement, checked, false, None);
         let go = button("Show in Capabilities", false);
         let weak = Rc::downgrade(self);
         let key = requirement
