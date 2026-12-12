@@ -71,6 +71,14 @@ pub struct Capability {
     /// `net.http`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub claims: Vec<String>,
+    /// The effects of other capabilities that may be this one though
+    /// no table says so, each with those under it: a socket whose
+    /// door names no protocol (`net.raw`) may speak HTTP, and a
+    /// program that is run (`proc`) may call out ([`crate::may_carry`]).
+    /// A call of such a door is said as not sure under a requirement
+    /// over this, and never blocks.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub may_be: Vec<String>,
     /// What the sanctioned function looked like when a person pointed
     /// at it ([`crate::Fingerprint::id`]): a later read tells by it
     /// whether it changed. A folder's own only.
@@ -99,7 +107,7 @@ pub const USUAL_WEIGHT: u32 = 50;
 
 /// Whether `effect` is `wanted`, or one under it: `net.http` under
 /// `net`.
-fn under(wanted: &str, effect: &str) -> bool {
+pub(crate) fn under(wanted: &str, effect: &str) -> bool {
     effect == wanted
         || effect
             .strip_prefix(wanted)
@@ -170,6 +178,10 @@ pub struct CapabilityEntry {
     /// The effects a call of one of `packages` is claimed by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claims: Option<Vec<String>>,
+    /// The effects of other capabilities that may be this one
+    /// (`Capability::may_be`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may_be: Option<Vec<String>>,
     /// What the function pointed at looked like then
     /// ([`crate::Fingerprint::id`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -232,10 +244,12 @@ fn wrong(entry: &CapabilityEntry) -> Option<String> {
     let effects = entry.effects.as_deref().unwrap_or_default();
     let except = entry.except.as_deref().unwrap_or_default();
     let claims = entry.claims.as_deref().unwrap_or_default();
+    let may_be = entry.may_be.as_deref().unwrap_or_default();
     if let Some(unknown) = effects
         .iter()
         .chain(except)
         .chain(claims)
+        .chain(may_be)
         .find(|effect| !EFFECTS.contains(&effect.as_str()))
     {
         return Some(format!(
@@ -355,6 +369,8 @@ struct ShippedEntry {
     weight: Option<u32>,
     #[serde(default)]
     words: Vec<String>,
+    #[serde(default)]
+    may_be: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -392,6 +408,7 @@ impl Capabilities {
                 except: Some(entry.except.clone()),
                 weight: entry.weight,
                 words: Some(entry.words.clone()),
+                may_be: Some(entry.may_be.clone()),
                 ..CapabilityEntry::default()
             };
             if let Some(why) = wrong(&as_entry) {
@@ -425,6 +442,7 @@ impl Capabilities {
                 weight: entry.weight.unwrap_or(USUAL_WEIGHT),
                 packages: Vec::new(),
                 claims: Vec::new(),
+                may_be: entry.may_be,
                 fingerprint: None,
                 dismissed: Vec::new(),
                 words: entry.words,
@@ -497,6 +515,9 @@ impl Capabilities {
             }
             if let Some(words) = &entry.words {
                 made.words.clone_from(words);
+            }
+            if let Some(may_be) = &entry.may_be {
+                made.may_be.clone_from(may_be);
             }
             made.functions.clone_from(&entry.functions);
             made.sanctioned.clone_from(&entry.sanctioned);

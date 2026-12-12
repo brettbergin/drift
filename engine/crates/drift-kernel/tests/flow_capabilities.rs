@@ -537,6 +537,7 @@ fn a_way_chosen_through_the_configuration_is_sanctioned_in_the_next_census() {
             "sanctioned": ["app/net/client.py::request"],
             "folder": true,
             "weight": 100,
+            "may_be": ["net.raw", "proc"],
         })
     );
 }
@@ -752,9 +753,18 @@ fn promoting_writes_the_way_and_accepts_what_is_there_so_only_what_is_new_breaks
             "app/net/legacy.py:5 one way to call out over HTTP (accepted)",
             "app/sync.py:3 one way to call out over HTTP (accepted)",
             "web/api.js:1 one way to call out over HTTP (accepted)",
-            "web/server.js:3 one way to call out over HTTP (accepted)"
+            "web/server.js:3 one way to call out over HTTP (accepted)",
+            // A socket whose door names no protocol may speak HTTP:
+            // said as not sure, never as what breaks; one that says
+            // its protocol (smtplib, in app/mail.py) is not said
+            // (docs/capabilities.md, What may carry another).
+            "app/net/raw.py:4 one way to call out over HTTP"
         ]
     );
+    for broken in found["broken"].as_array().unwrap() {
+        let may = broken["file"] == json!("app/net/raw.py");
+        assert_eq!(broken["uncertain"], json!(may), "{broken}");
+    }
     tree.write(
         "app/later.py",
         "import urllib.request\n\n\ndef later(url):\n    return urllib.request.urlopen(url)\n",
@@ -766,6 +776,8 @@ fn promoting_writes_the_way_and_accepts_what_is_there_so_only_what_is_new_breaks
         .unwrap()
         .iter()
         .filter(|broken| broken.get("accepted").is_none())
+        // What may carry it is said, and is no break.
+        .filter(|broken| broken["uncertain"] != json!(true))
         .collect();
     assert_eq!(new.len(), 1, "{found}");
     assert_eq!(new[0]["file"], json!("app/later.py"));

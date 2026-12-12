@@ -203,7 +203,7 @@ impl Carrying {
 /// The ways `capability`'s requirement sends a person to: the
 /// capability's `sanctioned` where it says any, else the places the
 /// requirement lists.
-fn sanctioned_ways(files: &[File], places: &[String]) -> Vec<SanctionedWay> {
+pub(crate) fn sanctioned_ways(files: &[File], places: &[String]) -> Vec<SanctionedWay> {
     places
         .iter()
         .map(|place| {
@@ -748,7 +748,7 @@ pub fn check_capabilities(
 }
 
 /// Where `site` of `file` is, as the end of a path says a place.
-fn end(file: &File, site: &Site, capability: &str) -> End {
+pub(crate) fn end(file: &File, site: &Site, capability: &str) -> End {
     let within = enclosing(file, site);
     let innermost = within.last().copied();
     let (text, indent) = if site.text.is_empty() {
@@ -776,7 +776,12 @@ fn end(file: &File, site: &Site, capability: &str) -> End {
 
 /// The break of `requirement` that `carrying` is, at `site` of `file`,
 /// known by what it is and not where (its turn is added after).
-fn broken(requirement: &Requirement, file: &File, site: &Site, carrying: Carrying) -> Broken {
+pub(crate) fn broken(
+    requirement: &Requirement,
+    file: &File,
+    site: &Site,
+    carrying: Carrying,
+) -> Broken {
     let names: Vec<&str> = enclosing(file, site)
         .iter()
         .map(|function| function.name.as_str())

@@ -365,6 +365,15 @@ pub enum Edit {
         /// Whether it blocks.
         block: bool,
     },
+    /// What the folder holds a check itself to: `key = "block"` in
+    /// `[check]` (`unread`, `unsupported`, `truncated`), or the line
+    /// taken out (and the table, if that leaves it empty).
+    Check {
+        /// Which: `unread`, `unsupported`, or `truncated`.
+        key: String,
+        /// Whether it blocks.
+        block: bool,
+    },
     /// Says a path is not the folder's own code: adds it to `ignore`,
     /// after the last entry there. Nothing if it is there already.
     Ignore {
@@ -425,6 +434,14 @@ fn apply(document: &mut DocumentMut, change: &Edit) -> Result<(), String> {
         Edit::Servers { on } => look_value(document, "servers", on.then(|| Value::from(true)))?,
         Edit::Unrecorded { block } => {
             packages_value(document, "unrecorded", block.then(|| Value::from("block")))?
+        }
+        Edit::Check { key, block } => {
+            if !["unread", "unsupported", "truncated"].contains(&key.as_str()) {
+                return Err(format!(
+                    "[check] has no {key}: it holds unread, unsupported, and truncated"
+                ));
+            }
+            table_value(document, "check", key, block.then(|| Value::from("block")))?;
         }
         Edit::Ignore { path } => {
             let path = path.trim();
@@ -824,21 +841,30 @@ fn packages_value(
     key: &str,
     value: Option<Value>,
 ) -> Result<(), String> {
-    if document.get("packages").is_none() {
+    table_value(document, "packages", key, value)
+}
+
+/// Sets `key` of the table `name` to `value`, or takes it out; and
+/// the table, if that leaves it empty.
+fn table_value(
+    document: &mut DocumentMut,
+    name: &str,
+    key: &str,
+    value: Option<Value>,
+) -> Result<(), String> {
+    if document.get(name).is_none() {
         if value.is_none() {
             return Ok(());
         }
-        document.insert("packages", Item::Table(Table::new()));
+        document.insert(name, Item::Table(Table::new()));
     }
     let table = document
-        .get_mut("packages")
+        .get_mut(name)
         .and_then(Item::as_table_mut)
-        .ok_or_else(|| {
-            "packages is not a [packages] table: it is left as it is written".to_string()
-        })?;
+        .ok_or_else(|| format!("{name} is not a [{name}] table: it is left as it is written"))?;
     set_or_remove(table, key, value);
     if table.is_empty() {
-        document.remove("packages");
+        document.remove(name);
     }
     Ok(())
 }

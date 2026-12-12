@@ -180,7 +180,9 @@ fn why(exit: i32, out: &str, err: &str) -> String {
 pub fn gate(exit: i32, out: &str, err: &str) -> Gate {
     let report: Option<Value> = serde_json::from_str(out).ok();
     let Some(report) = report.filter(|report| {
-        (exit == 0 || exit == 1)
+        // 3: the check stopped at a bound, where the folder's sealed
+        // rules say that refuses a commit.
+        (exit == 0 || exit == 1 || exit == 3)
             && report.get("requirements").is_some_and(Value::is_array)
             && report.get("breaks").is_some_and(Value::is_array)
     }) else {
@@ -225,6 +227,32 @@ pub fn gate(exit: i32, out: &str, err: &str) -> Gate {
                 column: None,
             });
         }
+    }
+    // A file the change adds or changes that was not checked, where
+    // the folder's sealed rules say that blocks (docs/gate.md, What a
+    // check does not read).
+    for each in report["left_out"]["blocking"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let rule = text(each, "rule").unwrap_or_default();
+        reasons.push(Reason {
+            said: format!(
+                "Not checked ({rule}): [check] in .drift/flow.toml says a file drift did not read blocks"
+            ),
+            file: text(each, "file"),
+            line: None,
+            column: None,
+        });
+    }
+    if exit == 3 {
+        reasons.push(Reason {
+            said: "The check stopped at a bound before it could say ([look] in .drift/flow.toml), and [check] truncated there says that blocks".to_owned(),
+            file: Some(".drift/flow.toml".to_owned()),
+            line: None,
+            column: None,
+        });
     }
     if !reasons.is_empty() {
         return Gate::Refused(reasons);

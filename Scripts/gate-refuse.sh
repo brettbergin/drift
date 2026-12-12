@@ -712,7 +712,7 @@ cp -R -p "$shop" "$template" || exit 1
 # Whether what was printed says something was not sure, not confirmed,
 # or not read. The words are the gate's; a fix that words it otherwise
 # is added here.
-said_re='^drift gate: not (sure|confirmed|read|checked)|passed; [1-9][0-9]* not |[1-9][0-9]* files? (was |were |)(not read|not checked|unread|skipped)|could not be read|not read:'
+said_re='^drift gate: not (sure|confirmed|read|checked)|passed; [1-9][0-9]* not |[1-9][0-9]* files? (was |were )?(not read|not checked|unread|skipped)|could not be read|not read:'
 first_said() {
     grep -E "$said_re" "$out" | head -n 1
 }

@@ -14,7 +14,7 @@ use crate::{Catalogs, File, Lasting, Reader, Scanned};
 
 /// The largest file that is read, in bytes. One larger is made by a
 /// program, not written, and reading it would hold everything else up.
-const MOST_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MOST_BYTES: usize = 2 * 1024 * 1024;
 
 /// How much of a file's start is looked at to tell its language, where
 /// its name does not say.

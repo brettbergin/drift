@@ -341,6 +341,50 @@ struct ProjectFile {
     // (`crate::manifests`).
     #[serde(default)]
     packages: PackagesFile,
+    // What blocks of what a check did not read (`crate::unread`).
+    #[serde(default)]
+    check: CheckFile,
+}
+
+/// `[check]`: what a folder holds a check itself to. Each is `block`
+/// or `say`; left out, it is said and does not block.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckFile {
+    /// A file of a language drift reads that a change adds or changes
+    /// and that could not be read (not UTF-8, too large).
+    unread: Option<String>,
+    /// A file a change adds or changes that is of a language drift
+    /// has no table of effects for, or text of no language it knows.
+    unsupported: Option<String>,
+    /// A check that stopped at a bound.
+    truncated: Option<String>,
+}
+
+/// What a folder holds a check itself to (`[check]`): for each, `Some(true)`
+/// it blocks, `Some(false)` the folder says it is only said, None the
+/// folder says nothing (and it is only said).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Holds {
+    /// `unread`: a file of a language drift reads that a change adds
+    /// or changes and that could not be read.
+    pub unread: Option<bool>,
+    /// `unsupported`: a file a change adds or changes of a language
+    /// drift has no table of effects for, or text of no language it
+    /// knows.
+    pub unsupported: Option<bool>,
+    /// `truncated`: a check that stopped at a bound.
+    pub truncated: Option<bool>,
+}
+
+/// `[check] key = "block"` or `"say"`.
+fn holds(key: &str, said: Option<&str>) -> Result<Option<bool>, String> {
+    match said.map(str::trim) {
+        None => Ok(None),
+        Some("say") => Ok(Some(false)),
+        Some("block") => Ok(Some(true)),
+        Some(other) => Err(format!("[check] {key} is \"{other}\": it is block or say")),
+    }
 }
 
 /// `[packages]`: what a folder holds of the packages its manifests
@@ -481,6 +525,8 @@ pub struct Project {
     /// unrecorded = "block"`, true; `"allow"`, false); None where it
     /// says neither.
     unrecorded: Option<bool>,
+    /// What it holds a check itself to (`[check]`).
+    holds: Holds,
 }
 
 /// `file` as a requirement, if it can mean something.
@@ -726,7 +772,20 @@ impl Project {
                     ));
                 }
             },
+            holds: Holds {
+                unread: holds("unread", file.check.unread.as_deref())?,
+                unsupported: holds("unsupported", file.check.unsupported.as_deref())?,
+                truncated: holds("truncated", file.check.truncated.as_deref())?,
+            },
         })
+    }
+
+    /// What the folder holds a check itself to (`[check]`): whether a
+    /// file a change adds or changes that was not read blocks, and
+    /// whether a check that stopped at a bound does (`crate::unread`).
+    #[must_use]
+    pub fn holds(&self) -> Holds {
+        self.holds
     }
 
     /// Whether a package its manifests list that its effects lock does
