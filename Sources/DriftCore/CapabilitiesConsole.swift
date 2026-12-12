@@ -1058,9 +1058,13 @@ public enum CapabilitiesConsole {
         /// of it there, by their exact names (docs/capabilities.md,
         /// "Confirmed"). Only those block.
         public var confirmed: [String]
+        /// The constants of an algorithm or a wire protocol its own
+        /// files carry: evidence for a person, which confirms nothing and
+        /// never blocks.
+        public var constants: [Evidence]
 
         private enum CodingKeys: String, CodingKey {
-            case language, name, direct, version, found, how, reaches, native, names, confirmed
+            case language, name, direct, version, found, how, reaches, native, names, confirmed, constants
         }
 
         public init(from decoder: any Decoder) throws {
@@ -1075,7 +1079,12 @@ public enum CapabilitiesConsole {
             native = try c.get(.native, false)
             names = try c.get(.names, [])
             confirmed = try c.get(.confirmed, [])
+            constants = try c.get(.constants, [])
         }
+
+        /// The constants its own files carry, a line each, to say next to
+        /// what drift read of it.
+        public var evidence: [String] { CapabilitiesConsole.evidenceLines(constants) }
 
         /// "fakehttp 1.2.3".
         public var title: String { version.map { "\(name) \($0)" } ?? name }
@@ -1636,6 +1645,52 @@ public enum CapabilitiesConsole {
     public static let unclaimedSuggestionsOnly =
         "Packages no effect puts in a capability: suggestions, never counted, never blocking. Claim one for a capability, and its calls carry it from then on; Dismiss it, and it is not suggested again."
 
+    /// The constants of an algorithm or a wire protocol a package's own
+    /// files carry (`packs/constants.toml`): evidence of what it may do,
+    /// for a person, never a block.
+    public struct Evidence: Decodable, Equatable, Sendable {
+        /// The set's name: "SHA-256 round constants".
+        public var set: String
+        /// The capability the set tells.
+        public var capability: String
+        public var found: Int
+        public var needed: Int
+        public var of: Int
+        public var file: String
+        /// From 0.
+        public var line: Int
+        /// "contains 64 of 64 SHA-256 round constants (sha/index.js:40)".
+        public var said: String
+
+        private enum CodingKeys: String, CodingKey {
+            case set, capability, found, needed, of, file, line, said
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            set = try c.get(.set, "")
+            capability = try c.get(.capability, "")
+            found = try c.get(.found, 0)
+            needed = try c.get(.needed, 0)
+            of = try c.get(.of, 0)
+            file = try c.get(.file, "")
+            line = try c.get(.line, 0)
+            said = try c.get(.said, "")
+        }
+
+        /// "Evidence for hashing: contains 64 of 64 SHA-256 round
+        /// constants (sha/index.js:40)"; empty where it says nothing.
+        public var lineSaid: String {
+            if said.isEmpty { return "" }
+            return capability.isEmpty ? "Evidence: \(said)" : "Evidence for \(capability): \(said)"
+        }
+    }
+
+    /// Each piece of evidence, a line each.
+    public static func evidenceLines(_ all: [Evidence]) -> [String] {
+        all.map(\.lineSaid).filter { !$0.isEmpty }
+    }
+
     /// A capability a package could be claimed for.
     public struct Could: Decodable, Equatable, Sendable {
         public var capability: String
@@ -1644,9 +1699,11 @@ public enum CapabilitiesConsole {
         public var words: [String]
         /// How many of its names say one.
         public var names: Int
+        /// The sets of constants that suggest it.
+        public var constants: [String]
 
         private enum CodingKeys: String, CodingKey {
-            case capability, title, words, names
+            case capability, title, words, names, constants
         }
 
         public init(from decoder: any Decoder) throws {
@@ -1655,6 +1712,7 @@ public enum CapabilitiesConsole {
             title = try c.get(.title, "")
             words = try c.get(.words, [])
             names = try c.get(.names, 0)
+            constants = try c.get(.constants, [])
         }
 
         /// "Database access (query)".
@@ -1686,9 +1744,11 @@ public enum CapabilitiesConsole {
         public var first: FirstCall?
         /// What it could be claimed for, the best first.
         public var could: [Could]
+        /// The constants its own files carry that suggest it.
+        public var constants: [Evidence]
 
         private enum CodingKeys: String, CodingKey {
-            case language, package, version, reaches, known, files, calls, names, first, could
+            case language, package, version, reaches, known, files, calls, names, first, could, constants
         }
 
         private enum FirstKeys: String, CodingKey {
@@ -1712,7 +1772,11 @@ public enum CapabilitiesConsole {
                 first = nil
             }
             could = try c.get(.could, [])
+            constants = try c.get(.constants, [])
         }
+
+        /// The constants its own files carry, a line each.
+        public var evidence: [String] { CapabilitiesConsole.evidenceLines(constants) }
 
         /// "pg 8.11.0".
         public var title: String { version.map { "\(package) \($0)" } ?? package }
@@ -1809,9 +1873,11 @@ public enum CapabilitiesConsole {
         public var first: FirstCall?
         /// What to run: `drift capabilities confirm pg db`.
         public var command: String
+        /// The constants its own files carry.
+        public var constants: [Evidence]
 
         private enum CodingKeys: String, CodingKey {
-            case language, package, version, how, recorded, effects, confirmed, files, calls, first, command
+            case language, package, version, how, recorded, effects, confirmed, files, calls, first, command, constants
         }
 
         private enum FirstKeys: String, CodingKey {
@@ -1836,7 +1902,11 @@ public enum CapabilitiesConsole {
                 first = nil
             }
             command = try c.get(.command, "")
+            constants = try c.get(.constants, [])
         }
+
+        /// The constants its own files carry, a line each.
+        public var evidence: [String] { CapabilitiesConsole.evidenceLines(constants) }
 
         /// "pg 8.11.0".
         public var title: String { version.map { "\(package) \($0)" } ?? package }
