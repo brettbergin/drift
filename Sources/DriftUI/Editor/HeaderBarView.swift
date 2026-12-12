@@ -59,17 +59,30 @@ public final class HeaderBarView: NSView {
         addSubview(row)
         addSubview(paletteField)
         let centered = paletteField.centerXAnchor.constraint(equalTo: centerXAnchor)
-        centered.priority = .defaultHigh
+        centered.priority = NSLayoutConstraint.Priority(490)
         let wide = paletteField.widthAnchor.constraint(equalToConstant: 420)
-        wide.priority = .defaultHigh
+        wide.priority = NSLayoutConstraint.Priority(490)
+        // Nothing here holds the window wider than it is (each wish is
+        // under the window's own size, 500): in a narrow window the
+        // field gives way, and then the row.
+        let clear = paletteField.leadingAnchor.constraint(greaterThanOrEqualTo: row.trailingAnchor, constant: 16)
+        clear.priority = NSLayoutConstraint.Priority(480)
+        let least = paletteField.widthAnchor.constraint(greaterThanOrEqualToConstant: 120)
+        least.priority = NSLayoutConstraint.Priority(470)
+        let rowFits = row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12)
+        rowFits.priority = NSLayoutConstraint.Priority(460)
+        row.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        row.setHuggingPriority(.defaultLow, for: .horizontal)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.buttonsRoom),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
             paletteField.centerYAnchor.constraint(equalTo: centerYAnchor),
             paletteField.heightAnchor.constraint(equalToConstant: 22),
-            paletteField.leadingAnchor.constraint(greaterThanOrEqualTo: row.trailingAnchor, constant: 16),
             paletteField.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
-            paletteField.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
+            paletteField.widthAnchor.constraint(greaterThanOrEqualToConstant: 0),
+            clear,
+            least,
+            rowFits,
             centered,
             wide,
         ])

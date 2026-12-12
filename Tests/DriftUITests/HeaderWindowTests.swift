@@ -88,6 +88,18 @@ struct HeaderWindowTests {
         #expect(label(header.branchButton) == "topic")
     }
 
+    @Test("The header holds no window wider than it is: a narrow one stays narrow")
+    func narrow() throws {
+        let (controller, _) = try window()
+        let window = try #require(controller.window)
+        controller.toggleSidebar(nil)
+        window.setContentSize(NSSize(width: 330, height: 400))
+        window.layoutIfNeeded()
+        let least = window.contentView?.frame.width ?? 0
+        #expect(least <= window.minSize.width, "\(least) \(controller.header.subviews.map(\.frame))")
+        #expect(controller.header.frame.width == least)
+    }
+
     @Test("Outside a repository there is no branch, and no light")
     func noRepository() throws {
         let folder = try RepoFolder(repository: false)
