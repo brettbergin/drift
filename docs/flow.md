@@ -3371,7 +3371,31 @@ many they have answered while it asks.
 Assertions is where a folder is told what must stay true, and where
 it says whether anything holds it to that (docs/assertions.md,
 docs/gate.md). Gate Status (`flow.gate_status`) opens the console
-here. From the top:
+here. The page opens on how things stand, and shows the rest one
+part at a time:
+
+- **How things stand**, in a card at the top: the gate, the seal and
+  the assertions, each a row with a mark (holding, wants attention,
+  or only said), a title, and one sentence. What else there is to say
+  of the gate or the seal is under **Details**, open at first only
+  when the row wants attention. One button stands out, the one thing
+  to do next: Approve, else Install or Put It Back in Place, else
+  Check Them Now; the rest are plain. The assertions' row says "All 3
+  assertions hold" or "1 of 3 assertions broken, in 2 places", with
+  what is accepted and not sure under it. Overview has the same card,
+  with **Open Assertions**.
+- **Three parts under it**, one shown at a time: **Assertions**,
+  **Accepted Breaks** and **Find the Ways**, each with its count. An
+  assertion is a row: its mark, its name, how it stands, and its
+  sentence. A row with something broken or not sure is open at
+  first; the others open when asked ("2 breaks", "More"). The form
+  shows only after **Add an Assertion** or **Edit**, and until
+  something is typed in it says what is still needed in one quiet
+  line, not as a warning. A folder with no assertion says so and
+  offers **Find the Ways** and **Add an Assertion**. Writing an
+  assertion from the census goes back to Assertions.
+
+What each part holds:
 
 - **The gate.** Whether the folder is in a git repository; whether
   drift's three hooks (pre-commit, reference-transaction, pre-push)

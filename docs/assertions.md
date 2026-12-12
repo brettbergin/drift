@@ -226,7 +226,10 @@ On the Mac and Linux both (what each part does is in docs/flow.md,
 - The Flow Console's Requirements section becomes **Assertions**: each
   kind written in a sentence, the census, accepted breaks with who and
   why, and whether this repository's gate is installed, with Install,
-  and how the seal stands, with Approve.
+  and how the seal stands, with Approve. The page says how the gate,
+  the seal and the assertions stand first, in one card with the one
+  thing to do next; the assertions, the accepted breaks and the
+  census are each a part under it, one shown at a time.
 - **Make This the Sanctioned Way...** on a function's definition marks
   it and asks what it is the one way to do. For a family it writes
   the assertion after showing what it would break; for words it marks
