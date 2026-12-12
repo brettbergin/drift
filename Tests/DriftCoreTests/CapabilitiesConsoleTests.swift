@@ -662,6 +662,47 @@ struct CapabilitiesConsoleTests {
         ])
     }
 
+    @Test("What a later check says besides is read past: what it left out by rule, a break's way, what may be a capability, a seal's pin")
+    func whatALaterCheckSaysIsReadPast() throws {
+        let end = #"{"rule": "http", "kind": "capability", "file": "app/net/raw.py", "function": null, "at": {"line": 4, "column": 5, "end_line": 4, "end_column": 11}, "text": ""}"#
+        let progress: ArchRules.Progress = try Self.decode("""
+        {"done": true, "cancelled": false, "files": 3, "read": 1, "truncated": false, "problems": [],
+         "left_out": {"files": 2, "not_checked": 2, "by_rule": {"generated": 0, "encoding": 1, "size": 0, "language": 1, "unknown": 0},
+                      "blocking": [{"file": "app/x.bin", "rule": "encoding"}]},
+         "not_checked": 2, "check": {"unread": "block", "unsupported": "say", "truncated": "block"},
+         "requirements": [{"name": "one way to call out over HTTP", "from": "", "to": "", "through": null,
+                           "calls": "http", "only_in": ["app/net.py::request"], "broken": 0, "uncertain": 1,
+                           "capability": "http", "may_be": ["net.raw", "proc"]}],
+         "broken": [{
+          "requirement": "one way to call out over HTTP", "uncertain": true, "way": "may",
+          "said": "one way to call out over HTTP", "file": "app/net/raw.py",
+          "at": {"line": 4, "column": 5, "end_line": 4, "end_column": 11},
+          "fingerprint": "a", "calls": "http", "callee": "socket", "shown": "socket",
+          "only_in": ["app/net.py::request"],
+          "path": {"source": \(end), "hops": [], "sink": \(end), "confidence": 0.5},
+          "capability": {"capability": "http", "title": "HTTP calls", "shown": "socket",
+                         "only_in": ["app/net.py::request"], "door": "socket.socket", "holds": false,
+                         "may_be": ["net.raw"], "way": "may", "why": "said of it", "use": []}
+         }]}
+        """)
+        #expect(progress.requirements.count == 1)
+        #expect(progress.broken.count == 1)
+        #expect(progress.broken[0].uncertain)
+        #expect(ArchRules.capabilityLines(progress, file: "app/net/raw.py", line: 4, column: 5) == [
+            "breaks: http (HTTP calls): socket is called here, outside app/net.py::request",
+            "why:    said of it",
+        ])
+        let seal = Assertions.seal(Assertions.Ran(
+            exit: 0, out: #"{"state": "sealed", "signer": "a", "serial": 2, "pinned": true, "pin": {"file": ".git/drift/owners", "at": "x"}}"#, err: ""
+        ))
+        guard case let .status(status) = seal else {
+            Issue.record("the seal's status was not read")
+            return
+        }
+        #expect(status.state == "sealed")
+        #expect(status.pinned)
+    }
+
     @Test("A capability's break says breaks, why, and use")
     func aCapabilityBreakSaysBreaksWhyAndUse() throws {
         let end = #"{"rule": "http", "kind": "capability", "file": "shop/billing/sync.py", "function": null, "at": {"line": 9, "column": 9, "end_line": 9, "end_column": 16}, "text": ""}"#

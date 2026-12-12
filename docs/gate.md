@@ -35,7 +35,10 @@ main thread, when git says the checkout moved and when a file is
 saved; only its JSON is read. Clicking it lists what a commit would
 be refused for (each opens where it is), Check Again, and Gate
 Status. Unsealed assertions count as a reason, as they would for a
-commit. Beside it are the folders and the branch (with how far it is
+commit; so does each file the change adds or changes that was not
+read where `[check]` says that blocks ("Not checked (encoding)", at
+the file: `left_out.blocking`), and a check that stopped at a bound
+where `[check] truncated = "block"` (exit 3: red, not amber). Beside it are the folders and the branch (with how far it is
 ahead and behind; clicking switches branch), and in the middle a
 field that opens the command palette (`WindowHeader` in DriftCore,
 `drift_shell::header` on Linux; the same tests hold both).
