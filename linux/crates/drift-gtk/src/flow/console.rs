@@ -157,6 +157,9 @@ pub struct Console {
     /// them now.
     stands: RefCell<assertions::Stands>,
     stands_asked: Cell<u64>,
+    /// The gate's check of what is not pushed, which is slow: the one
+    /// that is out on a thread of its own, and its last answer kept.
+    rechecks: RefCell<drift_shell::gate_recheck::Rechecks>,
     busy: Cell<Option<&'static str>>,
     /// What the last try found, by the key of the form it was of.
     tried: RefCell<std::collections::HashMap<String, Tried>>,
@@ -233,6 +236,7 @@ impl Console {
             previews: RefCell::new(std::collections::HashMap::new()),
             stands: RefCell::new(assertions::Stands::default()),
             stands_asked: Cell::new(0),
+            rechecks: RefCell::new(drift_shell::gate_recheck::Rechecks::default()),
             busy: Cell::new(None),
             tried: RefCell::new(std::collections::HashMap::new()),
             drawing: Cell::new(false),
