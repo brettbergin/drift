@@ -1,0 +1,173 @@
+import AppKit
+import DriftCore
+import Testing
+@testable import DriftUI
+
+/// The header across the top of a window: in the title bar's room, and
+/// clickable there; the folder and the branch; the field that opens the
+/// palette; and the gate's light, asked through drift-check in a
+/// repository of the test's own.
+@MainActor
+@Suite("The window's header")
+struct HeaderWindowTests {
+    private final class Kept {
+        var folders: [RepoFolder] = []
+    }
+
+    private let kept = Kept()
+
+    private static let repository = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    private static let crypto = "from cryptography.fernet import Fernet\n\n\ndef encrypt(key, data):\n    return Fernet(key).encrypt(data)\n"
+    private static let billing = "from cryptography.fernet import Fernet\n\n\ndef export(key, rows):\n    return Fernet(key).encrypt(rows)\n"
+    private static let rules = """
+    [[require]]
+    name = "One way to encrypt"
+    calls = "cipher"
+    only_in = ["app/security/crypto.py"]
+
+    """
+
+    private func window(_ prepare: (RepoFolder) throws -> Void = { _ in }) throws -> (EditorWindowController, RepoFolder) {
+        let folder = try RepoFolder()
+        try prepare(folder)
+        kept.folders.append(folder)
+        let controller = try folder.window()
+        try settle(controller)
+        return (controller, folder)
+    }
+
+    private func settle(_ controller: EditorWindowController) throws {
+        let deadline = Date().addingTimeInterval(30)
+        while let asked = controller.gitAsked.first, Date() < deadline {
+            try controller.git.wait(for: asked, timeout: 30)
+        }
+        controller.finishCheckingGate()
+    }
+
+    private func label(_ button: NSButton) -> String? {
+        button.isHidden ? nil : button.attributedTitle.string
+    }
+
+    /// The gate's program as the engine's build has it, run as the
+    /// repository's git is.
+    private func gate(_ controller: EditorWindowController, _ folder: RepoFolder) throws {
+        let program = Self.repository.appendingPathComponent("engine/target/debug/drift-check").path
+        try #require(FileManager.default.isExecutableFile(atPath: program))
+        controller.gateHelper = Assertions.GateHelper(program: program, environment: folder.environment)
+    }
+
+    @Test("The header is in the title bar's room, takes clicks there, and says the folder, the branch and what is in front")
+    func placeAndWords() throws {
+        let (controller, folder) = try window()
+        let window = try #require(controller.window)
+        let header = controller.header
+        #expect(window.titleVisibility == .hidden)
+        #expect(header.frame.height > 0)
+        #expect(header.frame.height == window.contentView!.safeAreaInsets.top)
+        #expect(label(header.folderButton) == "repo")
+        #expect(header.folderButton.toolTip == folder.root)
+        #expect(label(header.branchButton) == "main")
+        #expect(header.paletteField.title == window.title)
+        // Without a gate to ask, there is no light.
+        #expect(header.gateButton.isHidden)
+
+        // A click on the branch reaches it, though it is where the
+        // title bar is.
+        let frame = try #require(window.contentView?.superview)
+        let point = frame.convert(NSPoint(x: header.branchButton.bounds.midX, y: header.branchButton.bounds.midY), from: header.branchButton)
+        #expect(frame.hitTest(point) === header.branchButton)
+        let field = frame.convert(NSPoint(x: header.paletteField.bounds.midX, y: header.paletteField.bounds.midY), from: header.paletteField)
+        #expect(frame.hitTest(field) === header.paletteField)
+
+        // It follows the checkout.
+        try folder.git("switch", "-q", "-c", "topic")
+        controller.reloadFolder()
+        try settle(controller)
+        #expect(label(header.branchButton) == "topic")
+    }
+
+    @Test("Outside a repository there is no branch, and no light")
+    func noRepository() throws {
+        let folder = try RepoFolder(repository: false)
+        kept.folders.append(folder)
+        let controller = try folder.window()
+        try gate(controller, folder)
+        try settle(controller)
+        #expect(controller.header.branchButton.isHidden)
+        #expect(controller.header.gateButton.isHidden)
+        #expect(label(controller.header.folderButton) == "repo")
+    }
+
+    @Test("The field in the middle opens the palette")
+    func palette() throws {
+        let (controller, _) = try window()
+        _ = NSApplication.shared
+        let before = NSApp.mainMenu
+        defer { NSApp.mainMenu = before }
+        NSApp.mainMenu = MainMenu.build(keymap: Keymap(defaults: MainMenu.keymapDefaults, file: nil))
+        controller.header.paletteField.onClick?()
+        #expect(controller.palette != nil)
+        controller.palette?.close()
+    }
+
+    @Test("The folders' menu marks the one in front and offers to open another")
+    func foldersMenu() throws {
+        let (controller, _) = try window()
+        let menu = controller.foldersMenu()
+        #expect(menu.items.map(\.title) == ["repo", "", "Open Folder...", "Add Folder to Window..."])
+        #expect(menu.items[0].state == .on)
+    }
+
+    @Test("The light: green while nothing new is broken, red with a count when a commit would be refused, each reason opening where it is")
+    func light() throws {
+        let (controller, folder) = try window { folder in
+            try folder.write("app/security/crypto.py", Self.crypto)
+            try folder.write(".drift/flow.toml", Self.rules)
+            try folder.commit("rules")
+        }
+        try gate(controller, folder)
+        controller.checkGate()
+        try settle(controller)
+        let header = controller.header
+        #expect(controller.gateChecked == .passes)
+        #expect(label(header.gateButton) == "passes")
+        #expect(header.light?.tone == .good)
+
+        try folder.write("app/billing/export.py", Self.billing)
+        controller.checkGate()
+        try settle(controller)
+        let reasons = controller.gateChecked.reasons
+        #expect(reasons.count == 1)
+        #expect(reasons.first?.file == "app/billing/export.py")
+        #expect(reasons.first?.line == 5)
+        #expect(label(header.gateButton) == "1 refused")
+        #expect(header.light?.tone == .bad)
+
+        let menu = controller.gateMenu()
+        #expect(menu.items.first?.title == "A commit of the working tree would be refused, for 1 thing: click to see it")
+        let reason = try #require(menu.items.first { $0.title.hasPrefix("app/billing/export.py:5") })
+        #expect(reason.isEnabled)
+        #expect(menu.items.suffix(2).map(\.title) == ["Check Again", "Gate Status..."])
+        controller.goToGateReason(reason)
+        #expect(controller.currentTab.path == folder.path("app/billing/export.py"))
+        #expect(try controller.editorDocument.info().caret.line == 4)
+
+        // Committed past the gate, it is no longer new.
+        try folder.commit("export")
+        controller.checkGate()
+        try settle(controller)
+        #expect(controller.gateChecked == .passes)
+    }
+
+    @Test("A folder that asserts nothing has a quiet light")
+    func nothingAsserted() throws {
+        let (controller, folder) = try window()
+        try gate(controller, folder)
+        controller.checkGate()
+        try settle(controller)
+        #expect(controller.gateChecked == .nothingAsserted)
+        #expect(label(controller.header.gateButton) == "no rules")
+    }
+}
