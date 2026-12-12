@@ -200,7 +200,14 @@ fn files_under(folder: &Path, lead: &str, into: &mut Vec<(String, PathBuf)>) {
             if name != "tests" {
                 files_under(&path, &format!("{lead}{name}/"), into);
             }
-        } else {
+        } else if path
+            .extension()
+            .is_some_and(|kind| kind == "toml" || kind == "scm")
+        {
+            // A table or a query: what a check reads. Not the notice
+            // (which only some installs carry) or anything else left
+            // there, so the same packs have one digest wherever they
+            // are installed.
             into.push((format!("{lead}{name}"), path));
         }
     }
@@ -208,7 +215,8 @@ fn files_under(folder: &Path, lead: &str, into: &mut Vec<(String, PathBuf)>) {
 
 /// What names the language packs at `packs`: the SHA-256, as 64 hex
 /// digits, over every file there that a check can read (each pack's
-/// tables and queries, the capabilities; not a pack's `tests`), by its
+/// tables and queries, the capabilities: the `.toml` and `.scm` files;
+/// not a pack's `tests`, and not the notice), by its
 /// path from `packs` and its bytes, in the order of the paths. The same
 /// on every machine for the same packs, and another for any change to
 /// an effects table. None where the packs cannot be read.
@@ -435,6 +443,21 @@ mod tests {
         assert_eq!(packs_mark(&packs), first[..16]);
         // A pack's tests are not what a check reads.
         std::fs::write(packs.join("python/tests/case.py"), "c").unwrap();
+        assert_eq!(packs_digest(&packs).unwrap(), first);
+        // Nor is what is neither a table nor a query: the notice, which
+        // the Linux releases carry and the Mac app does not, and what a
+        // file manager leaves behind. The same packs have one digest
+        // wherever they are installed, or a seal made on a Mac would pin
+        // a drift no Linux runner has (docs/gate.md, The pin).
+        std::fs::write(packs.join("NOTICE.md"), "d").unwrap();
+        std::fs::write(packs.join("python/.DS_Store"), "e").unwrap();
+        assert_eq!(packs_digest(&packs).unwrap(), first);
+        // A query is read.
+        std::fs::create_dir_all(packs.join("python/queries")).unwrap();
+        std::fs::write(packs.join("python/queries/tags.scm"), "f").unwrap();
+        let with_query = packs_digest(&packs).unwrap();
+        assert_ne!(with_query, first);
+        std::fs::remove_dir_all(packs.join("python/queries")).unwrap();
         assert_eq!(packs_digest(&packs).unwrap(), first);
         // A table that changes, or moves, is another set of packs.
         std::fs::write(packs.join("python/effects.toml"), "").unwrap();

@@ -475,8 +475,11 @@ packs = "sha256:9f2c..."      # the digest of its language packs
 
 and what is signed starts `drift-seal 2` and has the lines `drift
 0.1.67` and `packs sha256:...` before `signer`. The digest is over
-every file of the packs a check can read, by path and bytes (`drift
-gate status` says it whole; the ledger carries its first 16 digits).
+every file of the packs a check can read (the tables and the queries:
+`.toml` and `.scm`; not a pack's tests, not the notice), by path and
+bytes, so the Mac app, a Linux install and the `drift-check` of the
+same release have the same one (`drift gate status` says it whole;
+the ledger carries its first 16 digits).
 
 - **What must match is the digest, not the version.** The digest is
   the input that blocks. Two releases with the same packs read the

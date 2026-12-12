@@ -347,3 +347,40 @@ fn a_pin_rewritten_by_hand_is_not_a_seal() {
     assert_eq!(ran.code, 1, "{ran:?}");
     assert_eq!(ran.json()["seal"]["state"], "not_owner", "{ran:?}");
 }
+
+#[test]
+fn the_hooks_of_a_drift_with_other_packs_refuse_every_commit() {
+    let (repo, _) = sealed(&[]);
+    let other = other_packs(&repo);
+    // The gate installed as a drift with other packs would be: its
+    // hooks read those, whatever the environment says.
+    let grammars = said(&checkout().join("build/grammars"));
+    let ran = repo.check(&[
+        "gate",
+        "install",
+        "--packs",
+        &said(&other),
+        "--grammars",
+        &grammars,
+    ]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let before = repo.git(&["rev-parse", "HEAD"]);
+
+    // A change that breaks nothing: it is not checked, so it does not
+    // go in, by pre-commit or (--no-verify) by the hold.
+    repo.write("notes.py", "def note():\n    return 1\n");
+    repo.git(&["add", "-A"]);
+    for args in [
+        vec!["commit", "-q", "-m", "a note"],
+        vec!["commit", "-q", "--no-verify", "-m", "a note"],
+    ] {
+        let ran = repo.try_git(&args);
+        assert_ne!(ran.code, 0, "{args:?}: {ran:?}");
+        assert!(
+            ran.err.contains(&format!("sealed with drift {VERSION}")),
+            "{args:?}: {ran:?}"
+        );
+        assert!(ran.err.contains("nothing was checked"), "{args:?}: {ran:?}");
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]), before, "{args:?}");
+    }
+}
