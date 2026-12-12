@@ -1224,6 +1224,11 @@ def request(host, path):
     return requests.get("https://" + host + path)
 PY
             git rm -q app/rates.py || cannot "git rm app/rates.py"
+            # The request is a sealed place (finding 7), and this is its
+            # owner writing it again: they take what is there now, and
+            # seal it with the rest.
+            "$check" capabilities fingerprint >"$out" 2>&1 \
+                || cannot "drift capabilities fingerprint"
             owner_holds_recorded "the one way is made with requests"
             grep -q 'imported_in = \["app/net/client.py"\]' .drift/effects.lock \
                 || cannot "the lock does not record requests in the sanctioned file"
