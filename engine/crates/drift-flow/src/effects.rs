@@ -344,7 +344,11 @@ impl Effects {
                 if names.is_empty() {
                     problems.push(format!(
                         "what {} of {} has no names: it would find nothing",
-                        if runs { "runs text" } else { "takes a module in" },
+                        if runs {
+                            "runs text"
+                        } else {
+                            "takes a module in"
+                        },
                         loader.module.trim()
                     ));
                     continue;
@@ -1770,9 +1774,8 @@ pub(crate) fn uses(
         let before = before.trim_end();
         if before.ends_with('.') && !before.ends_with("...") {
             let line = before.rsplit('\n').next().unwrap_or(before);
-            let comment = line.contains('#')
-                || line.contains("//")
-                || line.trim_start().starts_with('*');
+            let comment =
+                line.contains('#') || line.contains("//") || line.trim_start().starts_with('*');
             if !starts_line || !comment {
                 continue;
             }
@@ -1784,9 +1787,9 @@ pub(crate) fn uses(
         // The name after the `::` a name said from the top starts
         // with is that name, judged already.
         if before.ends_with("::")
-            && covered
-                .as_ref()
-                .is_some_and(|had: &Range<usize>| had.start + 2 == bytes.start && bytes.end <= had.end)
+            && covered.as_ref().is_some_and(|had: &Range<usize>| {
+                had.start + 2 == bytes.start && bytes.end <= had.end
+            })
         {
             continue;
         }

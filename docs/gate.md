@@ -191,6 +191,29 @@ as the engine finds them (docs/flow.md, Architecture rules):
     app/x.rb:12:5: calls Octokit::Client#get, would break 'http' if octokit net.http were confirmed: drift capabilities confirm octokit net.http
   ```
 
+  A door of the runtime's table named outside the one way, and not
+  called, blocks as a call of it does (docs/capabilities.md, "Mentions
+  of a door"): kept in a name, handed on, taken out of its module by
+  a key written out, its module handed on or taken in by a loader, a
+  Go type whose methods are doors made. The first line says what was
+  done in place of "is called here" ("is named here", "is handed on
+  here", "is made here", "is imported here", "is taken in here"), and
+  the rest is the same:
+
+  ```
+  breaks: http (HTTP calls): h is handed on here, outside app/net.py::request
+  why: http.client is handed on here as a value: it holds the runtime's doors that reach net.http (HTTPConnection, HTTPSConnection), and drift cannot follow where it goes
+  use: app.net.request, defined at app/net.py:4
+  ```
+
+  What cannot be looked up is said under "Not sure" and counted
+  there: a name looked up by a string worked out as the program runs
+  (`getattr(http.client, name)`, `require(name)`), and `exec` and
+  `eval`, which are said under every requirement over a capability
+  ("hides what it reaches here"). A type only named (an annotation,
+  `import type`, a Go parameter's type) is no mention and says
+  nothing.
+
   Anything else drift is not sure of is said under "Not sure", with
   its `why`, and never blocks. With
   `no_unrecorded = true` a call of a package the lock does not name
@@ -893,6 +916,10 @@ from 1; columns are UTF-16 units, as the engine's are.
 - A break's `fingerprint` is the engine's own (`arch.poll`), for a
   path, a write, and a call alike.
 - A break's `by` is how its mark was to be passed, `call` or `value`.
+- A break of a capability has `capability`, and in it `mention` where
+  the door is named and not called: `door`, `holder`, `member`,
+  `made`, `imported`, `loaded` or `hidden` (docs/capabilities.md,
+  "Mentions of a door"). A call has no `mention`.
 - `only_here` is null for a path. For a call made where it may not be
   it is `{calls, callee, shown, only_in}`: the marks the requirement
   is about as it names them (a family, `cipher`), what is called as it
@@ -1288,6 +1315,14 @@ not make it impossible on a machine the committer controls:
 - The ledger and `.git/drift/gate.json` are files anyone can write.
 - Commits on a detached `HEAD` are checked only when a branch is put
   on them, and a pushed tag only by `pre-push`.
+
+Inside what is checked, one way to do a thing is held at each call of
+a door and at each place a door is named and not called
+(docs/capabilities.md, "Mentions of a door"). What that leaves is
+said there under "What it will not do": a string worked out as the
+program runs, `exec` and `eval` are said as not sure and do not
+block; a method of a value whose type was only annotated is not sure
+as before.
 
 The place nothing gets round is the repository everyone pushes to:
 `drift-check --commit` on a pull request's head, as a required check

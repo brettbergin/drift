@@ -57,6 +57,7 @@ use serde::Serialize;
 use crate::capability::Capabilities;
 use crate::census::{definition, parts, said};
 use crate::check::{Breaks, Broken, Checked};
+use crate::effects::held_said;
 use crate::graph::{Bounds, End, File, Known, Map};
 use crate::left::Left;
 use crate::only::{callee, enclosing, inside, shown};
@@ -64,7 +65,6 @@ use crate::packages::Packages;
 use crate::summary::{Summaries, folders_door, folders_packages, package, summaries};
 use crate::ways::WayPackage;
 use crate::ways::pointed_at;
-use crate::effects::held_said;
 use crate::{By, EffectSite, Mention, MentionKind, Origin, Place, Requirement, Site};
 
 /// What a requirement over a capability is checked with, beside the

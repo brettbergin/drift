@@ -100,8 +100,8 @@ pub use census::{
 pub use check::{Breaks, Broken, Checked, check};
 pub use config::{As, Bound, Edit, Look, RequirementEntry, RuleEntry, edit};
 pub use effects::{
-    Door, EFFECTS, EffectHow, EffectSite, Effects, Loader, Marked, Mention, MentionKind, Origin, Use,
-    UseAs,
+    Door, EFFECTS, EffectHow, EffectSite, Effects, Loader, Marked, Mention, MentionKind, Origin,
+    Use, UseAs,
 };
 pub use export::{markdown, sarif};
 pub use facts::{

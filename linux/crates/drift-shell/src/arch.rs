@@ -570,4 +570,27 @@ mod tests {
             "store/db.py:2   Flask request data at app.py:7 reaches here by calls, passing no auth"
         );
     }
+
+    #[test]
+    fn a_door_named_and_not_called_says_so() {
+        let mut named = CapabilityBreak {
+            capability: "http".into(),
+            title: "HTTP calls".into(),
+            shown: "KEPT".into(),
+            only_in: vec!["app/net.py::request".into()],
+            why: "http.client.HTTPSConnection is named here and not called".into(),
+            mention: Some("door".into()),
+            ..CapabilityBreak::default()
+        };
+        assert_eq!(
+            named.lines()[0],
+            "breaks: http (HTTP calls): KEPT is named here, outside app/net.py::request"
+        );
+        // A call says what it always said.
+        named.mention = None;
+        assert_eq!(
+            named.lines()[0],
+            "breaks: http (HTTP calls): KEPT is called here, outside app/net.py::request"
+        );
+    }
 }

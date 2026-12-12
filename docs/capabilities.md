@@ -298,6 +298,83 @@ does not name, whatever the package does, outside its places:
 "unrecorded package loose: run drift capabilities sync" (a call drift
 is not sure of is not sure there too).
 
+**Mentions of a door.** Under a requirement over a capability, a
+door of the runtime's table blocks outside the requirement's places
+where it is named and not called, as a call of it does. A call lost
+between an import and the place it is made is the commonest way round
+one way: `K = http.client.HTTPSConnection`, then `K(host)` somewhere
+drift cannot follow. So the naming is what is held, and it is a
+lookup like any other: the name resolves by the file's import to an
+entry of `packs/<language>/effects.toml`, or it is nothing.
+
+What blocks (each sure, each a lookup):
+
+| Kind | What is written | Said as |
+| --- | --- | --- |
+| `door` | The door as a value: put in a name, a field, a list or a table, handed to a call, returned, or taken out of its module by a key written out (`getattr(http.client, "HTTPSConnection")`, `https["get"]`, `const { get: g } = https`, `Net::HTTP.send(:get, uri)`, `.method(:get)`) | is named here |
+| `holder` | The module or class that holds the doors, handed on as a value: `c = h` after `import http.client as h`, `this.h = https`, `make(http.client, host)`, `K = Net::HTTP` | is handed on here |
+| `made` | Go: a type whose methods are doors, made: `&http.Client{}`, `http.Client{}`, `var c http.Client`, a field of that type by value, `new(http.Client)` | is made here |
+| `imported` | The door imported by its own name and written nowhere else in the file: a re-export (`from http.client import HTTPSConnection` and nothing more) | is imported here |
+| `loaded` | A loader of the table (`[[load]]`) called with a module that holds doors, written out or put together from strings written out: `importlib.import_module("http.client")`, `__import__("http.client")`, `require("node:" + "https")`, `await import("node:https")`, `Object.const_get("Net::HTTP")` | is taken in here |
+
+What is said and never blocks (counted in "N not sure in this
+change", with the reason):
+
+- A name looked up by a string worked out as the program runs:
+  `getattr(http.client, name)`, `https[name]`, `.send(name)`,
+  `require(name)`, `importlib.import_module(name)`, `const_get(name)`.
+- `exec`, `eval`, `new Function`, `vm.*` (`[[run]]` of the table;
+  kind `hidden`): they are said under every requirement over a
+  capability, since what they reach cannot be told.
+- A value of the module that holds a door's methods, handed on
+  (`member`): `http.DefaultClient`, `sys.stdout` as `file=`.
+- A door that is one of the language's own names (`print`, `fetch`,
+  `open`), one whose effect is told by what a call hands it (`args`,
+  `mode`), a name the file imports from two places, and a name the
+  file puts something of its own in too.
+- A door imported by its own name and written again only in a
+  string or a comment (`__all__ = ["HTTPSConnection"]`, a type in
+  quotes): it may be handed on to whatever imports the file.
+- Ruby: a class that holds doors handed to a call (`run(Net::HTTP)`);
+  it blocks only where it is put in a name.
+
+What is no mention, and says nothing:
+
+- A call. It is a site, as it always was, and blocks as one.
+- **A type only.** An annotation (`def f(c: HTTPSConnection)`, a
+  quoted one too), `isinstance`/`issubclass`, `cast(T, x)`, a
+  subscript (`Union[...]`), anything under `if TYPE_CHECKING:`;
+  TypeScript's `import type`, a type annotation, type arguments; a Go
+  type that is not made (a parameter `c *http.Client`, a field
+  `*http.Client`, a result); a Rust signature; Ruby's `is_a?`,
+  `rescue`, `when`. A type named makes no call, and a value of it
+  came from a place that is held.
+- A test: `is`, `==`, `in`, `hasattr`, `if x:`.
+- Another name of the same module that is no door:
+  `http.client.responses`, `from http import HTTPStatus`,
+  `http.StatusOK`, `https.globalAgent`.
+- A name a function is handed or declares for itself, and what is
+  put in a name (`time := ...`, `time: float = 0`).
+
+A type-only mention does not block and is not said, on purpose: types
+are named wherever a value passes, and saying each would bury what
+matters. The other side of that choice is the limit below: a value
+of a door's type that arrives typed and is then called
+(`def f(c: HTTPSConnection): c.request(...)`) is a call of a method of
+a value, which is not sure today as before.
+
+Mentions are breaks like calls: a mention there when a capability is
+given its one way is accepted as debt by `drift gate init` and
+`drift capabilities choose`; against a base only a new one blocks;
+`drift check` says it with the sanctioned function to use; its
+fingerprint is its own, so accepting a call does not accept a mention
+on the same line. The census counts them ("named, not called").
+
+To open one that is meant: put the place in the requirement's
+`only_in` (a file or a function), or accept it (`drift gate accept
+FINGERPRINT --why ...`). Both are changes to `.drift` and wait for a
+seal.
+
 **A new package.** One more lookup blocks, and it reads no code: with
 `[packages] unrecorded = "block"` in `.drift/flow.toml` (what `drift
 gate init` writes), each dependency a manifest lists (`package.json`,
@@ -399,8 +476,13 @@ down debt.
 - **Read compiled code.** `native` is said. The boundary table names
   the native doors for `crypto` and `db`; a person can declare any
   other package's effects in the lock.
-- **Follow a call it cannot resolve.** Reflection, `getattr`,
-  dependency injection by string: unsure.
+- **Follow a value.** drift does not trace where a door goes once it
+  is named; it blocks the naming (Mentions of a door, above).
+  Reflection by a string worked out as the program runs, `exec` and
+  `eval` are said as not sure and do not block. Still silent: a
+  method called on a value whose type was only annotated, a door
+  reached through a package (a package's own doors are the lock's to
+  say), and a Rust `type T = TcpStream;` then `T::connect`.
 - **Integrate with any agent provider.** Out of scope, as in
   docs/assertions.md.
 

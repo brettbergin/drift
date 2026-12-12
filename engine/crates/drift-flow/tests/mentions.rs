@@ -87,8 +87,14 @@ def request(host, path):
 /// What `source`, written at `path` beside the sanctioned client,
 /// breaks of HTTP's one way.
 fn python(source: &str) -> Vec<String> {
-    let files = real(&[("app/net/client.py", PY_CLIENT), ("app/billing/a.py", source)]);
-    said(&broken(&files, &only("http", &["app/net/client.py::request"])))
+    let files = real(&[
+        ("app/net/client.py", PY_CLIENT),
+        ("app/billing/a.py", source),
+    ]);
+    said(&broken(
+        &files,
+        &only("http", &["app/net/client.py::request"]),
+    ))
 }
 
 #[test]
@@ -116,7 +122,9 @@ fn a_door_kept_on_a_class_in_a_dict_or_handed_to_a_call_blocks() {
         ["app/billing/a.py:3 http.client.HTTPSConnection door blocks"]
     );
     assert_eq!(
-        python("import urllib.request\n\n\ndef ping(urls):\n    return map(urllib.request.urlopen, urls)\n"),
+        python(
+            "import urllib.request\n\n\ndef ping(urls):\n    return map(urllib.request.urlopen, urls)\n"
+        ),
         ["app/billing/a.py:5 urllib.request.urlopen door blocks"]
     );
 }
@@ -128,6 +136,13 @@ fn the_module_that_holds_the_doors_handed_on_blocks() {
             "import http.client as h\n\nc = h\n\n\ndef ping(host):\n    return c.HTTPSConnection(host)\n"
         ),
         ["app/billing/a.py:3 http.client holder blocks"]
+    );
+    // Inside a function, under a name the import gave it.
+    assert_eq!(
+        python(
+            "import http.client as h\n\n\ndef ping(host):\n    c = h\n    return c.HTTPSConnection(host)\n"
+        ),
+        ["app/billing/a.py:5 http.client holder blocks"]
     );
     // Stored on self, and handed to a call.
     assert_eq!(
@@ -153,7 +168,9 @@ fn a_name_looked_up_by_a_string_written_out_is_the_door() {
     // drift cannot say which name, and says that (`getattr(logging,
     // level)` is how a level is read).
     assert_eq!(
-        python("import http.client\n\n\ndef ping(host, name):\n    return getattr(http.client, name)(host)\n"),
+        python(
+            "import http.client\n\n\ndef ping(host, name):\n    return getattr(http.client, name)(host)\n"
+        ),
         ["app/billing/a.py:5 http.client holder not sure"]
     );
     // A name that is no door is nothing, and nor is asking whether
@@ -175,7 +192,9 @@ fn a_module_taken_in_by_a_call_that_names_it_blocks_and_one_worked_out_is_said()
         ["app/billing/a.py:5 http.client loaded blocks"]
     );
     assert_eq!(
-        python("def ping(host):\n    return __import__(\"http.client\").client.HTTPSConnection(host)\n"),
+        python(
+            "def ping(host):\n    return __import__(\"http.client\").client.HTTPSConnection(host)\n"
+        ),
         ["app/billing/a.py:2 http.client loaded blocks"]
     );
     // Two strings written out and joined are one string written out.
@@ -198,7 +217,9 @@ fn a_module_taken_in_by_a_call_that_names_it_blocks_and_one_worked_out_is_said()
 #[test]
 fn text_run_as_code_is_said_and_never_blocks() {
     assert_eq!(
-        python("def ping(host):\n    scope = {}\n    exec(\"import http.client as h\", scope)\n    return eval(\"h\", scope)\n"),
+        python(
+            "def ping(host):\n    scope = {}\n    exec(\"import http.client as h\", scope)\n    return eval(\"h\", scope)\n"
+        ),
         [
             "app/billing/a.py:3 exec hidden not sure",
             "app/billing/a.py:4 eval hidden not sure"
@@ -209,19 +230,36 @@ fn text_run_as_code_is_said_and_never_blocks() {
 #[test]
 fn a_door_imported_by_name_and_used_nowhere_in_the_file_blocks() {
     assert_eq!(
-        python("\"\"\"What this package hands out.\"\"\"\nfrom http.client import HTTPSConnection\n"),
+        python(
+            "\"\"\"What this package hands out.\"\"\"\nfrom http.client import HTTPSConnection\n"
+        ),
         ["app/billing/a.py:2 http.client.HTTPSConnection imported blocks"]
     );
-    // Named again anywhere in the file, even in a string (an
-    // annotation in quotes, `__all__`), it is used there as far as
-    // drift can tell: PyJWT imports a key's type so.
+    // Named again only in a string (an annotation in quotes,
+    // `__all__`), it may be a type or a name handed on: said, and not
+    // blocking. PyJWT imports a key's type so.
     assert_eq!(
-        python("try:\n    from http.client import HTTPSConnection\nexcept ImportError:\n    pass\n\n\ndef close(conn: \"HTTPSConnection\"):\n    conn.close()\n"),
+        python(
+            "try:\n    from http.client import HTTPSConnection\nexcept ImportError:\n    pass\n\n\ndef close(conn: \"HTTPSConnection\"):\n    conn.close()\n"
+        ),
+        ["app/billing/a.py:2 http.client.HTTPSConnection imported not sure"]
+    );
+    assert_eq!(
+        python("from http.client import HTTPSConnection\n\n__all__ = [\"HTTPSConnection\"]\n"),
+        ["app/billing/a.py:1 http.client.HTTPSConnection imported not sure"]
+    );
+    // Named as a type in code, it is nothing.
+    assert_eq!(
+        python(
+            "from http.client import HTTPSConnection\n\n\ndef close(conn: HTTPSConnection):\n    conn.close()\n"
+        ),
         Vec::<String>::new()
     );
     // Called, the call is the one break.
     assert_eq!(
-        python("from http.client import HTTPSConnection\n\n\ndef ping(host):\n    return HTTPSConnection(host)\n"),
+        python(
+            "from http.client import HTTPSConnection\n\n\ndef ping(host):\n    return HTTPSConnection(host)\n"
+        ),
         ["app/billing/a.py:5 http.client.HTTPSConnection call blocks"]
     );
 }
@@ -230,7 +268,9 @@ fn a_door_imported_by_name_and_used_nowhere_in_the_file_blocks() {
 fn what_only_names_a_type_or_touches_no_door_is_no_mention() {
     // A harmless name of the module, and a module beside it.
     assert_eq!(
-        python("import http.client\nfrom http import HTTPStatus\n\n\ndef reason(code):\n    return http.client.responses[code], HTTPStatus.OK\n"),
+        python(
+            "import http.client\nfrom http import HTTPStatus\n\n\ndef reason(code):\n    return http.client.responses[code], HTTPStatus.OK\n"
+        ),
         Vec::<String>::new()
     );
     // What a function is handed, and what it asks of it.
@@ -249,7 +289,9 @@ fn what_only_names_a_type_or_touches_no_door_is_no_mention() {
     );
     // A module only asked about.
     assert_eq!(
-        python("try:\n    import http.client as h\nexcept ImportError:\n    h = None\n\n\ndef has():\n    if h is None:\n        return False\n    return h is not None\n"),
+        python(
+            "try:\n    import http.client as h\nexcept ImportError:\n    h = None\n\n\ndef has():\n    if h is None:\n        return False\n    return h is not None\n"
+        ),
         Vec::<String>::new()
     );
 }
@@ -261,7 +303,10 @@ fn a_mention_inside_the_places_is_none() {
         "import http.client\n\n\ndef request(host):\n    make = http.client.HTTPSConnection\n    return make(host)\n",
     )]);
     assert_eq!(
-        said(&broken(&files, &only("http", &["app/net/client.py::request"]))),
+        said(&broken(
+            &files,
+            &only("http", &["app/net/client.py::request"])
+        )),
         Vec::<String>::new()
     );
 }
@@ -453,7 +498,10 @@ func Request(url string) (*http.Response, error) {
 
 fn go(source: &str) -> Vec<String> {
     let files = real(&[("gonet/client.go", GO_CLIENT), ("goapp/a.go", source)]);
-    said(&broken(&files, &only("http", &["gonet/client.go::Request"])))
+    said(&broken(
+        &files,
+        &only("http", &["gonet/client.go::Request"]),
+    ))
 }
 
 #[test]
@@ -461,14 +509,18 @@ fn go_a_type_whose_methods_are_doors_made_blocks() {
     // The literal blocks; the method called on it is still said, by
     // its name alone.
     assert_eq!(
-        go("package goapp\n\nimport \"net/http\"\n\nfunc Ping(req *http.Request) (*http.Response, error) {\n\tc := &http.Client{}\n\treturn c.Do(req)\n}\n"),
+        go(
+            "package goapp\n\nimport \"net/http\"\n\nfunc Ping(req *http.Request) (*http.Response, error) {\n\tc := &http.Client{}\n\treturn c.Do(req)\n}\n"
+        ),
         [
             "goapp/a.go:6 net/http.Client made blocks",
             "goapp/a.go:7 net/http.Client.Do call not sure"
         ]
     );
     assert_eq!(
-        go("package goapp\n\nimport \"net/http\"\n\nvar shared http.Client\n\nfunc Make() *http.Client {\n\treturn new(http.Client)\n}\n"),
+        go(
+            "package goapp\n\nimport \"net/http\"\n\nvar shared http.Client\n\nfunc Make() *http.Client {\n\treturn new(http.Client)\n}\n"
+        ),
         [
             "goapp/a.go:5 net/http.Client made blocks",
             "goapp/a.go:8 net/http.Client made blocks"
@@ -479,11 +531,15 @@ fn go_a_type_whose_methods_are_doors_made_blocks() {
 #[test]
 fn go_a_door_as_a_value_blocks_and_what_holds_one_is_said() {
     assert_eq!(
-        go("package goapp\n\nimport \"net/http\"\n\nfunc Ping(url string) (*http.Response, error) {\n\tf := http.Get\n\treturn f(url)\n}\n"),
+        go(
+            "package goapp\n\nimport \"net/http\"\n\nfunc Ping(url string) (*http.Response, error) {\n\tf := http.Get\n\treturn f(url)\n}\n"
+        ),
         ["goapp/a.go:6 net/http.Get door blocks"]
     );
     assert_eq!(
-        go("package goapp\n\nimport \"net/http\"\n\nfunc Ping(url string) (*http.Response, error) {\n\tc := http.DefaultClient\n\treturn c.Get(url)\n}\n"),
+        go(
+            "package goapp\n\nimport \"net/http\"\n\nfunc Ping(url string) (*http.Response, error) {\n\tc := http.DefaultClient\n\treturn c.Get(url)\n}\n"
+        ),
         [
             "goapp/a.go:6 net/http.DefaultClient member not sure",
             "goapp/a.go:7 net/http.Client.Get call not sure"
@@ -496,12 +552,16 @@ fn go_a_client_a_function_is_handed_is_no_mention_and_its_door_is_said() {
     // Receiving a client someone else made is not making a second
     // way: the types are no mention.
     assert_eq!(
-        go("package goapp\n\nimport \"net/http\"\n\ntype Service struct {\n\tclient *http.Client\n}\n\nfunc New(c *http.Client) *Service { return &Service{client: c} }\n\nfunc Ok(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }\n"),
+        go(
+            "package goapp\n\nimport \"net/http\"\n\ntype Service struct {\n\tclient *http.Client\n}\n\nfunc New(c *http.Client) *Service { return &Service{client: c} }\n\nfunc Ok(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }\n"
+        ),
         Vec::<String>::new()
     );
     // Using the door on it is said, as it was.
     assert_eq!(
-        go("package goapp\n\nimport \"net/http\"\n\nfunc Ping(c *http.Client, req *http.Request) (*http.Response, error) {\n\treturn c.Do(req)\n}\n"),
+        go(
+            "package goapp\n\nimport \"net/http\"\n\nfunc Ping(c *http.Client, req *http.Request) (*http.Response, error) {\n\treturn c.Do(req)\n}\n"
+        ),
         ["goapp/a.go:6 net/http.Client.Do call not sure"]
     );
 }
@@ -520,7 +580,10 @@ end
 
 fn ruby(source: &str) -> Vec<String> {
     let files = real(&[("lib/net_client.rb", RB_CLIENT), ("lib/a.rb", source)]);
-    said(&broken(&files, &only("http", &["lib/net_client.rb::request"])))
+    said(&broken(
+        &files,
+        &only("http", &["lib/net_client.rb::request"]),
+    ))
 }
 
 #[test]
@@ -563,7 +626,9 @@ fn ruby_what_is_no_lookup_is_said_and_a_type_asked_about_is_nothing() {
         ["lib/a.rb:2 Net::HTTP holder not sure"]
     );
     assert_eq!(
-        ruby("def close(conn)\n  conn.finish if conn.is_a?(Net::HTTP)\nrescue Net::HTTPError\n  nil\nend\n"),
+        ruby(
+            "def close(conn)\n  conn.finish if conn.is_a?(Net::HTTP)\nrescue Net::HTTPError\n  nil\nend\n"
+        ),
         Vec::<String>::new()
     );
 }
@@ -586,11 +651,15 @@ fn rust(source: &str) -> Vec<String> {
 #[test]
 fn rust_a_door_as_a_value_blocks() {
     assert_eq!(
-        rust("use std::net::TcpStream;\npub fn ping(addr: &str) -> std::io::Result<TcpStream> {\n    let f = TcpStream::connect;\n    f(addr)\n}\n"),
+        rust(
+            "use std::net::TcpStream;\npub fn ping(addr: &str) -> std::io::Result<TcpStream> {\n    let f = TcpStream::connect;\n    f(addr)\n}\n"
+        ),
         ["src/a.rs:3 std::net.TcpStream::connect door blocks"]
     );
     assert_eq!(
-        rust("use std::net::TcpStream;\npub fn ping(addr: &str) -> std::io::Result<TcpStream> { run(TcpStream::connect, addr) }\n"),
+        rust(
+            "use std::net::TcpStream;\npub fn ping(addr: &str) -> std::io::Result<TcpStream> { run(TcpStream::connect, addr) }\n"
+        ),
         ["src/a.rs:2 std::net.TcpStream::connect door blocks"]
     );
 }
@@ -598,7 +667,9 @@ fn rust_a_door_as_a_value_blocks() {
 #[test]
 fn rust_a_type_in_a_signature_is_no_mention() {
     assert_eq!(
-        rust("use std::net::TcpStream;\npub fn peer(stream: &TcpStream) -> bool { stream.peer_addr().is_ok() }\n"),
+        rust(
+            "use std::net::TcpStream;\npub fn peer(stream: &TcpStream) -> bool { stream.peer_addr().is_ok() }\n"
+        ),
         Vec::<String>::new()
     );
 }
@@ -708,7 +779,9 @@ fn real_code_says_its_mentions() {
             );
         }
     }
-    println!("{files} files, {calls} calls of doors, {sure} mentions that are lookups, {unsure} said");
+    println!(
+        "{files} files, {calls} calls of doors, {sure} mentions that are lookups, {unsure} said"
+    );
 }
 
 // ---- What real code showed (read by hand: `real_code_says_its_mentions`) ----
@@ -746,7 +819,9 @@ fn a_type_written_where_types_are_is_no_mention() {
     );
     // What `cast` is handed second is a value.
     assert_eq!(
-        python("from typing import Any, cast\nimport http.client\n\nK = cast(Any, http.client.HTTPSConnection)\n"),
+        python(
+            "from typing import Any, cast\nimport http.client\n\nK = cast(Any, http.client.HTTPSConnection)\n"
+        ),
         ["app/billing/a.py:4 http.client.HTTPSConnection door blocks"]
     );
 }
@@ -777,7 +852,9 @@ fn a_comment_that_ends_in_a_stop_hides_no_name_after_it() {
     // A name on the line after a comment's full stop is not a part of
     // what the comment says.
     assert_eq!(
-        python("from http.client import HTTPSConnection\n\n\ndef ping(host):\n    # Best effort.\n    make = HTTPSConnection\n    return make(host)\n"),
+        python(
+            "from http.client import HTTPSConnection\n\n\ndef ping(host):\n    # Best effort.\n    make = HTTPSConnection\n    return make(host)\n"
+        ),
         ["app/billing/a.py:6 http.client.HTTPSConnection door blocks"]
     );
     let files = real(&[(
