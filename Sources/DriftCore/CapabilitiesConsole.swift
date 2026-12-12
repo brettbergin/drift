@@ -2245,9 +2245,14 @@ extension ArchRules {
         /// confirmed what its package reaches: what to confirm. It does
         /// not block.
         public var unconfirmed: Waiting?
+        /// Of a place where the door is named and not called
+        /// (docs/capabilities.md, "Mentions of a door"): what kind of
+        /// mention it is. Nil of a call, and of what a drift from
+        /// before mentions says.
+        public var mention: String?
 
         private enum CodingKeys: String, CodingKey {
-            case capability, title, shown, onlyIn, door, why, holds, unrecordedPackage, unconfirmed
+            case capability, title, shown, onlyIn, door, why, holds, unrecordedPackage, unconfirmed, mention
             case uses = "use"
         }
 
@@ -2263,6 +2268,24 @@ extension ArchRules {
             uses = try c.get(.uses, [])
             unrecordedPackage = try c.decodeIfPresent(String.self, forKey: .unrecordedPackage)
             unconfirmed = try c.decodeIfPresent(Waiting.self, forKey: .unconfirmed)
+            mention = try c.decodeIfPresent(String.self, forKey: .mention)
+        }
+
+        /// What is done with what is named, as the break says it: "is
+        /// called here" of a call, and of a mention what its kind says,
+        /// in the engine's words (`MentionKind::done`) and drift for
+        /// Linux's. A kind this drift does not know says what a call
+        /// says.
+        var done: String {
+            switch mention {
+            case "door": "is named here"
+            case "holder", "member": "is handed on here"
+            case "made": "is made here"
+            case "imported": "is imported here"
+            case "loaded": "is taken in here"
+            case "hidden": "hides what it reaches here"
+            default: "is called here"
+            }
         }
 
         /// The three lines `drift check` says under such a break:
@@ -2275,7 +2298,7 @@ extension ArchRules {
                 return lines
             }
             let breaks = unrecordedPackage.map { "unrecorded package \($0): .drift/effects.lock does not say what it does" }
-                ?? "\(capability) (\(title)): \(shown) is called here, outside \(onlyIn.joined(separator: ", "))"
+                ?? "\(capability) (\(title)): \(shown) \(done), outside \(onlyIn.joined(separator: ", "))"
             let uses = unrecordedPackage != nil
                 ? "run drift capabilities sync, and seal what it writes"
                 : self.uses.map(\.lineSaid).joined(separator: "; or ")
