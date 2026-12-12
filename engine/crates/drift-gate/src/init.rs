@@ -586,8 +586,9 @@ fn rfc3339(seconds: u64) -> String {
 
 /// The imports that stand where a folder comes to hold its imports
 /// (`[packages] imports`, written just now): each package the folder's
-/// own code imports that `drift capabilities sync` would not record,
-/// being in no lock and installed nowhere drift looks, as the entry
+/// own code imports that `drift capabilities sync` would not record
+/// (it is in no lock, and the lock as it would be written now has no
+/// entry of it: installed nowhere drift looks), as the entry
 /// that accepts it. Once a package, as the check breaks once a package;
 /// a package that is installed is left for the lock to record.
 fn imports_standing(
@@ -624,10 +625,16 @@ fn imports_standing(
         "flow.lock_write",
         json!({"workspace": workspace, "packages": read, "dry_run": true}),
     )?;
-    let unknown: Vec<&str> = each(&would["unknown"]).iter().map(word).collect();
+    // Not by the list of what is installed nowhere (`unknown`), which
+    // is of the packages the folder's calls are followed into: one
+    // taken in by its name where it is used is in neither.
+    let recorded: Vec<&str> = each(&would["changes"]["packages_added"])
+        .iter()
+        .map(word)
+        .collect();
     Ok(standing
         .into_iter()
-        .filter(|broken| unknown.contains(&word(&broken["package"]["name"])))
+        .filter(|broken| !recorded.contains(&word(&broken["package"]["name"])))
         .map(|broken| Accepted {
             fingerprint: word(&broken["fingerprint"]).to_string(),
             requirement: Some(word(&broken["requirement"]).to_string()),
@@ -1337,7 +1344,9 @@ pub fn run_init(
             if !imports_debt.is_empty() {
                 writeln!(
                     out,
-                    "Accepted in {ACCEPTED}, as they stand: {} imported today and installed                      nowhere drift looks, which the lock will not record. Only a package a                      commit adds blocks.",
+                    "Accepted in {ACCEPTED}, as they stand: {} imported today and installed nowhere \
+                     drift looks, which the lock will not record. Only a package a commit adds \
+                     blocks.",
                     counted(imports_debt.len() as u64, "package", "packages")
                 )
                 .map_err(said)?;

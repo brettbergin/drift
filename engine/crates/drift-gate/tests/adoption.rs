@@ -39,7 +39,8 @@ fn latin1(repo: &Repo, path: &str) {
 }
 
 /// A service as it is before drift: structlog installed and imported,
-/// two packages imported that are installed nowhere, a file that is
+/// three packages imported that are installed nowhere (one taken in
+/// by its name), a file that is
 /// not UTF-8, and a development manifest that names what no lock will
 /// record.
 fn service() -> Repo {
@@ -62,6 +63,11 @@ fn service() -> Repo {
     repo.write(
         "app/older.py",
         "import legacything\nfrom dusty import thing\n\n\ndef older():\n    return thing(legacything)\n",
+    );
+    // One taken in by its name, where it is used.
+    repo.write(
+        "app/lazy.py",
+        "import importlib\n\n\ndef lazy():\n    return importlib.import_module(\"lazything\").run()\n",
     );
     latin1(&repo, "app/cafe.py");
     repo.write("requirements.txt", "structlog==1.0\n");
@@ -106,7 +112,9 @@ fn a_folder_just_adopted_checks_clean_with_nothing_to_compare_with() {
     // What is imported and installed nowhere is accepted as it stands,
     // once a package, and said.
     assert!(
-        ran.out.contains("legacything") && ran.out.contains("dusty"),
+        ran.out.contains("legacything")
+            && ran.out.contains("dusty")
+            && ran.out.contains("lazything"),
         "{ran:?}"
     );
     let accepted = repo.read(".drift/accepted.toml");
@@ -114,7 +122,7 @@ fn a_folder_just_adopted_checks_clean_with_nothing_to_compare_with() {
         accepted
             .matches("requirement = \"Packages are imported where they are recorded\"")
             .count(),
-        2,
+        3,
         "{accepted}"
     );
     // Not what is installed, which the lock is to record.
@@ -133,7 +141,7 @@ fn a_folder_just_adopted_checks_clean_with_nothing_to_compare_with() {
     assert_eq!(ran.code, 0, "{ran:?}");
     let report = ran.json();
     assert_eq!(report["counts"]["blocking"], json!(0), "{report}");
-    assert_eq!(report["counts"]["accepted"], json!(2), "{report}");
+    assert_eq!(report["counts"]["accepted"], json!(3), "{report}");
     let ran = repo.check(&["check"]);
     assert_eq!(ran.code, 0, "{ran:?}");
     // And init again accepts nothing twice.
