@@ -17,6 +17,10 @@
 //! packages block (`[packages] unrecorded = "block"`, docs/flow.md, New
 //! packages), which it writes unless the folder says otherwise or
 //! `--unrecorded allow` is given.
+//! And each directory kept for someone else's code that the folder
+//! has today is listed in `ignore` ([`kept_for_others`]), so that the
+//! exemption is one an owner seals (docs/gate.md, What a check leaves
+//! out).
 
 use std::fmt::Write as _;
 use std::fs;
@@ -63,6 +67,12 @@ unless the folder says otherwise: a commit that adds a dependency
 .drift/effects.lock does not record is refused at its line of the
 manifest. Record what the manifests list with drift capabilities sync
 (and drift capabilities record NAME --none for one installed nowhere).
+
+And it lists in ignore each directory called node_modules, vendor,
+third_party or thirdparty the folder has today (\"vendor/**\"), so that
+what is left out as someone else's code is what an owner sealed: a
+directory of such a name made later is held wherever the folder's own
+code reaches it (docs/gate.md, What a check leaves out).
 
   --choose KIND=PLACE   the sanctioned way of a family: a function as
                         listed (cipher=app/security/crypto.py::seal),
@@ -643,7 +653,11 @@ fn kept_for_others(folder: &Path) -> Vec<String> {
     };
     let tracked = crate::git::Repo::discover(folder).and_then(|repo| {
         let top = fs::canonicalize(repo.root()).ok()?;
-        let sub = folder.strip_prefix(&top).ok()?.to_string_lossy().into_owned();
+        let sub = folder
+            .strip_prefix(&top)
+            .ok()?
+            .to_string_lossy()
+            .into_owned();
         let printed = repo
             .git_raw(&[
                 "ls-files",
@@ -946,7 +960,10 @@ pub fn run_init(
     }
     let kept_written = !kept.is_empty() && !options.dry_run;
     if kept_written {
-        edits.extend(kept.iter().map(|path| json!({"op": "ignore", "path": path})));
+        edits.extend(
+            kept.iter()
+                .map(|path| json!({"op": "ignore", "path": path})),
+        );
     }
     if !edits.is_empty() {
         run(

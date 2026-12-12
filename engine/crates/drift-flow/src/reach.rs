@@ -6,8 +6,10 @@
 //! out by nothing a person signed. It is **reached** when a file of
 //! the folder's own code, or a file reached so, imports it (the import
 //! names that one file) or makes a call worked out surely to be into
-//! it (by an import, or by where its language says names are: what
-//! `crate::census::sure` says of a call). A file reached is held as
+//! it (by an import, or by where its language says names are: Go's
+//! packages, Rust's paths, a constant in Ruby; what
+//! `crate::census::sure` says of such a call, and never a call told
+//! by its name alone). A file reached is held as
 //! the folder's own, whole. In Go a package is a folder, so the files
 //! beside one reached are reached with it.
 //!
@@ -32,7 +34,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
-use crate::graph::{Bounds, File, MANIFEST, Map};
+use crate::graph::{Bounds, File, MANIFEST, Map, Resolved};
 use crate::left::Left;
 
 /// Whether the file at `path`, of `family`, under the directory of a
@@ -119,14 +121,23 @@ pub fn left_reach(
                 continue;
             }
             let read = &files[from.file];
-            if crate::census::sure(target, &read.facts.calls[*call], &read.family) {
+            // By an import or by where the language says names are,
+            // and never by a name alone: a bare name only one function
+            // of the folder has is as likely a helper of the tests
+            // that happens to be called what a library's is.
+            let told = target.exact || matches!(target.resolved, Resolved::Import { .. });
+            if told && crate::census::sure(target, &read.facts.calls[*call], &read.family) {
                 to[from.file].insert(target.node.file);
             }
         }
     }
     // In Go a package is a folder: the files beside one, its tests
     // apart.
-    let folder = |path: &str| path.rfind('/').map_or("", |slash| &path[..slash]).to_string();
+    let folder = |path: &str| {
+        path.rfind('/')
+            .map_or("", |slash| &path[..slash])
+            .to_string()
+    };
     let mut beside: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (index, file) in files.iter().enumerate() {
         if could[index] && file.family == "go" && !file.path.ends_with("_test.go") {

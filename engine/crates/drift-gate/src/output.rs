@@ -72,7 +72,8 @@ pub struct LeftOut {
     /// the same).
     pub files: Vec<(String, String)>,
     /// Each file held though a name alone would leave it out, with the
-    /// file of the folder's own code that reaches it.
+    /// file of the folder's own code that reaches it: of a change,
+    /// where it touches either.
     pub judged: Vec<(String, String)>,
 }
 
@@ -95,13 +96,23 @@ impl LeftOut {
                         one[second].as_str()?.to_string(),
                     ))
                 })
-                .filter(|(file, _)| changed.is_none_or(|changed| changed.contains(file)))
                 .collect()
         };
+        let touched = |file: &String| changed.is_none_or(|changed| changed.contains(file));
+        let mut files = pairs(&said["listed"], "file", "rule");
+        files.retain(|(file, _)| touched(file));
+        // Held because of the change where the change touches the
+        // file, or the one that reaches it.
+        let mut judged = pairs(&said["judged"], "file", "by");
+        judged.retain(|(file, by)| touched(file) || touched(by));
         Self {
-            of: if changed.is_some() { "changed" } else { "folder" },
-            files: pairs(&said["listed"], "file", "rule"),
-            judged: pairs(&said["judged"], "file", "by"),
+            of: if changed.is_some() {
+                "changed"
+            } else {
+                "folder"
+            },
+            files,
+            judged,
         }
     }
 
@@ -158,7 +169,11 @@ impl LeftOut {
         let mut text = format!(
             "Left out of this check: {} {} {of} ({}).\n",
             self.files.len(),
-            if self.files.len() == 1 { "file" } else { "files" },
+            if self.files.len() == 1 {
+                "file"
+            } else {
+                "files"
+            },
             rules.join("; ")
         );
         if self.of == "changed" {
@@ -294,6 +309,29 @@ impl Report {
                 broken.line,
                 waiting_said(broken)
             );
+        }
+        // What the change touches that was not held: a pass says
+        // what it passed over.
+        if let Some(left_out) = self.left_out.as_ref().filter(|left| left.of == "changed") {
+            for (file, rule) in left_out.files.iter().take(MOST_LEFT_OUT) {
+                let _ = writeln!(text, "drift gate: left out: {file} ({rule})");
+            }
+            if !left_out.files.is_empty() {
+                let _ = writeln!(
+                    text,
+                    "drift gate: {} this change touches {} left out of the check \
+                     (drift check --staged --base HEAD says by which rule).",
+                    match left_out.files.len() {
+                        1 => "1 file".to_string(),
+                        n => format!("{n} files"),
+                    },
+                    if left_out.files.len() == 1 {
+                        "was"
+                    } else {
+                        "were"
+                    },
+                );
+            }
         }
         let counted = match (new.len(), waiting.len()) {
             (unsure, 0) => format!("{unsure} not sure"),

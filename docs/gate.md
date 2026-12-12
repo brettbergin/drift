@@ -222,6 +222,96 @@ status, with `--strict` or without. It is not compared with what is
 accepted or with the base either: what was not sure at the base and
 is surely broken now is new.
 
+## What a check leaves out
+
+A file is left out of a check only by a rule, and a pass says how many
+files the change touches were left out and by which. There are three
+rules, and only the first is a free pass:
+
+| Rule | What it leaves out | Who decided |
+|---|---|---|
+| `ignore` | A path the folder's `.drift/flow.toml` lists in `ignore` (docs/flow.md, A folder's own rules). Left out of every requirement over a capability, whatever calls it. | An owner: the file is sealed, and `drift gate seal` says an entry added to `ignore` as weaker. |
+| `name` | A file under a directory called `node_modules`, `vendor`, `third_party`, `thirdparty`, `.github`, `benches` or `benchsuite`, **while nothing of the folder's own code reaches it**. | Nobody: anyone can make a directory called `vendor`. |
+| `tests` | A file its language's pack calls a test (docs/flow.md, Tests are left out), **while nothing of the folder's own code reaches it**; unless the folder says `tests = true`, which holds them all. | Nobody. |
+
+**A name alone is no free pass.** Under a requirement over a
+capability (`capability`, `only_in`), a file the `name` or `tests`
+rule would leave out is held as the folder's own code, whole, once
+the folder's own code reaches it: a file of the folder's own code, or
+a file reached so, imports it (the import names that one file:
+`from app.vendor.client import fetch`, `require("./vendor/client")`),
+or makes a call worked out to be into it by an import or by where the
+language says names are (a Go package of the folder's own module, a
+Rust path, a constant in Ruby). A call told by its name alone never
+reaches anything. So a door put under `app/vendor/` or `tests/` and
+called from the application is refused where it stands, as it would be
+anywhere, and the refusal says why the file is held and how an owner
+opens it:
+
+```
+1. Assertion "one way to call out over HTTP" is broken at app/vendor/client.py:5:12
+   breaks: http (HTTP calls): http.client.HTTPSConnection is called here, outside app/net/client.py::request
+   why: http.client.HTTPSConnection reaches net.http (a door of the runtime); app/vendor/client.py is under vendor, which drift leaves out unless the folder's own code reaches it, and app/billing/ping.py does: do it the sanctioned way, or an owner lists the file under ignore in .drift/flow.toml and seals it
+   use: app.net.client.request, defined at app/net/client.py:5
+```
+
+What stays out with nothing signed:
+
+- **What nothing of the folder's own code reaches**: a vendored tree
+  nobody imports from the application by its path, a test that opens a
+  door for itself. A test that imports a test reaches nothing.
+- **A package kept where its language keeps packages**, which is what
+  the effects lock is for (docs/flow.md, Dependencies): a Go file
+  under `vendor/` (Go lets nothing import a path through `vendor`, so
+  what is there is what `go mod vendor` keeps); a Rust crate of its
+  own under such a directory (a `Cargo.toml` between the directory
+  and the file, as `cargo vendor` keeps one); a package under
+  `node_modules` asked for by its name (`require("left-pad")` is never
+  a file of the folder's; `require("./node_modules/x/index.js")` is).
+
+This is who imports what, looked up; nothing is inferred of what the
+file does, and what blocks in a file reached is what blocks in any
+file. It is stricter than drift was, in one way: **a commit that
+starts to reach** a file under such a name (a new import of a copy
+kept under `vendor/`, or of a helper under `tests/`) is held to that
+file's doors, which were not held before. What was reached already
+when the folder adopted the gate does not block: it was broken at the
+base too, and is listed as broken before. An owner opens a tree that
+is truly someone else's with `ignore = ["vendor/**"]`, sealed;
+`drift gate init` writes that for each `node_modules`, `vendor`,
+`third_party` and `thirdparty` directory the folder has when it
+adopts (Adopting it, below), so that a real vendored tree never
+blocks and a directory of such a name made later is not listed.
+
+Only a requirement over a capability leaves out by `ignore` and
+`name`. A requirement over paths or over the calls of a mark
+(`calls`, `only_in`) is checked in those files as anywhere, and
+leaves out tests alone.
+
+**What is left out is counted.** Against a base, the report says how
+many files the change touches were left out, by which rule, and which
+(the first 10 in words, all in JSON as `left_out`); with no base, how
+many of the whole folder. A hook that lets a commit through says the
+same on its own lines:
+
+```
+Left out of this check: 2 files this change touches (1 under a directory drift takes to be someone else's code or tooling, which nothing of the folder's own code reaches; 1 test files, which nothing of the folder's own code reaches).
+  app/vendor/client.py (name)
+  tests/test_client.py (tests)
+```
+
+```
+drift gate: left out: app/vendor/client.py (name)
+drift gate: left out: tests/test_client.py (tests)
+drift gate: 2 files this change touches were left out of the check (drift check --staged --base HEAD says by which rule).
+```
+
+What it does not see: a file reached only by a name made at run time
+(`importlib.import_module("app.vendor.client")`, a `require` of a
+string put together), a method of a value whose class is in a file
+nothing imports by name, and, in Ruby, a file that opens no constant
+the application sends to. Those pass, counted as left out.
+
 ## Exit status
 
 | Status | Means |
@@ -565,7 +655,17 @@ writes `[packages] unrecorded = "block"` to `.drift/flow.toml` unless
 the folder says otherwise or `--unrecorded allow` is given, and says
 to run `drift capabilities sync` to record what the manifests list
 (docs/flow.md, New packages). It does not accept what is unrecorded
-today: sync records it.
+today: sync records it. And it lists someone else's code kept in the
+folder today: for each directory called `node_modules`, `vendor`,
+`third_party` or `thirdparty` that holds a file git tracks or would
+(the outermost of each, at most six directories deep), it writes
+`"<directory>/**"` into `ignore`, unless the folder's rules list it
+already or say it is the folder's own (`"!app/vendor/**"`). That makes
+the exemption one an owner seals, and leaves a directory of such a
+name made later out of the list (What a check leaves out, above).
+Take an entry out before sealing if the directory is the folder's own
+code. `--dry-run` shows the entries and writes nothing; `--json` has
+them as `ignore`, and `ignore_written`.
 
 ```
 drift gate init [PATH] [--choose KIND=PLACE]... [--unrecorded block|allow]
@@ -860,6 +960,10 @@ from 1; columns are UTF-16 units, as the engine's are.
   ],
   "not_sure": [],
   "truncated": false,
+  "left_out": {"of": "changed", "files": 1,
+               "by_rule": {"ignore": 0, "name": 1, "tests": 0},
+               "listed": [{"file": "app/vendor/six.py", "rule": "name"}],
+               "judged": []},
   "seal": {"state": "sealed", "signer": "ada@example.com",
            "at": "2026-12-09T10:00:00Z", "serial": 3, "blocks": false,
            "why": null, "files": [], "changes": [], "since": null,
@@ -917,6 +1021,18 @@ from 1; columns are UTF-16 units, as the engine's are.
   the name called, and what to run (`drift capabilities confirm
   octokit net.http`). A requirement over a capability has
   `capability`, `only_in`, and `no_unrecorded` where it says it.
+  Added to `schema` 1.
+- `left_out` is what the check did not hold (What a check leaves
+  out, above), null where nothing was read: `{of, files, by_rule,
+  listed, judged}`. `of` is `changed` where the check is of a change
+  (what is staged or a commit, against a base: the files the change
+  touches) and `folder` otherwise (all of the folder's); `files` how
+  many were left out; `by_rule` how many by each rule, `{ignore, name,
+  tests}`; `listed` each as `{file, rule}`; and `judged` each file held
+  though a name alone, or its being a test, would leave it out, as
+  `{file, by}`, `by` being the file of the folder's own code that
+  reaches it (of a change: where it touches either). A later drift may
+  add rules to `by_rule` and to `rule` (a file not read at all).
   Added to `schema` 1.
 - `package` is there only for a new package (docs/flow.md, New
   packages): `{language, name}`, the dependency a manifest lists that
@@ -1112,7 +1228,7 @@ drift gate check-unchecked [PATH] [--json]
 
 | Hook | When git runs it | What drift does |
 |---|---|---|
-| `pre-commit` | `git commit`, before the message | `drift check --staged --base HEAD`. Says what is wrong early: assertions that are not sealed first, then what is broken, and of what drift is not sure of only what the change brings (the rest counted). When it lets the commit through it says a line for each thing the change brings that drift is not sure of, a line for each call it brings that would break once a person confirmed what its package reaches ("drift gate: not confirmed: app/x.rb:12 calls Octokit::Client#get, would break 'http' if octokit net.http were confirmed: drift capabilities confirm octokit net.http"), and one line that sums up ("drift gate (pre-commit): passed; 1 not sure and 1 not confirmed in this change"). `--no-verify` skips it. |
+| `pre-commit` | `git commit`, before the message | `drift check --staged --base HEAD`. Says what is wrong early: assertions that are not sealed first, then what is broken, and of what drift is not sure of only what the change brings (the rest counted). When it lets the commit through it says a line for each thing the change brings that drift is not sure of, a line for each call it brings that would break once a person confirmed what its package reaches ("drift gate: not confirmed: app/x.rb:12 calls Octokit::Client#get, would break 'http' if octokit net.http were confirmed: drift capabilities confirm octokit net.http"), a line for each file the change touches that was left out of the check with its rule ("drift gate: left out: app/vendor/six.py (name)"; What a check leaves out), and one line that sums up ("drift gate (pre-commit): passed; 1 not sure and 1 not confirmed in this change"). `--no-verify` skips it. |
 | `reference-transaction` | Whenever refs are about to change, whatever asked | **The hold.** Holds each branch about to move to the seal, and checks a commit the gate has not let through. Nothing on a command line skips it. |
 | `pre-push` | `git push`, before anything leaves | Checks what is about to leave that the gate never checked, its seal first. `git push --no-verify` skips it. |
 
@@ -1288,6 +1404,10 @@ not make it impossible on a machine the committer controls:
 - The ledger and `.git/drift/gate.json` are files anyone can write.
 - Commits on a detached `HEAD` are checked only when a branch is put
   on them, and a pushed tag only by `pre-push`.
+- A door in a file the check leaves out (What a check leaves out): one
+  under `vendor/` or in a test that the application reaches only by a
+  name made at run time. It passes, and the pass counts the file as
+  left out.
 
 The place nothing gets round is the repository everyone pushes to:
 `drift-check --commit` on a pull request's head, as a required check
@@ -1478,6 +1598,19 @@ gpgv --keyring ./drift.gpg "$name.sig" "$name"
 ```
 
 ## What it does not do yet
+
+- Hold a test, or a file under a directory left out by its name, that
+  the folder's own code reaches, under a requirement over the calls
+  of a mark (`calls`, `only_in`) or over paths: those leave out tests
+  as before (and are checked under `vendor/` as anywhere). Only a
+  requirement over a capability holds what is reached (What a check
+  leaves out). A family's kind (`calls = "cipher"`) is held as its
+  capability, and so is covered.
+- Accept, at `drift capabilities choose` or `gate init`, a break that
+  is in a test the folder's own code reaches, or one of a package's
+  name in a file under `vendor/` that it reaches: those are listed by
+  `drift check` as broken and block no commit that does not touch
+  them (they were broken at the base); `drift gate accept` takes them.
 
 - Run alone on a macOS CI runner: each release has `drift-check` by
   itself for Linux; on a Mac it is in the app.

@@ -139,7 +139,11 @@ fn a_door_under_a_directory_left_out_by_its_name_is_held_once_the_folders_code_i
         let tests: Vec<&str> = if tests { vec![door.as_str()] } else { vec![] };
         let left = left_of(&files, "", &tests);
         assert_eq!(
-            breaks(&files, &only("http", &["app/net/client.py::request"]), &left),
+            breaks(
+                &files,
+                &only("http", &["app/net/client.py::request"]),
+                &left
+            ),
             [format!("{door}:5 http.client.HTTPSConnection blocks")],
             "{dir}"
         );
@@ -149,7 +153,11 @@ fn a_door_under_a_directory_left_out_by_its_name_is_held_once_the_folders_code_i
         let files = folder(&[("app/net/client.py", CLIENT), (&door, DOOR)]);
         let left = left_of(&files, "", &tests);
         assert_eq!(
-            breaks(&files, &only("http", &["app/net/client.py::request"]), &left),
+            breaks(
+                &files,
+                &only("http", &["app/net/client.py::request"]),
+                &left
+            ),
             Vec::<String>::new(),
             "{dir}, not imported"
         );
@@ -176,7 +184,11 @@ fn what_the_sealed_rules_list_in_ignore_is_left_out_though_the_folders_code_impo
     ]);
     let left = left_of(&files, "ignore = [\"app/vendor/**\"]\n", &[]);
     assert_eq!(
-        breaks(&files, &only("http", &["app/net/client.py::request"]), &left),
+        breaks(
+            &files,
+            &only("http", &["app/net/client.py::request"]),
+            &left
+        ),
         Vec::<String>::new()
     );
     assert_eq!(left.by("app/vendor/client.py"), Some(LeftBy::Ignore));
@@ -190,7 +202,11 @@ fn what_the_sealed_rules_list_in_ignore_is_left_out_though_the_folders_code_impo
     ]);
     let left = left_of(&files, "ignore = [\"tests/**\"]\n", &["tests/client.py"]);
     assert_eq!(
-        breaks(&files, &only("http", &["app/net/client.py::request"]), &left),
+        breaks(
+            &files,
+            &only("http", &["app/net/client.py::request"]),
+            &left
+        ),
         Vec::<String>::new()
     );
 }
@@ -256,7 +272,11 @@ fn a_test_that_opens_a_door_of_its_own_is_left_out_and_one_the_app_imports_is_no
     ];
     let left = left_of(&files, "", &tests);
     assert_eq!(
-        breaks(&files, &only("http", &["app/net/client.py::request"]), &left),
+        breaks(
+            &files,
+            &only("http", &["app/net/client.py::request"]),
+            &left
+        ),
         ["app/tests/factories.py:5 http.client.HTTPSConnection blocks"]
     );
     assert!(left.out("app/tests/test_client.py"));
@@ -393,6 +413,32 @@ fn in_ruby_a_constant_the_app_sends_to_is_the_folders_wherever_it_is_opened() {
 }
 
 #[test]
+fn a_bare_name_only_a_test_has_is_not_a_reach() {
+    // `sign_in` is the framework's; a helper of the tests happens to
+    // be called the same, and is the one function of that name.
+    let files = folder(&[
+        (
+            "app/net.rb",
+            "require \"net/http\"\n\nmodule Net2\n  def self.request(uri)\n    Net::HTTP.get(uri)\n  end\nend\n",
+        ),
+        (
+            "app/sessions.rb",
+            "class Sessions\n  def create(user)\n    sign_in(user)\n  end\nend\n",
+        ),
+        (
+            "spec/support/login.rb",
+            "require \"net/http\"\n\ndef sign_in(user)\n  Net::HTTP.get(user)\nend\n",
+        ),
+    ]);
+    let left = left_of(&files, "", &["spec/support/login.rb"]);
+    assert_eq!(
+        breaks(&files, &only("http", &["app/net.rb"]), &left),
+        Vec::<String>::new()
+    );
+    assert_eq!(left.by("spec/support/login.rb"), Some(LeftBy::Tests));
+}
+
+#[test]
 fn a_directory_the_folder_says_is_its_own_is_held_whether_or_not_anything_imports_it() {
     let files = folder(&[
         ("app/net/client.py", CLIENT),
@@ -400,7 +446,11 @@ fn a_directory_the_folder_says_is_its_own_is_held_whether_or_not_anything_import
     ]);
     let left = left_of(&files, "ignore = [\"!app/vendor/**\"]\n", &[]);
     assert_eq!(
-        breaks(&files, &only("http", &["app/net/client.py::request"]), &left),
+        breaks(
+            &files,
+            &only("http", &["app/net/client.py::request"]),
+            &left
+        ),
         ["app/vendor/client.py:5 http.client.HTTPSConnection blocks"]
     );
     assert_eq!(left.by("app/vendor/client.py"), None);
@@ -416,7 +466,11 @@ fn what_is_left_out_is_counted_by_the_rule_that_leaves_it_out() {
         ("generated/api.py", DOOR),
         ("tests/test_api.py", DOOR),
     ]);
-    let left = left_of(&files, "ignore = [\"generated/**\"]\n", &["tests/test_api.py"]);
+    let left = left_of(
+        &files,
+        "ignore = [\"generated/**\"]\n",
+        &["tests/test_api.py"],
+    );
     let by: Vec<(String, Option<LeftBy>)> = files
         .iter()
         .map(|file| (file.path.clone(), left.by(&file.path)))
