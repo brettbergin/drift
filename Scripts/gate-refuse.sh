@@ -719,6 +719,10 @@ setup "the owner's seal of the lock" owner_seals
 git add -A
 setup "requests, recorded and sealed, was refused" git commit -q -m "rates, with requests: recorded and sealed"
 setup "gate status after the adoption is not 0" "$check" gate status
+# What stood at the adoption is debt, whatever the rule: a check with
+# nothing to compare with passes (docs/gate.md, "After it, drift check
+# exits 0").
+setup "a check of the adopted folder, with nothing to compare with, is not 0" "$check" check
 cd "$work" || exit 1
 cp -R -p "$shop" "$template" || exit 1
 

@@ -488,6 +488,13 @@ machinery finds it (`loaded`).
 Only what a commit adds blocks. A package not recorded is one break a
 package, whichever file imports it, so a package the folder imported
 before the rule is the same break before and after, and never new;
+`drift gate init`, where it writes the rule, accepts each such package
+that is installed nowhere drift looks in `.drift/accepted.toml`, so
+that a check with nothing to compare with passes too once the lock is
+written (docs/gate.md, drift gate init). A package only a one way's
+place imports cannot stand broken at adoption: the lock is written
+from where it is imported then, and one imported outside those places
+is held to none;
 the other two are a break a file. To open one that is meant: `drift
 gate accept FINGERPRINT --why ...` (that file, that package), or
 `drift capabilities sync`, which writes the lock again (a package

@@ -1055,8 +1055,9 @@ Encryption (cipher): 4 ways, 10 uses
   as `flow.census_propose` gives it), the entries accepted
   (`accepted`), `dry_run`, whether an assertion was `written`, whether
   new packages block (`new_packages`: `block` or `allow`), whether
-  that was written now (`new_packages_written`), and what is held of
-  imports (`imports`, `imports_written`).
+  that was written now (`new_packages_written`), what is held of
+  imports (`imports`, `imports_written`), and the imports accepted as
+  they stand (`imports_accepted`, entries as `accepted`).
 - A choice that names a place where no call of the family is made, a
   family nothing calls, or rules or an accepted file that cannot be
   read, is exit 2, and nothing is written: one bad choice among
@@ -1067,7 +1068,15 @@ every site a check holds, and so also the sites in a file a name or
 its being a test would leave out that the folder's own code reaches
 (What a check leaves out): a test runner a script of the folder's
 imports, and what that runner imports in turn. What is accepted is
-worked out as the check works it out, from the same files. A new call
+worked out as the check works it out, from the same files. Where it
+writes `[packages] imports`, it accepts as well each package the
+folder's own code imports today that `drift capabilities sync` will not
+record, being in no lock and installed nowhere drift looks: once a
+package, as the check breaks once a package, so that after `drift
+capabilities sync` a check with nothing to compare with passes and only
+a package a commit adds blocks. A package that is installed is left for
+the lock to record, and a folder that already says `imports` is
+accepted nothing: `drift gate accept` is for that. A new call
 of a cipher anywhere else exits 1 and says the message: "One way to
 encrypt: use app.security.crypto.seal". Commit both files.
 

@@ -78,8 +78,10 @@ otherwise: the folder's own code may not import a package the lock
 does not record; nor, outside the places of a capability's one way, a
 package the lock records only in them. A package used in one file
 that is no one way's place may still be imported elsewhere: --imports
-places holds that one to its file too. Where a held package is
-imported is written to the lock by drift capabilities sync
+places holds that one to its file too. A package imported today that
+is installed nowhere drift looks is accepted as it stands
+(.drift/accepted.toml): only one a commit adds blocks. Where a held
+package is imported is written to the lock by drift capabilities sync
 (imported_in), and sealed with it (docs/capabilities.md, Imports of a
 package).
 
@@ -582,6 +584,68 @@ fn rfc3339(seconds: u64) -> String {
     )
 }
 
+/// The imports that stand where a folder comes to hold its imports
+/// (`[packages] imports`, written just now): each package the folder's
+/// own code imports that `drift capabilities sync` would not record,
+/// being in no lock and installed nowhere drift looks, as the entry
+/// that accepts it. Once a package, as the check breaks once a package;
+/// a package that is installed is left for the lock to record.
+fn imports_standing(
+    engine: &mut Engine,
+    workspace: u64,
+    by: &str,
+    at: &str,
+) -> Result<Vec<Accepted>, String> {
+    let check = run(engine, "arch.start", json!({"workspace": workspace}))?["check"]
+        .as_u64()
+        .ok_or("arch.start gave no check")?;
+    run(engine, "arch.wait", json!({"check": check}))?;
+    let checked = run(engine, "arch.poll", json!({"check": check}))?;
+    let standing: Vec<&Value> = each(&checked["broken"])
+        .iter()
+        .filter(|broken| {
+            broken["package"]["import"] == json!("unrecorded") && broken["accepted"] != json!(true)
+        })
+        .collect();
+    if standing.is_empty() {
+        return Ok(Vec::new());
+    }
+    // What the lock would say, were it written now: nothing is.
+    let read = run(
+        engine,
+        "flow.packages_start",
+        json!({"workspace": workspace, "recording": true}),
+    )?["packages"]
+        .as_u64()
+        .ok_or("flow.packages_start gave no read")?;
+    run(engine, "flow.packages_wait", json!({"packages": read}))?;
+    let would = run(
+        engine,
+        "flow.lock_write",
+        json!({"workspace": workspace, "packages": read, "dry_run": true}),
+    )?;
+    let unknown: Vec<&str> = each(&would["unknown"]).iter().map(word).collect();
+    Ok(standing
+        .into_iter()
+        .filter(|broken| unknown.contains(&word(&broken["package"]["name"])))
+        .map(|broken| Accepted {
+            fingerprint: word(&broken["fingerprint"]).to_string(),
+            requirement: Some(word(&broken["requirement"]).to_string()),
+            by: Some(by.to_string()),
+            at: Some(at.to_string()),
+            why: Some(format!(
+                "imports {}, there before the folder held its imports (gate init)",
+                word(&broken["package"]["name"])
+            )),
+            place: Some(format!(
+                "{}:{}",
+                word(&broken["file"]),
+                broken["at"]["line"].as_u64().unwrap_or(0) + 1
+            )),
+        })
+        .collect())
+}
+
 /// Who accepts: git's `user.name` in the folder, else who git is told
 /// the author is, else who is logged in.
 pub(crate) fn who(folder: &Path) -> String {
@@ -1067,6 +1131,28 @@ pub fn run_init(
         }
         fs::write(&accepted_path, &accepted_after).map_err(|why| format!("{ACCEPTED}: {why}"))?;
     }
+    // Where this wrote that the folder holds its imports: what is
+    // imported today that the lock will not record stands, accepted as
+    // the breaks of a new assertion are. Worked out as the check works
+    // it out, now that the rule is written.
+    let imports_debt = if imports_written && imports.holds() {
+        imports_standing(&mut engine, workspace, &by, &at)?
+    } else {
+        Vec::new()
+    };
+    if !imports_debt.is_empty() {
+        let had = if write_it {
+            accepted_after.as_str()
+        } else {
+            accepted_before.as_str()
+        };
+        let with =
+            accepted::append(had, &imports_debt).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+        if let Some(parent) = accepted_path.parent() {
+            fs::create_dir_all(parent).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+        }
+        fs::write(&accepted_path, with).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+    }
 
     // Whether the folder's assertions are sealed: what was written
     // then waits for an owner's seal.
@@ -1101,6 +1187,7 @@ pub fn run_init(
             "unread_written": unread_written,
             "imports": imports.word(),
             "imports_written": imports_written,
+            "imports_accepted": imports_debt,
             "ignore": kept,
             "ignore_written": kept_written,
             "waits_for_seal": ((write_it && !proposals.is_empty())
@@ -1241,6 +1328,23 @@ pub fn run_init(
                 }
             )
             .map_err(said)?;
+            if !imports_debt.is_empty() {
+                writeln!(
+                    out,
+                    "Accepted in {ACCEPTED}, as they stand: {} imported today and installed                      nowhere drift looks, which the lock will not record. Only a package a                      commit adds blocks.",
+                    counted(imports_debt.len() as u64, "package", "packages")
+                )
+                .map_err(said)?;
+                for one in &imports_debt {
+                    writeln!(
+                        out,
+                        "  {} {}",
+                        one.place.as_deref().unwrap_or_default(),
+                        one.why.as_deref().unwrap_or_default()
+                    )
+                    .map_err(said)?;
+                }
+            }
         } else {
             writeln!(
                 out,
