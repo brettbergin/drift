@@ -392,6 +392,14 @@ pub enum Edit {
         /// Whether it blocks.
         block: bool,
     },
+    /// What the folder holds of where its own code imports a package:
+    /// `imports = "places"` or `"recorded"` in `[packages]`
+    /// (`crate::imports`); `allow` takes the line out (and the table,
+    /// if that leaves it empty).
+    Imports {
+        /// `places`, `recorded`, or `allow`.
+        hold: String,
+    },
     /// Says a path is not the folder's own code: adds it to `ignore`,
     /// after the last entry there. Nothing if it is there already.
     Ignore {
@@ -507,6 +515,15 @@ fn apply(document: &mut DocumentMut, change: &Edit) -> Result<(), String> {
                 ));
             }
             table_value(document, "check", key, block.then(|| Value::from("block")))?;
+        }
+        Edit::Imports { hold } => {
+            let hold = crate::imports::Imports::of(hold)
+                .ok_or_else(|| format!("imports is \"{hold}\": it is places, recorded or allow"))?;
+            packages_value(
+                document,
+                "imports",
+                (hold != crate::imports::Imports::Allow).then(|| Value::from(hold.word())),
+            )?;
         }
         Edit::Ignore { path } => {
             let path = path.trim();

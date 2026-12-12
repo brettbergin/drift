@@ -67,6 +67,7 @@ mod facts;
 pub mod families;
 mod graph;
 mod held;
+pub mod imports;
 pub mod lasting;
 mod layout;
 mod left;
@@ -117,12 +118,13 @@ pub use graph::{
     manifest_of, paths, paths_with,
 };
 pub use held::{Carrying, Holding, SanctionedWay, Unconfirmed, check_capabilities};
+pub use imports::{ImportBreak, ImportKind, Imports, PACKAGE_IMPORTS, check_imports};
 pub use lasting::Lasting;
 pub use layout::{Layout, Said, Space, SpaceKind};
 pub use left::{KEPT_FOR_OTHERS, LISTED_LAST, Left, LeftBy, LeftIn, TOOLING};
 pub use lock::{
     LOCK, LOCK_LAYOUT, LOCK_LAYOUT_BEFORE_CONFIRMED, Lock, LockChanges, Locked, LockedEffect,
-    LockedHow, LockedName,
+    LockedHow, LockedName, MOST_PLACES,
 };
 pub use lookalike::{
     BANDS, BODY_WEIGHT, CALLEES_WEIGHT, CapabilityLookalikes, EFFECTS_WEIGHT, HASHES,

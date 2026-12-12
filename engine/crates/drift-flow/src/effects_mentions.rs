@@ -1123,7 +1123,23 @@ impl Doors {
                 full = format!("{}.{full}", chain(on)?);
             }
         }
-        let holder = spellings(&full).find_map(|full| named.holders.get(full))?;
+        let Some(holder) = spellings(&full).find_map(|full| named.holders.get(full)) else {
+            // A module that holds no door of the table, taken in by its
+            // name written out: it has no effect to say, and is kept
+            // for what holds a package to the places it is imported
+            // (`crate::imports`), which asks which package it is of.
+            // Nothing that goes by a mention's effects reads it.
+            return (self.told == Told::Imports).then(|| Found {
+                kind: MentionKind::Loaded,
+                effects: Vec::new(),
+                module,
+                name: String::new(),
+                holds: Vec::new(),
+                by: said,
+                sure: true,
+                unsure: "",
+            });
+        };
         Some(Found {
             by: said,
             ..Found::of_holder(holder, MentionKind::Loaded, true, "")

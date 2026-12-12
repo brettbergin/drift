@@ -229,6 +229,26 @@ as the engine finds them (docs/flow.md, Architecture rules):
   breaks it too: "unrecorded package NAME: run drift capabilities
   sync". The base is checked with the lock as it is now, so recording
   a package does not make what already called it new.
+- **A package imported where it is not recorded** (where the folder
+  says `[packages] imports`, which `drift gate init` writes as
+  `"recorded"`; docs/capabilities.md, Imports of a package): an import,
+  in the folder's own code, of a package `.drift/effects.lock` has no
+  entry of; or of one the lock records as imported only in the places
+  of a capability's one way, outside them; or, only where an owner opted into `"places"`, of
+  one the lock records in a single file, in another (under
+  `"recorded"` a package used in one file that is no one way's place
+  can spread to others). It is one place, the
+  import's line, and it blocks whatever the package does and whether
+  or not anything of it is called:
+
+  ```
+  1. Assertion "Packages are imported where they are recorded" is broken at app/billing/charge.py:1:1
+     Packages are imported where they are recorded: app/billing/charge.py:1 imports requests, which .drift/effects.lock records only in app/rates.py: use what app/rates.py offers; or an owner accepts it (drift gate accept), or records where it is imported again (drift capabilities sync), and seals
+  ```
+
+  The base is checked with the lock as it is now, and a package not
+  recorded is one break a package, so what the folder imported before
+  is never new. With this said, every file is read at each check.
 - **A new package** (where the folder says `[packages] unrecorded =
   "block"`, which `drift gate init` writes; docs/flow.md, New
   packages): a dependency a manifest lists that `.drift/effects.lock`
@@ -950,7 +970,16 @@ writes `[packages] unrecorded = "block"` to `.drift/flow.toml` unless
 the folder says otherwise or `--unrecorded allow` is given, and says
 to run `drift capabilities sync` to record what the manifests list
 (docs/flow.md, New packages). It does not accept what is unrecorded
-today: sync records it. And it lists someone else's code kept in the
+today: sync records it. It holds packages to where they are imported
+too: it writes `[packages] imports = "recorded"` unless the folder
+says otherwise or `--imports places` or `--imports allow` is given
+(docs/capabilities.md, Imports of a package). Under `recorded` a
+package used in one file that is no one way's place can spread to
+other files; `--imports places` is the opt-in that holds it to that
+file; what is imported today
+stands, since only an import a commit adds is new, and `drift
+capabilities sync` writes where each package is imported into the
+lock. `--json` has it as `imports`, and `imports_written`. And it lists someone else's code kept in the
 folder today: for each directory called `node_modules`, `vendor`,
 `third_party` or `thirdparty` that holds a file git tracks or would
 (the outermost of each, at most six directories deep), it writes
@@ -964,6 +993,7 @@ them as `ignore`, and `ignore_written`.
 
 ```
 drift gate init [PATH] [--choose KIND=PLACE]... [--unrecorded block|allow]
+                      [--imports places|recorded|allow]
                       [--dry-run] [--all] [--json] [--packs DIR] [--grammars DIR]
 ```
 
@@ -1021,8 +1051,9 @@ Encryption (cipher): 4 ways, 10 uses
   `flow.census_poll` gives them), each choice's proposal (`proposals`,
   as `flow.census_propose` gives it), the entries accepted
   (`accepted`), `dry_run`, whether an assertion was `written`, whether
-  new packages block (`new_packages`: `block` or `allow`), and whether
-  that was written now (`new_packages_written`).
+  new packages block (`new_packages`: `block` or `allow`), whether
+  that was written now (`new_packages_written`), and what is held of
+  imports (`imports`, `imports_written`).
 - A choice that names a place where no call of the family is made, a
   family nothing calls, or rules or an accepted file that cannot be
   read, is exit 2, and nothing is written: one bad choice among
@@ -1866,7 +1897,9 @@ drift's, `digest`, `missing`: what cannot be read of them, or null),
 asked for), `recheck_skipped`, `environment_ignored` (the names),
 `unconfirmed_packages`
 (how many, or null where the lock or the packs cannot be read),
-`new_packages` (`block` or `allow`), `unrecorded_dependencies` (how
+`new_packages` (`block` or `allow`), `imports` (`places`, `recorded`
+or `allow`: what the folder holds of where a package is imported),
+`unrecorded_dependencies` (how
 many, or null where the lock cannot be read), `exit`. Where there is no
 checkout, `--json` still writes an object, with `repository` null and
 `problem` saying why, and exits 2: a program can tell a folder that
@@ -1935,6 +1968,14 @@ said there under "What it will not do": a string worked out as the
 program runs, `exec` and `eval` are said as not sure and do not
 block; a method of a value whose type was only annotated is not sure
 as before.
+
+A package is held at its import, where the folder holds its imports
+(docs/capabilities.md, "Imports of a package"). What that leaves: a
+package imported in several files outside any one way's places before
+it was recorded may be imported in a new file (what it does there is
+the lock's to say, once a person confirms or claims it); a second
+function written in a file that imports the package already is no
+import; and Ruby's gems are not told by an import at all.
 
 **CI is the hold.** The place nothing here gets round is the
 repository everyone pushes to: `drift-check --commit` on a pull

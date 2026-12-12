@@ -186,6 +186,10 @@ pub struct Status {
     /// Whether such a dependency blocks a commit: the folder says
     /// `[packages] unrecorded = "block"`.
     pub unrecorded_blocks: bool,
+    /// What the folder holds of where its own code imports a package
+    /// (`[packages] imports`; docs/capabilities.md, Imports of a
+    /// package).
+    pub imports: drift_flow::Imports,
     /// The language packs the hooks read.
     pub resources: Reads,
     /// How many lines of the ledger do not count here: judged with
@@ -282,7 +286,7 @@ fn reads(installed: Option<&Installed>, hooks: &[Hook]) -> Reads {
 /// What the folder at `root`'s manifests list that its lock does not
 /// record, each as `file:line name`, and whether the folder holds new
 /// packages.
-fn new_packages(root: &Path) -> (Vec<String>, bool) {
+fn new_packages(root: &Path) -> (Vec<String>, bool, drift_flow::Imports) {
     let project = fs::read_to_string(root.join(crate::check::ASSERTIONS))
         .ok()
         .and_then(|text| drift_flow::Project::parse(&text).ok());
@@ -297,7 +301,12 @@ fn new_packages(root: &Path) -> (Vec<String>, bool) {
         .collect();
     (
         said,
-        project.is_some_and(|project| project.unrecorded_blocks()),
+        project
+            .as_ref()
+            .is_some_and(drift_flow::Project::unrecorded_blocks),
+        project
+            .as_ref()
+            .map_or(drift_flow::Imports::Allow, drift_flow::Project::imports),
     )
 }
 
@@ -374,7 +383,7 @@ fn look(repo: &Repo) -> Result<Status, String> {
     let away = installed
         .as_ref()
         .is_some_and(|installed| !same(Path::new(&installed.hooks), &hooks_dir));
-    let (unrecorded, unrecorded_blocks) = new_packages(repo.root());
+    let (unrecorded, unrecorded_blocks, imports) = new_packages(repo.root());
     let hooks: Vec<Hook> = HOOKS.iter().map(|name| hook(&hooks_dir, name)).collect();
     let resources = reads(installed.as_ref(), &hooks);
     let packs = resources.mark();
@@ -396,6 +405,7 @@ fn look(repo: &Repo) -> Result<Status, String> {
         unconfirmed: waiting(repo.root()),
         unrecorded,
         unrecorded_blocks,
+        imports,
         resources,
         rechecked: None,
         ignored: Vec::new(),
@@ -616,6 +626,7 @@ impl Status {
             "unconfirmed_packages": self.unconfirmed.as_ref().map(Vec::len),
             "unrecorded_dependencies": self.unrecorded.len(),
             "new_packages": if self.unrecorded_blocks { "block" } else { "allow" },
+            "imports": self.imports.word(),
             "exit": if self.ok() { EXIT_CLEAN } else { EXIT_BLOCKED },
         })
     }
@@ -880,6 +891,25 @@ impl Status {
                      --none"
                 }
             );
+        }
+        match self.imports {
+            drift_flow::Imports::Allow => {}
+            drift_flow::Imports::Recorded => {
+                let _ = writeln!(
+                    text,
+                    "Packages are held to where they are imported: one .drift/effects.lock does \
+                     not record, or records only in the places of a capability's one way, may \
+                     not be imported elsewhere."
+                );
+            }
+            drift_flow::Imports::Places => {
+                let _ = writeln!(
+                    text,
+                    "Packages are held to where they are imported: one .drift/effects.lock does \
+                     not record, or records only in the places of a capability's one way or in \
+                     one file, may not be imported elsewhere."
+                );
+            }
         }
         text
     }

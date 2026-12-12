@@ -9,8 +9,3 @@
 # a case that is let through and is not here fails the suite. Do not
 # add a line to get green: a new false pass is a regression, or a new
 # case that belongs with a finding and a reason.
-pkg-requests-post            1
-pkg-requests-session         1
-pkg-urllib3-poolmanager      1
-pkg-axios-ts                 1
-dep-transitive               6

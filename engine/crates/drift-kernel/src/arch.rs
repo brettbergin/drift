@@ -74,11 +74,15 @@ fn check_folder(
     lasting: Option<Arc<dyn drift_flow::Lasting>>,
     shared: &Shared,
 ) {
-    let (requirements, unrecorded_blocks): (Vec<Requirement>, bool) =
+    let (requirements, unrecorded_blocks, imports): (Vec<Requirement>, bool, drift_flow::Imports) =
         match fs::read_to_string(root.join(PROJECT)) {
-            Err(_) => (Vec::new(), false),
+            Err(_) => (Vec::new(), false, drift_flow::Imports::Allow),
             Ok(text) => match Project::parse(&text) {
-                Ok(project) => (project.requirements().to_vec(), project.unrecorded_blocks()),
+                Ok(project) => (
+                    project.requirements().to_vec(),
+                    project.unrecorded_blocks(),
+                    project.imports(),
+                ),
                 Err(why) => {
                     shared.finish(|progress| progress.problems.push(format!("{PROJECT}: {why}")));
                     return;
@@ -102,7 +106,9 @@ fn check_folder(
         lock_problems = problems;
         new_packages = drift_flow::new_package_breaks(&listed, lock.as_ref());
     }
-    if requirements.is_empty() {
+    // Where the folder holds its imports, its files are read though it
+    // requires nothing else.
+    if requirements.is_empty() && !imports.holds() {
         let summary: Vec<Value> = if unrecorded_blocks {
             vec![new_packages_summary(new_packages.len())]
         } else {
@@ -284,6 +290,67 @@ fn check_folder(
         checked.broken = broken;
         checked.problems.extend(held.problems);
     }
+    // The packages imported where they may not be, where the folder
+    // holds its imports (`drift_flow::imports`): a lookup of each
+    // file's imports in the lock and the requirements' places, with no
+    // package read. One a requirement's places hold breaks that
+    // requirement, and is counted with it.
+    let mut import_breaks: Vec<drift_flow::Broken> = Vec::new();
+    if imports.holds() {
+        let (lock, wrong) = crate::flow_packages::lock_of(root);
+        for problem in wrong {
+            if !lock_problems.contains(&problem) && !problems.contains(&problem) {
+                problems.push(problem);
+            }
+        }
+        // The packages the runtime's table speaks for.
+        let tabled: std::collections::BTreeSet<String> = every
+            .iter()
+            .flat_map(|catalog| &catalog.effects)
+            .filter(|door| door.native && !door.module.is_empty())
+            .map(|door| door.module.clone())
+            .collect();
+        let found = drift_flow::check_imports(
+            &read,
+            &drift_flow::imports::Holding {
+                hold: imports,
+                lock: lock.as_ref(),
+                requirements: &requirements,
+                left: &left,
+                folder: Some(root),
+                tabled: &tabled,
+                read: &|path| {
+                    unsaved
+                        .get(path)
+                        .cloned()
+                        .or_else(|| fs::read_to_string(root.join(path)).ok())
+                },
+            },
+        );
+        for one in found {
+            if one.requirement == drift_flow::PACKAGE_IMPORTS {
+                import_breaks.push(one);
+            } else {
+                // After the requirement's other breaks.
+                let after = checked
+                    .broken
+                    .iter()
+                    .rposition(|had| had.requirement == one.requirement)
+                    .map_or(checked.broken.len(), |at| at + 1);
+                checked.broken.insert(after, one);
+            }
+        }
+        if !over_capabilities && !of_families {
+            // In the order the requirements are written.
+            let order = |name: &str| {
+                requirements
+                    .iter()
+                    .position(|requirement| requirement.name == name)
+                    .unwrap_or(usize::MAX)
+            };
+            checked.broken.sort_by_key(|one| order(&one.requirement));
+        }
+    }
     // The line of each hop, from the few files the paths go through.
     let mut texts: HashMap<String, Option<String>> = HashMap::new();
     for hop in checked
@@ -291,9 +358,11 @@ fn check_folder(
         .iter_mut()
         .filter_map(|broken| match &mut broken.breaks {
             Breaks::Path(path) => Some(&mut path.hops),
-            Breaks::Call { .. } | Breaks::Capability(_) | Breaks::Package(_) | Breaks::Way(_) => {
-                None
-            }
+            Breaks::Call { .. }
+            | Breaks::Capability(_)
+            | Breaks::Package(_)
+            | Breaks::Import(_)
+            | Breaks::Way(_) => None,
         })
         .flatten()
     {
@@ -356,6 +425,17 @@ fn check_folder(
         summary.push(new_packages_summary(new_packages.len()));
         checked.broken.append(&mut new_packages);
         problems.append(&mut lock_problems);
+    }
+    // Then the packages imported where no requirement's places hold
+    // them.
+    if imports.holds() {
+        summary.push(json!({
+            "name": drift_flow::PACKAGE_IMPORTS,
+            "packages": "imports",
+            "imports": imports.word(),
+            "broken": import_breaks.len(),
+        }));
+        checked.broken.append(&mut import_breaks);
     }
     problems.extend(readers.take_problems());
     problems.extend(languages.take_problems());
@@ -677,6 +757,17 @@ fn found(
                     entry["package"] = json!({
                         "language": package.language,
                         "name": package.name,
+                    });
+                }
+                Breaks::Import(import) => {
+                    // A place, with no path: the import's line. As a
+                    // new package is said, and why it may not be here.
+                    entry["package"] = json!({
+                        "language": import.language,
+                        "name": import.name,
+                        "import": import.kind,
+                        "places": import.places,
+                        "loaded": import.loaded,
                     });
                 }
             }

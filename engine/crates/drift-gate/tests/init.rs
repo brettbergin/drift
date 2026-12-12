@@ -41,10 +41,13 @@ fn app() -> Repo {
 
 const SEAL: &str = "cipher=app/security/crypto.py::seal";
 
-/// The switches are all that is written without a choice: new
-/// packages (`[packages] unrecorded = "block"`), and what drift
-/// cannot read (`[check] unread = "block"`), the owner's defaults.
-const SWITCH: &str = "[packages]\nunrecorded = \"block\"\n\n[check]\nunread = \"block\"\n";
+/// The switches are all that is written without a choice (the owner's
+/// defaults): new packages block (`[packages] unrecorded = "block"`),
+/// packages are held to where they are imported (`imports =
+/// "recorded"`), and what drift cannot read blocks (`[check] unread =
+/// "block"`).
+const SWITCH: &str =
+    "[packages]\nunrecorded = \"block\"\nimports = \"recorded\"\n\n[check]\nunread = \"block\"\n";
 
 #[test]
 fn the_census_is_printed_and_only_new_packages_are_held_without_a_choice() {

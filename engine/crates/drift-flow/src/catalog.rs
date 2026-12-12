@@ -402,6 +402,10 @@ struct PackagesFile {
     /// not record breaks "New packages are recorded"; `allow`, or
     /// left out: it does not.
     unrecorded: Option<String>,
+    /// What the folder holds of where its own code imports a package
+    /// (`crate::imports`): `recorded`, `places`, or `allow`; left out,
+    /// it is allow.
+    imports: Option<String>,
 }
 
 /// What is wrong with `text` as TOML, in one line: the line it is on,
@@ -533,6 +537,9 @@ pub struct Project {
     unrecorded: Option<bool>,
     /// What it holds a check itself to (`[check]`).
     holds: Holds,
+    /// What it holds of where its own code imports a package
+    /// (`[packages] imports`); None where it does not say.
+    imports: Option<crate::imports::Imports>,
 }
 
 /// `file` as a requirement, if it can mean something.
@@ -813,6 +820,17 @@ impl Project {
                 unsupported: holds("unsupported", file.check.unsupported.as_deref())?,
                 truncated: holds("truncated", file.check.truncated.as_deref())?,
             },
+            imports: match file.packages.imports.as_deref().map(str::trim) {
+                None => None,
+                Some(word) => match crate::imports::Imports::of(word) {
+                    Some(imports) => Some(imports),
+                    None => {
+                        return Err(format!(
+                            "[packages] imports is \"{word}\": it is places, recorded or allow"
+                        ));
+                    }
+                },
+            },
         })
     }
 
@@ -830,6 +848,20 @@ impl Project {
     #[must_use]
     pub fn unrecorded_blocks(&self) -> bool {
         self.unrecorded == Some(true)
+    }
+
+    /// What the folder holds of where its own code imports a package
+    /// (`[packages] imports`, `crate::imports`): nothing where it does
+    /// not say.
+    #[must_use]
+    pub fn imports(&self) -> crate::imports::Imports {
+        self.imports.unwrap_or_default()
+    }
+
+    /// What the folder says of it, None where it says nothing.
+    #[must_use]
+    pub fn imports_said(&self) -> Option<crate::imports::Imports> {
+        self.imports
     }
 
     /// What the folder says of a package the lock does not record:

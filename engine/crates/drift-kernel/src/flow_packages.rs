@@ -204,6 +204,20 @@ fn packages_read(
     );
     problems.append(&mut packages.problems);
     packages.problems = problems;
+    // Where each package is imported, for a folder that holds its
+    // imports: what a lock written from this records.
+    if let Some(project) = project.as_ref().filter(|project| project.imports().holds()) {
+        let places = drift_flow::imports::places(files, &left, Some(root), &|path| {
+            fs::read_to_string(root.join(path)).ok()
+        });
+        // Only of a package that is held to its places: one imported
+        // about the folder is written with none.
+        packages.places = Some(drift_flow::imports::held_places(
+            places,
+            project.imports(),
+            project.requirements(),
+        ));
+    }
     packages
 }
 

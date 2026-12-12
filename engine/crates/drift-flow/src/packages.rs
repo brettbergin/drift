@@ -2601,6 +2601,13 @@ pub struct Packages {
     /// looked for in ([`crate::unclaimed_packages`]).
     #[serde(skip)]
     pub exported: BTreeMap<(String, String), Vec<String>>,
+    /// Where each package is imported in the folder's own code
+    /// ([`crate::imports::places`]), where whoever read these says:
+    /// what a lock written from this records for a folder that holds
+    /// its imports (`[packages] imports`). None: the lock is written
+    /// with no places.
+    #[serde(skip)]
+    pub places: Option<crate::imports::Places>,
 }
 
 /// One call of a name of a package, in the folder's own code.
@@ -3792,6 +3799,27 @@ impl Packages {
     /// written from a read alone blocks nothing of what drift read.
     #[must_use]
     pub fn lock(&self, before: Option<&Lock>) -> Lock {
+        let mut lock = self.lock_plain(before);
+        // Where each package is imported, for a folder that holds its
+        // imports: one imported in more files than are written down,
+        // or in none that was read, is written with no places, and is
+        // held to none. A person's entry is kept as it is said.
+        let Some(places) = &self.places else {
+            return lock;
+        };
+        for package in &mut lock.packages {
+            if package.how == LockedHow::Declared {
+                continue;
+            }
+            package.imported_in = places
+                .get(&(package.language.clone(), package.name.clone()))
+                .filter(|files| !files.is_empty() && files.len() <= crate::lock::MOST_PLACES)
+                .map(|files| files.iter().cloned().collect());
+        }
+        lock
+    }
+
+    fn lock_plain(&self, before: Option<&Lock>) -> Lock {
         let mut packages: Vec<Locked> = before
             .map(|lock| {
                 lock.packages
@@ -3873,6 +3901,7 @@ impl Packages {
                 effects: Vec::new(),
                 names,
                 confirmed: Vec::new(),
+                imported_in: None,
             };
             // What a person confirmed of it stands, whatever its
             // version, for each effect it still reaches. An effect it
