@@ -339,7 +339,14 @@ fn a_new_gem_is_refused_at_its_line_until_it_is_recorded() {
 #[test]
 fn a_folder_without_the_switch_lets_a_new_dependency_through() {
     for init in [
-        &["gate", "init", "--unrecorded", "allow"][..],
+        &[
+            "gate",
+            "init",
+            "--unrecorded",
+            "allow",
+            "--imports",
+            "allow",
+        ][..],
         &["gate", "init", "--dry-run"][..],
     ] {
         let repo = Repo::new();

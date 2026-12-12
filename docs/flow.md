@@ -1959,6 +1959,63 @@ at its line; `flow.lock_write` says what is still not recorded once
 written; `drift gate status` counts them. The call-level check of a
 requirement over capabilities (`no_unrecorded`) is as it was.
 
+## Imports of a package
+
+Where a folder says so, its own code may import a package only where
+`.drift/effects.lock` records it (docs/capabilities.md, "Imports of a
+package"). It is a lookup of each file's imports in the lock and in
+the places of the folder's requirements over capabilities: no package
+is read and nothing installed is looked at.
+
+```toml
+[packages]
+imports = "places"       # or "recorded", or "allow"; left out, it is allow
+```
+
+- `recorded`: an import of a package the lock has no entry of breaks
+  `Packages are imported where they are recorded`, once a package; and
+  an import of a package the lock records as imported only in files
+  among a requirement's `only_in`, made outside them, breaks that
+  requirement.
+- `places`: that, and an import of a package the lock records in one
+  file, made in another, breaks `Packages are imported where they are
+  recorded`.
+
+`drift gate init` writes `places`, unless the folder says otherwise or
+`--imports` is given. The lock of such a folder says where each
+package is imported, written by `drift capabilities sync` and every
+other write of the lock:
+
+```toml
+[[package]]
+language = "python"
+name = "requests"
+how = "read"
+reaches = ["env", "net.http"]
+imported_in = ["app/net/client.py"]
+```
+
+`imported_in` is the files of the folder's own code that import the
+package, from the folder, in order. It is written only of a package
+that is held when the lock is written: one imported only in files
+among a requirement's `only_in`, and with `places` one imported in a
+single file (and in no more than 8). It is left out of every other
+package, of a person's entry unless they write it, and of every
+package where the folder does not hold its imports (so that a folder that does not is written the lock it always
+was, which a drift from before reads). A package with no `imported_in`
+is held to no place. What a package is: what the language's locator
+says an import is of, not its runtime (the table each locator keeps of
+the language's own modules), not a module of the folder's, not an
+import written from the importing file, and not a name no registry of
+the language could hold (`@/x`, `virtual:x`). A break is `{requirement,
+said, file, at, fingerprint, package}` with `package` `{language, name,
+import, places, loaded}`: `import` is `unrecorded`, `capability` or
+`place`, `places` what the lock records, `loaded` whether a call took
+the module in by name. `arch.poll` sums the first and third up last,
+as `{name: "Packages are imported where they are recorded", packages:
+"imports", imports, broken}`; the second is counted with its
+requirement.
+
 ## A folder's own rules: .drift/flow.toml
 
 Read over the packs' each time a look starts.
@@ -1992,7 +2049,8 @@ marks at other definitions, are rules of their own.
 `[dependencies]` says where the folder's packages are installed, by
 language, each a path from the folder (Dependencies, above).
 `[packages] unrecorded = "block"` holds the folder to its new packages
-(New packages, above).
+(New packages, above), and `[packages] imports` to where its packages
+are imported (Imports of a package, above).
 
 `ignore` says what is in the folder and is not its own code:
 
@@ -3355,7 +3413,7 @@ HTTP Calls? on `requests.get(url)`.
 | `flow.summary_cancel` | `summary`                                  | Calls it off and forgets it |
 | `flow.summary_wait` | `summary`                                    | For tests: does not answer until the summaries are done |
 | `flow.config`  | `workspace`                                       | Everything that sets what is looked for, as one thing (above) |
-| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire`, `capability`, `uncapability`, `sanction`, `confirm`, `dismiss`, `claim`, `dismiss_package`, `unrecorded`, `ignore` (`{op: "ignore", path}`: adds a path to `ignore`) |
+| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire`, `capability`, `uncapability`, `sanction`, `confirm`, `dismiss`, `claim`, `dismiss_package`, `unrecorded`, `imports` (`{op: "imports", hold}`: `places`, `recorded`, or `allow`, which takes the line out), `ignore` (`{op: "ignore", path}`: adds a path to `ignore`) |
 | `flow.config_try` | `workspace`, `as`, `language`, `query?`, `symbols?` | `{places, truncated, problem}`: where the rule would find its places, nothing written |
 | `flow.capabilities_start` | `workspace`, `summary?`, `depth?`      | `{capabilities, listing}`: a number for the census over capabilities (above). A folder has one at a time |
 | `flow.capabilities_poll` | `capabilities`, and any of `capability`, `offset`, `limit`, `chains` | `{done, cancelled, phase, files, read, tests_left_out, problems, truncated, unfinished, total, capabilities}`: each capability as `{name, title, does, effects, except, quiet, folder, ways_total, ways_sure, vias, files, sanctioned, sanctioned_missing, offset, more, groups}`, each group `{via, language, from, total, ways}` |

@@ -363,6 +363,11 @@ struct Narrow {
 /// what it broke there. New packages are told by the manifests and the
 /// lock alone, which are read whole ([`narrow_of`]).
 fn by_file(project: &Project) -> bool {
+    // Where a package may be imported is told by every file's imports
+    // against the lock: every file is read.
+    if project.imports().holds() {
+        return false;
+    }
     let requirements = project.requirements();
     if requirements.is_empty() {
         return project.unrecorded_blocks();
@@ -753,7 +758,10 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         notes.push(crate::seal::Said::NOT_ADOPTED.to_string());
     }
     let folder_said = folder.to_string_lossy().into_owned();
-    if project.requirements().is_empty() && !project.unrecorded_blocks() {
+    if project.requirements().is_empty()
+        && !project.unrecorded_blocks()
+        && !project.imports().holds()
+    {
         let report = Report {
             folder: folder_said,
             mode,

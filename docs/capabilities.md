@@ -409,6 +409,78 @@ above. A folder without the setting is unaffected, and `no_unrecorded`
 keeps holding where it is said. What each manifest counts is in
 docs/flow.md, New packages.
 
+**Imports of a package.** What a package does is drift's reading of
+it, and a reading blocks nothing until a person confirms it. Where a
+package is imported is not a reading: it is a fact of the folder's own
+files. With `[packages] imports` in `.drift/flow.toml` (`drift gate
+init` writes `imports = "places"`), three lookups block at the import,
+each against something an owner sealed, and none reads a package,
+asks what one does, or goes by a name drift ships:
+
+| | What a commit adds | Looked up in |
+| --- | --- | --- |
+| Not recorded | An import of a package `.drift/effects.lock` has no entry of (a transitive one, `urllib3` under `requests`; one in no manifest; one a development manifest lists) | the lock |
+| The one way's own | An import, outside a requirement's `only_in`, of a package the lock records as imported only in files among those places | the lock's `imported_in`, the requirement's `only_in` |
+| One place (`"places"` only) | An import of a package the lock records as imported in one file, in any other | the lock's `imported_in` |
+
+```
+package not recorded: app/billing/ping.py:1 imports urllib3, which .drift/effects.lock does not record: run drift capabilities sync, or drift capabilities record urllib3 --none
+one way to call out over HTTP: app/billing/charge.py:1 imports requests, which .drift/effects.lock records only in app/net/client.py, the places of this assertion: use app.net.client.request; or an owner accepts it (drift gate accept), or records where it is imported again (drift capabilities sync), and seals
+Packages are imported where they are recorded: app/billing/charge.py:1 imports requests, which .drift/effects.lock records only in app/rates.py: use what app/rates.py offers; or ...
+```
+
+`drift capabilities sync` writes where a package is imported into
+the lock (`imported_in = ["app/net/client.py"]`), for a folder that
+holds its imports and of each package that is held by the second or
+third lookup when it is written, and the owner seals it with the
+rest. So the
+allow-list is the owner's own choice read back: they chose the
+sanctioned place, the folder's files say which packages only that
+place imports, and the seal fixes it. `requests.post`,
+`requests.Session().post` and any other name of a held package are
+refused at the import, whether or not drift is sure what they reach.
+
+What is not held, on purpose, so that a sanctioned file's everyday
+imports forbid nothing:
+
+- The runtime and the standard library (`json`, `logging`, `node:fs`:
+  the language's own table of its modules), and the folder's own
+  modules, at its top or anywhere in it. They are no packages.
+- A package imported both inside a requirement's places and outside
+  them when the lock was written (a logger, a parser, a framework):
+  it is held to none, and the lock says nothing of where it is
+  imported, so that the lock does not change with every file that
+  comes to import it.
+- A package the runtime's table names as a door itself
+  (`cryptography`, `psycopg2`): the table speaks for it, and its doors
+  are held as doors.
+- An import only for types (`import type`, under `if TYPE_CHECKING:`),
+  what the folder leaves out (`ignore`, a test nothing of its own code
+  reaches), a module an import could not be a package of (`@/lib/x`,
+  `virtual:x`, `./x`), and Ruby, whose files do not say by an import
+  which gem a name is of.
+
+A module taken in by a call that names it with strings written out
+(`importlib.import_module("requests")`, `await import("axios")`,
+`require("ax" + "ios")`) is an import like any other: the mention
+machinery finds it (`loaded`).
+
+Only what a commit adds blocks. A package not recorded is one break a
+package, whichever file imports it, so a package the folder imported
+before the rule is the same break before and after, and never new;
+the other two are a break a file. To open one that is meant: `drift
+gate accept FINGERPRINT --why ...` (that file, that package), or
+`drift capabilities sync`, which writes the lock again (a package
+then imported in two files, or outside the requirement's places, is
+written with no places and held no longer; the seal's review says it
+as weaker), or `imports = "recorded"` or `"allow"`. Each is a
+change to `.drift` and waits for a seal. A folder that does not say
+`imports`, and a lock written before `imported_in`, hold nothing: an
+old sealed folder is as it was. `"recorded"` leaves out the third
+lookup, which is the one that goes by a count and not by a choice: a
+package used in one file that gains a second user is refused until an
+owner records it, whether or not the first file was anyone's one way.
+
 It is decided once (`EffectSite::holds`; docs/flow.md, "Whether a site
 holds"): a door of the table holds where it is sure and certain; a
 declared entry where the call is sure; a recorded one where the call
@@ -482,7 +554,8 @@ down debt.
 
 - **Block on what it read alone.** What drift works out by reading a
   package is a suggestion until a person confirms it, and a guess
-  never blocks, as above.
+  never blocks, as above. Where a package is imported is not such a
+  reading, and does block (Imports of a package, above).
 - **Name a capability drift cannot see.** With no effect and nobody
   pointing, there is nothing to hold. drift says which functions look
   alike; it does not invent "validation".
@@ -495,7 +568,15 @@ down debt.
   `eval` are said as not sure and do not block. Still silent: a
   method called on a value whose type was only annotated, a door
   reached through a package (a package's own doors are the lock's to
-  say), and a Rust `type T = TcpStream;` then `T::connect`.
+  say; importing the package is held where the folder holds its
+  imports), and a Rust `type T = TcpStream;` then `T::connect`.
+- **Hold a package nobody's choice or count singles out.** A package
+  imported in several files outside any one way's places (`requests`
+  used in three modules before adoption) is held to no place: a new
+  file may import it, and what it does there is the lock's to say,
+  confirmed or claimed (above). A client handed in as a value, and a
+  second function written inside the file that already imports the
+  package, are not imports.
 - **Integrate with any agent provider.** Out of scope, as in
   docs/assertions.md.
 

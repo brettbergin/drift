@@ -515,6 +515,37 @@ fn flow_changed(before: Option<&str>, after: Option<&str>, changes: &mut Changes
     }
     rules_changed(&was, &is, changes);
     capabilities_changed(&was, &is, changes);
+    // What is held of where a package is imported: `places` holds
+    // more than `recorded`, which holds more than nothing.
+    if was.imports() != is.imports() {
+        let rank = |imports: drift_flow::Imports| match imports {
+            drift_flow::Imports::Allow => 0,
+            drift_flow::Imports::Recorded => 1,
+            drift_flow::Imports::Places => 2,
+        };
+        changes.say(
+            FLOW,
+            if rank(is.imports()) < rank(was.imports()) {
+                Effect::Weaker
+            } else {
+                Effect::Stronger
+            },
+            format!(
+                "[packages] imports changed from {} to {}: {}",
+                was.imports().word(),
+                is.imports().word(),
+                match is.imports() {
+                    drift_flow::Imports::Allow => "where a package is imported blocks nothing",
+                    drift_flow::Imports::Recorded =>
+                        "a package the lock does not record, or records only in the places of \
+                         a capability's one way, may not be imported elsewhere",
+                    drift_flow::Imports::Places =>
+                        "a package the lock does not record, or records only in the places of \
+                         a capability's one way or in one file, may not be imported elsewhere",
+                }
+            ),
+        );
+    }
     for rule in is.disable() {
         if !was.disable().contains(rule) {
             changes.say(
@@ -816,6 +847,43 @@ fn lock_changed(before: Option<&str>, after: Option<&str>, changes: &mut Changes
                     "package {name} version changed from {} to {}",
                     old.version.as_deref().unwrap_or("none"),
                     new.version.as_deref().unwrap_or("none")
+                ),
+            );
+        }
+        // Where it is imported: more places hold it less, and so
+        // does saying none; one place the fewer holds it more.
+        if old.imported_in != new.imported_in {
+            let places = |places: &Option<Vec<String>>| match places.as_deref() {
+                None | Some([]) => "no place".to_string(),
+                Some(places) => places.join(", "),
+            };
+            let widened = match (&old.imported_in, &new.imported_in) {
+                (Some(_), None) => true,
+                (None, _) => false,
+                (Some(was), Some(is)) => is.iter().any(|place| !was.contains(place)),
+            };
+            changes.say(
+                LOCK,
+                if widened {
+                    Effect::Weaker
+                } else {
+                    Effect::Stronger
+                },
+                format!(
+                    "package {name} was recorded as imported in {} and is in {}: where the \
+                     folder holds its imports, it may be imported {}",
+                    places(&old.imported_in),
+                    places(&new.imported_in),
+                    if new
+                        .imported_in
+                        .as_ref()
+                        .is_some_and(|places| !places.is_empty())
+                    {
+                        "there, and is held to it where every place is one way's or there is \
+                         one"
+                    } else {
+                        "anywhere"
+                    }
                 ),
             );
         }
@@ -1451,6 +1519,43 @@ name = \"fakehttp.get\"\neffects = [\n    { effect = \"net.http\", certain = tru
             ".drift/effects.lock: taken out: no package's effects are recorded, so calls that \
              were held by what it recorded are not sure (weaker)"
         );
+    }
+
+    #[test]
+    fn where_a_package_is_imported_is_said_weaker_when_it_widens() {
+        let placed = LOCKED.replace(
+            "reaches = [\"net.http\"]\n",
+            "reaches = [\"net.http\"]\nimported_in = [\"app/net/client.py\"]\n",
+        );
+        let wider = placed.replace(
+            "[\"app/net/client.py\"]",
+            "[\"app/billing/charge.py\", \"app/net/client.py\"]",
+        );
+        let said = lock(Some(&placed), Some(&wider));
+        assert_eq!(said.len(), 1, "{said:#?}");
+        assert!(
+            said[0].contains(
+                "package fakehttp was recorded as imported in app/net/client.py and is in \
+                 app/billing/charge.py, app/net/client.py"
+            ) && said[0].ends_with("(weaker)"),
+            "{said:#?}"
+        );
+        assert!(lock(Some(&placed), Some(LOCKED))[0].ends_with("anywhere (weaker)"));
+        assert!(lock(Some(&wider), Some(&placed))[0].ends_with("(stronger)"));
+        assert!(lock(Some(LOCKED), Some(&placed))[0].ends_with("(stronger)"));
+    }
+
+    #[test]
+    fn what_is_held_of_imports_is_said_weaker_when_less_is() {
+        let places = format!("{RULES}\n[packages]\nimports = \"places\"\n");
+        let recorded = format!("{RULES}\n[packages]\nimports = \"recorded\"\n");
+        assert!(one(RULES, &places).ends_with("(stronger)"));
+        assert!(
+            one(&places, &recorded)
+                .starts_with("[packages] imports changed from places to recorded")
+        );
+        assert!(one(&places, &recorded).ends_with("(weaker)"));
+        assert!(one(&places, RULES).ends_with("blocks nothing (weaker)"));
     }
 
     #[test]
