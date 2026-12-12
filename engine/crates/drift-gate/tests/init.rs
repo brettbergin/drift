@@ -41,8 +41,12 @@ fn app() -> Repo {
 
 const SEAL: &str = "cipher=app/security/crypto.py::seal";
 
+/// The switch of new packages is all that is written without a
+/// choice (`[packages] unrecorded = "block"`, the owner's default).
+const SWITCH: &str = "[packages]\nunrecorded = \"block\"\n";
+
 #[test]
-fn the_census_is_printed_and_nothing_is_written_without_a_choice() {
+fn the_census_is_printed_and_only_new_packages_are_held_without_a_choice() {
     let repo = app();
     let ran = repo.check(&["gate", "init"]);
     assert_eq!(ran.code, 0, "{ran:?}");
@@ -59,7 +63,17 @@ Password hashing (password-hash): 2 ways, 3 uses
 ";
     assert!(ran.out.contains(expected), "{}", ran.out);
     assert!(ran.out.contains("13 files read"), "{}", ran.out);
-    assert!(ran.out.contains("Nothing was written."), "{}", ran.out);
+    assert!(
+        ran.out.contains("No sanctioned way was chosen."),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.out
+            .contains("wrote [packages] unrecorded = \"block\" to .drift/flow.toml"),
+        "{}",
+        ran.out
+    );
     assert!(
         ran.out
             .contains("drift gate init --choose cipher=app/security/crypto.py::seal"),
@@ -68,8 +82,8 @@ Password hashing (password-hash): 2 ways, 3 uses
     );
     // A person types `drift`: what is printed names no other program.
     assert!(!ran.out.contains("drift-check"), "{}", ran.out);
-    assert!(!repo.root().join(".drift").exists());
-    assert_eq!(repo.git(&["status", "--porcelain"]), "");
+    assert_eq!(repo.read(".drift/flow.toml"), SWITCH);
+    assert_eq!(repo.git(&["status", "--porcelain"]), "?? .drift/\n");
 }
 
 #[test]
@@ -101,7 +115,9 @@ fn json_gives_the_same() {
             ("legacy/sync.py", 0),
         ]
     );
-    assert!(!repo.root().join(".drift").exists());
+    assert_eq!(report["new_packages"], json!("block"));
+    assert_eq!(report["new_packages_written"], json!(true));
+    assert_eq!(repo.read(".drift/flow.toml"), SWITCH);
 }
 
 #[test]
@@ -519,5 +535,6 @@ fn it_leads_with_capabilities_and_a_capabilitys_name_chosen_is_its_one_way() {
         report["proposals"][0]["requirement"]["calls"],
         json!("cipher")
     );
-    assert!(!repo.root().join(".drift").exists());
+    // The dry runs wrote nothing; the first init wrote the switch.
+    assert_eq!(repo.read(".drift/flow.toml"), SWITCH);
 }

@@ -638,3 +638,52 @@ fn a_package_the_lock_records_waits_for_a_person_to_confirm_it() {
         "pg: nothing more to confirm"
     );
 }
+
+#[test]
+fn what_the_manifests_list_unrecorded_is_listed_and_recorded_as_reaching_nothing() {
+    let packages: Packages = serde_json::from_value(json!({
+        "done": true, "phase": "done", "locked": true,
+        "packages": [],
+        "not_recorded": [
+            {"language": "javascript", "name": "left-pad", "file": "package.json",
+             "at": {"line": 4, "column": 5, "end_line": 4, "end_column": 13},
+             "text": "\"left-pad\": \"1.3.0\",", "indent": 4},
+            {"language": "go", "name": "github.com/google/uuid", "file": "tools/go.mod",
+             "at": {"line": 6, "column": 1, "end_line": 6, "end_column": 23},
+             "text": "github.com/google/uuid v1.6.0", "indent": 1},
+        ],
+    }))
+    .unwrap();
+    let rows: Vec<(String, String)> = packages
+        .not_recorded
+        .iter()
+        .map(|one| (one.title(), one.detail()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                "left-pad".to_owned(),
+                "javascript  \u{b7}  package.json:5".to_owned()
+            ),
+            (
+                "github.com/google/uuid".to_owned(),
+                "go  \u{b7}  tools/go.mod:7".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(
+        record_none_args(7, &packages.not_recorded[0]),
+        json!({"workspace": 7, "packages": ["left-pad"], "language": "javascript", "none": true})
+    );
+    assert_eq!(
+        record_said(&json!({
+            "recorded": [{"language": "javascript", "name": "left-pad"}],
+            "written": true, "waits_for_seal": true,
+            "lines": ["left-pad is added, declared to reach nothing"],
+        })),
+        "left-pad is recorded in the lock as reaching nothing. It waits for a seal, as any change to .drift does"
+    );
+    // Nothing listed unrecorded: no list.
+    assert!(Packages::default().not_recorded.is_empty());
+}

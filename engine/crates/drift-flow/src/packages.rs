@@ -67,6 +67,10 @@ mod rust;
 #[path = "packages_javascript.rs"]
 mod javascript;
 
+/// The gems that are Ruby's own standard library (`crate::manifests`
+/// counts none of them as a new package).
+pub(crate) use ruby::RUNTIME_GEMS as RUBY_RUNTIME_GEMS;
+
 /// What changes what [`PackageRead`] holds: kept ones of another
 /// number are read again.
 const READ: u32 = 2;
@@ -369,14 +373,26 @@ pub trait Locator: Send + Sync {
                 .strip_prefix(package)
                 .is_some_and(|rest| rest.starts_with(['.', '/']))
     }
+    /// The names a package the folder's manifests list as `listed`
+    /// is imported by, as a lock names them: by default `listed`
+    /// itself; of a language whose packages are installed by another
+    /// name (Python's distributions), the names found in `roots` that
+    /// it installed, none where it is not installed.
+    fn listed_as(&self, roots: &[PathBuf], listed: &str) -> Vec<String> {
+        let _ = roots;
+        vec![listed.to_string()]
+    }
     /// Reads the folder's packages into `all` in the language's own
     /// way, and says it did: for a language whose files do not say by
     /// an import which package a name is of (Ruby). False, by default:
     /// the packages are then read by what the folder's files import.
+    /// `listed` is what the folder's manifests list that is to be read
+    /// too, though nothing calls it (for writing the lock).
     #[allow(clippy::too_many_arguments)]
     fn read_folder(
         &self,
         _asked: &Asked<'_>,
+        _listed: &[String],
         _files: &[File],
         _languages: &mut Languages,
         _readers: &mut Readers,
@@ -2551,6 +2567,20 @@ pub struct Packages {
     /// Whether a bound was met or it was stopped: some package was
     /// not read, or not all of one.
     pub truncated: bool,
+    /// What the folder's manifests list that its lock does not record
+    /// (`crate::manifests`): each at its line.
+    pub not_recorded: Vec<crate::Dependency>,
+    /// What the folder's manifests list, recorded or not: what a lock
+    /// written from this keeps an entry of though the folder calls
+    /// nothing of it.
+    #[serde(skip)]
+    pub listed: Vec<crate::Dependency>,
+    /// Of each Python package by language and name, the names the
+    /// manifests list that installed it, where they are other names
+    /// (`zope.event` and `zope.interface` of `zope`): what a lock
+    /// written from this records it as installed as.
+    #[serde(skip)]
+    installed_as: BTreeMap<(String, String), BTreeSet<String>>,
     /// The effect sites this makes, each with which file it is in.
     #[serde(skip)]
     sites: Vec<(usize, EffectSite)>,
@@ -2819,12 +2849,72 @@ pub fn read(
     go_on: &(dyn Fn() -> bool + Sync),
     progress: &dyn Fn(&str, usize, usize),
 ) -> Packages {
+    read_with(asked, files, languages, readers, go_on, progress, false)
+}
+
+/// The packages the folder uses, as [`read`] reads them, and beside
+/// them each package its manifests list that nothing of it calls,
+/// read where it is installed unless the lock records it (or `live`):
+/// for writing the lock, so that what the manifests list is recorded
+/// (`crate::manifests`).
+pub fn read_recording(
+    asked: &Asked<'_>,
+    files: &[File],
+    languages: &mut Languages,
+    readers: &mut Readers,
+    go_on: &(dyn Fn() -> bool + Sync),
+    progress: &dyn Fn(&str, usize, usize),
+) -> Packages {
+    read_with(asked, files, languages, readers, go_on, progress, true)
+}
+
+fn read_with(
+    asked: &Asked<'_>,
+    files: &[File],
+    languages: &mut Languages,
+    readers: &mut Readers,
+    go_on: &(dyn Fn() -> bool + Sync),
+    progress: &dyn Fn(&str, usize, usize),
+    recording: bool,
+) -> Packages {
+    let listed = crate::manifests::dependencies_on_disk(asked.folder, asked.left);
     let mut all = Packages {
         locked: asked.lock.is_some(),
+        not_recorded: crate::manifests::unrecorded_dependencies(&listed, asked.lock),
         ..Packages::default()
     };
+    // What the manifests list that is to be read beside what is
+    // called: what the lock does not record, or all of it read live;
+    // never what a person declared.
+    let to_read = |language: &str| -> Vec<String> {
+        if !recording {
+            return Vec::new();
+        }
+        let mut names: Vec<String> = listed
+            .iter()
+            .filter(|one| one.language == language)
+            .filter(|one| {
+                let recorded = asked.lock.and_then(|lock| {
+                    lock.packages
+                        .iter()
+                        .find(|had| had.records(&one.language, &one.name))
+                });
+                match recorded {
+                    None => true,
+                    Some(had) => asked.live && had.how == LockedHow::Read,
+                }
+            })
+            .map(|one| one.name.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    };
     for locator in locators() {
-        if locator.read_folder(asked, files, languages, readers, go_on, progress, &mut all) {
+        let wanted = to_read(locator.language());
+        if locator.read_folder(
+            asked, &wanted, files, languages, readers, go_on, progress, &mut all,
+        ) {
             continue;
         }
         let empty: Vec<String> = Vec::new();
@@ -2833,6 +2923,7 @@ pub fn read(
         read_language(
             scoped.as_deref().unwrap_or(locator.as_ref()),
             asked,
+            &wanted,
             files,
             languages,
             readers,
@@ -2841,6 +2932,7 @@ pub fn read(
             &mut all,
         );
     }
+    all.listed = listed;
     all.packages.sort_by(|a, b| a.name.cmp(&b.name));
     for list in [
         &mut all.unrecorded,
@@ -2881,6 +2973,7 @@ pub(crate) struct CallOf {
 fn read_language(
     locator: &dyn Locator,
     asked: &Asked<'_>,
+    record: &[String],
     files: &[File],
     languages: &mut Languages,
     readers: &mut Readers,
@@ -2892,7 +2985,7 @@ fn read_language(
     let ours: Vec<usize> = (0..files.len())
         .filter(|index| files[*index].family == locator.family())
         .collect();
-    if ours.is_empty() {
+    if ours.is_empty() && record.is_empty() {
         return;
     }
     // Its own code among them: what a copy of someone else's kept in
@@ -3000,6 +3093,43 @@ fn read_language(
             }
         }
         located.insert(package.clone(), found);
+    }
+    // What the manifests list that nothing imports, to be recorded:
+    // read where it is installed, by the names it is imported by.
+    let mut listed_only: BTreeSet<String> = BTreeSet::new();
+    for listed in record {
+        for package in locator.listed_as(&roots, listed) {
+            if language == "python"
+                && crate::lock::python_normal(listed) != crate::lock::python_normal(&package)
+            {
+                all.installed_as
+                    .entry((language.to_string(), package.clone()))
+                    .or_default()
+                    .insert(listed.clone());
+            }
+            if imported.contains(&package)
+                || listed_only.contains(&package)
+                || locator.runtime(&package)
+                || locator
+                    .own(
+                        &package,
+                        &mut ours.iter().map(|index| files[*index].path.as_str()),
+                    )
+                    .0
+            {
+                continue;
+            }
+            let locked = asked.lock.and_then(|lock| lock.package(language, &package));
+            if locked.is_some_and(|locked| locked.how == LockedHow::Declared || !asked.live) {
+                continue;
+            }
+            let Some(found) = locator.locate(&roots, &package) else {
+                continue;
+            };
+            located.insert(package.clone(), Some(found));
+            wanted.push_back(package.clone());
+            listed_only.insert(package);
+        }
     }
     // Where a package the lock does not name is called, where there
     // is a lock.
@@ -3405,7 +3535,8 @@ fn read_language(
         ));
     }
     all.sites.extend(sites);
-    // What was read only because a package imports it.
+    // What was read only because a package imports it, or only
+    // because a manifest lists it (which the folder uses directly).
     for (package, found) in &live {
         if imported.contains(package) {
             continue;
@@ -3414,7 +3545,7 @@ fn read_language(
             language,
             package,
             found,
-            false,
+            listed_only.contains(package),
             Vec::new(),
             &live,
             &absent,
@@ -3694,10 +3825,48 @@ impl Packages {
                     unresolved: name.unresolved,
                 })
                 .collect();
+            // What a Python package was installed as, where that is
+            // another name: what its folder's manifests list it by,
+            // each once, as a manifest spells it where one does.
+            let mut said: BTreeMap<String, String> = BTreeMap::new();
+            let listed = self
+                .installed_as
+                .get(&(used.language.clone(), used.name.clone()))
+                .into_iter()
+                .flatten()
+                .cloned();
+            // What the lock said it was installed as stands where it is
+            // used from the lock, or still listed where it is read again.
+            let had: Vec<String> = before
+                .and_then(|lock| lock.package(&used.language, &used.name))
+                .map(|had| had.distributions.clone())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|distribution| {
+                    used.how == "lock"
+                        || self.listed.iter().any(|listed| {
+                            listed.language == used.language
+                                && crate::lock::python_normal(&listed.name)
+                                    == crate::lock::python_normal(distribution)
+                        })
+                })
+                .collect();
+            let installed = used.distribution.clone().filter(|distribution| {
+                used.language == "python"
+                    && crate::lock::python_normal(distribution)
+                        != crate::lock::python_normal(&used.name)
+            });
+            for distribution in listed.chain(had).chain(installed) {
+                said.entry(crate::lock::python_normal(&distribution))
+                    .or_insert(distribution);
+            }
+            let mut distributions: Vec<String> = said.into_values().collect();
+            distributions.sort();
             let mut locked = Locked {
                 language: used.language.clone(),
                 name: used.name.clone(),
                 version: used.version.clone(),
+                distributions,
                 digest: used.digest.clone(),
                 how: LockedHow::Read,
                 reaches: used.reaches.clone(),
@@ -3718,6 +3887,21 @@ impl Packages {
                     .collect();
             }
             packages.push(locked);
+        }
+        // An entry read before of what the folder's manifests list
+        // stands though nothing calls it now: the manifests' record.
+        for had in before.into_iter().flat_map(|lock| &lock.packages) {
+            if had.how == LockedHow::Read
+                && !packages
+                    .iter()
+                    .any(|locked| locked.language == had.language && locked.name == had.name)
+                && self
+                    .listed
+                    .iter()
+                    .any(|listed| had.records(&listed.language, &listed.name))
+            {
+                packages.push(had.clone());
+            }
         }
         packages.sort_by(|a, b| (&a.language, &a.name).cmp(&(&b.language, &b.name)));
         Lock { packages }

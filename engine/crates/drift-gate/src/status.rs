@@ -164,6 +164,34 @@ pub struct Status {
     /// each with those effects; None where the packs that say which
     /// capabilities are quiet cannot be found.
     pub unconfirmed: Option<Vec<(String, Vec<String>)>>,
+    /// What the folder's manifests list that its lock does not record
+    /// (docs/flow.md, New packages), each as `file:line name`.
+    pub unrecorded: Vec<String>,
+    /// Whether such a dependency blocks a commit: the folder says
+    /// `[packages] unrecorded = "block"`.
+    pub unrecorded_blocks: bool,
+}
+
+/// What the folder at `root`'s manifests list that its lock does not
+/// record, each as `file:line name`, and whether the folder holds new
+/// packages.
+fn new_packages(root: &Path) -> (Vec<String>, bool) {
+    let project = fs::read_to_string(root.join(crate::check::ASSERTIONS))
+        .ok()
+        .and_then(|text| drift_flow::Project::parse(&text).ok());
+    let left = drift_flow::Left::of(project.as_ref());
+    let lock = fs::read_to_string(root.join(drift_flow::LOCK))
+        .ok()
+        .map(|text| drift_flow::Lock::parse(&text).0);
+    let listed = drift_flow::dependencies_on_disk(root, &left);
+    let said = drift_flow::unrecorded_dependencies(&listed, lock.as_ref())
+        .iter()
+        .map(|one| format!("{}:{} {}", one.file, one.at.line + 1, one.name))
+        .collect();
+    (
+        said,
+        project.is_some_and(|project| project.unrecorded_blocks()),
+    )
 }
 
 /// The packages the folder at `root`'s lock records as drift read them
@@ -240,6 +268,7 @@ fn look(repo: &Repo) -> Result<Status, String> {
     let away = installed
         .as_ref()
         .is_some_and(|installed| !same(Path::new(&installed.hooks), &hooks_dir));
+    let (unrecorded, unrecorded_blocks) = new_packages(repo.root());
     Ok(Status {
         root: repo.root().to_path_buf(),
         hooks: HOOKS.iter().map(|name| hook(&hooks_dir, name)).collect(),
@@ -254,6 +283,8 @@ fn look(repo: &Repo) -> Result<Status, String> {
         branch: repo.git(&["symbolic-ref", "-q", "--short", "HEAD"]).ok(),
         entries: ledger::read(&git_dir).len(),
         unconfirmed: waiting(repo.root()),
+        unrecorded,
+        unrecorded_blocks,
     })
 }
 
@@ -369,6 +400,8 @@ impl Status {
                 .collect::<Vec<_>>(),
             "ledger": self.entries,
             "unconfirmed_packages": self.unconfirmed.as_ref().map(Vec::len),
+            "unrecorded_dependencies": self.unrecorded.len(),
+            "new_packages": if self.unrecorded_blocks { "block" } else { "allow" },
             "exit": if self.ok() { EXIT_CLEAN } else { EXIT_BLOCKED },
         })
     }
@@ -522,6 +555,37 @@ impl Status {
                     "reach"
                 },
                 if waiting.len() == 1 { "its" } else { "their" },
+            );
+        }
+        if self.unrecorded_blocks || !self.unrecorded.is_empty() {
+            let _ = writeln!(
+                text,
+                "{}{}",
+                match (self.unrecorded.len(), self.unrecorded_blocks) {
+                    (0, _) => "New packages block, and every dependency the manifests list is \
+                               recorded in .drift/effects.lock."
+                        .to_string(),
+                    (count, blocks) => format!(
+                        "{} the manifests list {} not recorded in .drift/effects.lock{}: {}.",
+                        match count {
+                            1 => "1 dependency".to_string(),
+                            n => format!("{n} dependencies"),
+                        },
+                        if count == 1 { "is" } else { "are" },
+                        if blocks {
+                            " (new packages block: a commit that adds one is refused)"
+                        } else {
+                            " (new packages do not block here: drift gate init holds them)"
+                        },
+                        self.unrecorded.join(", ")
+                    ),
+                },
+                if self.unrecorded.is_empty() {
+                    ""
+                } else {
+                    " Record them: drift capabilities sync, or drift capabilities record NAME \
+                     --none"
+                }
             );
         }
         text

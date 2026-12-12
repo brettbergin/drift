@@ -54,6 +54,10 @@ pub enum Breaks {
     /// A call that carries a capability across the folder's edge
     /// outside every place it may be done (`crate::held`).
     Capability(Box<crate::held::Carrying>),
+    /// A package a manifest of the folder lists that its effects lock
+    /// does not record (`crate::manifests`): at its line in the
+    /// manifest.
+    Package(Box<crate::manifests::NewPackage>),
 }
 
 /// What breaks a requirement, and where.
@@ -98,7 +102,7 @@ impl Broken {
     pub fn path(&self) -> Option<&Path> {
         match &self.breaks {
             Breaks::Path(path) => Some(path),
-            Breaks::Call { .. } | Breaks::Capability(_) => None,
+            Breaks::Call { .. } | Breaks::Capability(_) | Breaks::Package(_) => None,
         }
     }
 
@@ -109,6 +113,7 @@ impl Broken {
             Breaks::Path(path) => &path.sink,
             Breaks::Call { site, .. } => site,
             Breaks::Capability(carrying) => &carrying.site,
+            Breaks::Package(package) => &package.site,
         }
     }
 
@@ -124,6 +129,9 @@ impl Broken {
     /// or what is called and where it may be.
     #[must_use]
     pub fn said(&self) -> String {
+        if let Breaks::Package(package) = &self.breaks {
+            return package.said();
+        }
         if let Breaks::Capability(carrying) = &self.breaks
             && let Some(package) = carrying.unrecorded()
         {
@@ -144,6 +152,7 @@ impl Broken {
                     only_in.join(" and ")
                 );
             }
+            Breaks::Package(package) => return package.said(),
             Breaks::Capability(carrying) => {
                 return format!(
                     "{}: {} is {} here, outside {}",

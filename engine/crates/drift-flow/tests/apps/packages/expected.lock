@@ -80,6 +80,7 @@ effects = []
 language = "python"
 name = "single"
 version = "2.0"
+distributions = ["single-file"]
 digest = "fa2dec72d1317ea338bdbd99f2d56c95"
 how = "read"
 reaches = ["clock"]

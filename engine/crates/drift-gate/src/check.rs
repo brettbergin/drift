@@ -241,9 +241,10 @@ fn read_file(root: &Path, name: &str) -> Result<Option<String>, Unreadable> {
 }
 
 /// Runs the engine over `root`, and refuses what says the assertions
-/// cannot be read.
-fn checked(resources: &Resources, root: &Path) -> Result<Found, Unreadable> {
-    let found = drive::check(resources, root)?;
+/// cannot be read. What the folder's packages reach is read only
+/// where it has `requirements`: new packages alone read none.
+fn checked(resources: &Resources, root: &Path, requirements: bool) -> Result<Found, Unreadable> {
+    let found = drive::check_reading(resources, root, true, requirements)?;
     if let Some(problem) = found
         .problems
         .iter()
@@ -344,19 +345,22 @@ struct Narrow {
 /// Whether every requirement of `project` is about where calls are
 /// made, of marks found in a file alone: then what a file breaks is
 /// told by that file, and a file that is as it was at the base breaks
-/// what it broke there.
+/// what it broke there. New packages are told by the manifests and the
+/// lock alone, which are read whole ([`narrow_of`]).
 fn by_file(project: &Project) -> bool {
     let requirements = project.requirements();
-    !requirements.is_empty()
-        && requirements.iter().all(|requirement| {
-            requirement.calls.as_deref().is_some_and(|calls| {
-                // A mark tied to one definition is one only where its
-                // call is worked out to be to it: other files say.
-                !project.rules().any(|(_, _, rule)| {
-                    rule.defined.is_some() && drift_flow::names_rule(calls, &rule.name, &rule.kind)
-                })
+    if requirements.is_empty() {
+        return project.unrecorded_blocks();
+    }
+    requirements.iter().all(|requirement| {
+        requirement.calls.as_deref().is_some_and(|calls| {
+            // A mark tied to one definition is one only where its
+            // call is worked out to be to it: other files say.
+            !project.rules().any(|(_, _, rule)| {
+                rule.defined.is_some() && drift_flow::names_rule(calls, &rule.name, &rule.kind)
             })
         })
+    })
 }
 
 /// What is staged (`commit` None), or a commit, can be checked by
@@ -403,10 +407,19 @@ fn narrow_of(
         (None, None) => return None,
     };
     let base_tree = repo.tree_of(&base).ok()?;
+    // What the base broke is kept by the assertions and the lock as
+    // they are in the tree checked (`keyed`, as `base_found` keeps it).
+    let lock = repo
+        .git_raw(&[
+            "cat-file",
+            "-p",
+            &format!("{tree}:{}", under(drift_flow::LOCK)),
+        ])
+        .ok();
     let kept = cache::read(&cache::entry(
         &repo.common_dir().ok()?,
         &base_tree,
-        &assertions,
+        &keyed(&assertions, lock.as_deref()),
         &sub_said,
     ))?;
     let broke = kept.files?;
@@ -418,11 +431,22 @@ fn narrow_of(
         .filter(|path| path.starts_with(&lead))
         .collect();
     let changed = paths.len();
-    if changed > MOST_NARROW {
+    // A lock that changed may change what a file that did not breaks:
+    // every file is read then.
+    if changed > MOST_NARROW || paths.contains(&under(drift_flow::LOCK)) {
         return None;
     }
     paths.extend(broke.iter().map(|file| under(file)));
     paths.extend(repo.ignores(&tree).ok()?);
+    // New packages are told by every manifest against the lock.
+    if project.unrecorded_blocks() {
+        paths.extend(
+            repo.manifests(&tree)
+                .ok()?
+                .into_iter()
+                .filter(|path| path.starts_with(&lead)),
+        );
+    }
     for name in [
         ASSERTIONS,
         ACCEPTED,
@@ -468,6 +492,7 @@ fn base_found(
     (assertions, lock): (&str, Option<&str>),
     resources: &Resources,
     timings: &Timings,
+    requirements: bool,
 ) -> Result<(Base, bool), Unreadable> {
     let tree = repo.tree_of(commit)?;
     let entry = repo.common_dir().ok().map(|git_dir| {
@@ -502,7 +527,7 @@ fn base_found(
     }
     timings.say("base: written out", started.elapsed());
     let started = Instant::now();
-    let found = checked(resources, &root)?;
+    let found = checked(resources, &root, requirements)?;
     timings.say("base: checked", started.elapsed());
     let base = as_base(&found);
     if let Some(entry) = &entry {
@@ -680,7 +705,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         notes.push(crate::seal::Said::NOT_ADOPTED.to_string());
     }
     let folder_said = folder.to_string_lossy().into_owned();
-    if project.requirements().is_empty() {
+    if project.requirements().is_empty() && !project.unrecorded_blocks() {
         let report = Report {
             folder: folder_said,
             mode,
@@ -706,7 +731,8 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
     }
 
     // What is broken now.
-    let found = checked(&resources, &root)?;
+    let requirements = !project.requirements().is_empty();
+    let found = checked(&resources, &root, requirements)?;
     timings.say(&format!("listed {} files", found.files), found.listing);
     timings.say("checked", found.checking);
     // What a commit breaks is kept, as a base's is: the commit after it
@@ -769,6 +795,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                     (&assertions, lock.as_deref()),
                     &resources,
                     &timings,
+                    requirements,
                 )?;
                 before = Some(base);
                 kept

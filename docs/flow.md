@@ -1730,7 +1730,12 @@ effects = []
 It is written one way: packages by language and name, names in order,
 effects in order, one effect a line, and nothing of when or where it
 was written, so the same packages give the same bytes and a change to
-it reads as what changed. The `digest` is of the files that were read
+it reads as what changed. A Python package imported by another name
+than it was installed as says what it was installed as,
+`distributions = ["PyYAML"]` of `yaml`: that is the name a manifest
+lists it by (New packages, below). Where several distributions the
+manifests list install into one namespace, each is said:
+`distributions = ["zope.event", "zope.interface"]` of `zope`. The `digest` is of the files that were read
 (their paths in the package and their content) and the names of its
 compiled modules. A name the folder calls that reaches nothing is
 written with no effects: that it was read and found quiet is known,
@@ -1826,6 +1831,73 @@ requirement over capabilities blocks a call of a package only where a
 person declared it, claimed it, or confirmed the effect
 (docs/capabilities.md, "What blocks, exactly").
 
+## New packages
+
+Where a folder says so, a dependency its manifests list that
+`.drift/effects.lock` does not record blocks a commit, at its line of
+the manifest, whatever drift could read of the package. It is a
+lookup: the manifests' text against the lock's, with no package read
+and nothing installed looked at, so a commit has one answer on every
+machine. An agent that adds a dependency is stopped until a person
+records it.
+
+```toml
+[packages]
+unrecorded = "block"     # or "allow"; left out, it is allow
+```
+
+`drift gate init` writes it, unless the folder says otherwise or
+`--unrecorded allow` is given; changing it is a change to
+`.drift/flow.toml`, which waits for a seal where the folder's
+assertions are sealed. A folder that does not say it is as it was.
+What breaks is the requirement `New packages are recorded`, one break
+for each dependency the lock does not record, known by its manifest
+and its name (not its line):
+
+```text
+new package not recorded: package.json:23 adds left-pad: run drift capabilities sync, or drift capabilities record left-pad --none
+```
+
+A dependency is recorded when the lock has an entry of it of any
+kind: read (`drift capabilities sync`), declared, or declared to reach
+nothing (`drift capabilities record left-pad --none`,
+`flow.capabilities_record`, for a package drift cannot read because it
+is installed nowhere it looks). A Python one is matched as Python
+matches names (`PyYAML`, `pyyaml`, `py_yaml`), by the entry's name or
+by what it was installed as (`distributions`).
+
+The manifests, and of each the program's direct dependencies, not
+what only its development or tests need:
+
+| Language | Manifests | Counted | Not counted |
+|---|---|---|---|
+| JavaScript | each `package.json` at the top and up to three folders in | `dependencies`, `optionalDependencies` | `devDependencies`, `peerDependencies`; a folder (`file:`, `link:`, `workspace:`, `portal:`, a path) |
+| Python | at the top: `pyproject.toml`, `requirements*.txt`, `requirements/*.txt` | `[project] dependencies`, `[tool.poetry.dependencies]`, each requirement | optional dependencies, groups and extras; a requirements file whose name says dev, test, lint, docs, ci or typing; a path or a URL that names no package; `uv.lock` and `poetry.lock` are not read |
+| Go | each `go.mod` at the top and up to three folders in | each `require` | `// indirect`, `tool`, a module the folder holds, one replaced by a folder |
+| Rust | the top's `Cargo.toml`, its workspace's members, and the crates of the folder its path dependencies name | `[dependencies]`, `[build-dependencies]`, and those of each `[target.*]`, by the name code writes (`serde-json` as `serde_json`) | `[dev-dependencies]`; a crate of the folder |
+| Ruby | the top's `Gemfile` and `Gemfile.lock` | each gem of the `Gemfile`, and each of the lock's `DEPENDENCIES` | a gem only in the development or test group, or in an optional one; one from a folder (`path:`, `PATH`); one that is Ruby's own, a default or a bundled gem (`json`, `net-http`), whose constants are the runtime's whatever the lock says |
+
+A manifest is not the folder's under what it leaves out (`ignore`,
+`node_modules`, `vendor`), under a hidden folder, or under a folder
+whose name says it holds tests, fixtures, examples or what a build
+made (`test`, `tests`, `spec`, `testdata`, `fixtures`, `examples`,
+`target`, `dist`, `build`, `out`, `venv`, `site-packages`). A gem is
+placed at its line of the `Gemfile`, else of the lock.
+
+Recording what the manifests list: `drift capabilities sync` reads
+each listed package that is installed, called or not (`flow.packages_start`
+with `recording`), and records it as read; what it cannot find is
+said, with the command that records it as reaching nothing. Written
+again, the lock keeps the entry of a package the manifests still list
+though nothing calls it, and drops it once they do not. So a folder
+adopted with `drift gate init` and then `drift capabilities sync`
+starts with nothing unrecorded but what is installed nowhere.
+
+`flow.packages_poll` says what is not recorded as `not_recorded`, each
+at its line; `flow.lock_write` says what is still not recorded once
+written; `drift gate status` counts them. The call-level check of a
+requirement over capabilities (`no_unrecorded`) is as it was.
+
 ## A folder's own rules: .drift/flow.toml
 
 Read over the packs' each time a look starts.
@@ -1858,6 +1930,8 @@ marks at other definitions, are rules of their own.
 
 `[dependencies]` says where the folder's packages are installed, by
 language, each a path from the folder (Dependencies, above).
+`[packages] unrecorded = "block"` holds the folder to its new packages
+(New packages, above).
 
 `ignore` says what is in the folder and is not its own code:
 
@@ -3095,7 +3169,12 @@ it is doing and the last census stays shown.
   certainly (`flow.capabilities_confirm`), **Unconfirm** takes every
   one back (`flow.capabilities_unconfirm`), and either takes the
   census again. Record in the Lock writes the lock from the read of
-  the packages.
+  the packages. **Not Recorded** lists each dependency the folder's
+  manifests list that the lock does not record, at its manifest's
+  line: Record in the Lock records each one that is installed, as
+  read, and **Record as None** records one as a person's, declared to
+  reach nothing (`flow.capabilities_record`; New packages, above), for
+  one installed nowhere drift looks.
 - **Not confirmed** (on the Mac). After the capabilities, the packages
   the census found waiting for a person (`unconfirmed`, and
   `flow.capabilities_review` for more): each with what it reaches

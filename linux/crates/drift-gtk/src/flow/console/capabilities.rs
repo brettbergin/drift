@@ -11,8 +11,9 @@
 //! Packages), as suggestions with Claim (a capability picked) and
 //! Dismiss; and under it all the packages the folder uses, each the
 //! lock records as drift read it with Confirm and Unconfirm (only what
-//! a person confirmed blocks), with Record
-//! in the Lock.
+//! a person confirmed blocks), with Record in the Lock; and what the
+//! manifests list that the lock does not record (Not Recorded), each
+//! with Record as None (docs/flow.md, New packages).
 //!
 //! A census and a read of packages are started and asked after
 //! (`*_start`, `*_poll`) off the window's thread; what is drawn is a
@@ -329,10 +330,12 @@ impl Console {
         let Some((workspace, _)) = window.workspace() else {
             return;
         };
-        match window
-            .engine()
-            .run("flow.packages_start", json!({ "workspace": workspace }))
-        {
+        // Read as for the lock: what the manifests list is read too,
+        // so that Record in the Lock records it as sync does.
+        match window.engine().run(
+            "flow.packages_start",
+            json!({ "workspace": workspace, "recording": true }),
+        ) {
             Ok(started) => {
                 let mut caps = self.caps.borrow_mut();
                 caps.packages = started.get("packages").and_then(Value::as_u64);
@@ -506,6 +509,33 @@ impl Console {
                 },
                 &failure.message,
             ),
+        }
+    }
+
+    /// Record as None: a person's word in `.drift/effects.lock` that a
+    /// dependency the manifests list, which drift cannot read, reaches
+    /// nothing; says what came of it, and takes the census again.
+    fn record_none(self: &Rc<Self>, one: &model::NotRecorded) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let Some((workspace, _)) = window.workspace() else {
+            return;
+        };
+        match window.engine().run(
+            "flow.capabilities_record",
+            model::record_none_args(workspace, one),
+        ) {
+            Ok(answer) => {
+                let mut said = model::record_said(&answer);
+                if !self.seals() {
+                    said = said.replace(". It waits for a seal, as any change to .drift does", "");
+                }
+                self.say(&said);
+                adopt::changed(&window);
+                self.take_capabilities();
+            }
+            Err(failure) => self.tell("It was not recorded", &failure.message),
         }
     }
 
@@ -1512,6 +1542,44 @@ impl Console {
             group.add(&line);
         }
         page.add(&group);
+        if !packages.not_recorded.is_empty() {
+            let listed = adw::PreferencesGroup::new();
+            listed.set_title("Not Recorded");
+            listed.set_description(Some(&esc(
+                "Listed in a manifest and not recorded in .drift/effects.lock: where new packages block, a commit that adds one is refused. Record in the Lock records one that is installed; Record as None, one installed nowhere drift looks.",
+            )));
+            for one in packages.not_recorded.iter().take(50) {
+                let record = button("Record as None", false);
+                record.set_tooltip_text(Some(&format!(
+                    "Record in .drift/effects.lock that {} reaches nothing: a person's word, for a package drift cannot read. It waits for a seal like any change to .drift.",
+                    one.name
+                )));
+                let weak = Rc::downgrade(self);
+                let shown = one.clone();
+                record.connect_clicked(move |button| {
+                    button.set_sensitive(false);
+                    if let Some(console) = weak.upgrade() {
+                        console.record_none(&shown);
+                    }
+                });
+                listed.add(&lines_row(
+                    &one.title(),
+                    &[&one.detail()],
+                    None,
+                    Some(record.upcast_ref()),
+                ));
+            }
+            if packages.not_recorded.len() > 50 {
+                let line = adw::ActionRow::new();
+                line.set_title(&esc(&format!(
+                    "and {} more: drift capabilities sync lists them all",
+                    packages.not_recorded.len() - 50
+                )));
+                line.add_css_class("dim-label");
+                listed.add(&line);
+            }
+            page.add(&listed);
+        }
         for list in packages.lists() {
             let shown: Vec<String> = list.items.iter().take(20).cloned().collect();
             let mut items = shown.join(", ");

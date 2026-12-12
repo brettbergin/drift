@@ -299,7 +299,10 @@ impl Report {
                     ""
                 }
             );
-            if blocking.iter().any(|broken| broken.only_here.is_none()) {
+            if blocking
+                .iter()
+                .any(|broken| broken.only_here.is_none() && broken.package.is_none())
+            {
                 let _ = writeln!(
                     text,
                     "A path here is by calls: calls lead to the place named without passing what \
@@ -318,6 +321,16 @@ impl Report {
                 broken.line,
                 broken.column
             );
+            if broken.package.is_some() {
+                // A dependency the lock does not record: what to run is
+                // in what is said, and its line is the place.
+                let _ = writeln!(text, "   {}", broken.said);
+                for step in &broken.steps {
+                    let _ = writeln!(text, "   Here: {}: {}", place(step), step.code);
+                }
+                let _ = writeln!(text, "   Fingerprint: {}\n", broken.fingerprint);
+                continue;
+            }
             if let Some(message) = &broken.message {
                 let _ = writeln!(text, "   Its message: {message}");
             } else {
@@ -603,6 +616,9 @@ impl Report {
                 if let Some(package) = &carried.unrecorded_package {
                     result["properties"]["unrecorded_package"] = json!(package);
                 }
+            }
+            if let Some(package) = &broken.package {
+                result["properties"]["package"] = json!(package);
             }
             if let Some(only) = &broken.only_here {
                 result["properties"]["calls"] = json!(only.calls);

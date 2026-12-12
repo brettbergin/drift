@@ -74,18 +74,45 @@ fn check_folder(
     lasting: Option<Arc<dyn drift_flow::Lasting>>,
     shared: &Shared,
 ) {
-    let requirements: Vec<Requirement> = match fs::read_to_string(root.join(PROJECT)) {
-        Err(_) => Vec::new(),
-        Ok(text) => match Project::parse(&text) {
-            Ok(project) => project.requirements().to_vec(),
-            Err(why) => {
-                shared.finish(|progress| progress.problems.push(format!("{PROJECT}: {why}")));
-                return;
-            }
-        },
-    };
+    let (requirements, unrecorded_blocks): (Vec<Requirement>, bool) =
+        match fs::read_to_string(root.join(PROJECT)) {
+            Err(_) => (Vec::new(), false),
+            Ok(text) => match Project::parse(&text) {
+                Ok(project) => (project.requirements().to_vec(), project.unrecorded_blocks()),
+                Err(why) => {
+                    shared.finish(|progress| progress.problems.push(format!("{PROJECT}: {why}")));
+                    return;
+                }
+            },
+        };
+    // New packages, where the folder holds them: a lookup of its
+    // manifests' text against its lock's, with nothing read.
+    let mut new_packages: Vec<drift_flow::Broken> = Vec::new();
+    let mut lock_problems: Vec<String> = Vec::new();
+    if unrecorded_blocks {
+        let left = crate::flow::left_wanted(root);
+        let read = |path: &str| {
+            unsaved
+                .get(path)
+                .cloned()
+                .or_else(|| fs::read_to_string(root.join(path)).ok())
+        };
+        let listed = drift_flow::dependencies(files, &left, &read);
+        let (lock, problems) = crate::flow_packages::lock_of(root);
+        lock_problems = problems;
+        new_packages = drift_flow::new_package_breaks(&listed, lock.as_ref());
+    }
     if requirements.is_empty() {
-        shared.finish(|_| {});
+        let summary: Vec<Value> = if unrecorded_blocks {
+            vec![new_packages_summary(new_packages.len())]
+        } else {
+            Vec::new()
+        };
+        shared.finish(|progress| {
+            progress.checked.broken = new_packages;
+            progress.requirements = summary;
+            progress.problems = lock_problems;
+        });
         return;
     }
     let mut languages = Languages::new(packs);
@@ -184,7 +211,7 @@ fn check_folder(
         .iter_mut()
         .filter_map(|broken| match &mut broken.breaks {
             Breaks::Path(path) => Some(&mut path.hops),
-            Breaks::Call { .. } | Breaks::Capability(_) => None,
+            Breaks::Call { .. } | Breaks::Capability(_) | Breaks::Package(_) => None,
         })
         .flatten()
     {
@@ -202,7 +229,7 @@ fn check_folder(
             hop.indent = drift_flow::indent(line);
         }
     }
-    let summary: Vec<Value> = requirements
+    let mut summary: Vec<Value> = requirements
         .iter()
         .map(|requirement| {
             let of_it = |uncertain: bool| {
@@ -238,6 +265,12 @@ fn check_folder(
             said
         })
         .collect();
+    // What the folder's requirements say, then its new packages.
+    if unrecorded_blocks {
+        summary.push(new_packages_summary(new_packages.len()));
+        checked.broken.append(&mut new_packages);
+        problems.append(&mut lock_problems);
+    }
     problems.extend(readers.take_problems());
     problems.extend(languages.take_problems());
     problems.extend(std::mem::take(&mut checked.problems));
@@ -246,6 +279,16 @@ fn check_folder(
         progress.requirements = summary;
         progress.problems = problems;
     });
+}
+
+/// "New packages are recorded", summed up as a requirement is: what
+/// the folder's `[packages] unrecorded = "block"` holds it to.
+fn new_packages_summary(broken: usize) -> Value {
+    json!({
+        "name": drift_flow::NEW_PACKAGES,
+        "packages": "unrecorded",
+        "broken": broken,
+    })
 }
 
 #[derive(Deserialize)]
@@ -454,6 +497,13 @@ fn found(
                     entry["shown"] = json!(carrying.shown);
                     entry["only_in"] = json!(carrying.only_in);
                     entry["capability"] = json!(carrying);
+                }
+                Breaks::Package(package) => {
+                    // A place, with no path: the manifest's line.
+                    entry["package"] = json!({
+                        "language": package.language,
+                        "name": package.name,
+                    });
                 }
             }
             entry

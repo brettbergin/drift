@@ -298,6 +298,27 @@ does not name, whatever the package does, outside its places:
 "unrecorded package loose: run drift capabilities sync" (a call drift
 is not sure of is not sure there too).
 
+**A new package.** One more lookup blocks, and it reads no code: with
+`[packages] unrecorded = "block"` in `.drift/flow.toml` (what `drift
+gate init` writes), each dependency a manifest lists (`package.json`,
+`pyproject.toml` and `requirements*.txt`, `go.mod`, `Cargo.toml`,
+`Gemfile` and `Gemfile.lock`) that `.drift/effects.lock` does not
+record breaks at the manifest's line, whether the folder calls it or
+not:
+
+```
+new package not recorded: package.json:23 adds left-pad: run drift capabilities sync, or drift capabilities record left-pad --none
+```
+
+`drift capabilities sync` records each listed package that is
+installed, read; `drift capabilities record left-pad --none` records
+one as a person's, declared to reach nothing. Either is a change to
+the lock, and so waits for a seal. A dependency recorded is never a
+new package again; what it reaches is then the lock's to say, as
+above. A folder without the setting is unaffected, and `no_unrecorded`
+keeps holding where it is said. What each manifest counts is in
+docs/flow.md, New packages.
+
 It is decided once (`EffectSite::holds`; docs/flow.md, "Whether a site
 holds"): a door of the table holds where it is sure and certain; a
 declared entry where the call is sure; a recorded one where the call
@@ -401,6 +422,7 @@ changes), released after it merges.
 | C9 | Proof: the four corpora and more, zero false blocks, the census read by hand for what it gets wrong, timings, an agent stopped from adding a second HTTP client and a second config reader (`make gate-e2e`) | tests, docs/capabilities-proof.md |
 | C10 | The families retired into capabilities (the library lists out of the packs, `calls = "<family>"` read as its capability, debt accepted under them kept); README and docs say what drift is for | drift-flow, drift-kernel, drift-gate, packs, docs |
 | Lookups | done in 0.1.63 (docs/releases/0.1.63.md): only a lookup blocks, the table or a person's word; `confirmed` in `.drift/effects.lock` (layout 2, layout 1 read as confirmed), `drift capabilities review`, `confirm` and `unconfirm` (`flow.capabilities_review`, `flow.capabilities_confirm`, `flow.capabilities_unconfirm`), what waits said apart by `drift check`, the hook and `drift gate status`, Confirm and Unconfirm in the Flow Console's Packages on Linux and the Mac, and on the Mac a list of the packages waiting for a confirmation with Confirm for each effect. The three false blocks seen on gems (Rake's `ENV` kept as it is made, Prawn's and rubyzip's constructors that write under an `if`, js-routes hashing its defaults) are fixtures that no longer block until confirmed. |
+| New packages | done in 0.1.66 (docs/releases/0.1.66.md): `[packages] unrecorded = "block"`, written by `drift gate init`; every dependency the manifests list that the lock does not record breaks at its line in the hook, `drift gate check` and `drift check`; `drift capabilities record PACKAGE --none` (`flow.capabilities_record`); `sync` records every listed package that is installed; `drift gate status` counts what is unrecorded; Not Recorded with Record as None in the Flow Console's Packages on Linux and the Mac. |
 
 ## How it is built
 

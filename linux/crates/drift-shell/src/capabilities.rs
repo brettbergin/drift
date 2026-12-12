@@ -1381,6 +1381,75 @@ pub struct Packages {
     pub truncated: bool,
     #[serde(default)]
     pub problems: Vec<String>,
+    /// What the folder's manifests list that its lock does not record
+    /// (docs/flow.md, New packages).
+    #[serde(default)]
+    pub not_recorded: Vec<NotRecorded>,
+}
+
+/// A dependency a manifest lists that `.drift/effects.lock` does not
+/// record, as `flow.packages_poll` says one: where new packages block,
+/// a commit that adds one is refused.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Hash)]
+pub struct NotRecorded {
+    #[serde(default)]
+    pub language: String,
+    pub name: String,
+    #[serde(default)]
+    pub file: String,
+    pub at: Place,
+}
+
+impl NotRecorded {
+    /// Its row's title: its name.
+    #[must_use]
+    pub fn title(&self) -> String {
+        self.name.clone()
+    }
+
+    /// Its row's line: its language, and where it is listed.
+    #[must_use]
+    pub fn detail(&self) -> String {
+        format!(
+            "{}  \u{b7}  {}:{}",
+            self.language,
+            self.file,
+            self.at.line + 1
+        )
+    }
+}
+
+/// What `flow.capabilities_record` is asked to record `one` as: a
+/// person's word that it reaches nothing (Record as None).
+#[must_use]
+pub fn record_none_args(workspace: u64, one: &NotRecorded) -> Value {
+    json!({
+        "workspace": workspace,
+        "packages": [one.name],
+        "language": one.language,
+        "none": true,
+    })
+}
+
+/// What a record (`flow.capabilities_record`) came to, in a line.
+#[must_use]
+pub fn record_said(answer: &Value) -> String {
+    let names: Vec<&str> = answer
+        .get("recorded")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|one| one.get("name").and_then(Value::as_str))
+        .collect();
+    let mut said = format!(
+        "{} {} recorded in the lock as reaching nothing",
+        names.join(", "),
+        if names.len() == 1 { "is" } else { "are" }
+    );
+    if answer.get("waits_for_seal").and_then(Value::as_bool) == Some(true) {
+        said.push_str(". It waits for a seal, as any change to .drift does");
+    }
+    said
 }
 
 /// One of the lists of packages that want something done, with what it

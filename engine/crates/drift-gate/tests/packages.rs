@@ -147,3 +147,16 @@ fn a_folder_with_no_lock_has_its_packages_left_unread() {
     assert_eq!(found.packages, Value::Null);
     assert!(found.broken.is_empty(), "{:?}", found.broken);
 }
+
+#[test]
+fn a_check_held_to_new_packages_alone_reads_no_package() {
+    // A folder with a lock whose rules hold nothing but its new
+    // packages: they are told by its manifests and its lock, and what
+    // its packages reach is not read (docs/flow.md, New packages).
+    let tree = Tree::new();
+    tree.lock();
+    let found = drive::check_reading(&resources(), &tree.app(), false, false).unwrap();
+    assert_eq!(found.packages, Value::Null);
+    let read = drive::check_reading(&resources(), &tree.app(), false, true).unwrap();
+    assert_eq!(read.packages["locked"], json!(true));
+}

@@ -723,6 +723,34 @@ refused "git commit (fakehttp, a lock of layout 1)" git commit -q -m "a feed"
 gate_said 'breaks:|why:' 2
 git reset -q --hard; git clean -fdq
 
+# ---------------------------------------------------------------- 8
+step "8. The agent adds a dependency to requirements.txt, which the lock does not record"
+# gate init wrote [packages] unrecorded = "block": a package the lock
+# does not record is refused at its line, whatever drift could read of
+# it. fakehttp is recorded already; requests is new.
+grep -q '^unrecorded = "block"$' .drift/flow.toml || bad "gate init did not hold new packages"
+printf 'fakehttp==1.2.3\nrequests==2.32.3\n' > requirements.txt
+git add -A
+expect='new package not recorded: requirements.txt:2 adds requests'
+refused "git commit (a new package)" git commit -q -m "requests, for the reports"
+gate_said 'new package not recorded' 1
+# The agent records it itself: the lock changed, and nobody sealed it.
+try "$check" capabilities record requests --none || bad "capabilities record"
+gate_said 'declared to reach nothing' 1
+git add -A
+expect='not sealed by an owner'
+refused "git commit (recorded, not sealed)" git commit -q -m "requests, recorded"
+gate_said 'not sealed|effects.lock' 2
+# The owner reads what was recorded and seals it: then it passes.
+try "$check" gate seal --key "$work/owner_key" --yes || bad "the owner's seal of the record"
+gate_said 'effects.lock|requests|[Ss]ealed' 3
+git add -A
+if try git commit -q -m "requests, recorded and sealed"; then
+    say "   committed through the gate: $(git log --oneline -1)"
+else
+    bad "the recorded and sealed package was refused"
+fi
+
 say ""
 if [ "$failed" -ne 0 ]; then
     say "gate-e2e: FAILED"

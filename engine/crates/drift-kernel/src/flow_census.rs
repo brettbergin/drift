@@ -321,7 +321,7 @@ fn census_propose(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
             let place = broken.place();
             let (callee, shown) = match &broken.breaks {
                 Breaks::Call { callee, shown, .. } => (callee.as_str(), shown.as_str()),
-                Breaks::Path(_) | Breaks::Capability(_) => ("", ""),
+                Breaks::Path(_) | Breaks::Capability(_) | Breaks::Package(_) => ("", ""),
             };
             json!({
                 "fingerprint": broken.fingerprint,

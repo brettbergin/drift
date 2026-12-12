@@ -999,7 +999,9 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Why; Make This the One Way, Add a Sanctioned Place and Stop
   Holding, and Approve where the change waits for a seal; the
   folder's packages with the unrecorded, unknown and stale, and
-  Record in the Lock. In the editor, a capability break's hover and
+  Record in the Lock; Not Recorded, what the manifests list that the
+  lock does not, each with Record as None
+  (`flow.capabilities_record`). In the editor, a capability break's hover and
   problem say `breaks:`, `why:` and `use:` (the engine's diagnostic
   has the first; the rest is the last check's `capability`, kept by
   the window), and Why Is This a Capability? shows the chain in a

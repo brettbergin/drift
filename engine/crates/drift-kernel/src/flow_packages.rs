@@ -33,7 +33,7 @@ use std::thread;
 
 use drift_flow::{
     Catalogs, Environment, File, LOCK, Lasting, Left, Lock, PackageBounds, Packages, PackagesAsked,
-    Project, Readers, read_packages,
+    Project, Readers, read_packages, read_packages_recording,
 };
 use drift_syntax::{Languages, Packs};
 use serde::Deserialize;
@@ -110,6 +110,26 @@ pub(crate) fn packages_of(
     shared: &Shared,
     reading: &Mutex<Reading>,
 ) -> Packages {
+    packages_read(
+        root, files, languages, lasting, live, false, shared, reading,
+    )
+}
+
+/// As [`packages_of`], and where `recording`, with each package the
+/// folder's manifests list read where it is installed though nothing
+/// calls it (`drift_flow::read_packages_recording`): for writing the
+/// lock.
+#[allow(clippy::too_many_arguments)]
+fn packages_read(
+    root: &Path,
+    files: &[File],
+    languages: &mut Languages,
+    lasting: Option<Arc<dyn Lasting>>,
+    live: bool,
+    recording: bool,
+    shared: &Shared,
+    reading: &Mutex<Reading>,
+) -> Packages {
     let (lock, mut problems) = lock_of(root);
     let project = fs::read_to_string(root.join(PROJECT))
         .ok()
@@ -136,7 +156,12 @@ pub(crate) fn packages_of(
         lasting,
         left: &left,
     };
-    let mut packages = read_packages(
+    let how = if recording {
+        read_packages_recording
+    } else {
+        read_packages
+    };
+    let mut packages = how(
         &asked,
         files,
         languages,
@@ -247,7 +272,7 @@ fn take(
     unsaved: &HashMap<String, String>,
     kept: &KeptFiles,
     lasting: Option<Arc<dyn Lasting>>,
-    live: bool,
+    (live, recording): (bool, bool),
     shared: &Shared,
     reading: &Mutex<Reading>,
     taken: &Mutex<Option<Arc<Taken>>>,
@@ -269,7 +294,16 @@ fn take(
         return;
     };
     shared.change(|progress| progress.counting = true);
-    let mut packages = packages_of(root, &read, &mut languages, lasting, live, shared, reading);
+    let mut packages = packages_read(
+        root,
+        &read,
+        &mut languages,
+        lasting,
+        live,
+        recording,
+        shared,
+        reading,
+    );
     if shared.cancelled.load(Ordering::Relaxed) {
         shared.finish(|progress| progress.cancelled = true);
         return;
@@ -305,6 +339,10 @@ struct StartArgs {
     /// Read every package that is installed, whatever the lock says.
     #[serde(default)]
     live: bool,
+    /// Read each package the folder's manifests list where it is
+    /// installed, though nothing calls it: for writing the lock.
+    #[serde(default)]
+    recording: bool,
 }
 
 fn no_such_read(id: u64) -> CommandError {
@@ -317,7 +355,11 @@ fn no_such_read(id: u64) -> CommandError {
 /// Sets a read of a folder's packages going. Whatever read that
 /// folder had is called off.
 fn packages_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let StartArgs { workspace, live } = parse(args)?;
+    let StartArgs {
+        workspace,
+        live,
+        recording,
+    } = parse(args)?;
     let unsaved: HashMap<String, String> = engine
         .open_under(workspace)?
         .into_iter()
@@ -347,7 +389,16 @@ fn packages_start(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
             let shared = running.clone();
             shared.run("read of packages", || {
                 take(
-                    &from, &files, packs, &unsaved, &kept, lasting, live, &running, &told, &into,
+                    &from,
+                    &files,
+                    packs,
+                    &unsaved,
+                    &kept,
+                    lasting,
+                    (live, recording),
+                    &running,
+                    &told,
+                    &into,
                 );
             });
         });
@@ -578,6 +629,9 @@ fn lock_write(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let changes = after.changes(&before.unwrap_or_default());
     // What the lock still cannot say.
     let unknown = &taken.packages.unknown;
+    // What the folder's manifests list that it still does not record:
+    // installed nowhere drift looks, for a person to record.
+    let not_recorded = drift_flow::unrecorded_dependencies(&taken.packages.listed, Some(&after));
     Ok(json!({
         "path": LOCK,
         "written": written,
@@ -586,6 +640,7 @@ fn lock_write(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         "bytes": text.len(),
         "changes": changes,
         "unknown": unknown,
+        "not_recorded": not_recorded,
         "live": taken.live,
     }))
 }

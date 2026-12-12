@@ -118,11 +118,15 @@ public enum ArchRules {
         /// For a call that carries a capability where it may not be: what
         /// it carries, why, and what to use.
         public var capability: CapabilityBreak?
+        /// For a dependency a manifest lists that the lock does not
+        /// record: which. It has no path of its own; its path is its
+        /// line, at both ends.
+        public var package: PackageBreak?
         public var path: Flow.Path
 
         private enum CodingKeys: String, CodingKey {
             case requirement, through, by, uncertain, accepted, said, file, at, fingerprint, calls, callee, shown, onlyIn, path
-            case capability
+            case capability, package
         }
 
         public init(from decoder: any Decoder) throws {
@@ -141,7 +145,15 @@ public enum ArchRules {
             shown = try container.decodeIfPresent(String.self, forKey: .shown)
             onlyIn = try container.decodeIfPresent([String].self, forKey: .onlyIn) ?? []
             capability = try container.decodeIfPresent(CapabilityBreak.self, forKey: .capability)
-            path = try container.decode(Flow.Path.self, forKey: .path)
+            package = try container.decodeIfPresent(PackageBreak.self, forKey: .package)
+            if let path = try container.decodeIfPresent(Flow.Path.self, forKey: .path) {
+                self.path = path
+            } else {
+                // A place, with no path (a new package's line): the
+                // place at both ends.
+                let end = Flow.End(rule: requirement, kind: package == nil ? "place" : "package", file: file, function: nil, functionAt: nil, at: at, text: "", indent: nil)
+                path = Flow.Path(source: end, hops: [], sink: end, confidence: 1.0, fingerprint: fingerprint)
+            }
         }
 
         /// What it is known by: its own fingerprint, or its path's.

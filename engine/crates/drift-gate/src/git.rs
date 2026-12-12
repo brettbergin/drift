@@ -316,6 +316,25 @@ impl Repo {
         .map_err(|why| why.to_string())
     }
 
+    /// The paths in `tree` of the manifests that list what a folder
+    /// depends on (`drift_flow::is_manifest`): what a check of new
+    /// packages reads, though they did not change.
+    ///
+    /// # Errors
+    ///
+    /// When git cannot.
+    pub fn manifests(&self, tree: &str) -> Result<Vec<String>, String> {
+        self.git_raw(&["ls-tree", "-r", "--name-only", "-z", tree])
+            .map(|printed| {
+                printed
+                    .split('\0')
+                    .filter(|path| !path.is_empty() && drift_flow::is_manifest(path))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .map_err(|why| why.to_string())
+    }
+
     /// The paths in `tree` of the files that say what a listing leaves
     /// out (`.gitignore`, `.ignore`).
     ///
