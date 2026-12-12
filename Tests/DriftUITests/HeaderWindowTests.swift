@@ -149,7 +149,7 @@ struct HeaderWindowTests {
         #expect(menu.items.first?.title == "A commit of the working tree would be refused, for 1 thing: click to see it")
         let reason = try #require(menu.items.first { $0.title.hasPrefix("app/billing/export.py:5") })
         #expect(reason.isEnabled)
-        #expect(menu.items.suffix(2).map(\.title) == ["Check Again", "Gate Status..."])
+        #expect(menu.items.suffix(2).map(\.title) == ["Check Again", "Gate Status"])
         controller.goToGateReason(reason)
         #expect(controller.currentTab.path == folder.path("app/billing/export.py"))
         #expect(try controller.editorDocument.info().caret.line == 4)
@@ -169,5 +169,42 @@ struct HeaderWindowTests {
         try settle(controller)
         #expect(controller.gateChecked == .nothingAsserted)
         #expect(label(controller.header.gateButton) == "no rules")
+    }
+
+    /// The header as it is drawn, for a pull request: written only when
+    /// `DRIFT_CAPTURE_DIR` names a folder.
+    @Test("header-*.png: the header drawn, passing and refused", .enabled(if: ProcessInfo.processInfo.environment["DRIFT_CAPTURE_DIR"] != nil))
+    func capture() throws {
+        let out = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DRIFT_CAPTURE_DIR"] ?? "")
+        let (controller, folder) = try window { folder in
+            try folder.write("app/security/crypto.py", Self.crypto)
+            try folder.write(".drift/flow.toml", Self.rules)
+            try folder.commit("rules")
+        }
+        try gate(controller, folder)
+        controller.window?.setContentSize(NSSize(width: 1200, height: 420))
+        controller.goToGateReason(WindowHeader.Reason(said: "", file: "app/security/crypto.py", line: 5, column: 12), root: folder.root)
+        controller.checkGate()
+        try settle(controller)
+        try draw(controller, out.appendingPathComponent("header-passes.png"))
+        try folder.write("app/billing/export.py", Self.billing)
+        controller.goToGateReason(WindowHeader.Reason(said: "", file: "app/billing/export.py", line: 5, column: 12), root: folder.root)
+        controller.reloadFolder()
+        try settle(controller)
+        controller.checkGate()
+        try settle(controller)
+        #expect(controller.gateChecked.reasons.count == 1)
+        try draw(controller, out.appendingPathComponent("header-refused.png"))
+    }
+
+    private func draw(_ controller: EditorWindowController, _ url: URL) throws {
+        for _ in 0 ..< 5 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        controller.refresh()
+        let view = try #require(controller.window?.contentView?.superview)
+        view.layoutSubtreeIfNeeded()
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let data = try #require(rep.representation(using: .png, properties: [:]))
+        try data.write(to: url)
     }
 }

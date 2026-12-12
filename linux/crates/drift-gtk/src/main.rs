@@ -27,6 +27,7 @@ mod gitmarks;
 mod gittags;
 mod gitui;
 mod gitview;
+mod header;
 mod keys;
 mod log;
 mod lsp;

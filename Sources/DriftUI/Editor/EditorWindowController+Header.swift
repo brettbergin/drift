@@ -160,7 +160,7 @@ extension EditorWindowController {
         again.target = self
         again.isEnabled = gateFolder != nil
         menu.addItem(again)
-        let status = NSMenuItem(title: "Gate Status...", action: #selector(showGateStatus(_:)), keyEquivalent: "")
+        let status = NSMenuItem(title: "Gate Status", action: #selector(showGateStatus(_:)), keyEquivalent: "")
         status.target = self
         menu.addItem(status)
         return menu
