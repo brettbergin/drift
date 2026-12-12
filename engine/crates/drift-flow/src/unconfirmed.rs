@@ -85,6 +85,11 @@ pub struct ToConfirm {
     pub first: Option<FirstCall>,
     /// What to run: `drift capabilities confirm pg db`.
     pub command: String,
+    /// The constants of algorithms and wire protocols its own files
+    /// write (`packs/constants.toml`): evidence of what it does beside
+    /// what drift read, said only where there is some.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub constants: Vec<crate::constants::Evidence>,
 }
 
 /// What to run to confirm `effects` of `package`: sync first where
@@ -346,6 +351,7 @@ pub fn unconfirmed_packages(
             files: in_files.len(),
             calls: all_calls.len(),
             first,
+            constants: used.constants.clone(),
         });
     }
     found.sort_by(|a, b| {

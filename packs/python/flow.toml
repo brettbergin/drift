@@ -69,6 +69,15 @@ builtins = [
     "with_stem", "relative_to", "as_posix", "samefile", "chmod",
 ]
 
+# The kinds of node the grammar gives the language's literals: its
+# integers, and its strings with their quotes. A package's files are
+# looked through for the constants of algorithms and wire protocols
+# among these (packs/constants.toml; docs/flow.md, "Constants as
+# evidence").
+[literals]
+integers = ["integer"]
+strings = ["string"]
+
 # Where data comes in.
 
 [[source]]

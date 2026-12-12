@@ -675,6 +675,10 @@ pub struct PackageRead {
     /// How many calls by name alone were dropped for having too many
     /// methods they could be to.
     pub dropped: usize,
+    /// What its files write of the constants of algorithms and wire
+    /// protocols, enough to count (`crate::Constants::evidence`).
+    #[serde(default)]
+    pub constants: Vec<crate::constants::Evidence>,
 }
 
 /// What a name written out comes to.
@@ -2523,6 +2527,12 @@ pub struct Used {
     /// confirmed of it there (`confirmed`), by their exact names.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub confirmed: Vec<String>,
+    /// The constants of algorithms and wire protocols its own files
+    /// write, as drift read them (`packs/constants.toml`): evidence of
+    /// what it may do, which nothing counts. Said only where there is
+    /// some; none of a package known by the lock alone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub constants: Vec<crate::constants::Evidence>,
 }
 
 /// A lock entry that is not what is installed.
@@ -2790,7 +2800,7 @@ fn read_one(
     if all.stopped {
         return None;
     }
-    let read = locator
+    let mut read = locator
         .read(
             &located,
             &sources,
@@ -2810,6 +2820,7 @@ fn read_one(
                 &asked.bounds,
             )
         });
+    read.constants = evidence_of(readers, &all.files);
     if let (Some(lasting), Some(key)) = (&asked.lasting, key)
         && let Ok(bytes) = serde_json::to_vec(&read)
     {
@@ -2823,6 +2834,20 @@ fn read_one(
         cached: false,
         millis: started.elapsed().as_millis() as u64,
     })
+}
+
+/// What `files`, a package's as they were read, write of the
+/// constants `readers` look for, enough to count.
+pub(crate) fn evidence_of(
+    readers: &Readers,
+    files: &[Arc<File>],
+) -> Vec<crate::constants::Evidence> {
+    readers.constants().evidence(
+        files
+            .iter()
+            .filter(|file| !file.facts.constants.is_empty())
+            .map(|file| (file.path.as_str(), file.facts.constants.as_slice())),
+    )
 }
 
 /// Line `line` of `text` (from 0) as it is shown, and its indent.
@@ -3466,6 +3491,11 @@ fn read_language(
                 cut: None,
                 dropped: 0,
                 confirmed: locked.confirmed.clone(),
+                // Of what was read now, where a name the lock does not
+                // have had it read.
+                constants: installed
+                    .map(|live| live.read.constants.clone())
+                    .unwrap_or_default(),
             });
             continue;
         }
@@ -3502,6 +3532,7 @@ fn read_language(
                     cut: None,
                     dropped: 0,
                     confirmed: Vec::new(),
+                    constants: Vec::new(),
                 });
             }
             continue;
@@ -3598,6 +3629,7 @@ fn used_live(
         cut: found.read.cut.clone(),
         dropped: found.read.dropped,
         confirmed: Vec::new(),
+        constants: found.read.constants.clone(),
     }
 }
 

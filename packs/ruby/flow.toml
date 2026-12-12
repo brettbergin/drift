@@ -45,6 +45,15 @@ uses = '''
 (scope_resolution scope: (_) name: (constant) @skip)
 '''
 
+# The kinds of node the grammar gives the language's literals: its
+# integers, and its strings with their quotes. A package's files are
+# looked through for the constants of algorithms and wire protocols
+# among these (packs/constants.toml; docs/flow.md, "Constants as
+# evidence").
+[literals]
+integers = ["integer"]
+strings = ["string", "simple_symbol"]
+
 # Unsafe loading: a call that makes objects, or runs code, out of what
 # it reads, so that a folder can say where it may be made (`calls =
 # "deserialize"`, docs/flow.md, Architecture rules). A mark is neither a
