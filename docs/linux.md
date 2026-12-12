@@ -943,6 +943,19 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Breaks. Two commands: Gate Status (`flow.gate_status`) and Make
   This the Sanctioned Way of a Family... (`flow.sanction`, in the
   editor's menu too).
+  - The strip's gate is asked twice, and never on the thread that
+    draws: by its hooks and ledger, which is quick, then with what is
+    not pushed checked again (`drift_gate::status::rechecked`, as
+    `drift gate status` does; it takes as long as two checks of the
+    folder). Until that answers the strip says it is the ledger's word
+    alone and shows no mark. One such check is out at a time: asked
+    again meanwhile, its answer is dropped and one more is started when
+    it is back; an answer for another folder, branch or commit than is
+    in front when it comes is dropped the same way
+    (`drift-shell::gate_recheck`, with its tests). Not done: a change
+    of branch or a new commit does not by itself ask again; the strip
+    is asked when the console opens, when `.drift` changes, and after
+    Install, Uninstall, Check Them Now and Approve.
   - It answers at once on a large folder (B1, measured on GitLab's
     `app/` and `lib/`, 15,031 files read, 820 ways in 9 families, a
     release build under Xvfb at 2560x1440, scale 2). Before, each
