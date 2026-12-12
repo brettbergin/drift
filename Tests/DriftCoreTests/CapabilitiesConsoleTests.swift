@@ -591,6 +591,77 @@ struct CapabilitiesConsoleTests {
         #expect(nothing.shown.isEmpty)
     }
 
+    /// What `arch.poll` says of a break of `http` at line 9 of
+    /// `app/sync.py`, where `shown` is what is named; `mention` is the
+    /// rest of its `capability`, from a comma on, or nothing for a call.
+    private static func mentioned(_ mention: String) throws -> ArchRules.Progress {
+        let end = #"{"rule": "http", "kind": "capability", "file": "app/sync.py", "function": null, "at": {"line": 9, "column": 9, "end_line": 9, "end_column": 13}, "text": ""}"#
+        return try decode("""
+        {"done": true, "cancelled": false, "files": 1, "read": 1, "truncated": false, "problems": [],
+         "requirements": [],
+         "broken": [{
+          "requirement": "one way to call out over HTTP", "uncertain": false,
+          "said": "one way to call out over HTTP", "file": "app/sync.py",
+          "at": {"line": 9, "column": 9, "end_line": 9, "end_column": 13},
+          "fingerprint": "a", "calls": "http", "callee": "KEPT", "shown": "KEPT",
+          "only_in": ["app/net.py::request"],
+          "path": {"source": \(end), "hops": [], "sink": \(end), "confidence": 1.0},
+          "capability": {"capability": "http", "title": "HTTP calls", "shown": "KEPT",
+                         "only_in": ["app/net.py::request"], "door": "http.client.HTTPSConnection",
+                         "holds": true, "why": "said of it", "use": []\(mention)}
+         }]}
+        """)
+    }
+
+    @Test("A break without a mention decodes, and is a call as it always was")
+    func aBreakWithoutAMentionIsACall() throws {
+        let progress = try Self.mentioned("")
+        let called = try #require(progress.broken[0].capability)
+        #expect(called.mention == nil)
+        #expect(ArchRules.capabilityLines(progress, file: "app/sync.py", line: 9, column: 9) == [
+            "breaks: http (HTTP calls): KEPT is called here, outside app/net.py::request",
+            "why:    said of it",
+        ])
+        // One that says null of it is a call too.
+        let null = try #require(try Self.mentioned(#", "mention": null"#).broken[0].capability)
+        #expect(null.mention == nil)
+        #expect(null.lines == called.lines)
+    }
+
+    @Test(
+        "A door named and not called says what was done with it",
+        arguments: [
+            ("door", "is named here"),
+            ("holder", "is handed on here"),
+            ("member", "is handed on here"),
+            ("made", "is made here"),
+            ("imported", "is imported here"),
+            ("loaded", "is taken in here"),
+            ("hidden", "hides what it reaches here"),
+            // A kind this drift does not know says what a call says.
+            ("later", "is called here"),
+        ]
+    )
+    func aMentionSaysWhatWasDone(kind: String, done: String) throws {
+        let progress = try Self.mentioned(#", "mention": "\#(kind)""#)
+        #expect(progress.broken[0].capability?.mention == kind)
+        #expect(ArchRules.capabilityLines(progress, file: "app/sync.py", line: 9, column: 9) == [
+            "breaks: http (HTTP calls): KEPT \(done), outside app/net.py::request",
+            "why:    said of it",
+        ])
+    }
+
+    @Test("A mention changes nothing of what waits or of an unrecorded package")
+    func aMentionChangesOnlyTheBreaksLine() throws {
+        var named = try #require(try Self.mentioned(#", "mention": "door""#).broken[0].capability)
+        named.unrecordedPackage = "fakehttp"
+        #expect(named.lines == [
+            "breaks: unrecorded package fakehttp: .drift/effects.lock does not say what it does",
+            "why:    said of it",
+            "use:    run drift capabilities sync, and seal what it writes",
+        ])
+    }
+
     @Test("A capability's break says breaks, why, and use")
     func aCapabilityBreakSaysBreaksWhyAndUse() throws {
         let end = #"{"rule": "http", "kind": "capability", "file": "shop/billing/sync.py", "function": null, "at": {"line": 9, "column": 9, "end_line": 9, "end_column": 16}, "text": ""}"#

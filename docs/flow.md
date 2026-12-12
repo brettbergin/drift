@@ -3318,7 +3318,14 @@ form is for the requirements of paths and calls.
 
 In the editor, a break of a requirement over a capability says, in
 its hover and as the next problem, the lines `drift check` says:
-`breaks:`, `why:` and `use:`. **Why Is This a Capability?**
+`breaks:`, `why:` and `use:`. Where the door is named there and not
+called (the break's `capability` has `mention`: docs/capabilities.md,
+"Mentions of a door"), the first line says what was done in place of
+"is called here", as `drift check` does and on Linux and the Mac
+alike: "is named here", "is handed on here", "is made here", "is
+imported here", "is taken in here", "hides what it reaches here". A
+break with no `mention`, which is every break of a drift from before
+mentions, says "is called here". **Why Is This a Capability?**
 (`flow.why_capability`, in Flow and the editor's menu) sums the
 folder up if it has not (`flow.summary_start`) and asks `flow.why` of
 the caret: a popover under it shows what the call there reaches (or,

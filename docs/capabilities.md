@@ -379,7 +379,9 @@ a value, which is not sure today as before.
 Mentions are breaks like calls: a mention there when a capability is
 given its one way is accepted as debt by `drift gate init` and
 `drift capabilities choose`; against a base only a new one blocks;
-`drift check` says it with the sanctioned function to use; its
+`drift check` says it with the sanctioned function to use, and so do
+the editor's hover and problem on Linux and the Mac, with what was
+done in place of "is called here" (docs/flow.md, "Capabilities"); its
 fingerprint is its own, so accepting a call does not accept a mention
 on the same line. The census counts them ("named, not called").
 
