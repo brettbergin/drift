@@ -1034,6 +1034,10 @@ struct ChooseArgs {
     /// Whether a call of a package the lock does not name breaks it.
     #[serde(default)]
     no_unrecorded: Option<bool>,
+    /// Whether the places chosen are sealed: held as they are once
+    /// their fingerprints are taken (`drift_flow::sealed_ways`).
+    #[serde(default)]
+    sealed: Option<bool>,
     /// For `flow.capabilities_promote`: whether what breaks it today is
     /// accepted, as debt. True unless said.
     #[serde(default)]
@@ -1259,6 +1263,24 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
             .no_unrecorded
             .or_else(|| had.map(|requirement| requirement.no_unrecorded))
             .filter(|on| *on),
+        // Each place chosen is to be sealed, after those that are:
+        // with no fingerprint yet, which a check takes
+        // (`drift capabilities fingerprint`). Not asked for, the line
+        // is left as the file has it.
+        sealed: (args.sealed == Some(true)).then(|| {
+            let mut sealed: Vec<String> = had
+                .map(|requirement| requirement.sealed.clone())
+                .unwrap_or_default();
+            for place in &places {
+                if !sealed
+                    .iter()
+                    .any(|had| drift_flow::sealed_entry(had).0 == place.as_str())
+                {
+                    sealed.push(place.clone());
+                }
+            }
+            sealed
+        }),
         ..RequirementEntry::default()
     };
     let edits = vec![

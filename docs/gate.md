@@ -252,6 +252,23 @@ as the engine finds them (docs/flow.md, Architecture rules):
   held, and a check with no base says nothing of these (docs/flow.md,
   What a commit adds).
 
+- **A sealed place that changed** (where a requirement over a
+  capability says `sealed`; docs/capabilities.md, "Sealing the way
+  itself"): the function a capability is funnelled through, written
+  again or defined a second time, or a sealed file changed. It is one
+  place, what is there now, and it is a comparison of the fingerprint
+  `.drift/flow.toml` holds with the one of the text as it is:
+
+  ```
+  1. Assertion "one way to call out over HTTP" is broken at app/net/client.py:10:5
+     one way to call out over HTTP: app/net/client.py::request is sealed, and is defined 2 times where it was defined once when an owner sealed it (app/net/client.py:4, app/net/client.py:10): an owner reads the change, runs drift capabilities fingerprint to take what is there now, and seals it: drift gate seal
+     Here: app/net/client.py:10:5: def request(host, path, method="GET", body=None):
+  ```
+
+  Taking the fingerprint again changes `.drift/flow.toml`, so it
+  counts once an owner has sealed it, like any change there. A folder
+  that seals no place is held as before.
+
 **What drift could not tell of never blocks.** Where the engine says
 `uncertain` (a write handed a field of an object, a name from another
 file), the gate says "not sure": apart from the breaks in every
@@ -551,8 +568,10 @@ of them, and each line is marked:
 - `weaker`, the gate holds less: a requirement taken out; an `only_in`
   widened; `by` from value to call; a `through` added where no path
   was allowed; a rule added to `disable`; a `[look]` bound lowered;
-  `tests` switched off; a mark added that a `through` names, or taken
-  out that a `calls` names; a source or sink a requirement names taken
+  `tests` switched off; a place taken out of `sealed`, or the
+  fingerprint of a sealed place taken again (what is there now is
+  what is held from then on: read what changed there); a mark added
+  that a `through` names, or taken out that a `calls` names; a source or sink a requirement names taken
   out; a break accepted (with its requirement, place, who, and why);
   an owner added; `.drift/owners` taken out.
 - `stronger`, it holds more: the reverse of each.
@@ -682,7 +701,11 @@ below, has the whole step.
 - **What the three files do not say.** The packs' own rules, drift's
   version, and the code are not under the seal: a requirement can be
   left as it is and the mark it names emptied in the code. That is
-  what the check itself, and review, are for.
+  what the check itself, and review, are for. The one piece of code a
+  folder can put under it is a place a requirement seals (`sealed`;
+  docs/capabilities.md, "Sealing the way itself"): its fingerprint is
+  in `.drift/flow.toml`, so a change to what is there is a change an
+  owner signs.
 - **Old seals of other folders.** A seal names no repository. Two
   folders with the same three files and the same owner would take
   each other's seal, which opens nothing: it is over the same files.
@@ -804,7 +827,8 @@ drift capabilities record PACKAGE... --none [PATH] [--language NAME] [--json]
 drift capabilities confirm PACKAGE [EFFECT...] [PATH] [--accept] [--language NAME] [--json]
 drift capabilities unconfirm PACKAGE [EFFECT...] [PATH] [--language NAME] [--json]
 drift capabilities choose CAP=PLACE[,PLACE] [PATH] [--package NAME]...
-                   [--no-accept] [--no-unrecorded] [--dry-run] [--json]
+                   [--no-accept] [--no-unrecorded] [--sealed] [--dry-run] [--json]
+drift capabilities fingerprint [PATH] [--json]
 drift capabilities claim PACKAGE CAPABILITY [PATH] [--json]
 drift capabilities dismiss PACKAGE [CAPABILITY] [PATH] [--json]
 ```
@@ -917,8 +941,19 @@ drift capabilities dismiss PACKAGE [CAPABILITY] [PATH] [--json]
   git's `user.name`, as `there when http was given one way` (those
   drift is not sure of too). `--package httpx` says the package's
   calls are the capability; `--no-accept` accepts nothing;
-  `--no-unrecorded` writes `no_unrecorded = true`; `--dry-run` writes
-  nothing (`flow.capabilities_propose`). A place where nothing carries
+  `--no-unrecorded` writes `no_unrecorded = true`; `--sealed` seals
+  the places chosen as they are (`sealed`, each with its fingerprint:
+  docs/capabilities.md, "Sealing the way itself"), so that a change
+  to the function chosen, or a second definition of it, blocks;
+  `--dry-run` writes nothing (`flow.capabilities_propose`).
+- `fingerprint` takes the fingerprint of every place a requirement
+  seals as it is now, by a check of the folder (so that what is
+  written is what a check compares), and writes each that differs to
+  its entry of `sealed` in `.drift/flow.toml` (`seal_way` of
+  `flow.config_edit`), saying what each was. It is for an owner who
+  has read a change to a sealed place; whoever runs it, what it wrote
+  waits for `drift gate seal` where the folder has owners. With
+  nothing sealed, or nothing changed, it writes nothing. Exit 0. A place where nothing carries
   the capability is refused, exit 2.
 
 `--json` says what the engine answers, with every place (`line`,
@@ -1087,6 +1122,15 @@ from 1; columns are UTF-16 units, as the engine's are.
   octokit net.http`). A requirement over a capability has
   `capability`, `only_in`, and `no_unrecorded` where it says it.
   Added to `schema` 1.
+- `way` is there only for a sealed place that changed
+  (docs/capabilities.md, "Sealing the way itself"): `{place, stored,
+  now, definitions}`, the place as the requirement writes it, the
+  fingerprint it is held to (null where none was taken), the
+  fingerprint of what is there now, and each definition there is as
+  `file:line` (a file alone, for a place that is files). Such a break
+  has one step, the place, and no `only_here`; a requirement that
+  seals a place has `sealed`. SARIF has it as `properties.way`. Added
+  to `schema` 1.
 - `left_out` is what the check did not hold (What a check leaves
   out, above), null where nothing was read: `{of, files, by_rule,
   listed, judged}`. `of` is `changed` where the check is of a change
@@ -1585,6 +1629,12 @@ not make it impossible on a machine the committer controls:
   under `vendor/` or in a test that the application reaches only by a
   name made at run time. It passes, and the pass counts the file as
   left out.
+
+- The sanctioned function itself, where the folder does not seal its
+  place: `only_in` says where a capability may be done, not what is
+  done there, so a commit that rewrites the function passes
+  (docs/capabilities.md, "Sealing the way itself", is the opt-in that
+  holds it, and says what a seal of one function still leaves).
 
 **What can still be forged locally.** Everything the gate keeps is in
 files the committer can write, and none of it can be made proof there:

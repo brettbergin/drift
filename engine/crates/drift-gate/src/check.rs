@@ -1121,6 +1121,9 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                 if requirement["no_unrecorded"] == json!(true) {
                     said["no_unrecorded"] = json!(true);
                 }
+                if !requirement["sealed"].is_null() {
+                    said["sealed"] = requirement["sealed"].clone();
+                }
             }
             if count(true) > 0 {
                 said["uncertain"] = json!(count(true));

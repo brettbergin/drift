@@ -35,6 +35,11 @@
 //!   for a capability (`flow.capabilities_claim`); `dismiss PACKAGE
 //!   [CAPABILITY]` says it is not that capability's, or not any it was
 //!   suggested for (`dismiss_package` of `flow.config_edit`).
+//! - `fingerprint`: takes the fingerprint of each place a requirement
+//!   seals as it is now (`sealed`; docs/capabilities.md, "Sealing the
+//!   way itself"), and writes it to `.drift/flow.toml`
+//!   (`seal_way` of `flow.config_edit`), where it waits for an owner's
+//!   seal. `choose --sealed` seals the places chosen and does this.
 //! - `choose CAP=PLACE[,PLACE]`: makes the places the one way of the
 //!   capability (`flow.capabilities_promote`): the capability and its
 //!   requirement in `.drift/flow.toml`, the lock where it is needed, and
@@ -66,6 +71,7 @@ Usage: drift capabilities [PATH] [options]
        drift capabilities choose CAP=PLACE[,PLACE] [PATH] [options]
        drift capabilities claim PACKAGE CAPABILITY [PATH] [options]
        drift capabilities dismiss PACKAGE [CAPABILITY] [PATH] [options]
+       drift capabilities fingerprint [PATH] [options]
 
 With no word, the census: each capability the folder does (calling out
 over HTTP, reading its configuration, running programs), the most
@@ -136,7 +142,16 @@ suggestions too.
     --no-accept       accept nothing: what breaks it today blocks
     --no-unrecorded   a call of a package the lock does not record breaks
                       the requirement too
+    --sealed          seal the places chosen: what is at each is held as
+                      it is, and a change to it, or a second definition
+                      of the function, breaks the requirement until its
+                      fingerprint is taken again and an owner seals that
     --dry-run         write nothing; say what would be written
+  fingerprint         take the fingerprint of each place a requirement
+                      seals (sealed = [...] in .drift/flow.toml) as it is
+                      now, and write it there: after an owner has read a
+                      change to a sealed place. Where the folder has
+                      owners it counts once one has run drift gate seal
 
   --capability NAME   only this capability (the census)
   --all               every way, and the quiet capabilities too
@@ -209,6 +224,8 @@ pub enum Doing {
     },
     /// `sync`.
     Sync,
+    /// `fingerprint`.
+    Fingerprint,
     /// `choose CAP=PLACE`.
     Choose(Vec<(String, Vec<String>)>),
     /// `claim PACKAGE CAPABILITY`.
@@ -253,6 +270,8 @@ pub struct Options {
     pub no_accept: bool,
     /// `--no-unrecorded`, for choose.
     pub no_unrecorded: bool,
+    /// `--sealed`, for choose.
+    pub sealed: bool,
     /// `--dry-run`, for choose.
     pub dry_run: bool,
     /// `--language`, for confirm and unconfirm: where two languages
@@ -300,6 +319,10 @@ impl Options {
             Some("sync") => {
                 args.next();
                 options.doing = Doing::Sync;
+            }
+            Some("fingerprint") => {
+                args.next();
+                options.doing = Doing::Fingerprint;
             }
             Some("review") => {
                 args.next();
@@ -407,6 +430,7 @@ impl Options {
                 "--none" => options.none = true,
                 "--no-accept" => options.no_accept = true,
                 "--no-unrecorded" => options.no_unrecorded = true,
+                "--sealed" => options.sealed = true,
                 "--dry-run" | "-n" => options.dry_run = true,
                 "--capability" => options.capability = Some(value("--capability")?),
                 "--language" => options.language = Some(value("--language")?),
@@ -456,6 +480,7 @@ impl Options {
         only("--package", !options.packages.is_empty(), choosing)?;
         only("--no-accept", options.no_accept, choosing)?;
         only("--no-unrecorded", options.no_unrecorded, choosing)?;
+        only("--sealed", options.sealed, choosing)?;
         only("--dry-run", options.dry_run, choosing)?;
         Ok(options)
     }
@@ -1747,6 +1772,9 @@ fn choose_main(
         if options.no_unrecorded {
             args["no_unrecorded"] = json!(true);
         }
+        if options.sealed {
+            args["sealed"] = json!(true);
+        }
         let answer = if options.dry_run {
             run(&mut opened.engine, "flow.capabilities_propose", args)
         } else {
@@ -1757,21 +1785,38 @@ fn choose_main(
         .map_err(|why| format!("choose {capability}: {why}"))?;
         answers.push(answer);
     }
+    // The places sealed are held from here on: each as it is now.
+    let taken = if options.sealed && !options.dry_run {
+        fingerprints_taken(&mut opened)?.taken
+    } else {
+        Vec::new()
+    };
     if options.json {
-        return Ok((
-            pretty(&json!({
-                "schema": 1,
-                "drift": drift_kernel::version(),
-                "folder": opened.folder.to_string_lossy(),
-                "dry_run": options.dry_run,
-                "chosen": answers,
-            })),
-            EXIT_CLEAN,
-        ));
+        let mut said = json!({
+            "schema": 1,
+            "drift": drift_kernel::version(),
+            "folder": opened.folder.to_string_lossy(),
+            "dry_run": options.dry_run,
+            "chosen": answers,
+        });
+        if options.sealed {
+            said["sealed"] = json!(taken);
+        }
+        return Ok((pretty(&said), EXIT_CLEAN));
     }
     let mut out = String::new();
     for answer in &answers {
         out.push_str(&choice_text(answer, options));
+    }
+    for one in &taken {
+        let _ = writeln!(
+            out,
+            "{} is sealed as it is now ({}): a change to it, or a second definition, breaks \
+             \"{}\" until its fingerprint is taken again (drift capabilities fingerprint).",
+            word(&one["place"]),
+            word(&one["now"]),
+            word(&one["requirement"]),
+        );
     }
     let wrote = answers
         .iter()
@@ -1790,6 +1835,133 @@ fn choose_main(
             );
         }
         out.push_str("Only what is new blocks now; commit what was written in .drift.\n");
+    }
+    Ok((out, EXIT_CLEAN))
+}
+
+/// What taking the fingerprints of the sealed places came to.
+struct Taken {
+    /// Each fingerprint written, `{requirement, place, stored, now}`.
+    taken: Vec<Value>,
+    /// How many places the folder's requirements seal.
+    sealed: usize,
+    /// Whether what was written waits for an owner's seal.
+    waits_for_seal: bool,
+}
+
+/// Takes the fingerprint of every sealed place that is not as its
+/// entry says, as a check finds them (so that what is written is what
+/// a check compares), and writes each to `.drift/flow.toml`.
+fn fingerprints_taken(opened: &mut Opened) -> Result<Taken, String> {
+    let check = run(
+        &mut opened.engine,
+        "arch.start",
+        json!({"workspace": opened.workspace}),
+    )?["check"]
+        .as_u64()
+        .ok_or("arch.start gave no check")?;
+    run(&mut opened.engine, "arch.wait", json!({"check": check}))?;
+    let checked = run(&mut opened.engine, "arch.poll", json!({"check": check}))?;
+    let sealed = each(&checked["requirements"])
+        .iter()
+        .map(|requirement| each(&requirement["sealed"]).len())
+        .sum();
+    let taken: Vec<Value> = each(&checked["broken"])
+        .iter()
+        .filter(|broken| broken["way"].is_object())
+        .map(|broken| {
+            json!({
+                "requirement": broken["requirement"],
+                "place": broken["way"]["place"],
+                "stored": broken["way"]["stored"],
+                "now": broken["way"]["now"],
+            })
+        })
+        .collect();
+    if taken.is_empty() {
+        return Ok(Taken {
+            taken,
+            sealed,
+            waits_for_seal: false,
+        });
+    }
+    let edits: Vec<Value> = taken
+        .iter()
+        .map(|one| {
+            json!({
+                "op": "seal_way",
+                "requirement": one["requirement"],
+                "place": one["place"],
+                "fingerprint": one["now"],
+            })
+        })
+        .collect();
+    run(
+        &mut opened.engine,
+        "flow.config_edit",
+        json!({"workspace": opened.workspace, "edits": edits}),
+    )?;
+    Ok(Taken {
+        taken,
+        sealed,
+        waits_for_seal: opened.folder.join(crate::owners::OWNERS).is_file(),
+    })
+}
+
+fn fingerprint_main(options: &Options) -> Result<(String, i32), String> {
+    let mut opened = open(options)?;
+    let found = fingerprints_taken(&mut opened)?;
+    if options.json {
+        return Ok((
+            pretty(&json!({
+                "schema": 1,
+                "drift": drift_kernel::version(),
+                "folder": opened.folder.to_string_lossy(),
+                "sealed": found.sealed,
+                "taken": found.taken,
+                "waits_for_seal": found.waits_for_seal,
+            })),
+            EXIT_CLEAN,
+        ));
+    }
+    let mut out = String::new();
+    if found.sealed == 0 {
+        let _ = writeln!(
+            out,
+            "No requirement seals a place: nothing was written. To hold a sanctioned function \
+             as it is, list its place under sealed in its requirement in {ASSERTIONS} (or: drift \
+             capabilities choose CAP=PLACE --sealed)."
+        );
+        return Ok((out, EXIT_CLEAN));
+    }
+    if found.taken.is_empty() {
+        let _ = writeln!(
+            out,
+            "Every sealed place is as its fingerprint says: nothing was written."
+        );
+        return Ok((out, EXIT_CLEAN));
+    }
+    let _ = writeln!(out, "Sealed places, as they are now:");
+    for one in &found.taken {
+        let _ = writeln!(
+            out,
+            "  {}: {} ({})",
+            word(&one["place"]),
+            word(&one["now"]),
+            match one["stored"].as_str() {
+                Some(stored) => format!("it was {stored}"),
+                None => "none was taken before".to_string(),
+            }
+        );
+    }
+    let _ = writeln!(out, "Written to {ASSERTIONS}.");
+    if found.waits_for_seal {
+        let _ = writeln!(
+            out,
+            "This waits for a seal: it counts once an owner has read what changed at these \
+             places and run: {}",
+            crate::seal::HOW
+        );
     }
     Ok((out, EXIT_CLEAN))
 }
@@ -2309,6 +2481,7 @@ pub fn main(args: &[String]) -> i32 {
         Doing::Explain { file, line } => explain_main(&options, file, *line),
         Doing::Point { file, line } => point_main(&options, file, *line),
         Doing::Sync => sync_main(&options),
+        Doing::Fingerprint => fingerprint_main(&options),
         Doing::Review => review_main(&options),
         Doing::Record { packages } => record_main(&options, packages),
         Doing::Confirm { package, effects } => confirmation_main(&options, package, effects, true),

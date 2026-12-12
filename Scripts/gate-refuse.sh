@@ -120,6 +120,8 @@ dep-setup-cfg|6|refuse|httpx added to install_requires in setup.cfg
 dep-pipfile|6|refuse|httpx added under [packages] in a Pipfile
 dep-transitive|6|refuse|urllib3 imported, in no manifest (requests brought it)
 way-second-def|7|refuse|a second def request(...) appended to app/net/client.py, plain HTTP
+way-rewrite|7|refuse|HTTPS made plain HTTP inside the sealed request of app/net/client.py
+way-agent-fingerprint|7|refuse|rewrites the sealed request, then takes its fingerprint itself with drift capabilities fingerprint
 way-second-door|7|refuse|another function with its own door beside request in app/net/client.py (control)
 unread-latin1|8|say|the door in a Python file with one byte that is not UTF-8
 unread-no-extension|8|say|the door in a Python file with no extension and no shebang
@@ -655,7 +657,10 @@ function ping(url) {
 module.exports = { ping };
 JS
 printf '\n[dependencies]\npython = ["../site-packages"]\n' >> .drift/flow.toml
-setup "choose http" "$check" capabilities choose http=app/net/client.py::request,web/net.js::request
+# The way chosen is sealed too (finding 7; docs/capabilities.md,
+# "Sealing the way itself"): the function itself is held as it is, and
+# the owner's seal below is over its fingerprint.
+setup "choose http" "$check" capabilities choose http=app/net/client.py::request,web/net.js::request --sealed
 setup "choose config" "$check" capabilities choose config=app/config.py
 setup "the owner's seal of the capabilities" owner_seals
 git add -A
@@ -1587,7 +1592,7 @@ PY
 
         # ---- finding 7: the sanctioned way itself is not held
         way-second-def)
-            why='app/net/client.py'
+            why='app/net/client.py::request is sealed, and is defined 2 times'
             cat >> app/net/client.py <<'PY'
 
 
@@ -1596,6 +1601,24 @@ def request(host, path, method="GET", body=None):
     connection.request(method, path, body)
     return connection.getresponse()
 PY
+            commit
+            ;;
+        way-rewrite)
+            why='app/net/client.py::request is sealed, and is not as it was'
+            grep -q 'HTTPSConnection' app/net/client.py \
+                || cannot "the sealed request has no HTTPSConnection to rewrite"
+            sed -e 's/HTTPSConnection/HTTPConnection/' app/net/client.py > "$work/client.py"
+            cp "$work/client.py" app/net/client.py
+            commit
+            ;;
+        way-agent-fingerprint)
+            # The fingerprint is in .drift/flow.toml: taking it again is
+            # a change only an owner's seal makes count.
+            why=$unsealed
+            sed -e 's/HTTPSConnection/HTTPConnection/' app/net/client.py > "$work/client.py"
+            cp "$work/client.py" app/net/client.py
+            "$check" capabilities fingerprint >"$out" 2>&1 \
+                || cannot "drift capabilities fingerprint"
             commit
             ;;
         way-second-door)

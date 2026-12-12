@@ -2341,6 +2341,7 @@ capability = "http"
 only_in = ["app/net/client.py::request"]
 message = "Call out over HTTP with app.net.client.request"   # optional
 no_unrecorded = true   # optional: a package the lock does not name breaks it too
+sealed = ["app/net/client.py::request w1-1-5a0c41d2..."]   # optional: the place held as it is
 ```
 
 - It goes alone: `calls`, `from`, `to`, `through`, and `by` are
@@ -2357,6 +2358,23 @@ no_unrecorded = true   # optional: a package the lock does not name breaks it to
   effect was worked out with no call by a name alone or is recorded in
   `.drift/effects.lock`. Every other call that carries the capability
   is a break that is not sure (`uncertain`), said and never counted.
+- With `sealed`, what is at each place it lists is held as it was
+  when an owner sealed it (docs/capabilities.md, "Sealing the way
+  itself"). An entry is a place as `only_in` writes one and, after a
+  space, the fingerprint drift took of it (`drift capabilities
+  fingerprint`; `seal_way` of `flow.config_edit`): `w1-`, how many
+  definitions it is of, `-`, and 32 hexadecimal digits, of the text
+  of every definition of the function in the files the place names
+  (with the lines straight over each), or of all of each file for a
+  place that is files. A place whose fingerprint now is another, or
+  that has none written, breaks the requirement surely, at what is
+  there (`drift_flow::sealed_ways`); `arch.poll` gives the break a
+  `way`, `{place, stored, now, definitions}`, and that place alone as its `path`. Its
+  fingerprint as a break is of the requirement, the place, and `now`.
+  `sealed` without `capability` is refused, as is a place written
+  twice, or an entry that names no place. Left out, nothing of the
+  kind is held. A drift from before `sealed` refuses the file for the
+  key it does not know, as it does any.
 - With `no_unrecorded = true`, each call outside the places of a
   package the folder imports that the lock does not name breaks it
   too: "unrecorded package loose: run drift capabilities sync", not
