@@ -1489,3 +1489,190 @@ fn assertions_read_families_as_capabilities_and_requirements_over_one() {
     assert_eq!(census.families[1].counts_read_as(), "0 ways, 0 uses");
     assert_eq!(census.families[0].called(), "Fernet 1");
 }
+
+#[test]
+fn the_gate_strip_says_new_packages() {
+    let good = json!([
+        hook("pre-commit", "drift", true),
+        hook("reference-transaction", "drift", true),
+        hook("pre-push", "drift", true)
+    ]);
+    let strip = |packages: Value| {
+        let mut status = json!({"ok": true, "in_place": true,
+            "installed": {"at": "2026-12-09T10:00:00Z", "drift": "0.1.64", "commit": "abc", "hooks": "/r/.git/hooks"},
+            "hooks_dir": "/r/.git/hooks", "hooks_path": {"set": null, "away": false},
+            "hooks": good, "branch": "main", "unchecked": [], "checked_now": [], "ledger": 4});
+        for (key, value) in packages.as_object().unwrap() {
+            status[key] = value.clone();
+        }
+        gate(status).strip()
+    };
+    let blocking = strip(
+        json!({"unrecorded_dependencies": 2, "new_packages": "block", "unconfirmed_packages": 1}),
+    );
+    assert_eq!(
+        blocking.lines,
+        [
+            "pre-commit, reference-transaction and pre-push are drift's, and their program is there.",
+            "Every commit of main made since was checked.",
+            "2 dependencies the manifests list are not recorded in .drift/effects.lock (new packages block: a commit that adds one is refused). Record them: drift capabilities sync, or drift capabilities record NAME --none.",
+            "1 package drift read waits for a person to confirm what it does: its calls do not block until one does (drift capabilities review).",
+        ]
+    );
+    let allowed = strip(json!({"unrecorded_dependencies": 1, "new_packages": "allow"}));
+    assert_eq!(
+        allowed.lines[2],
+        "1 dependency the manifests list is not recorded in .drift/effects.lock (new packages do not block here: drift gate init holds them). Record them: drift capabilities sync, or drift capabilities record NAME --none."
+    );
+    let recorded = strip(
+        json!({"unrecorded_dependencies": 0, "new_packages": "block", "unconfirmed_packages": 0}),
+    );
+    assert_eq!(
+        recorded.lines[2],
+        "New packages block, and every dependency the manifests list is recorded in .drift/effects.lock."
+    );
+    assert_eq!(recorded.lines.len(), 3);
+    // An older drift-check says neither.
+    assert_eq!(strip(json!({})).lines.len(), 2);
+}
+
+// MARK: The page
+
+#[test]
+fn the_summary_says_how_the_assertions_stand() {
+    let config = config();
+    let checked = checked();
+    let none = summary(&[], Some(&checked));
+    assert_eq!(none.tone, Tone::Info);
+    assert_eq!(none.title, "Nothing is asserted yet");
+    assert_eq!(
+        none.detail.as_deref(),
+        Some(
+            "Find the ways this folder does each thing today and choose one, or add an assertion of your own."
+        )
+    );
+    assert_eq!(
+        summary(&config.requirements, None),
+        Stand {
+            tone: Tone::Unknown,
+            title: "2 assertions, not checked yet".to_owned(),
+            detail: None
+        }
+    );
+    let broken = summary(&config.requirements, Some(&checked));
+    assert_eq!(broken.tone, Tone::Attention);
+    assert_eq!(broken.title, "1 of 2 assertions broken, in 2 places");
+    assert_eq!(
+        broken.detail.as_deref(),
+        Some(
+            "The gate refuses a commit that adds a break. Fix each, or accept it as debt with a reason."
+        )
+    );
+    assert_eq!(
+        summary(&config.requirements[..1], Some(&checked)),
+        Stand {
+            tone: Tone::Good,
+            title: "The assertion holds".to_owned(),
+            detail: None
+        }
+    );
+    let every = requirement(json!({"name": "Every write is encrypted", "to": "datastore"}));
+    let holding = summary(&[config.requirements[0].clone(), every], Some(&checked));
+    assert_eq!(holding.tone, Tone::Good);
+    assert_eq!(holding.title, "All 2 assertions hold");
+    assert_eq!(
+        holding.detail.as_deref(),
+        Some("1 not sure, which never blocks")
+    );
+}
+
+#[test]
+fn the_page_has_three_parts() {
+    assert_eq!(
+        Pane::ALL.map(Pane::title),
+        ["Assertions", "Accepted Breaks", "Find the Ways"]
+    );
+    assert_eq!(Pane::Accepted.tab(Some(3)), "Accepted Breaks (3)");
+    assert_eq!(Pane::Accepted.tab(Some(0)), "Accepted Breaks");
+    assert_eq!(Pane::Ways.tab(None), "Find the Ways");
+}
+
+#[test]
+fn a_row_opens_only_when_there_is_something_to_do() {
+    let config = config();
+    let checked = checked();
+    assert!(opens_at_first(&standing(
+        &config.requirements[1],
+        Some(&checked)
+    )));
+    assert!(!opens_at_first(&standing(
+        &config.requirements[0],
+        Some(&checked)
+    )));
+    assert!(!opens_at_first(&standing(&config.requirements[0], None)));
+}
+
+#[test]
+fn a_form_says_what_is_still_needed() {
+    assert_eq!(still_needed(&[]), "");
+    assert_eq!(
+        still_needed(&["Give it a name".to_owned(), "Choose the mark".to_owned()]),
+        "Still needed: Give it a name  \u{b7}  Choose the mark"
+    );
+}
+
+#[test]
+fn each_strip_has_a_summary() {
+    let none = Gate::NoRepository.strip();
+    assert_eq!(none.tone, Tone::Info);
+    assert_eq!(none.summary.as_deref(), Some(none.lines[0].as_str()));
+    assert!(none.details().is_empty());
+    assert_eq!(Gate::Unknown.strip().tone, Tone::Unknown);
+    assert_eq!(
+        Gate::Failed("git is not installed".into()).strip().tone,
+        Tone::Attention
+    );
+    let good = json!([
+        hook("pre-commit", "drift", true),
+        hook("reference-transaction", "drift", true),
+        hook("pre-push", "drift", true)
+    ]);
+    let installed = gate(json!({"schema": 1, "ok": true, "in_place": true,
+        "installed": {"at": "2026-12-09T10:00:00Z", "drift": "0.1.49", "commit": "abc", "hooks": "/r/.git/hooks"},
+        "hooks_dir": "/r/.git/hooks", "hooks_path": {"set": null, "away": false},
+        "hooks": good, "branch": "main", "unchecked": [], "checked_now": [], "ledger": 3,
+        "unrecorded_dependencies": 19, "new_packages": "allow"}))
+    .strip();
+    assert_eq!(installed.tone, Tone::Good);
+    assert_eq!(
+        installed.summary.as_deref(),
+        Some("Every commit of main made since was checked.")
+    );
+    assert_eq!(installed.notices.len(), 1);
+    assert!(
+        installed.notices[0].starts_with("19 dependencies the manifests list are not recorded")
+    );
+    assert_eq!(
+        installed.details(),
+        ["pre-commit, reference-transaction and pre-push are drift's, and their program is there."]
+    );
+
+    let unsealed = seal(json!({"state": "none", "changes": []})).strip();
+    assert_eq!(unsealed.tone, Tone::Info);
+    assert_eq!(
+        unsealed.summary.as_deref(),
+        Some(unsealed.lines[0].text.as_str())
+    );
+    assert!(unsealed.details().is_empty());
+    let stale = seal(json!({"state": "stale", "why": "flow.toml changed",
+        "changes": [{"file": "flow.toml", "effect": "weaker", "said": "an assertion was removed"}],
+        "since": null}))
+    .strip();
+    assert_eq!(stale.tone, Tone::Attention);
+    assert_eq!(
+        stale.summary.as_deref(),
+        Some("This waits for a seal: until an owner approves it, the gate refuses every commit.")
+    );
+    assert_eq!(stale.details().len(), stale.lines.len() - 1);
+    assert!(stale.details().iter().any(|line| line.weaker));
+}

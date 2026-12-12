@@ -888,6 +888,149 @@ pub fn checking_said(progress: Option<&arch::Progress>) -> String {
     }
 }
 
+// MARK: The page: how things stand at its top, and its parts
+
+/// How something stands, for the mark beside what says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tone {
+    /// As it should be.
+    Good,
+    /// Something wants doing.
+    Attention,
+    /// Nothing is wrong, and something could be done.
+    Info,
+    /// Not known yet.
+    Unknown,
+}
+
+/// One line of the summary at the top of the page.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Stand {
+    pub tone: Tone,
+    pub title: String,
+    pub detail: Option<String>,
+}
+
+/// How the folder's assertions stand, all together, by the last check.
+#[must_use]
+pub fn summary(requirements: &[Requirement], checked: Option<&arch::Progress>) -> Stand {
+    let all = requirements.len() as u64;
+    if all == 0 {
+        return Stand {
+            tone: Tone::Info,
+            title: "Nothing is asserted yet".to_owned(),
+            detail: Some(
+                "Find the ways this folder does each thing today and choose one, or add an assertion of your own."
+                    .to_owned(),
+            ),
+        };
+    }
+    let named = count(all, "assertion", "assertions");
+    if checked.is_none() {
+        return Stand {
+            tone: Tone::Unknown,
+            title: format!("{named}, not checked yet"),
+            detail: None,
+        };
+    }
+    let stands: Vec<Standing> = requirements
+        .iter()
+        .map(|requirement| standing(requirement, checked))
+        .collect();
+    let broken: u64 = stands.iter().map(|stands| stands.broken).sum();
+    let unsure: u64 = stands.iter().map(|stands| stands.unsure).sum();
+    let accepted: u64 = stands.iter().map(|stands| stands.accepted).sum();
+    if broken > 0 {
+        let which = stands.iter().filter(|stands| stands.broken > 0).count();
+        return Stand {
+            tone: Tone::Attention,
+            title: format!(
+                "{which} of {named} broken, in {}",
+                count(broken, "place", "places")
+            ),
+            detail: Some(
+                "The gate refuses a commit that adds a break. Fix each, or accept it as debt with a reason."
+                    .to_owned(),
+            ),
+        };
+    }
+    let mut details = Vec::new();
+    if accepted > 0 {
+        details.push(format!(
+            "{} to pay down",
+            count(accepted, "accepted break", "accepted breaks")
+        ));
+    }
+    if unsure > 0 {
+        details.push(format!(
+            "{unsure} not sure, which never {}",
+            if unsure == 1 { "blocks" } else { "block" }
+        ));
+    }
+    Stand {
+        tone: Tone::Good,
+        title: if all == 1 {
+            "The assertion holds".to_owned()
+        } else {
+            format!("All {all} assertions hold")
+        },
+        detail: (!details.is_empty()).then(|| details.join(DOT)),
+    }
+}
+
+/// The parts of the Assertions page, one shown at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pane {
+    /// The folder's assertions, and the form that writes one.
+    Assertions,
+    /// The breaks the folder accepted as debt.
+    Accepted,
+    /// The census of how the folder does each thing today.
+    Ways,
+}
+
+impl Pane {
+    /// Each, in the order they are shown.
+    pub const ALL: [Pane; 3] = [Pane::Assertions, Pane::Accepted, Pane::Ways];
+
+    #[must_use]
+    pub fn title(self) -> &'static str {
+        match self {
+            Pane::Assertions => "Assertions",
+            Pane::Accepted => "Accepted Breaks",
+            Pane::Ways => "Find the Ways",
+        }
+    }
+
+    /// What its tab says, with how many there are of what it lists.
+    #[must_use]
+    pub fn tab(self, count: Option<usize>) -> String {
+        match count {
+            Some(count) if count > 0 => format!("{} ({count})", self.title()),
+            _ => self.title().to_owned(),
+        }
+    }
+}
+
+/// Whether an assertion's row shows what is under it before anyone
+/// asks: only when there is something to do about it.
+#[must_use]
+pub fn opens_at_first(standing: &Standing) -> bool {
+    standing.broken > 0 || standing.unsure > 0 || !standing.unknown.is_empty()
+}
+
+/// What the form says is still needed before anything was typed in
+/// it: the problems as one quiet line, not warnings of a mistake
+/// nobody made.
+#[must_use]
+pub fn still_needed(problems: &[String]) -> String {
+    if problems.is_empty() {
+        String::new()
+    } else {
+        format!("Still needed: {}", problems.join(DOT))
+    }
+}
+
 // MARK: The census
 
 /// What a family calls, as it is written, and how often.
@@ -1805,6 +1948,76 @@ pub struct GateStatus {
     pub checked_now: Vec<String>,
     #[serde(default)]
     pub ledger: u64,
+    /// How many packages drift read wait for a person to confirm them;
+    /// None from a drift-check that does not say.
+    #[serde(default)]
+    pub unconfirmed_packages: Option<u64>,
+    /// How many dependencies the manifests list the lock does not
+    /// record, and whether such a one blocks (`block`) or not
+    /// (`allow`); None from a drift-check that does not say.
+    #[serde(default)]
+    pub unrecorded_dependencies: Option<u64>,
+    #[serde(default)]
+    pub new_packages: Option<String>,
+}
+
+impl GateStatus {
+    /// What the strip says of the folder's packages, as `drift gate
+    /// status` says it: what the manifests list unrecorded, and what
+    /// waits for a confirmation. Nothing where there is nothing.
+    #[must_use]
+    pub fn packages_said(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        let blocks = self.new_packages.as_deref() == Some("block");
+        match self.unrecorded_dependencies {
+            None | Some(0) => {
+                if blocks {
+                    lines.push(
+                        "New packages block, and every dependency the manifests list is recorded in .drift/effects.lock."
+                            .to_owned(),
+                    );
+                }
+            }
+            Some(n) => lines.push(format!(
+                "{} the manifests list {} not recorded in .drift/effects.lock{}. Record them: drift capabilities sync, or drift capabilities record NAME --none.",
+                count(n, "dependency", "dependencies"),
+                if n == 1 { "is" } else { "are" },
+                if blocks {
+                    " (new packages block: a commit that adds one is refused)"
+                } else {
+                    " (new packages do not block here: drift gate init holds them)"
+                }
+            )),
+        }
+        if let Some(waiting) = self.unconfirmed_packages.filter(|waiting| *waiting > 0) {
+            lines.push(format!(
+                "{} drift read {} for a person to confirm what {} not block until one does (drift capabilities review).",
+                count(waiting, "package", "packages"),
+                if waiting == 1 { "waits" } else { "wait" },
+                if waiting == 1 {
+                    "it does: its calls do"
+                } else {
+                    "they do: their calls do"
+                }
+            ));
+        }
+        lines
+    }
+
+    /// The ones of `packages_said` that ask for something to be done:
+    /// dependencies to record, packages to confirm.
+    #[must_use]
+    pub fn packages_notices(&self) -> Vec<String> {
+        let mut all = self.packages_said();
+        // The one line that asks for nothing: all is recorded.
+        if self.unrecorded_dependencies.unwrap_or(0) == 0
+            && self.new_packages.as_deref() == Some("block")
+            && !all.is_empty()
+        {
+            all.remove(0);
+        }
+        all
+    }
 }
 
 /// How the gate stands in a folder.
@@ -1835,6 +2048,26 @@ pub struct GateStrip {
     pub unchecked: Vec<String>,
     /// Whether "Check Them Now" is offered.
     pub check: bool,
+    /// The one of `lines` that says how it stands in a sentence, shown
+    /// with the title; the rest are details, shown on asking.
+    pub summary: Option<String>,
+    /// The ones of `lines` that ask for something to be done, shown
+    /// whether or not the details are.
+    pub notices: Vec<String>,
+    /// How it stands, for the mark beside the title.
+    pub tone: Tone,
+}
+
+impl GateStrip {
+    /// The lines that are neither the summary nor a notice.
+    #[must_use]
+    pub fn details(&self) -> Vec<String> {
+        self.lines
+            .iter()
+            .filter(|line| Some(*line) != self.summary.as_ref() && !self.notices.contains(line))
+            .cloned()
+            .collect()
+    }
 }
 
 /// The three hooks, by name.
@@ -1852,32 +2085,39 @@ impl Gate {
             uninstall: false,
             unchecked: Vec::new(),
             check: false,
+            summary: None,
+            notices: Vec::new(),
+            tone: Tone::Unknown,
         };
         let status = match self {
             Gate::Unknown => return plain("Reading how the gate stands", Vec::new()),
             Gate::NoRepository => {
-                return plain(
-                    "This folder is not in a git repository",
-                    vec![
-                        "The gate holds commits, so it needs one. Assertions are still checked as you type."
-                            .to_owned(),
-                    ],
-                );
+                let said = "The gate holds commits, so it needs one. Assertions are still checked as you type."
+                    .to_owned();
+                return GateStrip {
+                    summary: Some(said.clone()),
+                    tone: Tone::Info,
+                    ..plain("This folder is not in a git repository", vec![said])
+                };
             }
             Gate::Failed(why) => {
-                return plain("How the gate stands could not be read", vec![why.clone()]);
+                return GateStrip {
+                    summary: Some(why.clone()),
+                    tone: Tone::Attention,
+                    ..plain("How the gate stands could not be read", vec![why.clone()])
+                };
             }
             Gate::Status(status) => status,
         };
         if status.installed.is_none() {
+            let said = format!(
+                "Nothing holds a commit here. Install sets three git hooks ({HOOKS}) that refuse a commit that newly breaks an assertion, whatever makes it."
+            );
             return GateStrip {
                 install: Some("Install"),
-                ..plain(
-                    "The gate is not installed",
-                    vec![format!(
-                        "Nothing holds a commit here. Install sets three git hooks ({HOOKS}) that refuse a commit that newly breaks an assertion, whatever makes it."
-                    )],
-                )
+                summary: Some(said.clone()),
+                tone: Tone::Attention,
+                ..plain("The gate is not installed", vec![said])
             };
         }
         let unchecked: Vec<String> = status.unchecked.iter().map(Unchecked::line).collect();
@@ -1907,7 +2147,8 @@ impl Gate {
                     status.hooks_dir
                 ));
             }
-            lines.push("Commits are not held until it is put back.".to_owned());
+            let held = "Commits are not held until it is put back.".to_owned();
+            lines.push(held.clone());
             return GateStrip {
                 title: "The gate is NOT in place".to_owned(),
                 lines,
@@ -1916,34 +2157,40 @@ impl Gate {
                 uninstall: true,
                 check: false,
                 unchecked,
+                summary: Some(held),
+                notices: Vec::new(),
+                tone: Tone::Attention,
             };
         }
         let hooks = format!("{HOOKS} are drift's, and their program is there.");
+        let notices = status.packages_notices();
         if unchecked.is_empty() {
+            let every = format!("Every commit of {on} made since was checked.");
+            let mut lines = vec![hooks, every.clone()];
+            lines.extend(status.packages_said());
             return GateStrip {
                 title: "The gate is installed".to_owned(),
-                lines: vec![
-                    hooks,
-                    format!("Every commit of {on} made since was checked."),
-                ],
+                lines,
                 ok: true,
                 install: None,
                 uninstall: true,
                 unchecked,
                 check: false,
+                summary: Some(every),
+                notices,
+                tone: Tone::Good,
             };
         }
+        let never =
+            format!("Never checked on {on}: made round the gate, or brought in from elsewhere.");
+        let mut lines = vec![hooks, never.clone()];
+        lines.extend(status.packages_said());
         GateStrip {
             title: format!(
                 "The gate is installed, and {} went round it",
                 count(unchecked.len() as u64, "commit", "commits")
             ),
-            lines: vec![
-                hooks,
-                format!(
-                    "Never checked on {on}: made round the gate, or brought in from elsewhere."
-                ),
-            ],
+            lines,
             ok: false,
             install: None,
             uninstall: true,
@@ -1952,6 +2199,9 @@ impl Gate {
                 .iter()
                 .any(|commit| commit.checked.is_none()),
             unchecked,
+            summary: Some(never),
+            notices,
+            tone: Tone::Attention,
         }
     }
 }
@@ -2030,6 +2280,23 @@ pub struct SealStrip {
     pub approve: bool,
     /// Whether Start Sealing is offered: the folder does not seal yet.
     pub start: bool,
+    /// The one of `lines` that says how it stands in a sentence, shown
+    /// with the title; the rest are details, shown on asking.
+    pub summary: Option<String>,
+    /// How it stands, for the mark beside the title.
+    pub tone: Tone,
+}
+
+impl SealStrip {
+    /// The lines that are not the summary.
+    #[must_use]
+    pub fn details(&self) -> Vec<SealLine> {
+        self.lines
+            .iter()
+            .filter(|line| Some(&line.text) != self.summary.as_ref())
+            .cloned()
+            .collect()
+    }
 }
 
 /// The command that seals, for where a window cannot.
@@ -2058,6 +2325,8 @@ impl Seal {
                     ok: true,
                     approve: false,
                     start: false,
+                    summary: None,
+                    tone: Tone::Unknown,
                 };
             }
             Seal::Failed(why) => {
@@ -2067,6 +2336,8 @@ impl Seal {
                     ok: false,
                     approve: false,
                     start: false,
+                    summary: Some(why.clone()),
+                    tone: Tone::Attention,
                 };
             }
             Seal::Status(status) => status,
@@ -2079,16 +2350,19 @@ impl Seal {
             )
         };
         match status.state.as_str() {
-            "none" => SealStrip {
-                title: "Not sealed".to_owned(),
-                lines: vec![line(
-                    "Whoever can change .drift/flow.toml or .drift/accepted.toml can open the gate. Start sealing, and a change to them counts only once you have signed it with your SSH key."
-                        .to_owned(),
-                )],
-                ok: true,
-                approve: false,
-                start: true,
-            },
+            "none" => {
+                let said = "Whoever can change .drift/flow.toml or .drift/accepted.toml can open the gate. Start sealing, and a change to them counts only once you have signed it with your SSH key."
+                    .to_owned();
+                SealStrip {
+                    title: "Not sealed".to_owned(),
+                    lines: vec![line(said.clone())],
+                    ok: true,
+                    approve: false,
+                    start: true,
+                    summary: Some(said),
+                    tone: Tone::Info,
+                }
+            }
             "sealed" => {
                 let mut lines = Vec::new();
                 if status.first_use {
@@ -2098,7 +2372,9 @@ impl Seal {
                     ));
                 }
                 if status.pinned {
-                    lines.push(line("The owners that count are the pinned ones.".to_owned()));
+                    lines.push(line(
+                        "The owners that count are the pinned ones.".to_owned(),
+                    ));
                 }
                 SealStrip {
                     title: format!(
@@ -2109,6 +2385,8 @@ impl Seal {
                     ok: true,
                     approve: false,
                     start: false,
+                    summary: None,
+                    tone: Tone::Good,
                 }
             }
             state => {
@@ -2173,16 +2451,17 @@ impl Seal {
                         }
                     )));
                 }
-                lines.push(line(
-                    "This waits for a seal: until an owner approves it, the gate refuses every commit."
-                        .to_owned(),
-                ));
+                let waits = "This waits for a seal: until an owner approves it, the gate refuses every commit."
+                    .to_owned();
+                lines.push(line(waits.clone()));
                 SealStrip {
                     title: title.to_owned(),
                     lines,
                     ok: false,
                     approve: true,
                     start: false,
+                    summary: Some(waits),
+                    tone: Tone::Attention,
                 }
             }
         }

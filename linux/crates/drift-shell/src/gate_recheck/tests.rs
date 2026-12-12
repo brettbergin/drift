@@ -253,6 +253,16 @@ fn the_strip_says_the_ledgers_word_alone_until_an_answer_is_kept() {
     assert!(!waiting.gate.ok, "nothing holds until it is checked again");
     assert_eq!(waiting.gate.title, "The gate is installed");
     assert_eq!(waiting.gate.lines.last().map(String::as_str), Some(WAITING));
+    // The mark is neither: what is shown with the title is that it waits,
+    // and what the ledger says is with the details.
+    assert_eq!(waiting.gate.tone, Tone::Unknown);
+    assert_eq!(waiting.gate.summary.as_deref(), Some(WAITING));
+    assert!(
+        waiting
+            .gate
+            .details()
+            .contains(&"Every commit of main made since was checked.".to_owned())
+    );
 
     rechecks.arrived(passed(), Some(main.clone()));
     let kept = strip(&quick, &rechecks);
@@ -263,6 +273,17 @@ fn the_strip_says_the_ledgers_word_alone_until_an_answer_is_kept() {
         passed().said.as_deref()
     );
     assert!(!kept.gate.lines.iter().any(|line| line == WAITING));
+    assert_eq!(kept.gate.tone, Tone::Good);
+    assert_eq!(
+        kept.gate.summary.as_deref(),
+        Some("Every commit of main made since was checked.")
+    );
+    // What checking again came to is a detail: it asks for nothing.
+    assert_eq!(
+        kept.gate.details().last().map(String::as_str),
+        passed().said.as_deref()
+    );
+    assert!(kept.gate.notices.is_empty());
 
     // Asked again: the ledger's word alone again.
     rechecks.ask(main);
@@ -288,6 +309,10 @@ fn the_strip_does_not_hold_when_what_was_checked_again_does_not_pass() {
     assert!(!said.waiting);
     assert!(!said.gate.ok);
     assert!(said.gate.lines.last().unwrap().contains("does NOT pass"));
+    // It wants doing: marked so, and said whether or not the details are.
+    assert_eq!(said.gate.tone, Tone::Attention);
+    assert_eq!(said.gate.notices.len(), 1);
+    assert!(said.gate.notices[0].contains("does NOT pass"));
 }
 
 #[test]
