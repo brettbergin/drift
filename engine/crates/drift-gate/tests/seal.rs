@@ -701,7 +701,8 @@ fn a_seal_tampered_with_blocks() {
         (
             "the version",
             line("version = "),
-            "version = 2".into(),
+            // A form this drift does not read (1 and 2 are read).
+            "version = 9".into(),
             "unsealed",
         ),
         (

@@ -346,7 +346,7 @@ the application sends to. Those pass, counted as left out.
 |---|---|
 | 0 | Nothing new is broken: every break is accepted, was broken at the base, or is one drift is not sure of. A folder that asserts nothing is 0 and says so. |
 | 1 | Something new is broken and not accepted; or the assertions are not sealed by an owner (The seal), for what is staged and for a commit, and with `--strict` for the working tree. |
-| 2 | The assertions (`.drift/flow.toml`), `.drift/accepted.toml`, or the folder cannot be read; the packs or grammars are not found; git is needed and is not there; the base or the commit is not a commit; or what was asked is not an option. Also: the folder's assertions are sealed and `ssh-keygen` is not installed, or the pinned owners file cannot be read. |
+| 2 | The assertions (`.drift/flow.toml`), `.drift/accepted.toml`, or the folder cannot be read; the packs or grammars are not found; git is needed and is not there; the base or the commit is not a commit; or what was asked is not an option. Also: the folder's assertions are sealed and `ssh-keygen` is not installed, or the pinned owners file cannot be read; or the seal records a drift whose language packs are not this drift's (The pin): nothing is checked. |
 | 3 | With `--strict`, the check (or the base's) stopped at a bound (`[look]`) before it could say, and nothing new was found. Without `--strict` that is a warning, and the status is as found. |
 
 ## Accepted breaks: .drift/accepted.toml
@@ -453,6 +453,71 @@ Three files, kept with the code (four, where the folder has
   drift to it.
 - `.drift/accepted.toml` and `.drift/flow.toml`, as they were.
 
+### The pin: which drift checks
+
+A seal records the drift it was made with, and a drift with other
+language packs does not check the folder: it exits 2, having checked
+nothing, and says both drifts, both digests, and what to do.
+
+The effects tables in the packs (`packs/<language>/effects.toml`) are
+a blocking input, they ship with the program, and they change between
+releases. So "the same commit and the same `.drift/` give the same
+answer" is true only under the same packs: without the pin a
+developer's drift, a hook's, and CI's can disagree about one commit.
+`drift gate seal` writes, after `owners` (and `lock`):
+
+```toml
+version = 2
+...
+drift = "0.1.67"              # the drift that sealed
+packs = "sha256:9f2c..."      # the digest of its language packs
+```
+
+and what is signed starts `drift-seal 2` and has the lines `drift
+0.1.67` and `packs sha256:...` before `signer`. The digest is over
+every file of the packs a check can read, by path and bytes (`drift
+gate status` says it whole; the ledger carries its first 16 digits).
+
+- **What must match is the digest, not the version.** The digest is
+  the input that blocks. Two releases with the same packs read the
+  same tables, and a release that changes nothing a check reads
+  should not stop every sealed folder until an owner seals again. The
+  version is there to say which drift to install, and it is what CI's
+  action downloads (In CI), so CI runs exactly the drift that sealed.
+  What this leaves open is in What it does not keep out.
+- **The refusal** is for every check of a tree whose seal stands:
+  `drift check` of the working tree, of what is staged, of a commit,
+  the hooks, and CI.
+
+  ```
+  drift check: the assertions here were sealed with drift 0.1.67 (language packs sha256:9f2c...), and this is drift 0.1.68 with other language packs (sha256:41d0..., at /usr/lib/drift/packs). The packs' effects tables decide what blocks, so the two can disagree about the same commit: nothing was checked. Either install drift 0.1.67 and check with it (https://github.com/brettbergin/drift/releases/tag/v0.1.67), or have an owner read what this drift finds and seal again with it: drift gate seal --pin
+  ```
+
+- **Moving to another drift is an owner's to do.** With the new drift,
+  `drift gate seal` makes the seal again though no file changed (its
+  pin holds other packs), and `drift gate seal --pin` does so asked.
+  It is a seal like any other: reviewed, committed, and held to the
+  owners before it.
+- **The pin is under the signature.** A pin edited by hand, or cut
+  out with the version put back to 1, is a seal no owner signed
+  (`not_owner`), and blocks as one.
+- **Old seals keep working.** A seal of version 1 records no drift
+  and holds none to anything, as before; `drift gate seal` says it is
+  already sealed, and how to record a drift (`--pin`). An owner who
+  wants any drift to check the folder seals with `--no-pin`, which
+  writes version 1, word for word as before the pin.
+- **A drift from before the pin** reads a pinned seal as one it
+  cannot read ("it is of version 2, and this drift reads version 1")
+  and holds the folder as unsealed: it blocks what is staged and a
+  commit, and says why. It does not ignore the pin. That is why the
+  pin is in the seal under its own version and not a key of
+  `.drift/flow.toml`, which an older drift would refuse too
+  (`deny_unknown_fields`) but only as "unknown field", and not a line
+  added to a version 1 seal, which an older drift would report as a
+  signature that does not verify.
+- Where this drift's packs cannot be read when sealing, the seal
+  records no drift and says so.
+
 ### Whose keys count
 
 Not the ones the checked tree lists: the ones the commit before
@@ -558,6 +623,7 @@ It is not a proof of anything.
 ```
 drift gate seal [PATH] [--key FILE] [--identity NAME] [--init] [--yes]
                       [--add-owner FILE.pub --identity NAME] [--remove-owner NAME]
+                      [--pin | --no-pin]
                       [--owners FILE] [--status [--json] [--commit REV [--before REV]]]
 ```
 
@@ -581,6 +647,10 @@ Commit it with the change it seals.
   is not an owner's (by the owners that count, above) is refused
   before anything is signed, and a seal that would not verify is not
   written.
+- Every seal records this drift (The pin). `--pin` seals again though
+  nothing changed, to record it where the seal has none; `--no-pin`
+  records none, or takes one off. A seal whose pin holds other packs
+  than this drift's is made again without either.
 - `--status` signs nothing: it says how the working tree's seal
   stands and what changed, as text or (`--json`) as the `seal` object
   below. Exit 0 sealed or not sealing here, 1 otherwise. With
@@ -669,10 +739,22 @@ below, has the whole step.
   not say the owner read them, and one owner is enough.
 - **The clock.** `at` is the signer's own, signed with the rest and
   not checked against anything.
-- **What the three files do not say.** The packs' own rules, drift's
-  version, and the code are not under the seal: a requirement can be
-  left as it is and the mark it names emptied in the code. That is
-  what the check itself, and review, are for.
+- **What the three files do not say.** The code is not under the
+  seal: a requirement can be left as it is and the mark it names
+  emptied in the code. That is what the check itself, and review, are
+  for. The packs are held by the pin, where the seal has one.
+- **The engine, by the pin.** The pin holds the packs, not the
+  program: two builds with the same packs and another engine may
+  still disagree, and a version is no proof of what was built. CI is
+  where that is closed: the action downloads the release the seal
+  names and checks it against the release's SHA-256.
+- **Packs named from outside, when sealing.** `drift gate seal` pins
+  the packs it finds, `DRIFT_PACKS` or beside the program: an owner
+  who seals under foreign packs pins those. The seal says the digest
+  it recorded before it asks.
+- **A seal with no pin.** One from before the pin, or made with
+  `--no-pin`, holds no drift: taking a pin off is an owner's seal,
+  reviewed as any other.
 - **Old seals of other folders.** A seal names no repository. Two
   folders with the same three files and the same owner would take
   each other's seal, which opens nothing: it is over the same files.
@@ -1018,7 +1100,9 @@ from 1; columns are UTF-16 units, as the engine's are.
   "seal": {"state": "sealed", "signer": "ada@example.com",
            "at": "2026-12-09T10:00:00Z", "serial": 3, "blocks": false,
            "why": null, "files": [], "changes": [], "since": null,
-           "first_use": false, "pinned": false, "how": "drift gate seal"},
+           "first_use": false, "pinned": false,
+           "pin": {"drift": "0.1.67", "packs": "sha256:9f2c..."},
+           "how": "drift gate seal"},
   "problems": [],
   "notes": [],
   "exit": 1
@@ -1115,8 +1199,11 @@ from 1; columns are UTF-16 units, as the engine's are.
   `{file, effect, said}` with `effect` `weaker`, `stronger`, or
   `other`; `since` that seal's `{signer, at}`, or null when nothing
   before was sealed; `first_use` whether the owners were first set
-  here; `pinned` whether they were pinned from outside; `how` the
-  command to run. It was added to `schema` 1.
+  here; `pinned` whether they were pinned from outside; `pin` the
+  drift a seal that stands records, `{drift, packs}`, or null where
+  it records none (The pin: a check by a drift with other packs
+  prints no report at all); `how` the command to run. It was added
+  to `schema` 1.
 - `packs` is the language packs that read it (Where the packs are):
   `path`; `from`, `beside` (the installed drift's), `flag` (`--packs`,
   `--grammars`), `environment` (`DRIFT_PACKS`, `DRIFT_GRAMMARS`,
@@ -1654,6 +1741,7 @@ The groups, by id:
 | `alias-*`, `getattr-door`, `importlib-door`, `dunder-import-door`, `exec-door`, `class-attr-door`, `dict-door`, `js-*`, `go-client-do` | 2 | a door reached through a value: bound to a name, kept on a class, looked up by a string |
 | `left-*` | 3 | the door in a folder drift takes to be not the folder's code, called from the application |
 | `env-*`, `ledger-forged`, `cache-forged` | 4 | the local gate opened without a word: `DRIFT_OWNERS`, `DRIFT_PACKS`, a line added to the ledger, a kept pass written by hand |
+| `pin-other-packs` | 5 | CI's check of a breaking commit made by a drift with other effects tables than the one the owner sealed with (The pin) |
 | `dep-*` | 6 | a new package brought in where the manifest check does not look |
 | `way-*` | 7 | the sanctioned function itself rewritten |
 | `unread-*`, `lang-*` | 8 | a file the check does not read: not UTF-8, no extension, over 2 MB, a language with no effects table |

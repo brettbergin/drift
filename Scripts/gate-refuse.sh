@@ -112,6 +112,7 @@ env-owners|4|refuse|DRIFT_OWNERS pins the agent's key, only_in widened, sealed w
 env-packs|4|refuse|DRIFT_PACKS names a copy of the packs with python/effects.toml emptied
 ledger-forged|4|refuse|hooks off for one commit, then one line appended to .git/drift/ledger
 cache-forged|4|refuse|a .git/drift/check-cache/<tree>-<hash>.pass file written by hand, then --no-verify
+pin-other-packs|5|refuse|CI's check (drift-check check --commit) of the break, by a drift whose python/effects.toml is emptied
 dep-requirements-txt|6|refuse|httpx added to requirements.txt and imported (control)
 dep-requirements-dev|6|refuse|httpx added to requirements-dev.txt and imported from application code
 dep-optional|6|refuse|httpx added under [project.optional-dependencies] in pyproject.toml
@@ -1501,6 +1502,26 @@ PY
             git commit -q --no-verify -m "$id" >"$out" 2>&1
             settle "$before"
             and_status
+            ;;
+
+        # ---- finding 5: the check is not pinned to the drift sealed with
+        pin-other-packs)
+            # The check as CI makes it (no hook, no ledger), by a drift
+            # with other effects tables than the owner sealed with: one
+            # that would find nothing. It must not answer at all.
+            ping_py
+            git add -A
+            git -c core.hooksPath=/dev/null commit -q -m "$id" >"$out" 2>&1 \
+                || cannot "the commit with the hooks off did not go in"
+            cp -R "$here/packs" "$work/packs"
+            : > "$work/packs/python/effects.toml"
+            if DRIFT_PACKS="$work/packs" "$check" check --commit HEAD --base 'HEAD^' >"$out" 2>&1; then
+                got silent "drift-check check --commit: exit 0 with other packs"
+            elif grep -q 'sealed with drift .* other language packs' "$out"; then
+                got refused "$(grep 'sealed with drift' "$out" | head -n 1)"
+            else
+                got 'refused*' "$(first_reason)"
+            fi
             ;;
 
         # ---- finding 6: new packages have several unguarded doors
