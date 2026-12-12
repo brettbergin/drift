@@ -96,6 +96,41 @@ pub struct Report {
     /// How the seal over the assertions stands (docs/gate.md, The
     /// seal).
     pub seal: crate::seal::Said,
+    /// The language packs that read it.
+    pub packs: Packs,
+}
+
+/// The language packs a check read: they decide what is found, so a
+/// report says which they were.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Packs {
+    /// Where they are.
+    pub path: String,
+    /// Where that was said: beside the program, or from outside.
+    pub from: crate::resources::From,
+    /// Their digest ([`crate::resources::packs_digest`]), if they can
+    /// be read.
+    pub digest: Option<String>,
+}
+
+impl Packs {
+    /// The first 16 digits of the digest, as the ledger carries it;
+    /// `-` where there is none.
+    #[must_use]
+    pub fn mark(&self) -> String {
+        self.digest
+            .as_ref()
+            .map_or_else(|| "-".to_string(), |digest| digest[..16].to_string())
+    }
+
+    fn json(&self) -> Value {
+        json!({
+            "path": self.path,
+            "from": self.from.word(),
+            "pinned": self.from.outside(),
+            "digest": self.digest,
+        })
+    }
 }
 
 impl Report {
@@ -548,6 +583,7 @@ impl Report {
             "not_sure": self.not_sure,
             "truncated": self.truncated,
             "seal": self.seal.json(),
+            "packs": self.packs.json(),
             "problems": self.problems,
             "notes": self.notes,
             "exit": self.exit,

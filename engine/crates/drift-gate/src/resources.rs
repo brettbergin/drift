@@ -10,8 +10,237 @@
 //! `PREFIX/share/drift/{packs,grammars}` from `PREFIX/bin`); and a
 //! checkout of drift, `packs` and `build/grammars` in a folder above the
 //! executable.
+//!
+//! The gate itself (a git hook, `drift gate status`) takes none of that
+//! from the environment ([`as_gate`]): a commit's environment is
+//! whoever made the commit's, and a variable there must not decide what
+//! the commit is held to. It reads the packs beside its own program, or
+//! the ones `drift gate install --packs` recorded, and says which
+//! variables it ignored.
+//!
+//! [`packs_digest`] is what names a set of packs: every line of the
+//! ledger carries it, so that what judged a commit is on record.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// The variables that change what a check finds or whose seal counts:
+/// read by `drift check` run by hand or in CI, and said and ignored by
+/// the gate ([`as_gate`]).
+pub const OVERRIDES: [&str; 5] = [
+    "DRIFT_OWNERS",
+    "DRIFT_PACKS",
+    "DRIFT_GRAMMARS",
+    "DRIFT_RESOURCES",
+    "DRIFT_FLOW_STORE",
+];
+
+/// Set once this process is the gate: what the install recorded.
+static GATE: OnceLock<Asked> = OnceLock::new();
+
+/// Makes this process the gate's: from here on [`environment`] gives
+/// none of [`OVERRIDES`], and [`of`] finds the packs `recorded` names
+/// (what `drift gate install --packs` and `--grammars` wrote down), or
+/// the ones beside this program. Each variable that is set and now
+/// ignored is returned, with its value, for the caller to say.
+pub fn as_gate(recorded: Asked) -> Vec<(&'static str, String)> {
+    let ignored = OVERRIDES
+        .iter()
+        .filter_map(|name| {
+            let value = std::env::var(name).ok().filter(|value| !value.is_empty())?;
+            // A store turned off reads every file through: it cannot
+            // change what is found, and is left as asked.
+            (!(*name == "DRIFT_FLOW_STORE" && value == "off")).then_some((*name, value))
+        })
+        .collect();
+    let _ = GATE.set(recorded);
+    ignored
+}
+
+/// Whether this process is the gate's ([`as_gate`]).
+#[must_use]
+pub fn is_gate() -> bool {
+    GATE.get().is_some()
+}
+
+/// What the gate says of the variables it ignored, a line for each, each
+/// line led by `who`: nothing where none is set.
+#[must_use]
+pub fn ignored_said(who: &str, ignored: &[(&'static str, String)]) -> String {
+    ignored
+        .iter()
+        .map(|(name, value)| {
+            format!(
+                "{who}: {name} is set in this environment ({value}) and is ignored: the gate \
+                 takes neither its owners, its language packs, nor its findings from the \
+                 environment of whoever commits (docs/gate.md).\n"
+            )
+        })
+        .collect()
+}
+
+/// The environment variable `name`, as this process may read it: none
+/// of [`OVERRIDES`] once it is the gate (but a store turned `off`).
+#[must_use]
+pub fn environment(name: &str) -> Option<String> {
+    let value = std::env::var(name).ok()?;
+    if is_gate() && OVERRIDES.contains(&name) && !(name == "DRIFT_FLOW_STORE" && value == "off") {
+        return None;
+    }
+    Some(value)
+}
+
+/// Where the packs a check read were said to be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum From {
+    /// Beside the program, as drift is installed.
+    Beside,
+    /// `--packs` or `--grammars`.
+    Flag,
+    /// `DRIFT_PACKS`, `DRIFT_GRAMMARS`, or `DRIFT_RESOURCES`.
+    Environment,
+    /// What `drift gate install --packs` recorded, read by the gate.
+    Install,
+}
+
+impl From {
+    /// The word for it, in JSON.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Beside => "beside",
+            Self::Flag => "flag",
+            Self::Environment => "environment",
+            Self::Install => "install",
+        }
+    }
+
+    /// Whether the packs were named from outside the installed drift.
+    #[must_use]
+    pub fn outside(self) -> bool {
+        self != Self::Beside
+    }
+}
+
+fn same(one: &Path, other: &Path) -> bool {
+    let whole = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    whole(one) == whole(other)
+}
+
+/// Whether `resources` are the ones beside the program at
+/// `executable`, as drift is installed.
+#[must_use]
+pub fn usual(resources: &Resources, executable: &Path) -> bool {
+    installed_beside(executable).is_some_and(|beside| {
+        same(&beside.packs, &resources.packs) && same(&beside.grammars, &resources.grammars)
+    })
+}
+
+/// The packs and grammars this process reads, and where they were said
+/// to be: `asked` and the environment for a check run by hand; for the
+/// gate ([`as_gate`]), what its install recorded, and nothing else.
+/// Packs that are named and are the very ones beside this program are
+/// said as those: nothing was pinned from outside.
+#[must_use]
+pub fn of(asked: &Asked) -> (Resources, From) {
+    let executable = std::env::current_exe().ok();
+    let (found, from) = if let Some(recorded) = GATE.get() {
+        let from = if recorded.packs.is_some() || recorded.grammars.is_some() {
+            From::Install
+        } else {
+            From::Beside
+        };
+        (find(recorded, |_| None, executable.as_deref()), from)
+    } else {
+        let set = |name: &str| std::env::var(name).is_ok_and(|value| !value.is_empty());
+        let from = if asked.packs.is_some() || asked.grammars.is_some() {
+            From::Flag
+        } else if set("DRIFT_PACKS") || set("DRIFT_GRAMMARS") || set("DRIFT_RESOURCES") {
+            From::Environment
+        } else {
+            From::Beside
+        };
+        (
+            find(
+                asked,
+                |name| std::env::var(name).ok(),
+                executable.as_deref(),
+            ),
+            from,
+        )
+    };
+    if from.outside()
+        && executable
+            .as_deref()
+            .is_some_and(|executable| usual(&found, executable))
+    {
+        return (found, From::Beside);
+    }
+    (found, from)
+}
+
+/// The packs and grammars beside the program at `executable`, as drift
+/// is installed: None where no layout there has both.
+#[must_use]
+pub fn installed_beside(executable: &Path) -> Option<Resources> {
+    beside(executable)
+        .into_iter()
+        .find(|layout| layout.packs.is_dir() && has_grammars(&layout.grammars))
+}
+
+fn files_under(folder: &Path, lead: &str, into: &mut Vec<(String, PathBuf)>) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        if path.is_dir() {
+            // A pack's own tests are not read by a check.
+            if name != "tests" {
+                files_under(&path, &format!("{lead}{name}/"), into);
+            }
+        } else {
+            into.push((format!("{lead}{name}"), path));
+        }
+    }
+}
+
+/// What names the language packs at `packs`: the SHA-256, as 64 hex
+/// digits, over every file there that a check can read (each pack's
+/// tables and queries, the capabilities; not a pack's `tests`), by its
+/// path from `packs` and its bytes, in the order of the paths. The same
+/// on every machine for the same packs, and another for any change to
+/// an effects table. None where the packs cannot be read.
+///
+/// A line of the ledger carries its first 16 digits
+/// ([`crate::ledger`]), and `drift gate status` says it whole.
+#[must_use]
+pub fn packs_digest(packs: &Path) -> Option<String> {
+    let mut files = Vec::new();
+    files_under(packs, "", &mut files);
+    if files.is_empty() {
+        return None;
+    }
+    files.sort();
+    let mut all = Vec::new();
+    for (name, path) in files {
+        let bytes = std::fs::read(&path).ok()?;
+        all.extend_from_slice(name.as_bytes());
+        all.push(0);
+        all.extend_from_slice(bytes.len().to_string().as_bytes());
+        all.push(0);
+        all.extend_from_slice(&bytes);
+    }
+    Some(crate::sha256::hex(&all))
+}
+
+/// The first 16 digits of [`packs_digest`], as a line of the ledger
+/// and a kept check carry it; `-` where the packs cannot be read.
+#[must_use]
+pub fn packs_mark(packs: &Path) -> String {
+    packs_digest(packs).map_or_else(|| "-".to_string(), |digest| digest[..16].to_string())
+}
 
 /// The packs and the grammars.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,6 +421,45 @@ mod tests {
         for root in [mac, linux, checkout] {
             let _ = std::fs::remove_dir_all(root);
         }
+    }
+
+    #[test]
+    fn the_digest_of_the_packs_is_of_what_a_check_reads() {
+        let root = scratch("digest");
+        let packs = root.join("packs");
+        std::fs::create_dir_all(packs.join("python/tests")).unwrap();
+        std::fs::write(packs.join("capabilities.toml"), "a").unwrap();
+        std::fs::write(packs.join("python/effects.toml"), "b").unwrap();
+        let first = packs_digest(&packs).unwrap();
+        assert_eq!(first.len(), 64);
+        assert_eq!(packs_mark(&packs), first[..16]);
+        // A pack's tests are not what a check reads.
+        std::fs::write(packs.join("python/tests/case.py"), "c").unwrap();
+        assert_eq!(packs_digest(&packs).unwrap(), first);
+        // A table that changes, or moves, is another set of packs.
+        std::fs::write(packs.join("python/effects.toml"), "").unwrap();
+        let emptied = packs_digest(&packs).unwrap();
+        assert_ne!(emptied, first);
+        std::fs::rename(
+            packs.join("python/effects.toml"),
+            packs.join("python/flow.toml"),
+        )
+        .unwrap();
+        assert_ne!(packs_digest(&packs).unwrap(), emptied);
+        assert_eq!(packs_digest(&root.join("none")), None);
+        assert_eq!(packs_mark(&root.join("none")), "-");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn what_the_gate_ignored_is_said_by_name() {
+        let said = ignored_said(
+            "drift gate (pre-commit)",
+            &[("DRIFT_PACKS", "/tmp/x".into())],
+        );
+        assert!(said.starts_with("drift gate (pre-commit): DRIFT_PACKS is set"));
+        assert!(said.contains("/tmp/x") && said.contains("ignored"));
+        assert_eq!(ignored_said("x", &[]), "");
     }
 
     #[test]

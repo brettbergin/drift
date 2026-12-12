@@ -851,7 +851,8 @@ impl Default for Said {
 }
 
 /// The owners file pinned from outside, if one is: `given`, or what
-/// `DRIFT_OWNERS` names.
+/// `DRIFT_OWNERS` names (for a check run by hand or in CI; the gate's
+/// hooks do not read it).
 ///
 /// # Errors
 ///
@@ -859,7 +860,9 @@ impl Default for Said {
 /// not fall back to trusting the tree.
 pub fn pinned(given: Option<&Path>) -> Result<Option<Vec<u8>>, String> {
     let named = given.map(Path::to_path_buf).or_else(|| {
-        std::env::var_os("DRIFT_OWNERS")
+        // Not for the gate: a commit's environment does not say whose
+        // seal counts (crate::resources::as_gate).
+        crate::resources::environment("DRIFT_OWNERS")
             .filter(|named| !named.is_empty())
             .map(PathBuf::from)
     });

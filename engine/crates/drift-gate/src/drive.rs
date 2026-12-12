@@ -54,11 +54,14 @@ fn run(engine: &mut Engine, name: &str, args: Value) -> Result<Value, String> {
 /// the store the apps keep it in (`flow.store`), so that a check reads
 /// through only the files no drift has read before: or where
 /// `DRIFT_FLOW_STORE` says, or nowhere if it says `off`. A store that
-/// cannot be opened is said and done without.
+/// cannot be opened is said and done without. In a hook of the gate's
+/// only `off` is taken from the environment.
 pub fn keep_findings(engine: &mut Engine) {
-    let args = match std::env::var("DRIFT_FLOW_STORE") {
-        Ok(off) if off == "off" => return,
-        Ok(path) if !path.is_empty() => json!({"path": path}),
+    // The gate takes no store from the environment of whoever commits
+    // (crate::resources::as_gate): only that there be none.
+    let args = match crate::resources::environment("DRIFT_FLOW_STORE") {
+        Some(off) if off == "off" => return,
+        Some(path) if !path.is_empty() => json!({"path": path}),
         _ => json!({}),
     };
     if let Err(why) = run(engine, "flow.store", args) {
