@@ -25,6 +25,21 @@ gate ...` is `drift-check gate ...`.
 - **In CI** each release has it alone for Linux, and a GitHub action
   runs it on a pull request (In CI, below).
 
+**In a window** the gate is a light in the header, at the top on the
+Mac and in the header bar on Linux: green ("passes") while a commit
+of the working tree would pass, red with a count ("2 refused") while
+it would be refused, quiet ("no rules") in a folder that asserts
+nothing, and amber when it cannot check. It is `drift check FOLDER
+--base HEAD --format json` run on the repository in front, off the
+main thread, when git says the checkout moved and when a file is
+saved; only its JSON is read. Clicking it lists what a commit would
+be refused for (each opens where it is), Check Again, and Gate
+Status. Unsealed assertions count as a reason, as they would for a
+commit. Beside it are the folders and the branch (with how far it is
+ahead and behind; clicking switches branch), and in the middle a
+field that opens the command palette (`WindowHeader` in DriftCore,
+`drift_shell::header` on Linux; the same tests hold both).
+
 From a checkout:
 
 ```sh

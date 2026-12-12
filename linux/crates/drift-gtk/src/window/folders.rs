@@ -405,6 +405,57 @@ impl Window {
         crate::flow::folder_in_front(self);
     }
 
+    /// The window's folders for the header: each one's root and the name
+    /// its top row in the tree has.
+    pub(crate) fn header_folders(&self) -> Vec<(PathBuf, String)> {
+        self.search_folders()
+            .into_iter()
+            .map(|(_, root, name)| (root, name))
+            .collect()
+    }
+
+    /// The root of the folder in front, if the window is on one; unlike
+    /// `workspace`, it opens none in the engine.
+    pub(crate) fn header_front(&self) -> Option<PathBuf> {
+        self.inner
+            .folder
+            .borrow()
+            .as_ref()
+            .map(|(_, root)| root.clone())
+    }
+
+    /// Where the checkout of the folder in front is, and the top folder
+    /// of its repository: None outside one, or until git has said.
+    pub(crate) fn header_head(&self) -> Option<(drift_shell::git::Head, PathBuf)> {
+        if !crate::git::enabled() {
+            return None;
+        }
+        let path = self.front_path();
+        self.inner
+            .sidebar
+            .borrow()
+            .as_ref()?
+            .git_head(path.as_deref())
+    }
+
+    /// The header's folders: the tree comes into view at the folder
+    /// chosen, the `index`th.
+    pub(crate) fn reveal_folder(&self, index: usize) {
+        let Some(sidebar) = self.inner.sidebar.borrow().clone() else {
+            return;
+        };
+        self.inner.side.show(Page::Files);
+        self.inner.split.set_show_sidebar(true);
+        if sidebar.folders().len() > 1 {
+            sidebar.reveal(&sidebar.tree_path(index, ""));
+        }
+    }
+
+    /// Asks the gate how the working tree stands, for the header.
+    pub(crate) fn check_gate(&self) {
+        self.inner.header.check(self);
+    }
+
     /// The folders Find in Files looks through, each named as the tree's
     /// top row names it.
     pub(super) fn search_folders(&self) -> Vec<(u64, PathBuf, String)> {

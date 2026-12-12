@@ -154,6 +154,8 @@ extension EditorWindowController {
             toldNoGit = toldNoGit || why.code == "no_git"
         }
         refresh()
+        // What a commit would be refused for may have changed with it.
+        checkGate()
         if wantsGitStatusAgain {
             wantsGitStatusAgain = false
             refreshGit()

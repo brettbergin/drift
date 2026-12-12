@@ -219,6 +219,9 @@ struct Inner {
     said: RefCell<Option<(String, Option<Caret>)>>,
     /// The features' status items, at the end of the status line.
     feature_status: gtk::Label,
+    /// The gate's light, the folders and the branch in the header bar,
+    /// and the title as the palette's button (`header`).
+    header: crate::header::Header,
     /// A feature's panel, once one has been shown down the side.
     feature_panel: RefCell<Option<crate::feature_panel::FeaturePanel>>,
     /// The tab only being looked at, from a search's results: the next
@@ -314,6 +317,7 @@ impl Window {
         let menu_bar = gtk::PopoverMenuBar::from_model(None::<&gio::MenuModel>);
         menu_bar.add_css_class("drift-menubar");
         header.pack_start(&menu_bar);
+        let header_parts = crate::header::Header::new(&header, &title);
 
         let grid = gtk::Box::new(gtk::Orientation::Vertical, 0);
         grid.set_hexpand(true);
@@ -434,6 +438,7 @@ impl Window {
                 announced: RefCell::default(),
                 said: RefCell::new(None),
                 feature_status,
+                header: header_parts,
                 loading: RefCell::default(),
                 load_polling: Cell::new(false),
                 asked_disk: RefCell::default(),
@@ -1102,6 +1107,7 @@ impl Window {
     /// The names on the tabs, the title, the pane with the keyboard, and
     /// the status line.
     fn update(&self) {
+        self.inner.header.refresh(self);
         let focus = self.inner.tabs.borrow().focus();
         for (pane, bar) in self.inner.bars.borrow().iter() {
             if *pane == focus {
@@ -2664,6 +2670,8 @@ impl Window {
         sidebar.connect_git_said(move || {
             if let Some(this) = weak.upgrade() {
                 this.update();
+                // What a commit would be refused for may have changed.
+                this.check_gate();
             }
         });
         // git may have written files: a discard, a branch switched to, a
@@ -3246,6 +3254,7 @@ impl Window {
         match self.engine().run("doc.save", args) {
             Ok(_) => {
                 self.update();
+                self.check_gate();
                 if let Some(search) = self.inner.search.borrow().clone() {
                     search.check_stale();
                 }

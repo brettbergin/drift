@@ -27,6 +27,7 @@ pub mod fuzzy;
 pub mod gate_cli;
 pub mod git;
 pub mod git_folders;
+pub mod header;
 pub mod history;
 pub mod icons;
 pub mod kept;
