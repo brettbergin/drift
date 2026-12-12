@@ -359,6 +359,22 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// How the repository the folder is in stands, as last heard. Nil
     /// for a folder that is in none, and until git has said.
     public internal(set) var gitStatus: Git.Status?
+    /// The header across the top (EditorWindowController+Header.swift).
+    public let header = HeaderBarView()
+    /// The gate's program; nil where the app carries none, as in tests
+    /// until one gives it.
+    public var gateHelper: Assertions.GateHelper? = Assertions.GateHelper.of(app: Bundle.main.bundleURL)
+    /// How the gate last said the working tree stands, and of which
+    /// repository; whether a check is out, and wanted again; and how
+    /// many have been made.
+    public internal(set) var gateChecked: WindowHeader.Gate = .unknown
+    var gateFolder: String?
+    var gateRunning = false
+    var gateWanted = false
+    let gateInbox = HeaderGateInbox()
+    let gateWork = DispatchGroup()
+    var gateTimer: Timer?
+    public internal(set) var gateChecks = 0
     /// What git has been asked for this window and has not answered.
     var gitAsked: Set<Git.RequestID> = []
     /// Tells this window when a repository changes.
@@ -1100,6 +1116,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         super.init(window: window)
         TestWindows.keepOffScreen(window)
         window.delegate = self
+        placeHeader()
         window.center()
         window.initialFirstResponder = editor
         adopt(editor)
@@ -2160,6 +2177,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         window.title = currentItem.title
         window.representedURL = info.path.map { URL(fileURLWithPath: $0) }
         window.isDocumentEdited = currentTab.isDirty
+        refreshHeader()
         let wrong = Self.problemsText(servers.problemCount(in: editorDocument))
         // How far what goes to a remote has got is said after it.
         var running = underWay

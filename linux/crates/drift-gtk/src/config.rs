@@ -525,6 +525,13 @@ fn css(theme: &ThemeColors, settings: &Settings) -> String {
          window.drift-window .bottom-bar {{ border-top: 1px solid {rule}; }}
          window.drift-window headerbar .subtitle {{ color: {subtext}; }}
          label.drift-status {{ color: {subtext}; padding: 3px 14px; font-size: 0.85em; }}
+         button.drift-palette-field {{ background-color: {raised}; border: 1px solid {rule};
+            border-radius: 6px; min-width: 360px; padding: 2px 12px; }}
+         button.drift-palette-field:hover {{ border-color: {subtext}; }}
+         menubutton.drift-gate-good label.drift-gate-dot {{ color: #73cc7a; }}
+         menubutton.drift-gate-bad label.drift-gate-dot, menubutton.drift-gate-bad label {{ color: #f2545c; }}
+         menubutton.drift-gate-warn label.drift-gate-dot {{ color: #edc24d; }}
+         menubutton.drift-gate-quiet label.drift-gate-dot {{ color: {subtext}; }}
          drifteditor:focus-visible {{ outline: none; }}
          textview.drift-preview, textview.drift-preview text {{ background-color: transparent; color: {foreground}; }}
          paned.drift-panes > separator {{ background: none; }}
