@@ -35,6 +35,58 @@ fn count(n: u64, one: &str, many: &str) -> String {
     }
 }
 
+/// The constants of an algorithm or a wire protocol a package's own
+/// files carry (`packs/constants.toml`): evidence of what it may do,
+/// for a person, never a block.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Hash)]
+pub struct Evidence {
+    /// The set's name: "SHA-256 round constants".
+    #[serde(default)]
+    pub set: String,
+    /// The capability the set tells.
+    #[serde(default)]
+    pub capability: String,
+    #[serde(default)]
+    pub found: u64,
+    #[serde(default)]
+    pub needed: u64,
+    #[serde(default)]
+    pub of: u64,
+    #[serde(default)]
+    pub file: String,
+    /// From 0.
+    #[serde(default)]
+    pub line: u64,
+    /// "contains 64 of 64 SHA-256 round constants (sha/index.js:40)".
+    #[serde(default)]
+    pub said: String,
+}
+
+impl Evidence {
+    /// "Evidence for hashing: contains 64 of 64 SHA-256 round
+    /// constants (sha/index.js:40)".
+    #[must_use]
+    pub fn line(&self) -> String {
+        if self.said.is_empty() {
+            return String::new();
+        }
+        if self.capability.is_empty() {
+            format!("Evidence: {}", self.said)
+        } else {
+            format!("Evidence for {}: {}", self.capability, self.said)
+        }
+    }
+}
+
+/// Each piece of evidence, a line each.
+#[must_use]
+pub fn evidence_lines(all: &[Evidence]) -> Vec<String> {
+    all.iter()
+        .map(Evidence::line)
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
 /// A capability a package could be claimed for.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Hash)]
 pub struct Could {
@@ -48,6 +100,9 @@ pub struct Could {
     /// How many of its names say one.
     #[serde(default)]
     pub names: u64,
+    /// The sets of constants that suggest it.
+    #[serde(default)]
+    pub constants: Vec<String>,
 }
 
 impl Could {
@@ -102,6 +157,9 @@ pub struct Unclaimed {
     /// What it could be claimed for, the best first.
     #[serde(default)]
     pub could: Vec<Could>,
+    /// The constants its own files carry that suggest it.
+    #[serde(default)]
+    pub constants: Vec<Evidence>,
 }
 
 impl Unclaimed {
@@ -130,6 +188,12 @@ impl Unclaimed {
             parts.push(format!("first at {}:{}", first.file, first.at.line + 1));
         }
         parts.join(DOT)
+    }
+
+    /// The constants its own files carry, a line each.
+    #[must_use]
+    pub fn evidence(&self) -> Vec<String> {
+        evidence_lines(&self.constants)
     }
 
     /// "Could be: Database access (query), HTTP calls".
@@ -230,6 +294,31 @@ mod tests {
         );
         assert_eq!(heading(1, 0), "Unclaimed packages: 1 package");
         assert_eq!(heading(5, 2), "Unclaimed packages: 5 packages and 2 more");
+    }
+
+    #[test]
+    fn the_constants_it_carries_are_said_as_evidence() {
+        let one = read(&[json!({
+            "language": "javascript", "package": "tinysha", "version": "1.0.0",
+            "reaches": "nothing", "known": "reaches no door: code of its own",
+            "files": 1, "calls": 1, "names": ["tinysha.mix"],
+            "could": [{"capability": "hashing", "title": "Hashing", "words": [], "names": 0,
+                       "claims": [], "constants": ["SHA-256 round constants"]}],
+            "constants": [{"set": "SHA-256 round constants", "capability": "hashing",
+                           "found": 64, "needed": 16, "of": 64, "file": "tinysha/index.js",
+                           "line": 3,
+                           "said": "contains 64 of 64 SHA-256 round constants (tinysha/index.js:4)"}],
+            "suggested": true,
+        })])
+        .remove(0);
+        assert_eq!(one.could[0].constants, ["SHA-256 round constants"]);
+        assert_eq!(
+            one.evidence(),
+            [
+                "Evidence for hashing: contains 64 of 64 SHA-256 round constants (tinysha/index.js:4)"
+            ]
+        );
+        assert!(driver().evidence().is_empty());
     }
 
     #[test]
