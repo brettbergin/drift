@@ -435,27 +435,64 @@ pub struct EffectSite {
     /// called (a debug switch). `certain` is then false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inside: bool,
+    /// Of a door read of a package: whether a person confirmed its
+    /// effect of that package in the folder's effects lock (its entry's
+    /// `confirmed`, or a lock of layout 1, every effect of which
+    /// recorded as certain counts as confirmed). By the effect's exact
+    /// name. False of a table's door and of a declared one, which
+    /// need none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirmed: bool,
 }
 
 impl EffectSite {
-    /// Whether the site counts as recorded: what may one day stop a
-    /// commit, and what the ways of a capability count as sure. It is
-    /// sure to be the door, and what the door does is either worked
-    /// out with no link by a name alone (`certain`: every door of a
-    /// pack's table is, and of a package what was read so, live or as
-    /// the folder's effects lock records it), or declared by a person
-    /// in the lock.
+    /// Whether the site counts as recorded: what may stop a commit,
+    /// and what the ways of a capability count as sure. Only a lookup
+    /// holds. It is sure to be the door, and either the door is in a
+    /// pack's table (`certain`, as every such door is), or a person
+    /// said what it does: declared it in the folder's effects lock, or
+    /// confirmed of its package the effect the lock records it to
+    /// reach certainly.
     ///
-    /// A guess never holds. An effect drift derived of a package's
-    /// name through a link by name is said and never blocks, read
-    /// live or recorded: the lock writes it `certain = false`, and a
-    /// guess written down is still a guess. A person who knows what
-    /// the name does declares it (`how = "declared"`), and what they
-    /// declare holds, as theirs. Everything that asks whether a site
-    /// counts asks this, and nothing works it out again.
+    /// What drift works out by reading a package's code is a
+    /// suggestion, said and never blocking, until a person confirms
+    /// it: read live (`Origin::Read`) it never holds, and recorded in
+    /// the lock it holds only for an effect its package's entry
+    /// confirms. A guess (an effect reached through a link by a name
+    /// alone, `certain = false`) never holds even then: a person who
+    /// knows what the name does declares it (`how = "declared"`), and
+    /// what they declare holds, as theirs. Everything that asks
+    /// whether a site counts asks this, and nothing works it out
+    /// again.
     #[must_use]
     pub fn holds(&self) -> bool {
+        self.sure
+            && match self.origin {
+                Origin::Table => self.certain,
+                Origin::Declared => true,
+                Origin::Lock => self.certain && self.confirmed,
+                Origin::Read => false,
+            }
+    }
+
+    /// Whether the site would hold if a person confirmed its effect
+    /// of its package, recorded in the lock: sure, and certain or
+    /// declared. What a claim of its package holds it to
+    /// ([`crate::CarriedBy::holds`]), and what the gate says would
+    /// block once confirmed.
+    #[must_use]
+    pub fn holds_once_confirmed(&self) -> bool {
         self.sure && (self.certain || self.origin == Origin::Declared)
+    }
+
+    /// Whether what the site does was read of a package, and holds
+    /// only once confirmed: of the lock or read live, sure, certain,
+    /// and not confirmed.
+    #[must_use]
+    pub fn awaits_confirmation(&self) -> bool {
+        matches!(self.origin, Origin::Lock | Origin::Read)
+            && self.holds_once_confirmed()
+            && !self.holds()
     }
 }
 
@@ -1352,6 +1389,7 @@ impl Doors {
                 origin: Origin::Table,
                 certain: true,
                 inside: false,
+                confirmed: false,
             }
         };
         let mut found: Vec<EffectSite> = Vec::new();

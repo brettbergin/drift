@@ -182,6 +182,7 @@ fn carried_by(used: &Used, capabilities: &Capabilities) -> (BTreeSet<usize>, Vec
                 origin: Origin::Read,
                 certain: effect.certain,
                 inside: effect.inside,
+                confirmed: false,
             })
             .collect();
         let by = capabilities.carried(&sites);

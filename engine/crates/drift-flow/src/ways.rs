@@ -35,11 +35,13 @@
 //!
 //! A site is counted as sure (`sure_sites`, `ways_sure`) where it
 //! holds ([`crate::EffectSite::holds`]): it is sure to be the door,
-//! and what the door does is worked out with no link by a name alone
-//! (read now, or as the folder's effects lock records it) or declared
-//! by a person. So a way through a package whose effect was worked
-//! out through a link by name is said and not counted as sure, read
-//! now or recorded; declared, it is. A site
+//! and what the door does is a door of a pack's table, declared by a
+//! person, or recorded in the folder's effects lock as worked out with
+//! no link by a name alone and confirmed there by a person. So a way
+//! through a package drift read, now or as the lock records it, is
+//! said and not counted as sure until a person confirms what it
+//! reaches; one worked out through a link by name is never counted,
+//! confirmed or not; declared, it is. A site
 //! whose door's package is a file of the folder's own is never
 //! counted ([`crate::Summaries::folders_own`]).
 //!
@@ -136,11 +138,17 @@ pub struct WaySite {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub inside: bool,
     /// Of a name of a package: whether the site counts as sure
-    /// ([`crate::EffectSite::holds`]): `sure`, and `certain` or by
-    /// the lock. A door of a pack's table counts where it is `sure`,
-    /// and this is not written out.
+    /// ([`crate::EffectSite::holds`]): `sure`, and declared by a
+    /// person, or `certain` and confirmed by a person in the lock.
+    /// What drift read alone never counts. A door of a pack's table
+    /// counts where it is `sure`, and this is not written out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub holds: Option<bool>,
+    /// Of a name of a package: whether a person confirmed, in the
+    /// lock, the effect it reaches (docs/capabilities.md,
+    /// "Confirmed"). Written out only where so.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub confirmed: bool,
     /// Of a name of a package: the package.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub package: Option<WayPackage>,
@@ -436,6 +444,7 @@ fn way_site(site: &EffectSite, sure: bool, holds: bool, packages: &Packages) -> 
         certain: of_package.then_some(site.certain),
         inside: site.inside,
         holds: of_package.then_some(holds),
+        confirmed: site.confirmed,
         package: of_package
             .then(|| {
                 packages

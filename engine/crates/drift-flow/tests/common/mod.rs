@@ -494,10 +494,27 @@ pub struct Installed {
     pub capabilities: drift_flow::Capabilities,
 }
 
+/// As [`installed`], with what drift read of each package confirmed
+/// by a person: the packages recorded in a lock, each with every effect
+/// its names certainly reach confirmed (`Lock::confirm`), as a folder
+/// has them once its owner has reviewed them. What drift read and
+/// nobody confirmed never holds; this is for what a test asks of the
+/// reading itself (which calls are a family's, and which drift is sure
+/// of).
+pub fn installed_confirmed(name: &str, written: &[(&str, &str)]) -> Vec<File> {
+    installed_with(name, written, true).files
+}
+
 /// As [`installed`], with the packages and the capabilities: a claim
 /// of a package that reaches no door is made a site
 /// (`Packages::claim`) as the engine makes it.
 pub fn installed_read(name: &str, written: &[(&str, &str)]) -> Installed {
+    installed_with(name, written, false)
+}
+
+/// As [`installed_read`], and with what was read of the packages
+/// recorded and confirmed where `confirmed` says.
+fn installed_with(name: &str, written: &[(&str, &str)], confirmed: bool) -> Installed {
     let tree = Tree::new(name);
     for (path, text) in written {
         tree.write(path, text);
@@ -545,6 +562,32 @@ pub fn installed_read(name: &str, written: &[(&str, &str)]) -> Installed {
         &|| true,
         &|_, _, _| {},
     );
+    if confirmed {
+        let mut lock = packages.lock(None);
+        let each: Vec<(String, String)> = lock
+            .packages
+            .iter()
+            .map(|package| (package.language.clone(), package.name.clone()))
+            .collect();
+        for (language, name) in each {
+            lock.confirm(Some(&language), &name, &[])
+                .expect("what was read is confirmed");
+        }
+        let asked = drift_flow::PackagesAsked {
+            lock: Some(&lock),
+            ..asked
+        };
+        let (catalogs, _) = Catalogs::load(languages.packs());
+        let mut readers = Readers::new(catalogs);
+        packages = drift_flow::read_packages(
+            &asked,
+            &files,
+            &mut languages,
+            &mut readers,
+            &|| true,
+            &|_, _, _| {},
+        );
+    }
     let (capabilities, problems) = drift_flow::Capabilities::load(languages.packs());
     assert!(problems.is_empty(), "{problems:?}");
     let capabilities = match &project {

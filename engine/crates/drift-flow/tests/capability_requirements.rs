@@ -391,11 +391,31 @@ fn a_package_read_by_a_methods_name_is_not_sure_until_a_person_declares_it() {
     assert_eq!(
         lines,
         [
-            // Certain all the way: it holds, read now.
-            "main.py:28 wrapper.fetch blocks: one way to call out over HTTP: wrapper.fetch is http here, outside main.py::sync",
+            // Certain all the way, read now: drift's reading, said
+            // until a person confirms it.
+            "main.py:28 wrapper.fetch not sure: one way to call out over HTTP: wrapper.fetch is http here, outside main.py::sync",
             "more.py:6 loose.fetch not sure: one way to call out over HTTP: loose.fetch is http here, outside main.py::sync",
-            "more.py:10 heavy.get blocks: one way to call out over HTTP: heavy.get is http here, outside main.py::sync",
+            "more.py:10 heavy.get not sure: one way to call out over HTTP: heavy.get is http here, outside main.py::sync",
         ],
+    );
+    let unconfirmed: Vec<Option<(String, Vec<String>)>> = found
+        .iter()
+        .map(|broken| match &broken.breaks {
+            Breaks::Capability(carrying) => carrying
+                .unconfirmed
+                .as_ref()
+                .map(|unconfirmed| (unconfirmed.package.clone(), unconfirmed.effects.clone())),
+            _ => None,
+        })
+        .collect();
+    // What is certain would block once confirmed; a guess would not.
+    assert_eq!(
+        unconfirmed,
+        [
+            Some(("wrapper".to_string(), vec!["net.http".to_string()])),
+            None,
+            Some(("heavy".to_string(), vec!["net.http".to_string()])),
+        ]
     );
     let Breaks::Capability(loose) = &found[1].breaks else {
         unreachable!()
@@ -478,6 +498,10 @@ fn a_call_of_a_package_the_lock_does_not_name_breaks_it_with_no_unrecorded() {
     let mut lock = packages.lock(None);
     lock.packages
         .retain(|package| package.name == "fakehttp" || package.name == "wrapper");
+    // What it records of them, a person confirmed.
+    for package in ["fakehttp", "wrapper"] {
+        lock.confirm(None, package, &[]).expect("confirmed");
+    }
     let (files, packages, left) = take(&tree.app(), Some(&lock));
     let mut requirement = http(&["main.py::sync"]);
     requirement.no_unrecorded = true;

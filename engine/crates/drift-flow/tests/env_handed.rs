@@ -99,7 +99,8 @@ fn told(packages: &Packages) -> Vec<String> {
 }
 
 /// The environment sites of the app's file `path`, with whether each
-/// holds.
+/// holds, or would once a person confirmed what drift read of its
+/// package (what is read inside never would).
 fn sites(files: &[File], path: &str) -> Vec<String> {
     let file = files
         .iter()
@@ -116,7 +117,13 @@ fn sites(files: &[File], path: &str) -> Vec<String> {
                 site.module,
                 site.name,
                 site.origin.word(),
-                if site.holds() { " holds" } else { "" },
+                if site.holds() {
+                    " holds"
+                } else if site.awaits_confirmation() {
+                    " once confirmed"
+                } else {
+                    ""
+                },
                 if site.inside { " (inside)" } else { "" },
             )
         })
@@ -142,9 +149,9 @@ fn a_python_package_s_own_debug_switch_is_not_configuration() {
         vec![
             "5: envpkg.render read (inside)",
             "6: envpkg.run read (inside)",
-            "7: envpkg.token read holds",
-            "8: envpkg.secret read holds",
-            "9: envpkg.Settings read holds",
+            "7: envpkg.token read once confirmed",
+            "8: envpkg.secret read once confirmed",
+            "9: envpkg.Settings read once confirmed",
             // The folder's own read is a second reader, as before.
             "10: os.environ table holds",
         ]
@@ -175,12 +182,12 @@ fn a_ruby_gem_s_own_switch_is_not_configuration() {
         vec![
             "3: Envpkg.render read (inside)",
             "4: Envpkg.strict? read (inside)",
-            "5: Envpkg.secret read holds",
-            "6: Envpkg.token read holds",
-            "7: Envpkg::Settings.new read holds",
+            "5: Envpkg.secret read once confirmed",
+            "6: Envpkg.token read once confirmed",
+            "7: Envpkg::Settings.new read once confirmed",
             // The folder's own read is a second reader, as before.
             "8: .ENV table holds",
-            "9: Envpkg.endpoint read holds",
+            "9: Envpkg.endpoint read once confirmed",
         ]
     );
 }
@@ -201,8 +208,8 @@ fn go_md2man_s_debug_switch_is_not_configuration() {
         sites(&files, "main.go"),
         vec![
             "6: fake.example/envpkg.Render read (inside)",
-            "7: fake.example/envpkg.Token read holds",
-            "8: fake.example/envpkg.Load read holds",
+            "7: fake.example/envpkg.Token read once confirmed",
+            "8: fake.example/envpkg.Load read once confirmed",
         ]
     );
 }
@@ -234,15 +241,15 @@ fn semver_s_debug_switch_is_not_configuration() {
         sites
             .iter()
             .filter(|site| site.contains("satisfies") || site.contains("render"))
-            .all(|site| !site.contains("holds")),
+            .all(|site| !site.contains("holds") && !site.contains("once confirmed")),
         "{sites:?}"
     );
     assert!(
-        sites.contains(&"5: envpkg.token read holds".to_string()),
+        sites.contains(&"5: envpkg.token read once confirmed".to_string()),
         "{sites:?}"
     );
     assert!(
-        sites.contains(&"6: envpkg.Settings read holds".to_string()),
+        sites.contains(&"6: envpkg.Settings read once confirmed".to_string()),
         "{sites:?}"
     );
 }
@@ -276,7 +283,7 @@ fn a_switch_read_inside_is_weighed_last_and_outweighs_nothing() {
     // Alone, it is configuration, said and never held.
     let alone = capabilities.carried(std::slice::from_ref(&render));
     assert_eq!(named(&alone[0]), ["config"]);
-    assert!(!alone.holds(std::slice::from_ref(&render), 0));
+    assert!(!alone.would_hold(std::slice::from_ref(&render), 0));
     // Beside a certain read of a file, the file is the call's work,
     // and the switch does not make it unsure.
     let read = EffectSite {
@@ -289,7 +296,7 @@ fn a_switch_read_inside_is_weighed_last_and_outweighs_nothing() {
     let carried = capabilities.carried(&both);
     assert_eq!(named(&carried[0]), ["files-read"]);
     assert!(named(&carried[1]).is_empty());
-    assert!(carried.holds(&both, 0));
+    assert!(carried.would_hold(&both, 0));
     // Beside a guess of something lighter, the guess is weighed and
     // the switch is not.
     let random = EffectSite {
@@ -325,7 +332,17 @@ fn a_requirement_says_a_switch_and_never_blocks_on_it_read_or_locked() {
     let (back, problems) = Lock::parse(&written);
     assert_eq!(problems, Vec::<String>::new());
     assert_eq!(back, lock);
-    for lock in [None, Some(&lock)] {
+    // A person confirms what its names certainly reach: the
+    // environment, which `Token` and `Load` hand out. `Render`'s
+    // switch is read inside, never certain, and never holds.
+    let mut confirmed = lock.clone();
+    assert_eq!(
+        confirmed
+            .confirm(None, "fake.example/envpkg", &[])
+            .expect("confirmed"),
+        ["env"]
+    );
+    for lock in [None, Some(&lock), Some(&confirmed)] {
         let (files, packages) = take_with("go", ".go", lock);
         let left = Left::default();
         let checked = check_capabilities(
@@ -361,12 +378,19 @@ fn a_requirement_says_a_switch_and_never_blocks_on_it_read_or_locked() {
                 _ => None,
             })
             .collect();
+        // Read now, or recorded and not confirmed, it is said; once
+        // confirmed, what is handed out blocks.
+        let held = if lock.is_some_and(|lock| !lock.packages[0].confirmed.is_empty()) {
+            "blocks"
+        } else {
+            "not sure"
+        };
         assert_eq!(
             said,
             [
-                "6: fake.example/envpkg.Render not sure, used inside",
-                "7: fake.example/envpkg.Token blocks",
-                "8: fake.example/envpkg.Load blocks",
+                "6: fake.example/envpkg.Render not sure, used inside".to_string(),
+                format!("7: fake.example/envpkg.Token {held}"),
+                format!("8: fake.example/envpkg.Load {held}"),
             ],
             "{lock:?}"
         );

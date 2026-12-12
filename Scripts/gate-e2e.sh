@@ -543,17 +543,52 @@ refused "git commit" git commit -q -m "status page"
 gate_said 'breaks:|why:' 2
 git reset -q --hard; git clean -fdq
 
-step "7b. The agent calls an HTTP package: refused once the lock records it, said when not"
-cat > app/billing/feed.py <<'PY'
+step "7b. The agent calls an HTTP package: said until a person confirms what drift read of it, refused after"
+feed() {
+    cat > app/billing/feed.py <<'PY'
 import fakehttp
 
 
 def feed(url):
     return fakehttp.get(url)
 PY
+}
+# The lock records what drift read of fakehttp, and nobody confirmed
+# it: the call is said, with what to run, and does not block.
+feed
+git add -A
+before=$(head_of)
+if try git commit -q -m "a feed"; then
+    if grep -q 'drift capabilities confirm fakehttp net.http' "$out"; then
+        say "   said, not refused: nobody confirmed that fakehttp reaches net.http"
+        gate_said 'not confirmed|confirm fakehttp' 2
+    else
+        bad "the call of an unconfirmed package was not said with what to confirm"
+    fi
+else
+    bad "git commit (fakehttp, not confirmed): it was refused"
+fi
+git reset -q --hard "$before"; git clean -fdq
+# The owner reads what drift read, confirms it, and seals.
+try "$check" capabilities review || bad "drift capabilities review"
+grep -q 'to confirm: drift capabilities confirm fakehttp net.http' "$out" \
+    || bad "review does not list fakehttp"
+gate_said 'fakehttp|to confirm' 3
+try "$check" capabilities confirm fakehttp net.http --accept || bad "drift capabilities confirm"
+grep -q 'confirmed = \["net.http"\]' .drift/effects.lock || bad "the confirmation is not in the lock"
+gate_said 'confirmed|block' 2
+try "$check" gate seal --key "$work/owner_key" --yes || bad "the owner's seal of the confirmation"
+git add -A
+if try git commit -q -m "confirm fakehttp net.http"; then
+    say "   committed through the gate: $(git log --oneline -1)"
+else
+    bad "the confirmation was refused"
+fi
+# Confirmed: the agent's call is refused, and the old debt stays debt.
+feed
 git add -A
 expect='one way to call out over HTTP'
-refused "git commit (fakehttp, in the lock)" git commit -q -m "a feed"
+refused "git commit (fakehttp, confirmed)" git commit -q -m "a feed"
 gate_said 'breaks:|why:' 2
 grep -q 'fakehttp' "$out" || bad "the refusal does not name the package"
 git reset -q --hard; git clean -fdq

@@ -668,13 +668,47 @@ fn lock_changed(before: Option<&str>, after: Option<&str>, changes: &mut Changes
         );
     }
     let found = is.changes(&was);
+    // An effect a person confirmed or declared, lost, is loud: calls
+    // that blocked by it no longer do. One nobody confirmed blocked
+    // nothing (docs/capabilities.md, "Confirmed").
     for lost in &found.effects_lost {
+        if found.confirmed_lost.contains(lost) {
+            changes.say(
+                LOCK,
+                Effect::Weaker,
+                format!(
+                    "EFFECT LOST: {lost} is no longer recorded: calls of it no longer carry it, \
+                     and no requirement over it holds them"
+                ),
+            );
+        } else {
+            changes.say(
+                LOCK,
+                Effect::Weaker,
+                format!(
+                    "{lost} is no longer recorded; it was not confirmed, so no call blocked by it, \
+                     and it cannot be confirmed now"
+                ),
+            );
+        }
+    }
+    for taken in &found.unconfirmed {
         changes.say(
             LOCK,
             Effect::Weaker,
             format!(
-                "EFFECT LOST: {lost} is no longer recorded: calls of it no longer carry it, and \
-                 no requirement over it holds them"
+                "{taken} is no longer confirmed: calls of it that reach it are said, and do not \
+                 block"
+            ),
+        );
+    }
+    for given in &found.confirmed {
+        changes.say(
+            LOCK,
+            Effect::Stronger,
+            format!(
+                "{given} is confirmed by a person: calls of it that reach it block where they \
+                 break a requirement"
             ),
         );
     }
@@ -701,11 +735,23 @@ fn lock_changed(before: Option<&str>, after: Option<&str>, changes: &mut Changes
                      wrote it, not as drift read it"
                 ),
             );
+        } else if added.confirmed.is_empty() {
+            changes.say(
+                LOCK,
+                Effect::Other,
+                format!(
+                    "package {versioned} added, as read where it is installed: nothing of it is \
+                     confirmed, so its calls block nothing until a person confirms them"
+                ),
+            );
         } else {
             changes.say(
                 LOCK,
                 Effect::Stronger,
-                format!("package {versioned} added, as read where it is installed"),
+                format!(
+                    "package {versioned} added, as read where it is installed, with {} confirmed",
+                    added.confirmed.join(", ")
+                ),
             );
         }
     }
@@ -742,8 +788,30 @@ fn lock_changed(before: Option<&str>, after: Option<&str>, changes: &mut Changes
             );
         }
     }
+    // An effect gained holds only where a person said it: of a
+    // declared package, or confirmed of one drift read.
+    let held = |gained: &str| {
+        let Some((name, effect)) = gained.rsplit_once(": ") else {
+            return false;
+        };
+        is.packages.iter().any(|package| {
+            (package.name == name || package.names.iter().any(|one| one.name == name))
+                && (package.how == drift_flow::LockedHow::Declared || package.confirms(effect))
+        })
+    };
     for gained in &found.effects_gained {
-        changes.say(LOCK, Effect::Stronger, format!("{gained} is recorded now"));
+        if held(gained) {
+            changes.say(LOCK, Effect::Stronger, format!("{gained} is recorded now"));
+        } else {
+            changes.say(
+                LOCK,
+                Effect::Other,
+                format!(
+                    "{gained} is recorded now, and not confirmed: it blocks nothing until a \
+                     person confirms it"
+                ),
+            );
+        }
     }
     for name in &found.names_removed {
         changes.say(
@@ -1275,10 +1343,12 @@ name = \"fakehttp.get\"\neffects = [\n    { effect = \"net.http\", certain = tru
 
     #[test]
     fn what_the_lock_records_is_said_and_an_effect_lost_loudly() {
+        // A lock of layout 1 counts what it records as certain as
+        // confirmed.
         assert_eq!(
             lock(None, Some(LOCKED)),
             [
-                ".drift/effects.lock: package fakehttp 1.2.3 added, as read where it is installed (stronger)"
+                ".drift/effects.lock: package fakehttp 1.2.3 added, as read where it is installed, with net.http confirmed (stronger)"
             ]
         );
         let quiet = LOCKED
@@ -1321,6 +1391,69 @@ name = \"fakehttp.get\"\neffects = [\n    { effect = \"net.http\", certain = tru
             lock(Some(LOCKED), None)[0],
             ".drift/effects.lock: taken out: no package's effects are recorded, so calls that \
              were held by what it recorded are not sure (weaker)"
+        );
+    }
+
+    #[test]
+    fn a_confirmation_is_said_as_stronger_and_what_nobody_confirmed_blocks_nothing() {
+        let fresh = LOCKED.replace("version = 1\n", "version = 2\n");
+        // Recorded by drift, confirmed by nobody: it blocks nothing.
+        let said = lock(None, Some(&fresh));
+        assert_eq!(said.len(), 1, "{said:#?}");
+        assert!(said[0].contains("nothing of it is confirmed"), "{said:#?}");
+        assert!(said[0].ends_with("(other)"), "{said:#?}");
+        // A person confirms it: stronger.
+        let confirmed = fresh.replace(
+            "reaches = [\"net.http\"]\n",
+            "reaches = [\"net.http\"]\nconfirmed = [\"net.http\"]\n",
+        );
+        assert_eq!(
+            lock(Some(&fresh), Some(&confirmed)),
+            [
+                ".drift/effects.lock: fakehttp: net.http is confirmed by a person: calls of it that reach it block where they break a requirement (stronger)"
+            ]
+        );
+        // Taken back: weaker.
+        let said = lock(Some(&confirmed), Some(&fresh));
+        assert_eq!(said.len(), 1, "{said:#?}");
+        assert!(said[0].contains("no longer confirmed"), "{said:#?}");
+        assert!(said[0].ends_with("(weaker)"), "{said:#?}");
+        // An effect lost that nobody confirmed is said, and not loudly.
+        let quiet = fresh
+            .replace("reaches = [\"net.http\"]", "reaches = []")
+            .replace(
+                "    { effect = \"net.http\", certain = true, via = \"http.client.HTTPConnection\" },\n",
+                "",
+            );
+        let said = lock(Some(&fresh), Some(&quiet));
+        assert!(
+            said.iter().all(|line| !line.contains("EFFECT LOST")),
+            "{said:#?}"
+        );
+        assert!(
+            said.iter().any(|line| line
+                .contains("fakehttp: net.http is no longer recorded; it was not confirmed")),
+            "{said:#?}"
+        );
+        // Lost where it was confirmed: loudly.
+        let said = lock(Some(&confirmed), Some(&quiet));
+        assert!(
+            said.iter()
+                .any(|line| line.contains("EFFECT LOST: fakehttp: net.http")),
+            "{said:#?}"
+        );
+        // An effect gained and not confirmed is no stronger.
+        let more = fresh
+            .replace("reaches = [\"net.http\"]", "reaches = [\"fs.write\", \"net.http\"]")
+            .replace(
+                "    { effect = \"net.http\"",
+                "    { effect = \"fs.write\", certain = true, via = \"open\" },\n    { effect = \"net.http\"",
+            );
+        let said = lock(Some(&fresh), Some(&more));
+        assert!(!said.is_empty());
+        assert!(
+            said.iter().all(|line| !line.ends_with("(stronger)")),
+            "{said:#?}"
         );
     }
 
