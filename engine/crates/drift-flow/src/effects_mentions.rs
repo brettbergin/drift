@@ -145,6 +145,36 @@ pub enum MentionKind {
 }
 
 impl MentionKind {
+    /// What is done with what is named, as a break says it after the
+    /// name: `http.client.HTTPSConnection is named here`.
+    #[must_use]
+    pub fn done(self) -> &'static str {
+        match self {
+            Self::Door => "is named here",
+            Self::Holder | Self::Member => "is handed on here",
+            Self::Made => "is made here",
+            Self::Imported => "is imported here",
+            Self::Loaded => "is taken in here",
+            Self::Hidden => "hides what it reaches here",
+        }
+    }
+
+    /// The kind a report wrote as `word`.
+    #[must_use]
+    pub fn of(word: &str) -> Option<Self> {
+        [
+            Self::Door,
+            Self::Holder,
+            Self::Member,
+            Self::Made,
+            Self::Imported,
+            Self::Loaded,
+            Self::Hidden,
+        ]
+        .into_iter()
+        .find(|kind| kind.word() == word)
+    }
+
     /// How a report writes it.
     #[must_use]
     pub fn word(self) -> &'static str {
@@ -180,7 +210,9 @@ pub struct Mention {
     /// The names of the doors it holds, for a holder: a few, to say.
     pub holds: Vec<String>,
     /// What does the loading, of [`MentionKind::Loaded`]:
-    /// `importlib.import_module`.
+    /// `importlib.import_module`. Of [`MentionKind::Hidden`], `run`
+    /// where text is run as code and `load` where a module is taken
+    /// in.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub by: String,
     /// All of it, as bytes of the file.
@@ -234,6 +266,15 @@ pub struct Marked {
     pub looked: Vec<Range<usize>>,
 }
 
+/// How a chain is placed, beside what is written round it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Placed {
+    /// A value is put in the chain itself, or the line declares it.
+    pub put: bool,
+    /// Nothing but space is written before it on its line.
+    pub starts_line: bool,
+}
+
 /// `places` as places that do not overlap, in the order of the file.
 fn merged(mut places: Vec<Range<usize>>) -> Vec<Range<usize>> {
     places.sort_by_key(|place| (place.start, place.end));
@@ -285,6 +326,30 @@ fn literal(text: &str) -> Option<(&str, &str)> {
     plain.then_some((inside, rest))
 }
 
+/// How far back a bracket that holds a name is looked for.
+const MOST_BACK: usize = 240;
+
+/// Whether what is written before a name leaves it inside brackets
+/// that follow `in`: one of the things something is looked for among
+/// (`if func in (os.remove, os.rmdir)`), which is only asked about.
+fn among_asked(before: &str) -> bool {
+    let mut depth = 0_usize;
+    for (at, byte) in before.bytes().enumerate().rev().take(MOST_BACK) {
+        match byte {
+            b')' | b']' | b'}' => depth += 1,
+            b'(' | b'[' | b'{' => {
+                if depth == 0 {
+                    return ends_word(before[..at].trim_end(), "in");
+                }
+                depth -= 1;
+            }
+            b'\n' if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// The methods that send a message named by what they are handed:
 /// Ruby's `send` and its like.
 const SENDS: [&str; 5] = [
@@ -319,8 +384,9 @@ impl Marked {
         imported: bool,
         before: &str,
         after: &str,
-        put: bool,
+        placed: Placed,
     ) -> (UseAs, Option<String>) {
+        let Placed { put, starts_line } = placed;
         if within(&self.typed, bytes) {
             return (UseAs::Typed, None);
         }
@@ -334,6 +400,13 @@ impl Marked {
             return (UseAs::Made, None);
         }
         let near = after.trim_start_matches([' ', '\t']);
+        // What a value is put in, with `:=`; and what a line starts
+        // with and says the type of (`time: float = ...`).
+        if near.starts_with(":=")
+            || (starts_line && near.starts_with(':') && !near.starts_with("::"))
+        {
+            return (UseAs::Tested, None);
+        }
         // The first thing a call that looks a name up is handed.
         if before.ends_with('(') && within(&self.looked, bytes) {
             return match near.strip_prefix(',').and_then(literal) {
@@ -356,18 +429,17 @@ impl Marked {
                 None => (UseAs::Looked, None),
             };
         }
-        let sent = near.starts_with('.')
-            || near.starts_with("&.")
-            || near.starts_with("::<")
-            || near
-                .strip_prefix("::")
-                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_lowercase()));
+        // What something is sent to, or the start of a longer name
+        // (`Digest::SHA512`).
+        let sent = near.starts_with('.') || near.starts_with("&.") || near.starts_with("::");
         if near.starts_with('(') || near.starts_with("?.(") || sent || ends_word(before, "new") {
             return (UseAs::Called, None);
         }
         let compared = ["===", "!==", "==", "!="];
         let asked_after = compared.iter().any(|sign| near.starts_with(sign))
-            || ["is", "and"].iter().any(|word_| starts_word(near, word_))
+            || ["is", "and", "in", "not"]
+                .iter()
+                .any(|word_| starts_word(near, word_))
             || near.starts_with("&&")
             || (near.starts_with('?') && !near.starts_with("?.") && !near.starts_with("??"));
         let asked_before = compared.iter().any(|sign| before.ends_with(sign))
@@ -380,7 +452,7 @@ impl Marked {
                 .any(|word_| ends_word(before, word_))
                 || ["if (", "while ("].iter().any(|lead| before.ends_with(lead)))
                 && (near.starts_with([':', ')', '{']) || near.trim().is_empty()));
-        if asked_after || asked_before {
+        if asked_after || asked_before || among_asked(before) {
             return (UseAs::Tested, None);
         }
         let stored = (before.ends_with('=')
@@ -554,7 +626,8 @@ const ITS_OWN_NAME: &str = "it is one of the language's own names, which a file 
                             something of its own";
 const TOLD_BY_THE_CALL: &str = "what a call of it does is told by what the call is handed";
 const TWO_IMPORTS: &str = "the file imports the name from more than one place";
-const NOT_READ: &str = "drift cannot read what it runs or takes in";
+const ITS_OWN_TOO: &str = "the file puts something of its own in the name it imports it by too";
+const NOT_READ: &str = "it is no lookup, and what is reached through it cannot be told";
 
 /// A piece a call is handed, as one string, if it is strings written
 /// out and joined with `+`: `"node:" + "https"`.
@@ -581,6 +654,101 @@ fn folders_own(piece: &str) -> bool {
     piece
         .strip_prefix(['"', '\'', '`'])
         .is_some_and(|inside| beside(inside))
+}
+
+/// Whether `name` is written as a word anywhere in `text` but at
+/// `here`: in code, or in a string (an annotation in quotes names a
+/// type so).
+fn written_elsewhere(text: &str, name: &str, here: &Range<usize>) -> bool {
+    text.match_indices(name).any(|(found, _)| {
+        found != here.start
+            && !text[..found].ends_with(|c: char| c.is_ascii() && word(c as u8))
+            && !text[found + name.len()..].starts_with(|c: char| c.is_ascii() && word(c as u8))
+    })
+}
+
+/// The innermost function of the file that is `written` that byte
+/// `at` is in.
+fn function_at<'a>(written: &'a Written<'_>, at: usize) -> Option<&'a crate::Function> {
+    written
+        .functions
+        .iter()
+        .filter(|function| function.bytes.start <= at && at < function.bytes.end)
+        .min_by_key(|function| function.bytes.len())
+}
+
+/// Whether `name` is made a name of its own near byte `at`, in the
+/// function `at` is in or, outside any, in the file: what a loop goes
+/// over (`for name in`), or what something is known as (`as name`),
+/// an import aside.
+fn bound_near(written: &Written<'_>, name: &str, at: usize) -> bool {
+    let within = function_at(written, at).map_or(0..written.text.len(), |function| {
+        function.bytes.clone()
+    });
+    let Some(text) = written.text.get(within.clone()) else {
+        return false;
+    };
+    let near = |text: &str| bound_in(text, name);
+    // What the file puts in the name outside every function is seen
+    // inside each.
+    let top = within.start != 0
+        && written.text.match_indices(name).any(|(found, _)| {
+            function_at(written, found).is_none()
+                && written
+                    .text
+                    .get(found..)
+                    .is_some_and(|rest| bound_in(&rest[..rest.find('\n').unwrap_or(rest.len())], name))
+        });
+    near(text) || top
+}
+
+/// Whether `text` makes `name` a name of its own somewhere.
+fn bound_in(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(found, _)| {
+        let (before, after) = (&text[..found], &text[found + name.len()..]);
+        if after.starts_with(|c: char| c.is_ascii() && word(c as u8))
+            || before.ends_with(|c: char| c.is_ascii() && word(c as u8))
+        {
+            return false;
+        }
+        let before = before.trim_end_matches([' ', '\t']);
+        let line = before.rsplit('\n').next().unwrap_or(before);
+        // A value put in it, where that is no module asked for:
+        // `mod = load()`, and not `const fs = require("fs")`.
+        let rest = after.trim_start_matches([' ', '\t']);
+        let put = rest.starts_with('=')
+            && !rest.starts_with("==")
+            && !rest.starts_with("=>")
+            && !before.ends_with('.')
+            && {
+                let end = rest.find('\n').unwrap_or(rest.len());
+                !rest[..end].contains("require(") && !rest[..end].contains("import(")
+            };
+        // One put at the top of the file is seen in every function.
+        put || (ends_word(before, "for") && starts_word(after.trim_start(), "in"))
+            || (ends_word(before, "as")
+                && !line.trim_start().starts_with("import")
+                && !line.trim_start().starts_with("from"))
+    })
+}
+
+/// Whether the import that makes `name` a name reaches byte `at`:
+/// one written at the top of the file does, and one a function makes
+/// for itself only inside that function. `uses` has where each import
+/// is written; a name whose import is not among them is taken to
+/// reach.
+fn imported_for(written: &Written<'_>, uses: &[Use], name: &str, at: usize) -> bool {
+    let mut spots = uses
+        .iter()
+        .filter(|used| used.how == UseAs::Import && used.written.split('.').next() == Some(name))
+        .peekable();
+    if spots.peek().is_none() {
+        return true;
+    }
+    spots.any(|spot| {
+        function_at(written, spot.bytes.start)
+            .is_none_or(|function| function.bytes.start <= at && at < function.bytes.end)
+    })
 }
 
 impl Doors {
@@ -613,9 +781,9 @@ impl Doors {
                         spellings(&full).any(|full| {
                             let full = with_key(full);
                             self.imported_hit(&full, 0, 0, Kind::Named).is_some()
+                                || named.holders.contains_key(&full)
                                 || (used.how != UseAs::Import
-                                    && (named.holders.contains_key(&full)
-                                        || named.members.contains_key(&full)
+                                    && (named.members.contains_key(&full)
                                         || named.types.contains_key(&full)))
                         })
                     }
@@ -635,7 +803,12 @@ impl Doors {
 
     /// What `used` is a mention of, in a language whose calls are
     /// told by imports.
-    fn named_by_imports(&self, used: &Use, written: &Written<'_>) -> Option<Found> {
+    fn named_by_imports(
+        &self,
+        used: &Use,
+        uses: &[Use],
+        written: &Written<'_>,
+    ) -> Option<Found> {
         let base = chain(&used.written)?;
         let head = base.split('.').next().unwrap_or(&base);
         let at = used.bytes.start;
@@ -671,14 +844,22 @@ impl Doors {
                     });
                 }
             };
-            let own = if poured {
-                written.made_here(head, at)
-            } else {
-                written.handed(head, at) || written.declared(head, at)
-            };
-            if own {
+            // A name the function is handed or declares is not what
+            // the file imports, and nor is one imported by another
+            // function for itself.
+            if (poured && written.made_here(head, at))
+                || written.handed(head, at)
+                || written.declared(head, at)
+                || !imported_for(written, uses, head, at)
+            {
                 continue;
             }
+            // One the file puts something else in too is no lookup.
+            let (one, two) = if bound_near(written, head, at) {
+                (false, ITS_OWN_TOO)
+            } else {
+                (one, two)
+            };
             for full in spellings(&full) {
                 let target = match &used.key {
                     Some(key) => format!("{full}.{key}"),
@@ -830,7 +1011,7 @@ impl Doors {
                 .unwrap_or(&said)
                 .to_string(),
             holds: Vec::new(),
-            by: String::new(),
+            by: if loader.runs { "run" } else { "load" }.to_string(),
             sure: false,
             unsure: NOT_READ,
         };
@@ -920,13 +1101,16 @@ impl Doors {
                     let imported = written.imports.iter().any(|import| {
                         import.local == local && import.name.is_some() && !beside(&import.module)
                     });
-                    (imported && !referenced.contains(local))
+                    (imported
+                        && !referenced.contains(local)
+                        && !written_elsewhere(written.text, local, &used.bytes))
                         .then(|| {
                             self.named_by_imports(
                                 &Use {
                                     how: UseAs::Value,
                                     ..used.clone()
                                 },
+                                &[],
                                 written,
                             )
                         })
@@ -938,7 +1122,7 @@ impl Doors {
                         })
                 }
                 (_, UseAs::Import) => None,
-                (Told::Imports, _) => self.named_by_imports(used, written),
+                (Told::Imports, _) => self.named_by_imports(used, uses, written),
                 (Told::Receivers, _) => ruby
                     .as_ref()
                     .and_then(|file| self.named_by_receiver(used, file)),
@@ -1062,7 +1246,7 @@ mod tests {
 
     fn how(before: &str, after: &str) -> UseAs {
         Marked::default()
-            .how(&(0..1), false, before.trim_end(), after, false)
+            .how(&(0..1), false, before.trim_end(), after, Placed::default())
             .0
     }
 
@@ -1085,12 +1269,31 @@ mod tests {
         assert_eq!(how("x = a or ", "\n"), UseAs::Value);
         assert_eq!(how("x = ", " || other"), UseAs::Stored);
         assert_eq!(how("x = ", "[name]"), UseAs::Looked);
+        assert_eq!(how("ok = ", " in os.supports_fd"), UseAs::Tested);
+        assert_eq!(how("if func in (os.unlink, ", ", os.rmdir):"), UseAs::Tested);
+        assert_eq!(how("if func not in (", ",):"), UseAs::Tested);
+        assert_eq!(how("x = run(", ", path)"), UseAs::Value);
+        assert_eq!(how("sum = ", "::SHA512.file(path)"), UseAs::Called);
+        assert_eq!(how("", " := took()"), UseAs::Tested);
+        let starts = Placed {
+            put: false,
+            starts_line: true,
+        };
+        let marked = Marked::default();
+        assert_eq!(
+            marked.how(&(0..1), false, "", ": float = 0.0", starts).0,
+            UseAs::Tested
+        );
     }
 
     #[test]
     fn a_name_looked_up_by_a_string_written_out_is_kept() {
         let marked = Marked::default();
-        let key = |after: &str| marked.how(&(0..1), false, "x =", after, false).1;
+        let key = |after: &str| {
+            marked
+                .how(&(0..1), false, "x =", after, Placed::default())
+                .1
+        };
         assert_eq!(key("[\"get\"](url)").as_deref(), Some("get"));
         assert_eq!(key(".send(:get, uri)").as_deref(), Some("get"));
         assert_eq!(key(".method(\"get\")").as_deref(), Some("get"));
@@ -1100,9 +1303,15 @@ mod tests {
             looked: vec![0..40],
             ..Marked::default()
         };
-        let (how, key) = looked.how(&(8..19), false, "getattr(", ", \"HTTPSConnection\")", false);
+        let (how, key) = looked.how(
+            &(8..19),
+            false,
+            "getattr(",
+            ", \"HTTPSConnection\")",
+            Placed::default(),
+        );
         assert_eq!((how, key.as_deref()), (UseAs::Value, Some("HTTPSConnection")));
-        let (how, key) = looked.how(&(8..19), false, "getattr(", ", name)", false);
+        let (how, key) = looked.how(&(8..19), false, "getattr(", ", name)", Placed::default());
         assert_eq!((how, key), (UseAs::Looked, None));
     }
 

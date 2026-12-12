@@ -1743,6 +1743,7 @@ pub(crate) fn uses(
     captured.dedup();
     let mut found: Vec<Use> = Vec::new();
     let mut judged: Option<usize> = None;
+    let mut covered: Option<Range<usize>> = None;
     for bytes in captured {
         // The longest chain that starts in one place is the one
         // judged, whether or not it is kept.
@@ -1762,15 +1763,35 @@ pub(crate) fn uses(
             continue;
         };
         // A name after a dot is a part of something else; one spread
-        // out (`...process.env`) is itself.
+        // out (`...process.env`) is itself. A dot that ends the line
+        // before is one only where that line is no comment.
+        let same = before.trim_end_matches([' ', '\t']);
+        let starts_line = same.is_empty() || same.ends_with('\n');
         let before = before.trim_end();
         if before.ends_with('.') && !before.ends_with("...") {
-            continue;
+            let line = before.rsplit('\n').next().unwrap_or(before);
+            let comment = line.contains('#')
+                || line.contains("//")
+                || line.trim_start().starts_with('*');
+            if !starts_line || !comment {
+                continue;
+            }
         }
-        let Some(written) = chain(written) else {
+        // A name said from the top (`::Net::HTTP`) is the name.
+        let Some(written) = chain(written.trim_start().trim_start_matches("::")) else {
             continue;
         };
+        // The name after the `::` a name said from the top starts
+        // with is that name, judged already.
+        if before.ends_with("::")
+            && covered
+                .as_ref()
+                .is_some_and(|had: &Range<usize>| had.start + 2 == bytes.start && bytes.end <= had.end)
+        {
+            continue;
+        }
         judged = Some(bytes.start);
+        covered = Some(bytes.clone());
         // One that a value is put in, or that is deleted, is not
         // read.
         let mut near = after.len().min(MOST_USE_BYTES);
@@ -1783,7 +1804,23 @@ pub(crate) fn uses(
                 rest.is_empty() || !rest.ends_with(|c: char| c.is_ascii() && word(c as u8))
             })
         });
-        let (how, key) = marked.how(&bytes, imported, before, after, put && whole);
+        // What declares the name where it is written is no mention of
+        // what it was: `time := took()`, `a, http := dial()`.
+        let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+        let line_end = after.find('\n').map_or(text.len(), |at| bytes.end + at);
+        let declared = text
+            .get(line_start..line_end)
+            .is_some_and(|line| !written.contains('.') && declares(line, &written));
+        let (how, key) = marked.how(
+            &bytes,
+            imported,
+            before.strip_suffix("::").map_or(before, str::trim_end),
+            after,
+            mentions::Placed {
+                put: (put && whole) || declared,
+                starts_line,
+            },
+        );
         let used = Use {
             written,
             bytes,

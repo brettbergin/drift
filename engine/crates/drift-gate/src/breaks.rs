@@ -154,6 +154,12 @@ pub struct CapabilityBreak {
     /// block.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unconfirmed: Option<Unconfirmed>,
+    /// For a place where the door is named and not called, or may be
+    /// hidden (docs/capabilities.md, "Mentions of a door"): what kind
+    /// of mention it is (`door`, `holder`, `member`, `made`,
+    /// `imported`, `loaded`, `hidden`). None of a call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mention: Option<String>,
 }
 
 /// What a call waits for before it blocks: a person's confirmation of
@@ -239,6 +245,7 @@ impl CapabilityBreak {
                 .collect(),
             unrecorded_package: optional(&said["unrecorded_package"]),
             unconfirmed: Unconfirmed::read(&said["unconfirmed"]),
+            mention: optional(&said["mention"]),
         })
     }
 
@@ -251,8 +258,13 @@ impl CapabilityBreak {
                 "unrecorded package {package}: .drift/effects.lock does not say what it does"
             ),
             None => format!(
-                "{} ({}): {shown} is called here, outside {places}",
-                self.capability, self.title
+                "{} ({}): {shown} {}, outside {places}",
+                self.capability,
+                self.title,
+                self.mention
+                    .as_deref()
+                    .and_then(drift_flow::MentionKind::of)
+                    .map_or("is called here", drift_flow::MentionKind::done)
             ),
         }
     }

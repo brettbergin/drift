@@ -791,7 +791,7 @@ fn broken(requirement: &Requirement, file: &File, site: &Site, carrying: Carryin
 /// `mention` as effect sites, one an effect of what it names: what
 /// says which capabilities it carries, as a call of the door would
 /// ([`Capabilities::carried`]).
-fn mention_sites(mention: &Mention) -> Vec<EffectSite> {
+pub(crate) fn mention_sites(mention: &Mention) -> Vec<EffectSite> {
     mention
         .effects
         .iter()
@@ -855,9 +855,12 @@ fn mention_why(mention: &Mention, effects: &[String], title: &str) -> String {
              it goes",
             mention.by
         ),
+        MentionKind::Hidden if mention.by == "run" => format!(
+            "{door} runs text as code here: drift cannot read what it runs, which may be {title}"
+        ),
         MentionKind::Hidden => format!(
-            "{door} runs or takes in here what is worked out as the program runs: it may be \
-             {title}"
+            "{door} takes a module in here by a name worked out as the program runs: drift \
+             cannot tell which, and it may hold the doors of {title}"
         ),
     }
 }

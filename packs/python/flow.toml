@@ -37,10 +37,12 @@ imports = '''
 # of a door"). A name or a chain of names as @use, and what holds
 # names that are no mention, an import, as @skip. What says what is
 # done with a name written in it: @typed where it is only a type (an
-# annotation, what `isinstance` is handed, an import for the type
-# checker alone), @tested where it is only asked about (`hasattr`),
-# and @looked for what a call that looks a name up in the first thing
-# it is handed is handed (`getattr`).
+# annotation, what `isinstance` is handed and the first thing `cast`
+# is, what is written between the brackets of `Union[...]` and its
+# like, an import for the type checker alone), @tested where it is
+# only asked about (`hasattr`), and @looked for what a call that looks
+# a name up in the first thing it is handed is handed (`getattr`,
+# `setattr`, `delattr`).
 uses = '''
 (attribute) @use
 (identifier) @use
@@ -59,7 +61,12 @@ uses = '''
 (call
   function: (identifier) @looker
   arguments: (argument_list) @looked
-  (#eq? @looker "getattr"))
+  (#any-of? @looker "getattr" "setattr" "delattr"))
+(call
+  function: (identifier) @caster
+  arguments: (argument_list . (_) @typed)
+  (#eq? @caster "cast"))
+(subscript subscript: (_) @typed)
 (if_statement
   condition: [(identifier) (attribute)] @checking
   consequence: (block) @typed

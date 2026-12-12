@@ -187,9 +187,28 @@ pub struct CapabilityBreak {
     pub uses: Vec<Use>,
     #[serde(default)]
     pub unrecorded_package: Option<String>,
+    /// Of a place where the door is named and not called
+    /// (docs/capabilities.md, "Mentions of a door"): what kind of
+    /// mention it is. None of a call.
+    #[serde(default)]
+    pub mention: Option<String>,
 }
 
 impl CapabilityBreak {
+    /// What is done with what is named, as the break says it: "is
+    /// called here" of a call, and of a mention what its kind says.
+    fn done(&self) -> &'static str {
+        match self.mention.as_deref() {
+            Some("door") => "is named here",
+            Some("holder" | "member") => "is handed on here",
+            Some("made") => "is made here",
+            Some("imported") => "is imported here",
+            Some("loaded") => "is taken in here",
+            Some("hidden") => "hides what it reaches here",
+            _ => "is called here",
+        }
+    }
+
     /// The three lines `drift check` says under such a break:
     /// `breaks:`, `why:` and `use:`.
     #[must_use]
@@ -199,10 +218,11 @@ impl CapabilityBreak {
                 "unrecorded package {package}: .drift/effects.lock does not say what it does"
             ),
             None => format!(
-                "{} ({}): {} is called here, outside {}",
+                "{} ({}): {} {}, outside {}",
                 self.capability,
                 self.title,
                 self.shown,
+                self.done(),
                 self.only_in.join(", ")
             ),
         };

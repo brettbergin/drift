@@ -149,6 +149,6 @@ pub use unconfirmed::{
     ToConfirm, ToConfirmEffect, confirm_command, unconfirmed_in_lock, unconfirmed_packages,
 };
 pub use ways::{
-    CapabilityCensus, CapabilityWay, CapabilityWays, ViaFrom, ViaGroup, WayPackage, WaySite,
-    WaysPage, capability_census, capability_census_of,
+    CapabilityCensus, CapabilityWay, CapabilityWays, MentionSeen, ViaFrom, ViaGroup, WayPackage,
+    WaySite, WaysPage, capability_census, capability_census_of,
 };

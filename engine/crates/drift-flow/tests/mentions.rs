@@ -209,8 +209,15 @@ fn text_run_as_code_is_said_and_never_blocks() {
 #[test]
 fn a_door_imported_by_name_and_used_nowhere_in_the_file_blocks() {
     assert_eq!(
-        python("from http.client import HTTPSConnection\n\n__all__ = [\"HTTPSConnection\"]\n"),
-        ["app/billing/a.py:1 http.client.HTTPSConnection imported blocks"]
+        python("\"\"\"What this package hands out.\"\"\"\nfrom http.client import HTTPSConnection\n"),
+        ["app/billing/a.py:2 http.client.HTTPSConnection imported blocks"]
+    );
+    // Named again anywhere in the file, even in a string (an
+    // annotation in quotes, `__all__`), it is used there as far as
+    // drift can tell: PyJWT imports a key's type so.
+    assert_eq!(
+        python("try:\n    from http.client import HTTPSConnection\nexcept ImportError:\n    pass\n\n\ndef close(conn: \"HTTPSConnection\"):\n    conn.close()\n"),
+        Vec::<String>::new()
     );
     // Called, the call is the one break.
     assert_eq!(
@@ -593,5 +600,242 @@ fn rust_a_type_in_a_signature_is_no_mention() {
     assert_eq!(
         rust("use std::net::TcpStream;\npub fn peer(stream: &TcpStream) -> bool { stream.peer_addr().is_ok() }\n"),
         Vec::<String>::new()
+    );
+}
+
+// ---- The census ----
+
+#[test]
+fn the_census_counts_the_places_a_capabilitys_doors_are_named() {
+    use drift_flow::{Summaries, capability_census_of, summaries};
+    let files = real(&[
+        ("app/net/client.py", PY_CLIENT),
+        (
+            "app/billing/a.py",
+            "import http.client\nimport sys\n\nK = http.client.HTTPSConnection\nc = http.client\nout = sys.stdout\n",
+        ),
+    ]);
+    let all: Summaries = summaries(&files, &[], &Bounds::default());
+    let census = capability_census_of(
+        &files,
+        &all,
+        &shipped(),
+        &Packages::default(),
+        &Left::default(),
+    );
+    let http = census
+        .capabilities
+        .iter()
+        .find(|one| one.name == "http")
+        .expect("http has a way");
+    assert_eq!((http.mentions, http.mentions_sure), (2, 2));
+    let seen: Vec<String> = http
+        .mentioned
+        .iter()
+        .map(|seen| {
+            format!(
+                "{}:{} {} {}",
+                seen.file,
+                seen.at.line + 1,
+                seen.door,
+                seen.kind.word()
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            "app/billing/a.py:4 http.client.HTTPSConnection door",
+            "app/billing/a.py:5 http.client holder"
+        ]
+    );
+    // A capability with no place that names its doors says nothing of
+    // them, so that it reads as it did.
+    let written = serde_json::to_value(http).expect("a census is JSON");
+    assert_eq!(written["mentions"], 2);
+    let other = census
+        .capabilities
+        .iter()
+        .find(|one| one.mentions == 0)
+        .map(|one| serde_json::to_value(one).expect("JSON"));
+    if let Some(other) = other {
+        assert!(other.get("mentions").is_none() && other.get("mentioned").is_none());
+    }
+}
+
+// ---- Real code, read by hand ----
+
+/// Every mention in the folder `DRIFT_MENTIONS_CORPUS` names, one a
+/// line: for reading real code by hand for mentions that should not
+/// block (docs/capabilities.md, "Mentions of a door"). Not run unless
+/// asked: `DRIFT_MENTIONS_CORPUS=/path cargo test -p drift-flow --test
+/// mentions real_code -- --ignored --nocapture`.
+#[test]
+#[ignore = "reads a folder named in the environment"]
+fn real_code_says_its_mentions() {
+    let Ok(folder) = std::env::var("DRIFT_MENTIONS_CORPUS") else {
+        return;
+    };
+    let sources = common::under(std::path::Path::new(&folder));
+    let pairs: Vec<(&str, &str)> = sources
+        .iter()
+        .map(|(path, source)| (path.as_str(), source.as_str()))
+        .collect();
+    let mut languages = languages();
+    let (catalogs, _) = drift_flow::Catalogs::load(languages.packs());
+    let mut readers = drift_flow::Readers::new(catalogs);
+    let (mut files, mut sure, mut unsure, mut calls) = (0, 0, 0, 0);
+    for (path, source) in pairs {
+        let Some(file) = readers.read(&mut languages, path, source) else {
+            continue;
+        };
+        files += 1;
+        calls += file.facts.effects.iter().filter(|site| site.call).count();
+        for mention in &file.facts.mentions {
+            if mention.sure {
+                sure += 1;
+            } else {
+                unsure += 1;
+            }
+            println!(
+                "{} {:8} {:44} {}:{}  {}",
+                if mention.sure { "BLOCK" } else { "said " },
+                mention.kind.word(),
+                format!("{} [{}]", mention.door(), mention.effects.join(",")),
+                path,
+                mention.at.line + 1,
+                mention.text.trim()
+            );
+        }
+    }
+    println!("{files} files, {calls} calls of doors, {sure} mentions that are lookups, {unsure} said");
+}
+
+// ---- What real code showed (read by hand: `real_code_says_its_mentions`) ----
+
+#[test]
+fn a_name_a_function_makes_its_own_is_not_the_import() {
+    // pytest: `import builtins as m` in one function, and `m` a loop's
+    // own name in another; `import traceback` at the top, and a
+    // function's own `traceback`.
+    assert_eq!(
+        python(
+            "import http.client\n\n\ndef load():\n    import http.client as m\n    return m.responses\n\n\ndef marks(method):\n    return {m.name for m in method.marks}\n\n\ndef cut(excinfo):\n    http = excinfo.http\n    kept = http\n    return kept\n"
+        ),
+        ["app/billing/a.py:15 http holder not sure"]
+    );
+    // Go: `time := ...` declares a name where the package's was.
+    let files = real(&[(
+        "goapp/a.go",
+        "package goapp\n\nimport \"time\"\n\nfunc took(start time.Time) int64 {\n\ttime := start.Unix()\n\tkept := time\n\treturn kept\n}\n",
+    )]);
+    assert_eq!(
+        said(&broken(&files, &only("clock", &["goapp/clock.go"]))),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_type_written_where_types_are_is_no_mention() {
+    // PyJWT: `Union[...]` of key types, `cast(RSAPublicKey, key)`.
+    assert_eq!(
+        python(
+            "from typing import Union, cast\nfrom http.client import HTTPConnection, HTTPSConnection\n\nEither = Union[HTTPConnection, HTTPSConnection]\n\n\ndef secure(conn):\n    return cast(HTTPSConnection, conn)\n"
+        ),
+        Vec::<String>::new()
+    );
+    // What `cast` is handed second is a value.
+    assert_eq!(
+        python("from typing import Any, cast\nimport http.client\n\nK = cast(Any, http.client.HTTPSConnection)\n"),
+        ["app/billing/a.py:4 http.client.HTTPSConnection door blocks"]
+    );
+}
+
+#[test]
+fn a_name_only_set_asked_about_or_typed_at_the_start_of_a_line_is_no_mention() {
+    let files = real(&[(
+        "app/a.py",
+        "import os\nimport sys\nimport dataclasses\nfrom time import time\n\n\n@dataclasses.dataclass\nclass Span:\n    time: float = 0.0\n\n\ndef capture(name, out):\n    setattr(sys, name, out)\n    return False if os.stat in os.supports_follow_symlinks else True\n",
+    )]);
+    assert_eq!(
+        said(&broken(&files, &only("files-read", &["app/fs.py"]))),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        said(&broken(&files, &only("clock", &["app/clock.py"]))),
+        Vec::<String>::new()
+    );
+    // `setattr(sys, name, out)`: by a name worked out, said.
+    assert_eq!(
+        said(&broken(&files, &only("logging", &["app/log.py"]))),
+        ["app/a.py:13 sys holder not sure"]
+    );
+}
+
+#[test]
+fn a_comment_that_ends_in_a_stop_hides_no_name_after_it() {
+    // A name on the line after a comment's full stop is not a part of
+    // what the comment says.
+    assert_eq!(
+        python("from http.client import HTTPSConnection\n\n\ndef ping(host):\n    # Best effort.\n    make = HTTPSConnection\n    return make(host)\n"),
+        ["app/billing/a.py:6 http.client.HTTPSConnection door blocks"]
+    );
+    let files = real(&[(
+        "app/a.py",
+        "import os\n\n\ndef key():\n    # The key, as it is set.\n    return os.environ[\"KEY\"]\n",
+    )]);
+    assert_eq!(
+        said(&broken(&files, &only("config", &["app/config.py"]))),
+        ["app/a.py:6 os.environ call blocks"]
+    );
+}
+
+#[test]
+fn what_a_function_is_looked_for_among_is_only_asked_about() {
+    // pip and pytest: `if func in (os.unlink, os.remove, os.rmdir):`.
+    let files = real(&[(
+        "app/a.py",
+        "import os\n\n\ndef onerror(func, path):\n    if func in (os.unlink, os.remove, os.rmdir):\n        return True\n    return func not in (os.open,)\n",
+    )]);
+    assert_eq!(
+        said(&broken(&files, &only("files-write", &["app/fs.py"]))),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn ruby_a_constant_that_starts_a_longer_name_is_not_handed_on() {
+    // Bundler: `checksum = ::Digest::SHA512.file(path).hexdigest`.
+    let files = real(&[(
+        "lib/a.rb",
+        "def sum(path)\n  checksum = ::Digest::SHA512.file(path).hexdigest\n  level = $DEBUG ? ::Logger::DEBUG : ::Logger::WARN\n  [checksum, level]\nend\n",
+    )]);
+    let found = said(&broken(&files, &only("logging", &["lib/log.rb"])));
+    assert_eq!(found, Vec::<String>::new());
+    // Said from the top, the constant is the constant.
+    assert_eq!(
+        ruby("K = ::Net::HTTP\n"),
+        ["lib/a.rb:1 Net::HTTP holder blocks"]
+    );
+}
+
+#[test]
+fn ruby_a_class_compared_is_only_asked_about() {
+    let files = real(&[(
+        "lib/a.rb",
+        "def time?(object)\n  object.class == ::Time || object.class == Time\nend\n",
+    )]);
+    assert_eq!(
+        said(&broken(&files, &only("clock", &["lib/clock.rb"]))),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn ruby_a_door_said_from_the_top_is_one_place() {
+    let files = real(&[("lib/a.rb", "def key\n  ::ENV[\"KEY\"]\nend\n")]);
+    assert_eq!(
+        said(&broken(&files, &only("config", &["lib/config.rb"]))),
+        ["lib/a.rb:2 ENV call blocks"]
     );
 }
