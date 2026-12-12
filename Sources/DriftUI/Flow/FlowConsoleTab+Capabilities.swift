@@ -10,7 +10,8 @@ import DriftCore
 // Confirm or Dismiss; the packages waiting for a person to confirm what
 // drift read of them (only what a person confirmed blocks); and the
 // packages the folder uses, with Confirm, Unconfirm and Record in the
-// Lock. What it says is `CapabilitiesConsole`, in DriftCore, in the
+// Lock; and what the manifests list that the lock does not record (Not
+// Recorded), each with Record as None (docs/flow.md, New packages). What it says is `CapabilitiesConsole`, in DriftCore, in the
 // words drift for Linux uses; here it is drawn.
 
 /// Why a way is its capability, once asked: its chains, or why they
@@ -272,6 +273,24 @@ extension FlowConsoleTab {
         }
         written(said.heading)
         if !said.lines.isEmpty { tell("What the lock records now", said.lines.joined(separator: "\n")) }
+    }
+
+    /// Record as None: a person's word in `.drift/effects.lock` that a
+    /// dependency the manifests list, which drift cannot read, reaches
+    /// nothing; says what came of it, and takes the census again.
+    private func recordNone(_ one: CapabilitiesConsole.NotRecorded) {
+        let answer: JSONValue
+        do {
+            answer = try workspace.recordNone(one)
+        } catch {
+            tell("It was not recorded", "\(error)")
+            return
+        }
+        var said = CapabilitiesConsole.recordSaid(answer)
+        if !seal.seals {
+            said = said.replacingOccurrences(of: ". It waits for a seal, as any change to .drift does", with: "")
+        }
+        written(said)
     }
 
     // MARK: Choosing, holding, letting go
@@ -782,6 +801,24 @@ extension FlowConsoleTab {
                 guard let self else { return }
                 caps.packagesAsked += 1
             })
+        }
+        if !packages.notRecorded.isEmpty {
+            let title = label("Not Recorded (\(packages.notRecorded.count))")
+            title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+            register(title, "caps.packages.unrecorded")
+            views.append(column([title, smallWrapping(CapabilitiesConsole.notRecordedNote)]))
+            for (index, one) in packages.notRecorded.prefix(50).enumerated() {
+                let key = "caps.packages.unrecorded.\(index)"
+                let go = ClickLabel(one.title) { [weak self] in self?.onGo(one.file, Int(one.at.line)) }
+                go.toolTip = "Go to where the manifest lists it"
+                register(go, key)
+                let record = button("Record as None", "\(key).none") { [weak self] in self?.recordNone(one) }
+                record.toolTip = "Record in .drift/effects.lock that \(one.name) reaches nothing: a person's word, for a package drift cannot read. It waits for a seal like any change to .drift."
+                views.append(row([column([go, smallWrapping(one.detail)]), record]))
+            }
+            if packages.notRecorded.count > 50 {
+                views.append(small("and \(packages.notRecorded.count - 50) more: drift capabilities sync lists them all"))
+            }
         }
         for (index, list) in packages.lists.enumerated() {
             let shown = list.items.prefix(20)

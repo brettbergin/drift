@@ -1205,6 +1205,9 @@ public enum CapabilitiesConsole {
         public var stale: [Stale] = []
         public var truncated = false
         public var problems: [String] = []
+        /// What the folder's manifests list that its lock does not
+        /// record (docs/flow.md, New packages).
+        public var notRecorded: [NotRecorded] = []
 
         public init(done: Bool = false, cancelled: Bool = false, phase: String = "") {
             self.done = done
@@ -1214,7 +1217,7 @@ public enum CapabilitiesConsole {
 
         private enum CodingKeys: String, CodingKey {
             case done, cancelled, phase, files, read, package, packagesRead, packagesWanted, locked, packages
-            case unrecorded, unrecordedNames, unknown, stale, truncated, problems
+            case unrecorded, unrecordedNames, unknown, stale, truncated, problems, notRecorded
         }
 
         public init(from decoder: any Decoder) throws {
@@ -1235,6 +1238,8 @@ public enum CapabilitiesConsole {
             stale = try c.get(.stale, [])
             truncated = try c.get(.truncated, false)
             problems = try c.get(.problems, [])
+            let listed: [JSONValue] = try c.get(.notRecorded, [])
+            notRecorded = listed.compactMap { try? $0.read(as: NotRecorded.self) }
         }
 
         /// Whether it is under way.
@@ -1286,6 +1291,61 @@ public enum CapabilitiesConsole {
                 ),
             ].filter { !$0.items.isEmpty }
         }
+    }
+
+    /// A dependency a manifest lists that `.drift/effects.lock` does not
+    /// record, as `flow.packages_poll` says one: where new packages
+    /// block, a commit that adds one is refused.
+    public struct NotRecorded: Decodable, Equatable, Sendable {
+        public var language: String
+        public var name: String
+        public var file: String
+        public var at: Flow.Place
+
+        private enum CodingKeys: String, CodingKey {
+            case language, name, file, at
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            language = try c.get(.language, "")
+            name = try c.decode(String.self, forKey: .name)
+            file = try c.get(.file, "")
+            at = try c.place(.at) ?? CapabilitiesConsole.nowhere
+        }
+
+        /// Its row's title: its name.
+        public var title: String { name }
+
+        /// Its row's line: its language, and where it is listed.
+        public var detail: String { "\(language)\(CapabilitiesConsole.dot)\(file):\(at.line + 1)" }
+    }
+
+    /// What is said over the list of what the manifests list unrecorded.
+    public static let notRecordedNote =
+        "Listed in a manifest and not recorded in .drift/effects.lock: where new packages block, a commit that adds one is refused. Record in the Lock records one that is installed; Record as None, one installed nowhere drift looks."
+
+    /// What `flow.capabilities_record` is asked to record a dependency
+    /// as: a person's word that it reaches nothing (Record as None).
+    public struct RecordNoneArguments: Encodable, Equatable, Sendable {
+        public var workspace: UInt64
+        public var packages: [String]
+        public var language: String
+        public var none = true
+
+        public init(workspace: UInt64, _ one: NotRecorded) {
+            self.workspace = workspace
+            packages = [one.name]
+            language = one.language
+        }
+    }
+
+    /// What a record (`flow.capabilities_record`) came to, in a line.
+    public static func recordSaid(_ answer: JSONValue) -> String {
+        let names = (answer["recorded"]?.array ?? []).compactMap { $0["name"]?.string }
+        var said = "\(names.joined(separator: ", ")) \(names.count == 1 ? "is" : "are") recorded in the lock as reaching nothing"
+        if answer["waits_for_seal"]?.bool == true { said += ". It waits for a seal, as any change to .drift does" }
+        return said
     }
 
     /// What a write of the lock (`flow.lock_write`) says: a heading, and
@@ -2264,9 +2324,29 @@ extension ArchRules {
     /// capability where it may not be, the `breaks:`, `why:` and `use:`
     /// lines; nothing for any other.
     public static func capabilityLines(_ progress: Progress, file: String, line: UInt64, column: UInt64) -> [String] {
-        progress.broken
-            .filter { $0.file == file && $0.at.line == line && $0.at.column == column }
-            .lazy.compactMap(\.capability).first?.lines ?? []
+        let here = progress.broken.filter { $0.file == file && $0.at.line == line && $0.at.column == column }
+        if let lines = here.lazy.compactMap(\.capability).first?.lines { return lines }
+        return here.lazy.compactMap(\.package).first?.lines ?? []
+    }
+
+    /// A dependency a manifest lists that the lock does not record,
+    /// where the folder holds new packages (docs/flow.md, New packages).
+    public struct PackageBreak: Decodable, Equatable, Sendable {
+        public var language: String
+        public var name: String
+
+        public init(language: String, name: String) {
+            self.language = language
+            self.name = name
+        }
+
+        /// The lines said under it: `breaks:` and `use:`.
+        public var lines: [String] {
+            [
+                "breaks: new package \(name)\(language.isEmpty ? "" : " (\(language))"): .drift/effects.lock does not record it",
+                "use:    drift capabilities sync records it where it is installed; drift capabilities record \(name) --none, where it is not",
+            ]
+        }
     }
 }
 
@@ -2365,10 +2445,22 @@ extension Workspace {
 
     /// Sets a read of the folder's packages going (`flow.packages_start`).
     /// Its number.
+    /// Read as for the lock (`recording`): what the manifests list is
+    /// read too, so that Record in the Lock records it as sync does.
     public func startPackages() throws(EngineError) -> UInt64 {
+        struct Arguments: Encodable {
+            var workspace: UInt64
+            var recording: Bool
+        }
         struct Started: Decodable { var packages: UInt64 }
-        let started: Started = try session.run(.flowPackagesStart, CapsFolder(workspace: id))
+        let started: Started = try session.run(.flowPackagesStart, Arguments(workspace: id, recording: true))
         return started.packages
+    }
+
+    /// Record as None (`flow.capabilities_record`): a person's word in
+    /// the lock that a dependency drift cannot read reaches nothing.
+    public func recordNone(_ one: CapabilitiesConsole.NotRecorded) throws(EngineError) -> JSONValue {
+        try session.run(.flowCapabilitiesRecord, CapabilitiesConsole.RecordNoneArguments(workspace: id, one))
     }
 
     /// How the read of the packages is getting on, and what it found.

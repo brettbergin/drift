@@ -1156,9 +1156,18 @@ public enum Assertions {
         public var unchecked: [Unchecked]
         /// The folder the repository is, if the folder is in one.
         public var repository: String?
+        /// How many packages drift read wait for a person to confirm
+        /// them; nil from a drift-check that does not say.
+        public var unconfirmedPackages: Int?
+        /// How many dependencies the manifests list the lock does not
+        /// record, and whether such a one blocks (`block`) or not
+        /// (`allow`); nil from a drift-check that does not say.
+        public var unrecordedDependencies: Int?
+        public var newPackages: String?
 
         private enum CodingKeys: String, CodingKey {
             case ok, inPlace, installed, hooksDir, hooksPath, hooks, branch, unchecked, repository
+            case unconfirmedPackages, unrecordedDependencies, newPackages
         }
 
         public init(from decoder: any Decoder) throws {
@@ -1173,6 +1182,37 @@ public enum Assertions {
             branch = try container.decodeIfPresent(String.self, forKey: .branch)
             unchecked = try container.decodeIfPresent([Unchecked].self, forKey: .unchecked) ?? []
             repository = try container.decodeIfPresent(String.self, forKey: .repository)
+            unconfirmedPackages = try container.decodeIfPresent(Int.self, forKey: .unconfirmedPackages)
+            unrecordedDependencies = try container.decodeIfPresent(Int.self, forKey: .unrecordedDependencies)
+            newPackages = try container.decodeIfPresent(String.self, forKey: .newPackages)
+        }
+
+        /// What the strip says of the folder's packages, as `drift gate
+        /// status` says it: what the manifests list unrecorded, and what
+        /// waits for a confirmation. Nothing where there is nothing.
+        public var packagesSaid: [String] {
+            var lines: [String] = []
+            let blocks = newPackages == "block"
+            switch unrecordedDependencies {
+            case nil, 0?:
+                if blocks {
+                    lines.append("New packages block, and every dependency the manifests list is recorded in .drift/effects.lock.")
+                }
+            case let count?:
+                lines.append(
+                    "\(Assertions.count(count, "dependency", "dependencies")) the manifests list \(count == 1 ? "is" : "are") not recorded in .drift/effects.lock"
+                        + (blocks
+                            ? " (new packages block: a commit that adds one is refused)"
+                            : " (new packages do not block here: drift gate init holds them)")
+                        + ". Record them: drift capabilities sync, or drift capabilities record NAME --none."
+                )
+            }
+            if let waiting = unconfirmedPackages, waiting > 0 {
+                lines.append(
+                    "\(Assertions.count(waiting, "package", "packages")) drift read \(waiting == 1 ? "waits" : "wait") for a person to confirm what \(waiting == 1 ? "it does: its calls do" : "they do: their calls do") not block until one does (drift capabilities review)."
+                )
+            }
+            return lines
         }
     }
 
@@ -1253,12 +1293,13 @@ public enum Assertions {
             let said = "\(hooks) are drift's, and their program is there."
             if unchecked.isEmpty {
                 return GateStrip(
-                    title: "The gate is installed", lines: [said, "Every commit of \(on) made since was checked."], ok: true, uninstall: true
+                    title: "The gate is installed", lines: [said, "Every commit of \(on) made since was checked."] + status.packagesSaid,
+                    ok: true, uninstall: true
                 )
             }
             return GateStrip(
                 title: "The gate is installed, and \(count(unchecked.count, "commit", "commits")) went round it",
-                lines: [said, "Never checked on \(on): made round the gate, or brought in from elsewhere."],
+                lines: [said, "Never checked on \(on): made round the gate, or brought in from elsewhere."] + status.packagesSaid,
                 uninstall: true, unchecked: unchecked, check: status.unchecked.contains { $0.checked == nil }
             )
         }

@@ -430,6 +430,58 @@ struct CapabilitiesConsoleTests {
             == "pg: nothing confirmed to take back")
     }
 
+    @Test("What the manifests list unrecorded is listed, and recorded as reaching nothing")
+    func whatTheManifestsListUnrecordedIsListed() throws {
+        let packages: CapabilitiesConsole.Packages = try Self.decode("""
+        {"done": true, "phase": "done", "locked": true, "packages": [],
+         "not_recorded": [
+          {"language": "javascript", "name": "left-pad", "file": "package.json",
+           "at": {"line": 4, "column": 5, "end_line": 4, "end_column": 13}, "text": "\\"left-pad\\": \\"1.3.0\\",", "indent": 4},
+          {"language": "go", "name": "github.com/google/uuid", "file": "tools/go.mod",
+           "at": {"line": 6, "column": 1, "end_line": 6, "end_column": 23}, "text": "github.com/google/uuid v1.6.0", "indent": 1},
+          {"language": "go"}]}
+        """)
+        // One that cannot be read is left out.
+        #expect(packages.notRecorded.map(\.title) == ["left-pad", "github.com/google/uuid"])
+        #expect(packages.notRecorded.map(\.detail) == ["javascript  \u{b7}  package.json:5", "go  \u{b7}  tools/go.mod:7"])
+        let asked = try JSONEncoder().encode(CapabilitiesConsole.RecordNoneArguments(workspace: 7, packages.notRecorded[0]))
+        #expect(try JSONDecoder().decode(JSONValue.self, from: asked) == .object([
+            "workspace": .number(7), "packages": .array([.string("left-pad")]), "language": .string("javascript"), "none": .bool(true),
+        ]))
+        #expect(try CapabilitiesConsole.recordSaid(Self.value("""
+        {"recorded": [{"language": "javascript", "name": "left-pad"}], "written": true, "waits_for_seal": true,
+         "lines": ["left-pad is added, declared to reach nothing"]}
+        """)) == "left-pad is recorded in the lock as reaching nothing. It waits for a seal, as any change to .drift does")
+        #expect(try CapabilitiesConsole.recordSaid(Self.value("""
+        {"recorded": [{"name": "a"}, {"name": "b"}], "waits_for_seal": false}
+        """)) == "a, b are recorded in the lock as reaching nothing")
+        #expect(CapabilitiesConsole.notRecordedNote.hasPrefix("Listed in a manifest and not recorded in .drift/effects.lock"))
+        #expect(CapabilitiesConsole.Packages(done: true).notRecorded.isEmpty)
+    }
+
+    @Test("A new package breaks at its manifest's line, with no path, and says what to run")
+    func aNewPackageBreaksAtItsLine() throws {
+        let progress: ArchRules.Progress = try Self.decode("""
+        {"done": true, "cancelled": false, "files": 1, "read": 1, "truncated": false, "problems": [],
+         "requirements": [{"name": "New packages are recorded", "packages": "unrecorded", "broken": 1}],
+         "broken": [{
+          "requirement": "New packages are recorded", "uncertain": false,
+          "said": "New packages are recorded: left-pad is not recorded in .drift/effects.lock",
+          "file": "package.json", "at": {"line": 4, "column": 5, "end_line": 4, "end_column": 13},
+          "fingerprint": "f", "package": {"language": "javascript", "name": "left-pad"}}]}
+        """)
+        let broken = progress.broken[0]
+        #expect(broken.package == ArchRules.PackageBreak(language: "javascript", name: "left-pad"))
+        #expect(broken.blocks)
+        #expect(broken.path.sink.file == "package.json")
+        #expect(broken.path.sink.at.line == 4)
+        #expect(ArchRules.capabilityLines(progress, file: "package.json", line: 4, column: 5) == [
+            "breaks: new package left-pad (javascript): .drift/effects.lock does not record it",
+            "use:    drift capabilities sync records it where it is installed; drift capabilities record left-pad --none, where it is not",
+        ])
+        #expect(ArchRules.rows(of: progress)[0].detail == "package.json:5   left-pad is not recorded in .drift/effects.lock")
+    }
+
     @Test("Packages waiting for a confirmation are reviewed apart, with what to confirm")
     func packagesWaitingAreReviewed() throws {
         let found: CapabilitiesConsole.Census = try Self.decode("""

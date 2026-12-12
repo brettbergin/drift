@@ -710,6 +710,35 @@ struct AssertionsTests {
         #expect(broken.uninstall)
     }
 
+    @Test("The gate strip says what the manifests list unrecorded, and what waits for a confirmation")
+    func theGateStripSaysNewPackages() throws {
+        let good = [Self.hook("pre-commit", "drift", true), Self.hook("reference-transaction", "drift", true), Self.hook("pre-push", "drift", true)]
+            .joined(separator: ",")
+        let installed = #"{"at": "2026-12-09T10:00:00Z", "drift": "0.1.64", "commit": "abc", "hooks": "/r/.git/hooks"}"#
+        func strip(_ packages: String) throws -> Assertions.GateStrip {
+            try Self.gate("""
+            {"ok": true, "in_place": true, "installed": \(installed),
+             "hooks_dir": "/r/.git/hooks", "hooks_path": {"set": null, "away": false},
+             "hooks": [\(good)], "branch": "main", "unchecked": [], "checked_now": [], "ledger": 4\(packages)}
+            """).strip()
+        }
+        let blocking = try strip(#", "unrecorded_dependencies": 2, "new_packages": "block", "unconfirmed_packages": 1"#)
+        #expect(blocking.lines == [
+            "pre-commit, reference-transaction and pre-push are drift's, and their program is there.",
+            "Every commit of main made since was checked.",
+            "2 dependencies the manifests list are not recorded in .drift/effects.lock (new packages block: a commit that adds one is refused). Record them: drift capabilities sync, or drift capabilities record NAME --none.",
+            "1 package drift read waits for a person to confirm what it does: its calls do not block until one does (drift capabilities review).",
+        ])
+        let allowed = try strip(#", "unrecorded_dependencies": 1, "new_packages": "allow""#)
+        #expect(allowed.lines[2]
+            == "1 dependency the manifests list is not recorded in .drift/effects.lock (new packages do not block here: drift gate init holds them). Record them: drift capabilities sync, or drift capabilities record NAME --none.")
+        let recorded = try strip(#", "unrecorded_dependencies": 0, "new_packages": "block", "unconfirmed_packages": 0"#)
+        #expect(recorded.lines[2] == "New packages block, and every dependency the manifests list is recorded in .drift/effects.lock.")
+        #expect(recorded.lines.count == 3)
+        // An older drift-check says neither.
+        #expect(try strip("").lines.count == 2)
+    }
+
     private static func seal(_ text: String) throws -> Assertions.Seal {
         .status(try decode(text))
     }
