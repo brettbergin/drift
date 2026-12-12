@@ -196,6 +196,18 @@ effects = [
     { effect = "fs.read", certain = true, via = "std::fs::read_to_string" },
 ]
 
+[[package.name_used]]
+name = "drift_gate.status.rechecked"
+effects = [
+    { effect = "clock", certain = true, via = "std::time::Instant::now" },
+    { effect = "db", certain = false, via = "rusqlite::Connection::open_with_flags" },
+    { effect = "env", certain = false, via = "std::env::var", inside = true },
+    { effect = "fs.read", certain = true, via = "std::fs::read_to_string" },
+    { effect = "fs.write", certain = true, via = "std::fs::create_dir_all" },
+    { effect = "proc", certain = true, via = "std::process::Command::new" },
+    { effect = "stream", certain = true, via = "eprintln!" },
+]
+
 [[package]]
 language = "rust"
 name = "drift_kernel"
