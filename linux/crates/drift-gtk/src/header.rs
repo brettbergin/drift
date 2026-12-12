@@ -173,7 +173,7 @@ impl Header {
     pub fn refresh(&self, window: &Window) {
         let inner = &self.inner;
         let folders = window.header_folders();
-        let front = window.workspace().map(|(_, root)| root);
+        let front = window.header_front();
         let front_name = front.as_ref().and_then(|root| {
             folders
                 .iter()

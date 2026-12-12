@@ -414,6 +414,16 @@ impl Window {
             .collect()
     }
 
+    /// The root of the folder in front, if the window is on one; unlike
+    /// `workspace`, it opens none in the engine.
+    pub(crate) fn header_front(&self) -> Option<PathBuf> {
+        self.inner
+            .folder
+            .borrow()
+            .as_ref()
+            .map(|(_, root)| root.clone())
+    }
+
     /// Where the checkout of the folder in front is, and the top folder
     /// of its repository: None outside one, or until git has said.
     pub(crate) fn header_head(&self) -> Option<(drift_shell::git::Head, PathBuf)> {
