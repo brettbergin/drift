@@ -26,7 +26,7 @@ use crate::link;
 use crate::own;
 use crate::{Call, Function, Import, Place};
 
-pub use mentions::{Loader, Marked, Mention, MentionKind, UseAs, held_said};
+pub use mentions::{Loaded, Loader, Marked, Mention, MentionKind, UseAs, held_said};
 
 #[path = "effects_mentions.rs"]
 mod mentions;
@@ -180,6 +180,13 @@ struct EffectsFile {
 struct LoaderFile {
     module: String,
     names: Vec<String>,
+    /// Whether what it is handed is a file's path, and no module's
+    /// name: `runpy.run_path`, `require_relative`.
+    #[serde(default)]
+    path: bool,
+    /// Which thing it is handed says what is taken in, from 0.
+    #[serde(default)]
+    arg: usize,
 }
 
 /// `module` without the `.*` or `::*` it ends in, if it ends in one:
@@ -353,10 +360,19 @@ impl Effects {
                     ));
                     continue;
                 }
+                if runs && (loader.path || loader.arg != 0) {
+                    problems.push(format!(
+                        "what runs text of {} says `path` or `arg`: only what takes a module in has them",
+                        loader.module.trim()
+                    ));
+                    continue;
+                }
                 loaders.push(Loader {
                     module: loader.module.trim().to_string(),
                     names,
                     runs,
+                    path: loader.path,
+                    arg: loader.arg,
                 });
             }
         }

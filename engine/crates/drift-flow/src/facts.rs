@@ -10,7 +10,7 @@ use drift_rope::Rope;
 use drift_syntax::{Language, Pattern, Syntax};
 use serde::{Deserialize, Serialize};
 
-use crate::effects::{self, Doors, EffectSite, Marked, Mention, Use, Written};
+use crate::effects::{self, Doors, EffectSite, Loaded, Marked, Mention, Use, Written};
 use crate::layout::{self, Layout, Space, SpaceKind};
 use crate::link::{self, Statements};
 use crate::own;
@@ -163,6 +163,13 @@ pub struct Facts {
     /// summary, package or lock is made of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mentions: Vec<Mention>,
+    /// The files and modules it takes in by a call of the runtime's
+    /// table handed a name or a path written out, or by an import
+    /// that gives what it takes in no name (`crate::Loaded`): read
+    /// only to tell what the folder's own code reaches
+    /// (`crate::left_reach`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loads: Vec<Loaded>,
     /// Where its names are (`crate::Layout`): what a call into
     /// another file is worked out from. Not written out, like the
     /// text: it is kept with the scan.
@@ -208,12 +215,23 @@ struct Calls {
 /// module, the name taken from it, and the name it is known by.
 struct Imports {
     pattern: Pattern,
-    module: usize,
+    /// None for a catalog that only says what is taken in (Rust's:
+    /// its names are told by its paths, `crate::rust_names`).
+    module: Option<usize>,
     name: Option<usize>,
     local: Option<usize>,
     /// Captured where a module given no name is known by the last
     /// part of its path (Go's `import "net/http"`).
     path: Option<usize>,
+    /// Captured, with no `@module`, where a module is taken in and
+    /// given no name the file can call it by: `from m import *`,
+    /// `import "./m"`, `export * from "./m"`, Rust's `mod m;`. It
+    /// binds nothing, and is kept as what the file takes in
+    /// ([`Facts::loads`]).
+    loaded: Option<usize>,
+    /// The same, where what is written is a file's path: Rust's
+    /// `#[path = "m.rs"]` and `include!("m.rs")`.
+    loaded_path: Option<usize>,
 }
 
 /// The query that finds what functions are written in, and which of
@@ -284,6 +302,12 @@ pub struct Scanned {
     /// its names and what its calls are sent to (`crate::Layout`).
     #[serde(default)]
     pub layout: Layout,
+    /// The modules and files it takes in by an import that gives
+    /// them no name, or declares (`@loaded` and `@loaded.path` of the
+    /// catalog's `imports`): [`Facts::loads`] is these and what its
+    /// calls take in.
+    #[serde(default)]
+    pub loads: Vec<Loaded>,
 }
 
 /// A file's text as it is judged: all of it, and as a rope, made only
@@ -494,21 +518,33 @@ impl Reader {
                 }
             }
         });
-        let imports = catalog.imports.as_deref().and_then(|source| {
-            match pattern(language, source, &["module"]) {
-                Ok((pattern, captures)) => Some(Imports {
-                    module: captures[0],
-                    name: pattern.capture("name"),
-                    local: pattern.capture("local"),
-                    path: pattern.capture("path"),
-                    pattern,
-                }),
-                Err(why) => {
-                    problems.push(format!("imports: {why}"));
-                    None
-                }
-            }
-        });
+        let imports =
+            catalog
+                .imports
+                .as_deref()
+                .and_then(|source| match pattern(language, source, &[]) {
+                    Ok((pattern, _))
+                        if pattern.capture("module").is_none()
+                            && pattern.capture("loaded").is_none()
+                            && pattern.capture("loaded.path").is_none() =>
+                    {
+                        problems.push("imports: nothing is captured as @module".to_string());
+                        None
+                    }
+                    Ok((pattern, _)) => Some(Imports {
+                        module: pattern.capture("module"),
+                        name: pattern.capture("name"),
+                        local: pattern.capture("local"),
+                        path: pattern.capture("path"),
+                        loaded: pattern.capture("loaded"),
+                        loaded_path: pattern.capture("loaded.path"),
+                        pattern,
+                    }),
+                    Err(why) => {
+                        problems.push(format!("imports: {why}"));
+                        None
+                    }
+                });
         let spaces =
             catalog
                 .spaces
@@ -629,6 +665,7 @@ impl Reader {
             matched,
             macros,
             layout,
+            loads: self.taken_in(syntax, text),
         }
     }
 
@@ -668,6 +705,7 @@ impl Reader {
             uses,
             macros,
             layout,
+            loads: taken_in,
         } = scanned;
         let (functions, calls, imports) = (functions.clone(), calls.clone(), imports.clone());
         let kept = !functions.is_empty() || !calls.is_empty();
@@ -804,6 +842,12 @@ impl Reader {
             &|bytes| place(text.rope(), bytes),
             &shown,
         );
+        let mut loads = self.doors.taken_in(&calls, &told);
+        for loaded in taken_in {
+            if !loads.contains(loaded) {
+                loads.push(loaded.clone());
+            }
+        }
         Facts {
             functions,
             calls,
@@ -813,6 +857,7 @@ impl Reader {
             marks,
             effects,
             mentions,
+            loads,
             layout: Arc::new(layout.clone()),
             text: if kept { written.into() } else { Arc::from("") },
         }
@@ -893,13 +938,54 @@ impl Reader {
         found
     }
 
+    /// The modules and files `text` takes in by an import that gives
+    /// them no name, or declares (`@loaded` and `@loaded.path` of the
+    /// catalog's `imports`). What a Rust file writes for its tests is
+    /// passed over (`#[cfg(test)] mod wire;`), as its tests are.
+    fn taken_in(&self, syntax: &Syntax, text: &Rope) -> Vec<Loaded> {
+        let Some(imports) = &self.imports else {
+            return Vec::new();
+        };
+        if imports.loaded.is_none() && imports.loaded_path.is_none() {
+            return Vec::new();
+        }
+        let mut found: Vec<Loaded> = Vec::new();
+        let mut tests: Option<Vec<Range<usize>>> = None;
+        for matched in syntax.find(&imports.pattern, text) {
+            for (capture, path) in [(imports.loaded, false), (imports.loaded_path, true)] {
+                let Some(bytes) = capture.and_then(|capture| matched.get(capture)) else {
+                    continue;
+                };
+                let tests = tests.get_or_insert_with(|| {
+                    if self.rust {
+                        crate::left::written_for_tests(&text.to_string())
+                    } else {
+                        Vec::new()
+                    }
+                });
+                if tests.iter().any(|range| range.contains(&bytes.start)) {
+                    continue;
+                }
+                let written = text.slice_to_string(bytes);
+                let one = Loaded {
+                    handed: written.trim_matches(['"', '\'', '`']).to_string(),
+                    path,
+                };
+                if !one.handed.is_empty() && !found.contains(&one) {
+                    found.push(one);
+                }
+            }
+        }
+        found
+    }
+
     fn imports(&self, syntax: &Syntax, text: &Rope) -> Vec<Import> {
         let Some(imports) = &self.imports else {
             return Vec::new();
         };
         let mut found: Vec<(usize, Import)> = Vec::new();
         for matched in syntax.find(&imports.pattern, text) {
-            let Some(module) = matched.get(imports.module) else {
+            let Some(module) = imports.module.and_then(|module| matched.get(module)) else {
                 continue;
             };
             let written = |capture: Option<usize>| {

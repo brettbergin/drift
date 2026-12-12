@@ -128,6 +128,25 @@ pub fn check_reading(
     kept: bool,
     packages_too: bool,
 ) -> Result<Found, String> {
+    check_tree(resources, root, kept, packages_too, false)
+}
+
+/// [`check_reading`], with `whole` when `root` is a tree written out
+/// of git (what is staged, a commit): every file in it is one git
+/// holds, so each is read, also one an ignore file names. git ignores
+/// nothing it holds, and a file added though `.gitignore` names its
+/// path (`git add -f`) is in the commit like any other.
+///
+/// # Errors
+///
+/// As [`check`].
+pub fn check_tree(
+    resources: &Resources,
+    root: &Path,
+    kept: bool,
+    packages_too: bool,
+    whole: bool,
+) -> Result<Found, String> {
     let mut engine = Engine::new();
     run(
         &mut engine,
@@ -139,7 +158,11 @@ pub fn check_reading(
         keep_findings(&mut engine);
     }
     let started = Instant::now();
-    let opened = run(&mut engine, "workspace.open", json!({"path": root}))?;
+    let opened = run(
+        &mut engine,
+        "workspace.open",
+        json!({"path": root, "whole": whole}),
+    )?;
     let workspace = opened["id"]
         .as_u64()
         .ok_or("workspace.open gave no folder")?;

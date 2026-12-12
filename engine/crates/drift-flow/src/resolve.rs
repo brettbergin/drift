@@ -1079,6 +1079,29 @@ impl<'a> Folder<'a> {
         }
     }
 
+    /// The files of the folder's that are the packages the Go file
+    /// `file` imports, by any name or by none (`import _ "m/wire"`):
+    /// a package imported is built into the program, and what its
+    /// `init` does is done. Its tests apart.
+    pub(crate) fn imported_files(&self, file: usize) -> Vec<usize> {
+        let read = &self.files[file];
+        if read.family != "go" {
+            return Vec::new();
+        }
+        let from = folder_of(&read.path);
+        let mut found: Vec<usize> = Vec::new();
+        for import in &read.facts.imports {
+            if let Package::Here(folder) = self.go.package(from, &import.module) {
+                for other in self.go.folders.get(folder).into_iter().flatten() {
+                    if !self.files[*other].path.ends_with("_test.go") && !found.contains(other) {
+                        found.push(*other);
+                    }
+                }
+            }
+        }
+        found
+    }
+
     /// The functions the call `call`, written in file `file`, is to
     /// by where its language says names are: none where what is
     /// called is outside the folder. None where that is not told.

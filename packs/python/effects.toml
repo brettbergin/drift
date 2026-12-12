@@ -753,6 +753,41 @@ names = ["__import__"]
 module = "builtins"
 names = ["__import__"]
 
+[[load]]
+module = "runpy"
+names = ["run_module"]
+
+# What takes a file in by its path (`path = true`; `arg` says which
+# thing it is handed is the path, from 0). A path names no module of
+# the table, so these are no mention of a door: they say which file of
+# the folder's is taken in, so that a file under a directory drift
+# leaves out by its name is the folder's own once the folder's code
+# loads it (docs/flow.md, "What is left out, and what the gate still
+# holds"). It is how Python reaches a file where no module's name
+# leads: under `.github/`, or a directory whose name has a dash.
+[[load]]
+module = "runpy"
+names = ["run_path"]
+path = true
+
+[[load]]
+module = "importlib.util"
+names = ["spec_from_file_location"]
+path = true
+arg = 1
+
+[[load]]
+module = "importlib.machinery"
+names = ["SourceFileLoader", "SourcelessFileLoader", "ExtensionFileLoader"]
+path = true
+arg = 1
+
+[[load]]
+module = "imp"
+names = ["load_source", "load_compiled"]
+path = true
+arg = 1
+
 [[run]]
 module = ""
 names = ["exec", "eval"]

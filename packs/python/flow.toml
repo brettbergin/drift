@@ -28,6 +28,7 @@ imports = '''
 (import_from_statement
   module_name: (_) @module
   name: (aliased_import name: (dotted_name) @name alias: (identifier) @local))
+(import_from_statement module_name: (_) @loaded (wildcard_import))
 '''
 
 # What may be a mention of one of the runtime's doors (effects.toml):

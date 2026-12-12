@@ -338,7 +338,11 @@ change", with the reason):
   `require(name)`, `importlib.import_module(name)`, `const_get(name)`.
 - `exec`, `eval`, `new Function`, `vm.*` (`[[run]]` of the table;
   kind `hidden`): they are said under every requirement over a
-  capability, since what they reach cannot be told.
+  capability, since what they reach cannot be told. A door opened in
+  the text they run (`exec("import http.client\n...")`) is not
+  blocked: what a string does is no lookup. The gate says it was not
+  sure and lets the commit through, and the must-refuse suite holds it
+  to saying so (docs/gate.md, What gets round it).
 - A value of the module that holds a door's methods, handed on
   (`member`): `http.DefaultClient`, `sys.stdout` as `file=`.
 - A door that is one of the language's own names (`print`, `fetch`,

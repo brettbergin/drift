@@ -16,6 +16,9 @@ use crate::{CommandError, CommandSpec, Engine};
 #[derive(Deserialize)]
 struct OpenArgs {
     path: String,
+    /// Whether to list every file, also those an ignore file names.
+    #[serde(default)]
+    whole: bool,
 }
 
 #[derive(Deserialize)]
@@ -105,7 +108,7 @@ fn described(id: u64, workspace: &Workspace) -> Value {
 
 /// Opens a folder. The same folder opened again is the same workspace.
 fn workspace_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let OpenArgs { path } = parse(args)?;
+    let OpenArgs { path, whole } = parse(args)?;
     // By its real path, so that one folder is one workspace however it
     // was named.
     let root = fs::canonicalize(Path::new(&path)).map_err(|error| io_error(&error))?;
@@ -116,7 +119,12 @@ fn workspace_open(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
     {
         return Ok(described(*id, open));
     }
-    let workspace = Workspace::open(&root).map_err(|error| io_error(&error))?;
+    let workspace = if whole {
+        Workspace::open_whole(&root)
+    } else {
+        Workspace::open(&root)
+    }
+    .map_err(|error| io_error(&error))?;
     let id = engine.next_id();
     let opened = described(id, &workspace);
     engine.workspaces.insert(id, workspace);

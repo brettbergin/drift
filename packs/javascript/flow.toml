@@ -57,7 +57,8 @@ imports = '''
   value: (call_expression
     function: (identifier) @require
     arguments: (arguments . (string (string_fragment) @module)))
-  (#eq? @require "require"))
+  (#eq? @require "require"))(import_statement source: (string (string_fragment) @loaded))
+(export_statement source: (string (string_fragment) @loaded))
 '''
 
 # What may be a mention of one of the runtime's doors (effects.toml):

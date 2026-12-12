@@ -487,3 +487,415 @@ fn what_is_left_out_is_counted_by_the_rule_that_leaves_it_out() {
         ]
     );
 }
+
+// ---- every shape a language takes a file in by --------------------
+
+const PY_DOOR: &str = "import http.client\n\n\ndef send(host):\n    return http.client.HTTPSConnection(host).request(\"HEAD\", \"/\")\n";
+const JS_DOOR: &str = "const https = require(\"node:https\");\n\nfunction send(url) {\n  return https.get(url);\n}\n\nmodule.exports = { send };\n";
+const MJS_DOOR: &str = "import https from \"node:https\";\n\nexport function send(url) {\n  return https.get(url);\n}\n";
+const RB_DOOR: &str = "require \"net/http\"\n\ndef wire_send(uri)\n  Net::HTTP.get(uri)\nend\n";
+const GO_MOD: &str = "module example.com/shop\n\ngo 1.22\n";
+const GO_FETCH: &str =
+    "package wire\n\nimport \"net/http\"\n\nfunc Fetch(u string) {\n\thttp.Get(u)\n}\n";
+const CARGO: &str = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\n";
+const RS_DOOR: &str = "pub fn send(path: &str) {\n    std::fs::write(path, b\"x\").unwrap();\n}\n";
+
+/// What is tried, the folder's files, and the file left out by its
+/// directory's name.
+type Case = (
+    &'static str,
+    Vec<(&'static str, &'static str)>,
+    &'static str,
+);
+
+/// Whether the folder's own code in `files` reaches `door`, a file
+/// left out by its directory's name.
+fn reaches(files: &[(&str, &str)], door: &str) -> bool {
+    let files = folder(files);
+    let left = left_of(&files, "", &[]);
+    left.judged(door).is_some()
+}
+
+/// A name alone is no free pass by whatever way the language takes a
+/// file in, where what is taken in is written out: an import with no
+/// name of its own, a call the runtime's table says takes a module in
+/// by its name or a file in by its path, a package only imported, a
+/// module only declared.
+#[test]
+fn a_file_is_reached_by_every_way_its_language_takes_one_in_that_is_written_out() {
+    let cases: Vec<Case> = vec![
+        (
+            "python: every name of the module",
+            vec![
+                (
+                    "app/ping.py",
+                    "from app.vendor.wire import *\n\ndef ping(h):\n    return send(h)\n",
+                ),
+                ("app/vendor/wire.py", PY_DOOR),
+            ],
+            "app/vendor/wire.py",
+        ),
+        (
+            "python: importlib.import_module",
+            vec![
+                (
+                    "app/ping.py",
+                    "import importlib\n\ndef ping(h):\n    return importlib.import_module(\"app.vendor.wire\").send(h)\n",
+                ),
+                ("app/vendor/wire.py", PY_DOOR),
+            ],
+            "app/vendor/wire.py",
+        ),
+        (
+            "python: import_module, imported by name, from the package",
+            vec![
+                (
+                    "app/ping.py",
+                    "from importlib import import_module\n\ndef ping(h):\n    return import_module(\".vendor.wire\", __package__).send(h)\n",
+                ),
+                ("app/vendor/wire.py", PY_DOOR),
+            ],
+            "app/vendor/wire.py",
+        ),
+        (
+            "python: __import__",
+            vec![
+                (
+                    "app/ping.py",
+                    "def ping(h):\n    return __import__(\"app.vendor.wire\").vendor.wire.send(h)\n",
+                ),
+                ("app/vendor/wire.py", PY_DOOR),
+            ],
+            "app/vendor/wire.py",
+        ),
+        (
+            // The one way into a directory whose name is no module's
+            // (`.github`): by the file's path, from where the program
+            // is started.
+            "python: spec_from_file_location",
+            vec![
+                (
+                    "app/billing/ping.py",
+                    "import importlib.util\n\nspec = importlib.util.spec_from_file_location(\"wire\", \".github/scripts/wire.py\")\nwire = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(wire)\n\n\ndef ping(h):\n    return wire.send(h)\n",
+                ),
+                (".github/scripts/wire.py", PY_DOOR),
+            ],
+            ".github/scripts/wire.py",
+        ),
+        (
+            "python: SourceFileLoader",
+            vec![
+                (
+                    "app/ping.py",
+                    "from importlib.machinery import SourceFileLoader\n\nwire = SourceFileLoader(\"wire\", \".github/scripts/wire.py\").load_module()\n",
+                ),
+                (".github/scripts/wire.py", PY_DOOR),
+            ],
+            ".github/scripts/wire.py",
+        ),
+        (
+            "python: runpy.run_path, beside the file",
+            vec![
+                (
+                    "app/ping.py",
+                    "import runpy\n\ndef ping(h):\n    return runpy.run_path(\"vendor/wire.py\")[\"send\"](h)\n",
+                ),
+                ("app/vendor/wire.py", PY_DOOR),
+            ],
+            "app/vendor/wire.py",
+        ),
+        (
+            "javascript: require, and a name of it at once",
+            vec![
+                (
+                    "web/pay.js",
+                    "function pay(u) { return require(\"./vendor/wire\").send(u); }\n",
+                ),
+                ("web/vendor/wire.js", JS_DOOR),
+            ],
+            "web/vendor/wire.js",
+        ),
+        (
+            "javascript: require for what it does",
+            vec![
+                ("web/pay.js", "require(\"../.github/scripts/wire\");\n"),
+                (".github/scripts/wire.js", JS_DOOR),
+            ],
+            ".github/scripts/wire.js",
+        ),
+        (
+            "javascript: import for what it does",
+            vec![
+                ("web/pay.mjs", "import \"./vendor/wire.mjs\";\n"),
+                ("web/vendor/wire.mjs", MJS_DOOR),
+            ],
+            "web/vendor/wire.mjs",
+        ),
+        (
+            "javascript: import()",
+            vec![
+                (
+                    "web/pay.mjs",
+                    "export async function pay(u) { const w = await import(\"./vendor/wire.mjs\"); return w.send(u); }\n",
+                ),
+                ("web/vendor/wire.mjs", MJS_DOOR),
+            ],
+            "web/vendor/wire.mjs",
+        ),
+        (
+            "javascript: export from",
+            vec![
+                (
+                    "web/pay.mjs",
+                    "export { send } from \"./vendor/wire.mjs\";\n",
+                ),
+                ("web/vendor/wire.mjs", MJS_DOOR),
+            ],
+            "web/vendor/wire.mjs",
+        ),
+        (
+            "javascript: export all from",
+            vec![
+                ("web/pay.mjs", "export * from \"./vendor/wire.mjs\";\n"),
+                ("web/vendor/wire.mjs", MJS_DOOR),
+            ],
+            "web/vendor/wire.mjs",
+        ),
+        (
+            "typescript: import = require",
+            vec![
+                (
+                    "web/pay.ts",
+                    "import w = require(\"./vendor/wire\");\nexport function pay(u: string) { return w.send(u); }\n",
+                ),
+                ("web/vendor/wire.ts", MJS_DOOR),
+            ],
+            "web/vendor/wire.ts",
+        ),
+        (
+            "ruby: require_relative, and a bare name called",
+            vec![
+                (
+                    "app/pay.rb",
+                    "require_relative \"../vendor/wire\"\n\ndef pay(u)\n  wire_send(u)\nend\n",
+                ),
+                ("vendor/wire.rb", RB_DOOR),
+            ],
+            "vendor/wire.rb",
+        ),
+        (
+            "ruby: load, from where the program is started",
+            vec![
+                (
+                    "app/pay.rb",
+                    "load(\".github/scripts/wire.rb\")\n\ndef pay(u)\n  wire_send(u)\nend\n",
+                ),
+                (".github/scripts/wire.rb", RB_DOOR),
+            ],
+            ".github/scripts/wire.rb",
+        ),
+        (
+            "ruby: require by a path",
+            vec![
+                ("app/pay.rb", "require \"./vendor/wire\"\n"),
+                ("vendor/wire.rb", RB_DOOR),
+            ],
+            "vendor/wire.rb",
+        ),
+        (
+            "go: a package imported for what it does",
+            vec![
+                ("go.mod", GO_MOD),
+                (
+                    "main.go",
+                    "package main\n\nimport _ \"example.com/shop/third_party/wire\"\n\nfunc main() {}\n",
+                ),
+                (
+                    "third_party/wire/wire.go",
+                    "package wire\n\nimport \"net/http\"\n\nfunc init() {\n\thttp.Get(\"https://a\")\n}\n",
+                ),
+            ],
+            "third_party/wire/wire.go",
+        ),
+        (
+            "go: a function of a package, as a value",
+            vec![
+                ("go.mod", GO_MOD),
+                (
+                    "main.go",
+                    "package main\n\nimport \"example.com/shop/third_party/wire\"\n\nfunc main() { f := wire.Fetch; f(\"a\") }\n",
+                ),
+                ("third_party/wire/wire.go", GO_FETCH),
+            ],
+            "third_party/wire/wire.go",
+        ),
+        (
+            "rust: a module declared, and its function a value",
+            vec![
+                ("Cargo.toml", CARGO),
+                (
+                    "src/main.rs",
+                    "mod vendor;\n\nfn main() {\n    let f = vendor::wire::send;\n    f(\"a\");\n}\n",
+                ),
+                ("src/vendor/mod.rs", "pub mod wire;\n"),
+                ("src/vendor/wire.rs", RS_DOOR),
+            ],
+            "src/vendor/wire.rs",
+        ),
+        (
+            "rust: a module at a path",
+            vec![
+                ("Cargo.toml", CARGO),
+                (
+                    "src/main.rs",
+                    "#[path = \"../benches/wire.rs\"]\nmod wire;\n\nfn main() {\n    wire::send(\"a\");\n}\n",
+                ),
+                ("benches/wire.rs", RS_DOOR),
+            ],
+            "benches/wire.rs",
+        ),
+        (
+            "rust: include!",
+            vec![
+                ("Cargo.toml", CARGO),
+                (
+                    "src/main.rs",
+                    "include!(\"../benches/wire.rs\");\n\nfn main() {\n    send(\"a\");\n}\n",
+                ),
+                ("benches/wire.rs", RS_DOOR),
+            ],
+            "benches/wire.rs",
+        ),
+    ];
+    let mut missed = Vec::new();
+    for (what, files, door) in &cases {
+        if !reaches(files, door) {
+            missed.push(*what);
+        }
+    }
+    assert_eq!(missed, Vec::<&str>::new(), "not reached");
+}
+
+/// The audit's `.github/scripts` (finding 3), as Python really takes
+/// such a file in: the break is held, and says who reaches it.
+#[test]
+fn a_door_in_a_file_taken_in_by_its_path_is_held() {
+    let files = folder(&[
+        ("app/net/client.py", CLIENT),
+        (
+            "app/billing/ping.py",
+            "import importlib.util\n\nspec = importlib.util.spec_from_file_location(\"wire\", \".github/scripts/wire.py\")\nwire = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(wire)\n\n\ndef ping(host):\n    return wire.send(host)\n",
+        ),
+        (".github/scripts/wire.py", PY_DOOR),
+        (".github/scripts/other.py", PY_DOOR),
+    ]);
+    let left = left_of(&files, "", &[]);
+    assert_eq!(
+        breaks(
+            &files,
+            &only("http", &["app/net/client.py::request"]),
+            &left
+        ),
+        [".github/scripts/wire.py:5 http.client.HTTPSConnection blocks"]
+    );
+    assert_eq!(
+        left.judged(".github/scripts/wire.py"),
+        Some("app/billing/ping.py")
+    );
+    assert_eq!(left.by(".github/scripts/other.py"), Some(LeftBy::Name));
+    // What the sealed rules list stays out, as ever.
+    let left = left_of(&files, "ignore = [\".github/**\"]\n", &[]);
+    assert_eq!(left.by(".github/scripts/wire.py"), Some(LeftBy::Ignore));
+}
+
+/// What names a file and takes nothing in is no reach: a path handed
+/// to what the table does not say takes code in, a name worked out as
+/// the program runs, text that is run, a module written for tests.
+#[test]
+fn a_path_that_is_only_written_or_is_worked_out_is_no_reach() {
+    let cases: Vec<Case> = vec![
+        (
+            "python: a path opened",
+            vec![
+                (
+                    "app/ping.py",
+                    "def size():\n    return len(open(\".github/scripts/wire.py\").read())\n",
+                ),
+                (".github/scripts/wire.py", PY_DOOR),
+            ],
+            ".github/scripts/wire.py",
+        ),
+        (
+            "python: a path in a list",
+            vec![
+                (
+                    "app/ping.py",
+                    "SKIP = [\".github/scripts/wire.py\", \"app.vendor.wire\"]\n",
+                ),
+                (".github/scripts/wire.py", PY_DOOR),
+            ],
+            ".github/scripts/wire.py",
+        ),
+        (
+            "python: text that is run",
+            vec![
+                (
+                    "app/ping.py",
+                    "def ping():\n    exec(\"import app.vendor.wire\")\n",
+                ),
+                ("app/vendor/wire.py", PY_DOOR),
+            ],
+            "app/vendor/wire.py",
+        ),
+        (
+            "python: a name worked out",
+            vec![
+                (
+                    "app/ping.py",
+                    "import importlib\n\ndef ping(name):\n    return importlib.import_module(\"app.vendor.\" + name)\n",
+                ),
+                ("app/vendor/wire.py", PY_DOOR),
+            ],
+            "app/vendor/wire.py",
+        ),
+        (
+            "python: a function of the file's own called what a loader is",
+            vec![
+                (
+                    "app/ping.py",
+                    "def run_path(path):\n    return path\n\nrun_path(\".github/scripts/wire.py\")\n",
+                ),
+                (".github/scripts/wire.py", PY_DOOR),
+            ],
+            ".github/scripts/wire.py",
+        ),
+        (
+            "rust: a module written for the tests",
+            vec![
+                ("Cargo.toml", CARGO),
+                (
+                    "src/main.rs",
+                    "fn main() {}\n\n#[cfg(test)]\n#[path = \"../benches/wire.rs\"]\nmod wire;\n",
+                ),
+                ("benches/wire.rs", RS_DOOR),
+            ],
+            "benches/wire.rs",
+        ),
+        (
+            "rust: a module only written of",
+            vec![
+                ("Cargo.toml", CARGO),
+                ("src/main.rs", "// mod vendor;\nfn main() {}\n"),
+                ("src/vendor/mod.rs", RS_DOOR),
+            ],
+            "src/vendor/mod.rs",
+        ),
+    ];
+    let mut reached = Vec::new();
+    for (what, files, door) in &cases {
+        if reaches(files, door) {
+            reached.push(*what);
+        }
+    }
+    assert_eq!(reached, Vec::<&str>::new(), "reached");
+}

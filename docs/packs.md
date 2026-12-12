@@ -118,7 +118,7 @@ over the pack's grammar, each a key:
 |---|---|
 | `functions` | A function, as `@function`, by its `@name`; `@local` too where the name is bound where it is written |
 | `calls` | A call, as `@call`, and what is called, as `@callee`; a macro's call as `@macro` too |
-| `imports` | What a file imports: the `@module`, the name it is known by as `@local`, the `@name` taken from it |
+| `imports` | What a file imports: the `@module`, the name it is known by as `@local`, the `@name` taken from it. A module taken in with no name the file can call it by is `@loaded`, alone (`from m import *`, `import "./m"`, Rust's `mod m;`), and a file taken in by its path `@loaded.path` (Rust's `#[path = "m.rs"]`, `include!`): they bind nothing, and say only what the folder's own code reaches (docs/flow.md, What is left out, and what the gate still holds) |
 | `spaces` | What functions are written in, each all of it as `@space`: by its `@name` and as `@module` (Rust's `mod name { }`, Ruby's `class` and `module`), as `@type` (Rust's `impl` and trait, a Go method), or as `@own` (Ruby's `class << self` and `def self.name`); and the package a file says it is of, as `@package` (Go). Optional. Calls between files in Go, Rust and Ruby are worked out from it: without it they are found by name alone |
 | `uses` | What may be a mention of a door (effects.toml, below): a name or a chain of names as `@use`; what holds names that are no mention as `@skip`; a type only as `@typed`; what is asked about and not used as `@tested`; a type made a value of as `@made` (with `@use`); a call that takes a name out of what it is handed (`getattr`) as `@looked`. A door named and not called is found through it (docs/flow.md, Mentions), so a pack without it finds calls only |
 
@@ -241,7 +241,15 @@ unsure = true              # what it opens for is said after it: never sure
   Neither has an effect. A loader called with a module that holds
   doors, written out, is a mention of them; one handed anything else,
   and every runner, is said as not sure under each requirement over a
-  capability (docs/capabilities.md, "Mentions of a door").
+  capability (docs/capabilities.md, "Mentions of a door"). A loader
+  may say `arg`, which thing it is handed names what is taken in
+  (from 0), and `path = true`: it is handed a file's path and no
+  module's name (`runpy.run_path`, `require_relative`). Such a one is
+  no mention of a door. A loader handed strings written out that name
+  a file of the folder's also says that the file is taken in: what
+  the folder's own code reaches under a directory left out by its
+  name (docs/flow.md, What is left out, and what the gate still
+  holds).
 - `writes = true`, with `uses = true`, makes the door one only where
   a value is put in the mention or a part of it, or it is deleted:
   `os.environ["X"] = v`, `os.environ["X"] += v`, `del

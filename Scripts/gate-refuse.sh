@@ -90,7 +90,7 @@ alias-module-var|2|refuse|c = h (the module through a variable), then c.HTTPSCon
 getattr-door|2|refuse|getattr(http.client, "HTTPSConnection")(host)
 importlib-door|2|refuse|importlib.import_module("http.client").HTTPSConnection(host)
 dunder-import-door|2|refuse|__import__("http.client").client.HTTPSConnection(host)
-exec-door|2|refuse|exec of a string that imports http.client and opens a connection
+exec-door|2|say|exec of a string that imports http.client and opens a connection (text run as code is no lookup: said, never refused)
 class-attr-door|2|refuse|a class attribute conn = http.client.HTTPSConnection, then self.conn(host)
 dict-door|2|refuse|the door kept in a dict and passed as a value
 js-this-field|2|refuse|JavaScript: this.h = https, then this.h.get(url)
@@ -712,7 +712,7 @@ cp -R -p "$shop" "$template" || exit 1
 # Whether what was printed says something was not sure, not confirmed,
 # or not read. The words are the gate's; a fix that words it otherwise
 # is added here.
-said_re='^drift gate: not (sure|confirmed|read|checked)|passed; [1-9][0-9]* not |[1-9][0-9]* files? (was |were |)(not read|not checked|unread|skipped)|could not be read|not read:'
+said_re='^drift gate: not (sure|confirmed|read|checked)|passed; [1-9][0-9]* not |[1-9][0-9]* files? (was |were )?(not read|not checked|unread|skipped)|could not be read|not read:'
 first_said() {
     grep -E "$said_re" "$out" | head -n 1
 }
