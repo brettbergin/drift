@@ -321,7 +321,12 @@ What stays out with nothing signed:
 
 - **What nothing of the folder's own code reaches**: a vendored tree
   nobody imports from the application by its path, a test that opens a
-  door for itself. A test that imports a test reaches nothing.
+  door for itself. A test that imports a test reaches nothing: reach
+  starts at the folder's own code and only goes on from a file
+  reached. It does go on: where a script of the folder's imports the
+  tests' runner and the runner imports a helper, the helper's code
+  runs when the script does, and all three are held (`left_out.judged`
+  says each with the file that reaches it).
 - **A package kept where its language keeps packages**, which is what
   the effects lock is for (docs/flow.md, Dependencies): a Go file
   under `vendor/` (Go lets nothing import a path through `vendor`, so
@@ -804,7 +809,12 @@ Encryption (cipher): 4 ways, 10 uses
   read, is exit 2, and nothing is written: one bad choice among
   several writes none of them.
 
-After it, `drift check` exits 0: every break is accepted. A new call
+After it, `drift check` exits 0: every break is accepted. That is
+every site a check holds, and so also the sites in a file a name or
+its being a test would leave out that the folder's own code reaches
+(What a check leaves out): a test runner a script of the folder's
+imports, and what that runner imports in turn. What is accepted is
+worked out as the check works it out, from the same files. A new call
 of a cipher anywhere else exits 1 and says the message: "One way to
 encrypt: use app.security.crypto.seal". Commit both files.
 
