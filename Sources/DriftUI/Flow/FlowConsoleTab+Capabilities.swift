@@ -439,10 +439,10 @@ extension FlowConsoleTab {
                 views += capabilityPart(capability, config: config, checked: checked)
             }
             if !found.unclaimed.isEmpty {
-                views += part("caps.unclaimed", key: caps.changes) { unclaimedViews(found) }
+                views += part("caps.unclaimed", key: caps.changes) { [card { unclaimedViews(found) }] }
             }
             if !caps.review.isEmpty {
-                views += part("caps.review", key: caps.changes) { reviewViews() }
+                views += part("caps.review", key: caps.changes) { [card { reviewViews() }] }
             }
             if let quiet = found.quietSaid {
                 let key: [AnyHashable] = [caps.changes, caps.quietShown]
@@ -455,14 +455,17 @@ extension FlowConsoleTab {
             }
         } else if let found = caps.found {
             if !found.unclaimed.isEmpty {
-                views += part("caps.unclaimed", key: caps.changes) { unclaimedViews(found) }
+                views += part("caps.unclaimed", key: caps.changes) { [card { unclaimedViews(found) }] }
             }
             if !caps.review.isEmpty {
-                views += part("caps.review", key: caps.changes) { reviewViews() }
+                views += part("caps.review", key: caps.changes) { [card { reviewViews() }] }
             }
         }
         let packagesKey: [AnyHashable] = [caps.packagesChanges, caps.packagesAsked]
-        views += part("caps.packages", key: packagesKey) { packagesViews() }
+        views += part("caps.packages", key: packagesKey) {
+            let views = card { packagesViews() }
+            return caps.packagesFound == nil ? [] : [views]
+        }
         return views
     }
 
@@ -502,7 +505,7 @@ extension FlowConsoleTab {
         let held = CapabilitiesConsole.held(capability.name, config: config, checked: checked)
         let open = caps.open.contains(capability.name)
         let key: [AnyHashable] = [caps.changes, open, held]
-        return part("caps.\(capability.name)", key: key) { capabilityViews(capability, held: held, open: open) }
+        return part("caps.\(capability.name)", key: key) { [card { capabilityViews(capability, held: held, open: open) }] }
     }
 
     /// A capability: its heading, how sure, and whether it is held; and
@@ -512,8 +515,7 @@ extension FlowConsoleTab {
         let key = "caps.\(capability.name)"
         let width = contentWidth - 200
         var views: [NSView] = []
-        let mark = held.map { $0.broken == 0 ? "\u{2713} " : "\u{26A0}\u{FE0E} " } ?? ""
-        let title = button("\(open ? "\u{25BE}" : "\u{25B8}") \(mark)\(capability.heading)", key) { [weak self] in
+        let title = button("\(open ? "\u{25BE}" : "\u{25B8}") \(capability.heading)", key) { [weak self] in
             guard let self else { return }
             if open { caps.open.remove(capability.name) } else { caps.open.insert(capability.name) }
             rebuild(keepScroll: true)
@@ -523,8 +525,9 @@ extension FlowConsoleTab {
         if held != nil { title.toolTip = "Held to one way by a requirement" }
         let counts = smallWrapping("\(capability.counts)\n\(held?.said ?? CapabilitiesConsole.notHeld)", width: contentWidth - 260)
         register(counts, "\(key).counts")
-        views.append(row([title, counts]))
+        views.append(row((held.map { [icon($0.broken == 0 ? .good : .attention)] } ?? []) + [title, counts]))
         guard open else { return views }
+        views.append(separator())
         if let held {
             let by = label("Held by \(held.requirement)")
             let said = smallWrapping("\(held.said)\nAdd a Sanctioned Place on a way below makes it one of the places too.", width: width)

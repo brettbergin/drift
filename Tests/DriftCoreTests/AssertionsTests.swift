@@ -994,4 +994,11 @@ struct AssertionsTests {
         #expect(stale.summary == "This waits for a seal: until an owner approves it, the gate refuses every commit.")
         #expect(stale.details.count == stale.lines.count - 1 && stale.details.contains { $0.weaker })
     }
+
+    @Test("The button that opens a row says how many breaks are under it")
+    func whatIsUnderARow() {
+        #expect(Assertions.underSaid(0) == "More")
+        #expect(Assertions.underSaid(1) == "1 break")
+        #expect(Assertions.underSaid(12) == "12 breaks")
+    }
 }

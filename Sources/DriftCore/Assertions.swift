@@ -1051,8 +1051,14 @@ public enum Assertions {
     /// The folder's accepted breaks as rows: those the last check still
     /// finds first, then those it does not, said as no longer broken.
     public static func acceptedRows(_ entries: [AcceptedEntry], checked: ArchRules.Progress?) -> [AcceptedRow] {
+        // The first break known by each fingerprint, looked up and not
+        // searched for: two thousand entries are not four million looks.
+        var known: [String: ArchRules.Broken] = [:]
+        for broken in checked?.broken ?? [] {
+            if let by = broken.knownBy, known[by] == nil { known[by] = broken }
+        }
         let rows = entries.map { entry -> AcceptedRow in
-            let found = checked?.broken.first { $0.knownBy == entry.fingerprint }
+            let found = known[entry.fingerprint]
             let current = checked.map { _ in found != nil }
             let place = found.map { whereOf($0.file, $0.at) } ?? entry.place
             let requirement = entry.requirement ?? found?.requirement

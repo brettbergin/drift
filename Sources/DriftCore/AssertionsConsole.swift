@@ -279,6 +279,13 @@ public extension Assertions {
         standing.broken > 0 || standing.unsure > 0 || !standing.unknown.isEmpty
     }
 
+    /// What the button that shows what is under a row says, of a row with
+    /// `breaks` listed under it: "2 breaks", or "More" where there is
+    /// only what it says where it is broken.
+    static func underSaid(_ breaks: Int) -> String {
+        breaks == 0 ? "More" : count(breaks, "break", "breaks")
+    }
+
     /// What the form says is still needed before anything was typed in
     /// it: the problems as one quiet line, not warnings of a mistake
     /// nobody made.

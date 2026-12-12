@@ -130,6 +130,7 @@ struct ConsoleCaptures {
             guard let family = (0 ..< 20).first(where: { (console.control("census.\($0)") as? NSButton)?.title.contains(kind) == true })
             else { continue }
             (console.control("census.\(family).way.0.choose") as? NSButton)?.performClick(nil)
+            console.show(pane: .ways)
             if console.census == nil || console.census?.done != true {
                 (console.control("census.take") as? NSButton)?.performClick(nil)
                 try console.finishCensus()
@@ -142,6 +143,8 @@ struct ConsoleCaptures {
         console.readStands()
         console.finishGateWork()
         console.message = nil
+        console.show(pane: .assertions)
+        settle(controller, seconds: 0.3)
 
         for section in FlowConsole.Section.allCases {
             console.show(section)
@@ -155,8 +158,19 @@ struct ConsoleCaptures {
         try more(console, controller)
     }
 
-    /// What only a later console has to show: nothing, here.
-    private func more(_ console: FlowConsoleTab, _ controller: EditorWindowController) throws {}
+    /// The other parts of the Assertions page, and a row opened.
+    private func more(_ console: FlowConsoleTab, _ controller: EditorWindowController) throws {
+        (console.control("requirement.form.cancel") as? NSButton)?.performClick(nil)
+        (console.control("requirement.0.toggle") as? NSButton)?.performClick(nil)
+        settle(controller, seconds: 0.3)
+        try write(controller, "requirements-row-open.png")
+        for pane in [Assertions.Pane.accepted, .ways] {
+            console.show(pane: pane)
+            settle(controller, seconds: 0.3)
+            try write(controller, "requirements-\(pane.rawValue).png")
+        }
+        console.show(pane: .assertions)
+    }
 
     private final class Fill: NSView {
         override func draw(_: NSRect) {
@@ -166,6 +180,10 @@ struct ConsoleCaptures {
     }
 
     private func settle(_ controller: EditorWindowController, seconds: Double) {
+        // A window nobody sees lays itself out only when told to: first,
+        // so that what follows a change of width has run before the
+        // picture is taken.
+        controller.window?.layoutIfNeeded()
         let until = Date().addingTimeInterval(seconds)
         while Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         controller.window?.layoutIfNeeded()
