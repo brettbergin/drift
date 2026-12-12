@@ -3788,6 +3788,24 @@ impl Packages {
             .max_by_key(|package| package.name.len())
     }
 
+    /// The package a site of `module` called `name` (written out from
+    /// its package) is of: the one whose entry has that name, for a
+    /// gem may reopen another's constant (actionmailbox's `Mail` of
+    /// mail's); else the one the module is of ([`Self::owner`]); else
+    /// by the module's first name ([`Self::package`]).
+    #[must_use]
+    pub fn of_site(&self, module: &str, name: &str) -> Option<&Used> {
+        let door = if module.is_empty() {
+            name.to_string()
+        } else {
+            format!("{module}.{name}")
+        };
+        self.name(&door)
+            .map(|(used, _)| used)
+            .or_else(|| self.owner(module))
+            .or_else(|| self.package(crate::summary::package(module)))
+    }
+
     /// What the name `name`, written out from its package, reaches,
     /// if the folder calls it.
     #[must_use]

@@ -23,7 +23,8 @@ use common::{Tree, languages, under};
 use drift_flow::{
     Bounds, Breaks, Broken, Capabilities, Carrying, Catalogs, EffectSite, Environment, File,
     Holding, LOCK_LAYOUT, Left, Lock, LockedHow, Origin, PackageBounds, Packages, PackagesAsked,
-    Project, Readers, Requirement, check_capabilities, read_packages, unconfirmed_packages,
+    Project, Readers, Requirement, ViaFrom, capability_census_of, check_capabilities,
+    read_packages, summaries, unconfirmed_packages,
 };
 
 /// A folder read as drift reads one: its files, its packages by
@@ -636,4 +637,129 @@ fn the_packages_to_confirm_are_those_whose_loud_effects_no_person_confirmed() {
     lock.confirm(None, "fakehttp", &[]).expect("confirmed");
     let confirmed = take(&app, Some(&lock));
     assert!(names(&confirmed).is_empty(), "{:?}", names(&confirmed));
+}
+
+/// A gem may reopen another gem's constant (actionmailbox reopens
+/// mail's `Mail`). What a call reaches is of the gem that records its
+/// name: the package said, the version, and the package to confirm are
+/// that gem's, so the command the check gives is the one that makes it
+/// hold. Found on mastodon, where `Mail.random_tag` was said to be of
+/// actionmailbox and `drift capabilities confirm actionmailbox random`
+/// changed nothing.
+#[test]
+fn a_call_of_a_constant_another_gem_reopens_is_of_the_gem_that_records_its_name() {
+    let tree = Tree::new("confirmed-reopened");
+    tree.write(
+        "app/Gemfile.lock",
+        "GEM\n  remote: https://rubygems.org/\n  specs:\n    actionmailish (8.1.0)\n      mail (>= 2.8.0)\n    mail (2.9.1)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  actionmailish\n  mail\n\nBUNDLED WITH\n   2.5.0\n",
+    );
+    tree.write(
+        "app/vendor/bundle/ruby/3.3.0/gems/mail-2.9.1/lib/mail.rb",
+        "module Mail\n  def self.random_tag\n    rand(255).to_s\n  end\n\n  class Address\n    def initialize(value)\n      @value = value\n    end\n  end\nend\n",
+    );
+    tree.write(
+        "app/vendor/bundle/ruby/3.3.0/gems/actionmailish-8.1.0/lib/actionmailish.rb",
+        "require \"mail\"\n\nclass Mail::Address\n  def self.wrap(address)\n    address.is_a?(Mail::Address) ? address : Mail::Address.new(address)\n  end\nend\n",
+    );
+    tree.write(
+        "app/lib/app.rb",
+        "require \"mail\"\nrequire \"actionmailish\"\n\nclass Mailer\n  def tag\n    Mail.random_tag\n  end\n\n  def to(address)\n    Mail::Address.wrap(address)\n  end\nend\n",
+    );
+    let app = tree.0.join("app");
+    let requirement = nowhere("random");
+    let live = take(&app, None);
+    // The folder calls a name of each gem under `Mail`.
+    let (wrap, _) = live
+        .packages
+        .name("Mail::Address.wrap")
+        .expect("Mail::Address.wrap is called");
+    assert_eq!(wrap.name, "actionmailish");
+    let (tag, _) = live
+        .packages
+        .name("Mail.random_tag")
+        .expect("Mail.random_tag is called");
+    assert_eq!(tag.name, "mail");
+    let said = |taken: &Taken| {
+        let (carrying, blocks) = call_at(&broken(taken, &requirement), "Mail.random_tag");
+        let package = carrying
+            .package
+            .as_ref()
+            .map(|package| (package.name.clone(), package.version.clone()));
+        (carrying, blocks, package)
+    };
+    let (carrying, blocks, package) = said(&live);
+    assert!(!blocks, "{}", carrying.why);
+    assert_eq!(
+        package,
+        Some(("mail".to_string(), Some("2.9.1".to_string()))),
+        "{}",
+        carrying.why
+    );
+    assert!(carrying.why.contains("(mail 2.9.1, "), "{}", carrying.why);
+    assert!(!carrying.why.contains("actionmailish"), "{}", carrying.why);
+    let unconfirmed = carrying.unconfirmed.expect("what to confirm");
+    assert_eq!(unconfirmed.package, "mail");
+    // And the census says its way goes through mail.
+    let census = capability_census_of(
+        &live.files,
+        &summaries(&live.files, &[], &Bounds::default()),
+        &live.capabilities,
+        &live.packages,
+        &live.left,
+    );
+    let random = census
+        .capabilities
+        .iter()
+        .find(|found| found.name == "random")
+        .expect("random is had");
+    // Each way through a package: its place, what it goes through and
+    // its version, and the package of each site it shows.
+    type Way = (String, String, Option<String>, Vec<Option<String>>);
+    let ways: Vec<Way> = random
+        .ways
+        .iter()
+        .filter(|way| way.from == ViaFrom::Package)
+        .map(|way| {
+            (
+                way.place.clone(),
+                way.via.clone(),
+                way.version.clone(),
+                way.shown
+                    .iter()
+                    .map(|site| site.package.as_ref().map(|package| package.name.clone()))
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ways,
+        [(
+            "lib/app.rb::Mailer.tag".to_string(),
+            "mail".to_string(),
+            Some("2.9.1".to_string()),
+            vec![Some("mail".to_string())]
+        )]
+    );
+    // Recorded: the command it gives is the one that makes it hold.
+    let mut lock = live.packages.lock(None);
+    let fresh = take(&app, Some(&lock));
+    let (carrying, blocks, package) = said(&fresh);
+    assert!(!blocks, "{}", carrying.why);
+    assert_eq!(package.map(|(name, _)| name).as_deref(), Some("mail"));
+    let unconfirmed = carrying.unconfirmed.expect("what to confirm");
+    assert_eq!(
+        unconfirmed.command,
+        "drift capabilities confirm mail random"
+    );
+    lock.confirm(None, &unconfirmed.package, &unconfirmed.effects)
+        .expect("confirmed");
+    let confirmed = take(&app, Some(&lock));
+    let (carrying, blocks, package) = said(&confirmed);
+    assert!(blocks, "{}", carrying.why);
+    assert_eq!(package.map(|(name, _)| name).as_deref(), Some("mail"));
+    assert!(
+        carrying.why.contains("(mail 2.9.1, lock"),
+        "{}",
+        carrying.why
+    );
 }
