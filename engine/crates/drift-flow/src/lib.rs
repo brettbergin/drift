@@ -100,7 +100,10 @@ pub use census::{
 };
 pub use check::{Breaks, Broken, Checked, check};
 pub use config::{As, Bound, Edit, Look, RequirementEntry, RuleEntry, edit};
-pub use effects::{Door, EFFECTS, EffectHow, EffectSite, Effects, Origin, Use};
+pub use effects::{
+    Door, EFFECTS, EffectHow, EffectSite, Effects, Loader, Marked, Mention, MentionKind, Origin,
+    Use, UseAs,
+};
 pub use export::{markdown, sarif};
 pub use facts::{
     Call, Derived, Facts, Function, Import, Place, Reader, Scanned, Site, indent, shown,
@@ -148,6 +151,6 @@ pub use unconfirmed::{
     ToConfirm, ToConfirmEffect, confirm_command, unconfirmed_in_lock, unconfirmed_packages,
 };
 pub use ways::{
-    CapabilityCensus, CapabilityWay, CapabilityWays, ViaFrom, ViaGroup, WayPackage, WaySite,
-    WaysPage, capability_census, capability_census_of,
+    CapabilityCensus, CapabilityWay, CapabilityWays, MentionSeen, ViaFrom, ViaGroup, WayPackage,
+    WaySite, WaysPage, capability_census, capability_census_of,
 };

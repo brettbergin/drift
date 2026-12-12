@@ -10,7 +10,7 @@ use drift_rope::Rope;
 use drift_syntax::{Language, Pattern, Syntax};
 use serde::{Deserialize, Serialize};
 
-use crate::effects::{self, Doors, EffectSite, Use, Written};
+use crate::effects::{self, Doors, EffectSite, Marked, Mention, Use, Written};
 use crate::layout::{self, Layout, Space, SpaceKind};
 use crate::link::{self, Statements};
 use crate::own;
@@ -158,6 +158,11 @@ pub struct Facts {
     /// doors, or a mention of one (`crate::effects`).
     #[serde(default)]
     pub effects: Vec<EffectSite>,
+    /// The places a door is named and not called, or may be hidden
+    /// (`crate::Mention`): kept apart from `effects`, so that no
+    /// summary, package or lock is made of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<Mention>,
     /// Where its names are (`crate::Layout`): what a call into
     /// another file is worked out from. Not written out, like the
     /// text: it is kept with the scan.
@@ -228,6 +233,13 @@ struct Uses {
     pattern: Pattern,
     used: usize,
     skip: Option<usize>,
+    /// What says a name written there is only a type (`@typed`), only
+    /// asked about (`@tested`), a type made (`@made`), or the first
+    /// thing a call that looks a name up is handed (`@looked`).
+    typed: Option<usize>,
+    tested: Option<usize>,
+    made: Option<usize>,
+    looked: Option<usize>,
 }
 
 /// A rule, ready: its query read, and which of the query's captures is
@@ -518,16 +530,22 @@ impl Reader {
                         None
                     }
                 });
-        let doors = Doors::new(&catalog.effects, &catalog.globals).told_as(language.name());
-        // Asked of a file only if a door is one by a mention.
+        let doors = Doors::new(&catalog.effects, &catalog.loaders, &catalog.globals)
+            .told_as(language.name());
+        // Asked of a file only if there is a door: one may be a door
+        // by a mention, and any may be named and not called.
         let uses = catalog
             .uses
             .as_deref()
-            .filter(|_| doors.any_uses())
+            .filter(|_| !doors.is_empty())
             .and_then(|source| match pattern(language, source, &["use"]) {
                 Ok((pattern, captures)) => Some(Uses {
                     used: captures[0],
                     skip: pattern.capture("skip"),
+                    typed: pattern.capture("typed"),
+                    tested: pattern.capture("tested"),
+                    made: pattern.capture("made"),
+                    looked: pattern.capture("looked"),
                     pattern,
                 }),
                 Err(why) => {
@@ -759,23 +777,32 @@ impl Reader {
                 }
             }
         }
+        let told = Written {
+            functions: &functions,
+            imports: &imports,
+            text: text.whole,
+            said: layout.said.as_ref(),
+        };
+        let shown = |line: u32| {
+            (
+                line_shown(text.rope(), line),
+                line_indent(text.rope(), line),
+            )
+        };
         let effects = self.doors.sites(
             &calls,
             macros,
             uses,
-            &Written {
-                functions: &functions,
-                imports: &imports,
-                text: text.whole,
-                said: layout.said.as_ref(),
-            },
+            &told,
             &|bytes| place(text.rope(), bytes),
-            &|line| {
-                (
-                    line_shown(text.rope(), line),
-                    line_indent(text.rope(), line),
-                )
-            },
+            &shown,
+        );
+        let mentions = self.doors.mentioned(
+            &calls,
+            uses,
+            &told,
+            &|bytes| place(text.rope(), bytes),
+            &shown,
         );
         Facts {
             functions,
@@ -785,6 +812,7 @@ impl Reader {
             sinks,
             marks,
             effects,
+            mentions,
             layout: Arc::new(layout.clone()),
             text: if kept { written.into() } else { Arc::from("") },
         }
@@ -964,16 +992,22 @@ impl Reader {
         let Some(uses) = &self.uses else {
             return Vec::new();
         };
-        let (mut captured, mut skipped) = (Vec::new(), Vec::new());
+        let mut captured = Vec::new();
+        let mut marked = Marked::default();
         for matched in syntax.find(&uses.pattern, text) {
             captured.extend(matched.get(uses.used));
-            skipped.extend(uses.skip.and_then(|skip| matched.get(skip)));
+            let got = |capture: Option<usize>| capture.and_then(|capture| matched.get(capture));
+            marked.skipped.extend(got(uses.skip));
+            marked.typed.extend(got(uses.typed));
+            marked.tested.extend(got(uses.tested));
+            marked.made.extend(got(uses.made));
+            marked.looked.extend(got(uses.looked));
         }
         if captured.is_empty() {
             return Vec::new();
         }
         let whole = text.slice_to_string(0..text.len_bytes());
-        effects::uses(&self.doors, captured, &skipped, imports, &whole)
+        effects::uses(&self.doors, captured, &marked.ready(), imports, &whole)
     }
 
     /// The calls in `text`, and its calls of macros.

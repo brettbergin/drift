@@ -31,6 +31,17 @@ calls = '''
 (macro_invocation macro: (_) @callee) @call @macro
 '''
 
+# What may be a mention of one of the runtime's doors that is called,
+# named and not called (`let f = TcpStream::connect;`;
+# docs/capabilities.md, "Mentions of a door"): a path or a name as
+# @use, and what holds names that are no mention, a `use`, as @skip. A
+# type's name (`stream: &TcpStream`) is no path of this kind.
+uses = '''
+(scoped_identifier) @use
+(identifier) @use
+(use_declaration) @skip
+'''
+
 # What functions are written in (docs/flow.md, how a call is worked
 # out): a module written in its file, as @module, and an `impl` or a
 # trait, as @type, each all of it as @space and by its @name.

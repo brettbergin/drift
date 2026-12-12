@@ -791,6 +791,31 @@ pub fn census_text(folder: &str, found: &Value, all: bool) -> String {
             let places: Vec<&str> = sanctioned.iter().map(word).collect();
             let _ = writeln!(out, "  sanctioned: {}", places.join(", "));
         }
+        // The places that name one of its doors and do not call it.
+        let mentions = number(&capability["mentions"]);
+        if mentions > 0 {
+            let _ = writeln!(
+                out,
+                "  named, not called: {} ({} would block outside a sanctioned way)",
+                counted(mentions, "place", "places"),
+                number(&capability["mentions_sure"])
+            );
+            for seen in each(&capability["mentioned"]) {
+                let _ = writeln!(
+                    out,
+                    "    {}:{}  {} ({}{})",
+                    word(&seen["file"]),
+                    number(&seen["at"]["line"]) + 1,
+                    word(&seen["door"]),
+                    word(&seen["kind"]),
+                    if seen["sure"] == json!(true) {
+                        ""
+                    } else {
+                        ", not sure"
+                    }
+                );
+            }
+        }
         let mut index = 0;
         for group in each(&capability["groups"]) {
             let ways = each(&group["ways"]);

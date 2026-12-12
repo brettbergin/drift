@@ -187,9 +187,28 @@ pub struct CapabilityBreak {
     pub uses: Vec<Use>,
     #[serde(default)]
     pub unrecorded_package: Option<String>,
+    /// Of a place where the door is named and not called
+    /// (docs/capabilities.md, "Mentions of a door"): what kind of
+    /// mention it is. None of a call.
+    #[serde(default)]
+    pub mention: Option<String>,
 }
 
 impl CapabilityBreak {
+    /// What is done with what is named, as the break says it: "is
+    /// called here" of a call, and of a mention what its kind says.
+    fn done(&self) -> &'static str {
+        match self.mention.as_deref() {
+            Some("door") => "is named here",
+            Some("holder" | "member") => "is handed on here",
+            Some("made") => "is made here",
+            Some("imported") => "is imported here",
+            Some("loaded") => "is taken in here",
+            Some("hidden") => "hides what it reaches here",
+            _ => "is called here",
+        }
+    }
+
     /// The three lines `drift check` says under such a break:
     /// `breaks:`, `why:` and `use:`.
     #[must_use]
@@ -199,10 +218,11 @@ impl CapabilityBreak {
                 "unrecorded package {package}: .drift/effects.lock does not say what it does"
             ),
             None => format!(
-                "{} ({}): {} is called here, outside {}",
+                "{} ({}): {} {}, outside {}",
                 self.capability,
                 self.title,
                 self.shown,
+                self.done(),
                 self.only_in.join(", ")
             ),
         };
@@ -548,6 +568,29 @@ mod tests {
         assert_eq!(
             rows[0].detail,
             "store/db.py:2   Flask request data at app.py:7 reaches here by calls, passing no auth"
+        );
+    }
+
+    #[test]
+    fn a_door_named_and_not_called_says_so() {
+        let mut named = CapabilityBreak {
+            capability: "http".into(),
+            title: "HTTP calls".into(),
+            shown: "KEPT".into(),
+            only_in: vec!["app/net.py::request".into()],
+            why: "http.client.HTTPSConnection is named here and not called".into(),
+            mention: Some("door".into()),
+            ..CapabilityBreak::default()
+        };
+        assert_eq!(
+            named.lines()[0],
+            "breaks: http (HTTP calls): KEPT is named here, outside app/net.py::request"
+        );
+        // A call says what it always said.
+        named.mention = None;
+        assert_eq!(
+            named.lines()[0],
+            "breaks: http (HTTP calls): KEPT is called here, outside app/net.py::request"
         );
     }
 }

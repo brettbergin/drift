@@ -1,3 +1,23 @@
 # TypeScript is JavaScript to flow: the same functions, calls, sources,
 # and sinks. docs/flow.md says how a catalog is read.
 inherits = "javascript"
+
+# What may be a mention of one of the runtime's doors, as JavaScript's
+# (packs/javascript/flow.toml), and what TypeScript adds: a name that
+# is only a type (@typed). A type's name is a mention of nothing: what
+# a function is handed is not a second way to make it. An import of
+# types alone (`import type`) is none either.
+uses = '''
+(member_expression) @use
+(identifier) @use
+(import_statement) @skip
+(variable_declarator
+  name: (_) @skip
+  value: (call_expression function: (identifier) @require)
+  (#eq? @require "require"))
+(type_identifier) @use @typed
+(type_annotation) @typed
+(type_arguments) @typed
+(import_statement "type") @typed
+(import_specifier "type") @typed
+'''

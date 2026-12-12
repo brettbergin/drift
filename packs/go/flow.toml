@@ -40,10 +40,23 @@ spaces = '''
 
 # What may be a mention of one of the runtime's doors whose mention is
 # its effect (effects.toml, `uses = true`): `os.Stdout`, `rand.Reader`.
+# And of one that is called, named and not called (`f := http.Get`),
+# and a type whose methods are doors made (@made: `&http.Client{}`,
+# `var c http.Client`, a field that is one and not a pointer to one,
+# `new(http.Client)`); docs/capabilities.md, "Mentions of a door". A
+# type only named (what a function is handed, a pointer kept) is not
+# captured: being handed a client is not making one.
 uses = '''
 (selector_expression) @use
 (identifier) @use
 (import_declaration) @skip
+(composite_literal type: (qualified_type) @use @made)
+(var_spec type: (qualified_type) @use @made)
+(field_declaration type: (qualified_type) @use @made)
+(call_expression
+  function: (identifier) @maker
+  arguments: (argument_list (_) @use @made)
+  (#eq? @maker "new"))
 '''
 
 # Where data comes in.

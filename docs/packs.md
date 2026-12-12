@@ -120,7 +120,7 @@ over the pack's grammar, each a key:
 | `calls` | A call, as `@call`, and what is called, as `@callee`; a macro's call as `@macro` too |
 | `imports` | What a file imports: the `@module`, the name it is known by as `@local`, the `@name` taken from it |
 | `spaces` | What functions are written in, each all of it as `@space`: by its `@name` and as `@module` (Rust's `mod name { }`, Ruby's `class` and `module`), as `@type` (Rust's `impl` and trait, a Go method), or as `@own` (Ruby's `class << self` and `def self.name`); and the package a file says it is of, as `@package` (Go). Optional. Calls between files in Go, Rust and Ruby are worked out from it: without it they are found by name alone |
-| `uses` | What may be a mention of a door whose mention is its effect (effects.toml, below) |
+| `uses` | What may be a mention of a door (effects.toml, below): a name or a chain of names as `@use`; what holds names that are no mention as `@skip`; a type only as `@typed`; what is asked about and not used as `@tested`; a type made a value of as `@made` (with `@use`); a call that takes a name out of what it is handed (`getattr`) as `@looked`. A door named and not called is found through it (docs/flow.md, Mentions), so a pack without it finds calls only |
 
 Its marks are what places are for, to be passed or to be held to one
 place: a pack ships few. The lists of libraries it once shipped as
@@ -234,6 +234,14 @@ unsure = true              # what it opens for is said after it: never sure
   a mention is: `uses`, a query that captures a name or a chain of
   names as `@use`, and what holds names that are no mention (an
   import) as `@skip`.
+- `[[load]]` and `[[run]]` are beside the doors, each `module` and
+  `names` as a door's: a loader takes a module in by a name it is
+  handed (`importlib.import_module`, `require`, `const_get`), and a
+  runner runs text as code (`exec`, `eval`, `vm.runInThisContext`).
+  Neither has an effect. A loader called with a module that holds
+  doors, written out, is a mention of them; one handed anything else,
+  and every runner, is said as not sure under each requirement over a
+  capability (docs/capabilities.md, "Mentions of a door").
 - `writes = true`, with `uses = true`, makes the door one only where
   a value is put in the mention or a part of it, or it is deleted:
   `os.environ["X"] = v`, `os.environ["X"] += v`, `del

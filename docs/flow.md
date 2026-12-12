@@ -571,12 +571,16 @@ builtins = ["join", "items", "split", "read_text"]
 
 # Optional. What may be a mention of one of the runtime's doors
 # (Effects, below): a name or a chain of names as @use, and what
-# holds names that are no mention as @skip.
+# holds names that are no mention as @skip. What a mention is there
+# for, where the tree says: @typed (a type only), @tested (asked
+# about, not used), @made (a type made a value of, with @use), and
+# @looked (a call that takes a name out of what it is handed).
 uses = '''
 (attribute) @use
 (identifier) @use
 (import_statement) @skip
 (import_from_statement) @skip
+(type) @typed
 '''
 
 [[source]]
@@ -769,7 +773,8 @@ And nowhere else:
   `const fs = fake()`); `const fs = require("fs")` in a function is
   the module still.
 - A door named and not called is no site, unless its mention is the
-  effect: `const read = fs.readFileSync`, `kind = hashes.SHA256`.
+  effect: `const read = fs.readFileSync`, `kind = hashes.SHA256`. It
+  is a mention (Mentions, below), kept apart from the sites.
 
 Every site says how it was worked out (`how`: `import`, `global`, or
 `name`) and whether it is `sure`. A site is sure except: a name the
@@ -904,12 +909,53 @@ the mode `File.open`, `File.new` and `open` are handed (they are
 call sent to nothing, handed nothing and written without brackets
 (`fork`), which the tree does not read as a call, so it is missed.
 
+### Mentions
+
+A door named and not called is kept as a mention, beside the sites
+and not among them: `flow.effects`, summaries, the lock and what is
+read of a package are as they were. Two things read mentions: a
+requirement over a capability, which a sure mention breaks outside
+its places (docs/capabilities.md, "Mentions of a door", which has
+the rule in full), and the census over capabilities, which counts
+them.
+
+Each is `{kind, effects, module, name, holds, by, at, text, sure,
+unsure}`. `kind` is what was done:
+
+| `kind` | What | Sure |
+|---|---|---|
+| `door` | The door as a value, or taken from its module by a key written out | yes, unless the door is one of the language's own names, or says `args`, `mode` or `typed` |
+| `holder` | The module or class that holds doors, handed on (`holds` names them) | yes; in Ruby only where it is put in a name |
+| `member` | A value of the module that a door is a method of (`http.DefaultClient`, `sys.stdout`) | never |
+| `made` | A type whose methods are doors (`typed`), made (`@made`) | yes |
+| `imported` | The door imported by name and used nowhere in the file's code | yes, unless the name is written again in a string or a comment |
+| `loaded` | A loader (`[[load]]`) called with a module that holds doors, written out or joined from strings written out | yes |
+| `hidden` | A loader handed a name worked out as the program runs, or a runner (`[[run]]`: `exec`, `eval`) | never; it has no effect and is said under every requirement over a capability |
+
+A mention is by import, as a site is: the name resolves through the
+file's imports to an entry of the table. A name the file imports
+from two places, or puts something of its own in too, is not sure. A
+name a function is handed or declares, one imported inside another
+function, a use captured `@typed` or `@tested`, an assignment's
+target and a call are no mention. Where a use is the same place as a
+site, the site stands and there is no mention.
+
+How it is told from what is written, with no tree beyond the query:
+`UseAs` (`value`, `stored`, `called`, `typed`, `tested`, `made`,
+`import`, `looked`) is worked out per use from the captures and the
+text beside it (`x = USE`, `USE(`, `USE ==`, `in USE`).
+
+A requirement's break by a mention has a fingerprint of its own (the
+site's, with the kind), so a call accepted does not accept a mention
+on its line; a call's fingerprint is what it was.
+
 ### What is kept
 
 Sites are among what is kept of a file (`effects`, beside its
 sources and sinks), and are judged from what the file's tree said as
 marks are: a table changed reads no file through again, unless what
-changed is which doors are doors by a mention. `flow.effects` answers
+changed is which doors are doors by a mention. Mentions are kept
+with them (`mentions`, left out where there are none). `flow.effects` answers
 with one file's.
 
 ## Effect summaries
@@ -2596,6 +2642,12 @@ read as its capability (Only here, "Families, read as capabilities").
   door, not one it reaches through the functions it calls. It is where
   the folder's code crosses its edge for that kind of work. Its
   `place` is as `sanctioned` writes it.
+- **Named, not called.** A capability that has a way says the
+  mentions of its doors too (Effects, Mentions): `mentions` (how
+  many), `mentions_sure` (how many would break a requirement outside
+  its places) and `mentioned`, each `{file, at, text, indent, kind,
+  door, sure}`. All three are left out where there are none. `drift
+  capabilities` prints them as "named, not called".
 - **What it goes through** (`via`) is the package its doors are of:
   `urllib` for `urllib.request.urlopen`, `http` for
   `http.client.HTTPSConnection`, and nothing for the language's own
