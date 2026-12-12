@@ -1,9 +1,12 @@
 //! The console's Assertions section (docs/flow.md, "The Flow Console";
-//! docs/assertions.md, "In the editor"): over it, how the gate and the
-//! seal stand, with Install and Approve; then each assertion as a
-//! sentence with how it stands, in a form for its kind; the census
-//! ("Find the Ways") a folder is adopted from; and the breaks that were
-//! accepted, with who and why.
+//! docs/assertions.md, "In the editor"). At its top, how things stand,
+//! a row each: the gate, with Install; the seal, with Approve; and the
+//! assertions all together. What more each has to say is under its row,
+//! shown when something wants doing. Under that, three parts, one shown
+//! at a time: the assertions, each a row with how it stands, and the
+//! form that writes one, there once it is asked for; the breaks that
+//! were accepted, with who and why; and the census ("Find the Ways") a
+//! folder is adopted from. Overview shows the same three rows, to read.
 //!
 //! The gate and the seal are asked through `drift_gate`, as `drift gate
 //! status` and `drift gate seal` ask, on a thread of their own: they run
@@ -24,8 +27,10 @@ use gtk::{gio, glib};
 use super::{Console, Page, button, esc, sign_of};
 use crate::flow::adopt;
 use drift_shell::arch;
-use drift_shell::assertions::{self, AcceptedEntry, BreakState, Draft, Gate, Kind, Proposal, Seal};
-use drift_shell::flow_console::{self, Config, Requirement};
+use drift_shell::assertions::{
+    self, AcceptedEntry, BreakState, Draft, Gate, Kind, Pane, Proposal, Seal, Tone,
+};
+use drift_shell::flow_console::{self, Config, Requirement, Section};
 use drift_shell::gate_recheck::{self, Answer, Asked, At};
 
 /// How the gate, the seal, and what is accepted stand in a folder.
@@ -129,10 +134,19 @@ impl Console {
             .map(|(_, root)| root)
     }
 
-    /// Opens the form for a new assertion filled in as `draft`.
+    /// Opens the form for a new assertion filled in as `draft`, in the
+    /// part of Assertions that has it.
     pub(crate) fn start_assertion(&self, draft: Draft) {
         self.asserting.replace(draft);
         self.open.borrow_mut().insert("new".to_owned());
+        // Filled in for the person, not by them: nothing is wrong yet.
+        self.touched.borrow_mut().remove("new");
+        self.pane.set(Pane::Assertions);
+    }
+
+    /// Shows the part `pane` of Assertions when it is next drawn.
+    pub(crate) fn choose_pane(&self, pane: Pane) {
+        self.pane.set(pane);
     }
 
     /// The folder the strip is of and where the window knows its
@@ -462,72 +476,101 @@ impl Console {
 
     // MARK: Drawing
 
+    /// How many each part of Assertions lists, for its tab: the
+    /// assertions, the entries of `.drift/accepted.toml`, and the
+    /// families of a census that is done.
+    fn pane_counts(&self, config: &Config) -> [Option<usize>; 3] {
+        let ways = self.window.upgrade().as_ref().and_then(adopt::census_found);
+        [
+            Some(config.requirements.len()),
+            Some(self.stands.borrow().accepted.len()),
+            ways,
+        ]
+    }
+
     /// The parts of Assertions, from the top, each with what it is
-    /// drawn from in short: the census and what is accepted can be
-    /// long, and are drawn again only when they change.
+    /// drawn from in short: how things stand, the tabs, and the part
+    /// that is chosen. The parts not chosen are not there at all, so
+    /// nothing of them is laid out. The census and what is accepted
+    /// can be long, and are drawn again only when they change.
     pub(super) fn assertion_parts(
         self: &Rc<Self>,
+        config: &Config,
         checked: Option<&arch::Progress>,
     ) -> Vec<(&'static str, Option<u64>)> {
         let window = self.window.upgrade();
-        let checking = window
-            .as_ref()
-            .and_then(crate::flow::checking)
-            .map(|progress| assertions::checking_said(progress.as_ref()));
-        let census = {
-            let found = window.as_ref().and_then(adopt::census);
-            let mut open: Vec<String> = self
-                .open
-                .borrow()
-                .iter()
-                .filter(|key| key.starts_with("family|"))
-                .cloned()
-                .collect();
-            open.sort();
-            let mut more: Vec<(String, usize)> = self
-                .more
-                .borrow()
-                .iter()
-                .filter(|(key, _)| key.starts_with("family|"))
-                .map(|(key, asked)| (key.clone(), *asked))
-                .collect();
-            more.sort();
-            // A census that is done does not change: its number says
-            // which it is, and how far it has read says the rest.
-            sign_of(&(
-                window.as_ref().and_then(adopt::census_number),
-                found.as_ref().map(|census| {
-                    (
-                        census.done,
-                        census.cancelled,
-                        census.said(),
-                        census.families.len(),
-                    )
-                }),
-                open,
-                more,
-            ))
-        };
-        let accepted = {
-            let stands = self.stands.borrow();
-            sign_of(&(
-                format!("{:?}", assertions::accepted_rows(&stands.accepted, checked)),
-                stands.problem.clone(),
-                self.more.borrow().get("accepted").copied(),
-            ))
-        };
-        // The forms are always drawn again, as they were: they are
-        // few. That a check is under way is said over the folder's
-        // assertions, in a part of its own, since how far it has read
-        // changes ten times a second and a form may be being typed in.
-        vec![
-            ("strip", None),
-            ("adding", None),
-            ("checking", Some(sign_of(&checking))),
-            ("theirs", None),
-            ("census", Some(census)),
-            ("accepted", Some(accepted)),
-        ]
+        let pane = self.pane.get();
+        let mut parts = vec![
+            ("status", None),
+            ("panes", Some(sign_of(&(pane, self.pane_counts(config))))),
+        ];
+        match pane {
+            Pane::Assertions => {
+                let checking = window
+                    .as_ref()
+                    .and_then(crate::flow::checking)
+                    .map(|progress| assertions::checking_said(progress.as_ref()));
+                // The forms are always drawn again, as they were: they
+                // are few. That a check is under way is said over the
+                // folder's assertions, in a part of its own, since how
+                // far it has read changes ten times a second and a form
+                // may be being typed in.
+                parts.extend([
+                    ("checking", Some(sign_of(&checking))),
+                    ("adding", None),
+                    ("theirs", None),
+                ]);
+            }
+            Pane::Accepted => {
+                let stands = self.stands.borrow();
+                parts.push((
+                    "accepted",
+                    Some(sign_of(&(
+                        format!("{:?}", assertions::accepted_rows(&stands.accepted, checked)),
+                        stands.problem.clone(),
+                        self.more.borrow().get("accepted").copied(),
+                    ))),
+                ));
+            }
+            Pane::Ways => {
+                let found = window.as_ref().and_then(adopt::census);
+                let mut open: Vec<String> = self
+                    .open
+                    .borrow()
+                    .iter()
+                    .filter(|key| key.starts_with("family|"))
+                    .cloned()
+                    .collect();
+                open.sort();
+                let mut more: Vec<(String, usize)> = self
+                    .more
+                    .borrow()
+                    .iter()
+                    .filter(|(key, _)| key.starts_with("family|"))
+                    .map(|(key, asked)| (key.clone(), *asked))
+                    .collect();
+                more.sort();
+                // A census that is done does not change: its number says
+                // which it is, and how far it has read says the rest.
+                parts.push((
+                    "census",
+                    Some(sign_of(&(
+                        window.as_ref().and_then(adopt::census_number),
+                        found.as_ref().map(|census| {
+                            (
+                                census.done,
+                                census.cancelled,
+                                census.said(),
+                                census.families.len(),
+                            )
+                        }),
+                        open,
+                        more,
+                    ))),
+                ));
+            }
+        }
+        parts
     }
 
     /// Draws the part `key` of Assertions.
@@ -539,14 +582,75 @@ impl Console {
         checked: Option<&arch::Progress>,
     ) {
         match key {
-            "strip" => self.strip(page),
+            "status" => self.status(page, config, checked, true),
+            "panes" => self.panes(page, config),
             "checking" => self.checking(page),
-            "adding" => self.adding(page, config, checked),
+            "adding" => self.adding(page, config),
             "theirs" => self.theirs(page, config, checked),
             "census" => self.census(page),
             "accepted" => self.accepted(page, checked),
             _ => {}
         }
+    }
+
+    /// The tabs of Assertions: its three parts, each with how many it
+    /// lists, the chosen one marked.
+    fn panes(self: &Rc<Self>, page: &Page, config: &Config) {
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        line.add_css_class("linked");
+        line.add_css_class("drift-panes");
+        line.set_homogeneous(true);
+        line.set_halign(gtk::Align::Center);
+        let mut first: Option<gtk::ToggleButton> = None;
+        for (pane, count) in Pane::ALL.into_iter().zip(self.pane_counts(config)) {
+            let tab = gtk::ToggleButton::with_label(&pane.tab(count));
+            match &first {
+                Some(first) => tab.set_group(Some(first)),
+                None => first = Some(tab.clone()),
+            }
+            tab.set_active(pane == self.pane.get());
+            let weak = Rc::downgrade(self);
+            tab.connect_toggled(move |tab| {
+                if let Some(console) = weak.upgrade()
+                    && tab.is_active()
+                    && !console.drawing.get()
+                    && console.pane.get() != pane
+                {
+                    console.pane.set(pane);
+                    // Not while the tab is in the middle of its click.
+                    console.draw_soon();
+                }
+            });
+            line.append(&tab);
+        }
+        page.add(&line);
+    }
+
+    /// Opens `row` as it was left, or as `at_first` says while nobody
+    /// has opened or shut it, and keeps what is done to it under `key`.
+    pub(super) fn remembers(self: &Rc<Self>, row: &adw::ExpanderRow, key: &str, at_first: bool) {
+        let shut = format!("{key}|shut");
+        let expanded = {
+            let open = self.open.borrow();
+            !open.contains(&shut) && (at_first || open.contains(key))
+        };
+        row.set_expanded(expanded);
+        let weak = Rc::downgrade(self);
+        let key = key.to_owned();
+        row.connect_expanded_notify(move |row| {
+            if let Some(console) = weak.upgrade()
+                && !console.drawing.get()
+            {
+                let mut open = console.open.borrow_mut();
+                if row.is_expanded() {
+                    open.insert(key.clone());
+                    open.remove(&shut);
+                } else {
+                    open.remove(&key);
+                    open.insert(shut.clone());
+                }
+            }
+        });
     }
 
     /// While the assertions are being checked: that they are, and how
@@ -564,59 +668,255 @@ impl Console {
         page.add(&working(&assertions::checking_said(progress.as_ref())));
     }
 
-    /// The head of the assertions, and the form that adds one.
-    fn adding(self: &Rc<Self>, page: &Page, config: &Config, checked: Option<&arch::Progress>) {
-        let top = adw::PreferencesGroup::new();
-        top.set_title("Assertions");
-        top.set_description(Some(
-            "What must stay true of this folder, held to as the code is typed and at every commit. What breaks one is underlined where it is. A break drift is not sure of is said, and never blocks.",
+    /// The form that adds an assertion, in a group of its own, once it
+    /// has been asked for.
+    fn adding(self: &Rc<Self>, page: &Page, config: &Config) {
+        if !self.open.borrow().contains("new") {
+            return;
+        }
+        let group = adw::PreferencesGroup::new();
+        group.set_title("Add an Assertion");
+        group.set_description(Some(
+            "Paths pass a mark, every write goes through one, calls are made only here, or there is no path",
         ));
         let draft = self.asserting.borrow().clone();
-        top.add(&self.assertion_form("new", &draft, config, None, checked));
-        page.add(&top);
+        let rows = |row: &gtk::Widget| group.add(row);
+        self.assertion_form("new", &draft, config, None, &Rows(&rows));
+        page.add(&group);
     }
 
-    /// The folder's assertions, each a sentence with how it stands.
-    fn theirs(self: &Rc<Self>, page: &Page, config: &Config, checked: Option<&arch::Progress>) {
-        if !config.requirements.is_empty() {
-            let group = adw::PreferencesGroup::new();
-            group.set_title("This Folder's");
-            for requirement in &config.requirements {
-                if requirement.capability.is_some() {
-                    group.add(&self.held_row(requirement, checked));
-                    continue;
-                }
-                let key = format!("req|{}", requirement.name);
-                let draft = self
-                    .assert_changing
-                    .borrow_mut()
-                    .entry(key.clone())
-                    .or_insert_with(|| Draft::of(requirement))
-                    .clone();
-                group.add(&self.assertion_form(&key, &draft, config, Some(requirement), checked));
+    /// Asks for the form that adds an assertion.
+    fn add_button(self: &Rc<Self>) -> gtk::Button {
+        let add = gtk::Button::with_label("Add an Assertion");
+        add.set_valign(gtk::Align::Center);
+        let weak = Rc::downgrade(self);
+        add.connect_clicked(move |_| {
+            if let Some(console) = weak.upgrade() {
+                console.open.borrow_mut().insert("new".to_owned());
+                console.draw_soon();
             }
-            page.add(&group);
-        }
+        });
+        add
     }
 
-    /// The strip over Assertions: the gate, and the seal.
-    fn strip(self: &Rc<Self>, page: &Page) {
+    /// The folder's assertions, each a row with how it stands; or, where
+    /// there are none, what to do first.
+    fn theirs(self: &Rc<Self>, page: &Page, config: &Config, checked: Option<&arch::Progress>) {
+        let adding = self.open.borrow().contains("new");
+        if config.requirements.is_empty() {
+            if !adding {
+                self.nothing_asserted(page, checked);
+            }
+            return;
+        }
+        let group = adw::PreferencesGroup::new();
+        group.set_title("This Folder's");
+        group.set_description(Some(
+            "What must stay true of this folder, held to as the code is typed and at every commit. What breaks one is underlined where it is. A break drift is not sure of is said, and never blocks.",
+        ));
+        if !adding {
+            group.set_header_suffix(Some(&self.add_button()));
+        }
+        for requirement in &config.requirements {
+            if requirement.capability.is_some() {
+                group.add(&self.held_row(requirement, checked));
+            } else {
+                group.add(&self.assertion_row(requirement, config, checked));
+            }
+        }
+        page.add(&group);
+    }
+
+    /// Where nothing is asserted yet: that, and the two ways to begin.
+    fn nothing_asserted(self: &Rc<Self>, page: &Page, checked: Option<&arch::Progress>) {
+        let stand = assertions::summary(&[], checked);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        column.add_css_class("drift-empty");
+        column.set_halign(gtk::Align::Center);
+        column.set_margin_top(24);
+        column.set_margin_bottom(24);
+        let title = gtk::Label::new(Some(&stand.title));
+        title.add_css_class("title-2");
+        column.append(&title);
+        if let Some(detail) = &stand.detail {
+            let detail = gtk::Label::new(Some(detail));
+            detail.add_css_class("dim-label");
+            detail.set_wrap(true);
+            detail.set_justify(gtk::Justification::Center);
+            detail.set_max_width_chars(56);
+            column.append(&detail);
+        }
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        buttons.set_halign(gtk::Align::Center);
+        buttons.set_margin_top(6);
+        let find = gtk::Button::with_label("Find the Ways");
+        // A census is taken if there is none: one under way or done
+        // is what its part shows.
+        let taken = self
+            .window
+            .upgrade()
+            .as_ref()
+            .and_then(adopt::census_number)
+            .is_some();
+        let weak = Rc::downgrade(self);
+        find.connect_clicked(move |_| {
+            let Some(console) = weak.upgrade() else {
+                return;
+            };
+            console.pane.set(Pane::Ways);
+            match console.window.upgrade() {
+                // Taking it draws the console again.
+                Some(window) if !taken => {
+                    let this = window.clone();
+                    glib::idle_add_local_once(move || adopt::take_census(&this, None));
+                }
+                _ => console.draw_soon(),
+            }
+        });
+        buttons.append(&find);
+        buttons.append(&self.add_button());
+        column.append(&buttons);
+        page.add(&column);
+    }
+
+    /// An assertion's row, shut: its name, its sentence under it, how
+    /// it stands beside it, and a mark for that. It opens by itself
+    /// only when there is something to do about it, or when `open`
+    /// says so; after that it is as the person left it. `does` is its
+    /// button, at its end.
+    pub(super) fn assertion_head(
+        self: &Rc<Self>,
+        requirement: &Requirement,
+        checked: Option<&arch::Progress>,
+        open: bool,
+        does: Option<&gtk::Button>,
+    ) -> adw::ExpanderRow {
+        let row = adw::ExpanderRow::new();
+        row.set_title(&esc(&requirement.name));
+        // Its places wrap where they are joined.
+        row.set_subtitle(&esc(&assertions::soft(&requirement.sentence())));
+        row.set_subtitle_lines(0);
+        let stands = assertions::standing(requirement, checked);
+        let tone = if !stands.unknown.is_empty() || (stands.checked && stands.broken > 0) {
+            Tone::Attention
+        } else if stands.checked {
+            Tone::Good
+        } else {
+            Tone::Unknown
+        };
+        row.add_prefix(&tone_mark(tone, false));
+        let said = gtk::Label::new(Some(&stands.said()));
+        said.add_css_class("dim-label");
+        said.add_css_class("caption");
+        said.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        said.set_max_width_chars(34);
+        said.set_tooltip_text(Some(&stands.said()));
+        // A row that opens puts what it is given before what it has:
+        // the button first, to be at the end.
+        if let Some(does) = does {
+            row.add_suffix(does);
+        }
+        row.add_suffix(&said);
+        let key = format!("req|{}", requirement.name);
+        if open {
+            row.set_expanded(true);
+        } else {
+            self.remembers(&row, &key, assertions::opens_at_first(&stands));
+        }
+        if !stands.unknown.is_empty() {
+            // Said whole, where there is room for it.
+            row.add_row(&lines_row(
+                &stands.said(),
+                &[],
+                Some(&tone_mark(Tone::Attention, false)),
+                None,
+            ));
+        }
+        row
+    }
+
+    /// One of the folder's assertions: its row, and under it what it
+    /// says where it is broken and what breaks it; or, once Edit is
+    /// pressed, the form for its kind.
+    fn assertion_row(
+        self: &Rc<Self>,
+        requirement: &Requirement,
+        config: &Config,
+        checked: Option<&arch::Progress>,
+    ) -> adw::ExpanderRow {
+        let key = format!("req|{}", requirement.name);
+        let editing = self.open.borrow().contains(&form_key(&key));
+        let edit = button("Edit", false);
+        let row = self.assertion_head(requirement, checked, editing, (!editing).then_some(&edit));
+        if editing {
+            let draft = self
+                .assert_changing
+                .borrow_mut()
+                .entry(key.clone())
+                .or_insert_with(|| Draft::of(requirement))
+                .clone();
+            let rows = |under: &gtk::Widget| row.add_row(under);
+            self.assertion_form(&key, &draft, config, Some(requirement), &Rows(&rows));
+        } else {
+            let weak = Rc::downgrade(self);
+            let edited = key.clone();
+            edit.connect_clicked(move |_| {
+                if let Some(console) = weak.upgrade() {
+                    let mut open = console.open.borrow_mut();
+                    open.insert(form_key(&edited));
+                    open.remove(&format!("{edited}|shut"));
+                    drop(open);
+                    console.draw_soon();
+                }
+            });
+            if let Some(message) = requirement
+                .message
+                .as_deref()
+                .filter(|message| !message.is_empty())
+            {
+                row.add_row(&lines_row(&format!("Says: {message}"), &[], None, None));
+            }
+        }
+        // What breaks it: the broken first, each going to its place.
+        let breaks = self.break_rows(checked, &requirement.name);
+        if breaks.is_empty() && !editing {
+            let none = lines_row(
+                if checked.is_some() {
+                    "Nothing breaks it"
+                } else {
+                    "Not checked yet"
+                },
+                &[],
+                None,
+                None,
+            );
+            none.add_css_class("dim-label");
+            row.add_row(&none);
+        }
+        for line in breaks {
+            row.add_row(&line);
+        }
+        row
+    }
+
+    /// How things stand, at the top of Assertions and of Overview, a
+    /// row each: the gate, the seal, and the assertions all together.
+    /// With `acts` (Assertions) each has its buttons, and what more it
+    /// has to say under it, open when something wants doing; without
+    /// (Overview) each is to read, and goes to Assertions.
+    pub(super) fn status(
+        self: &Rc<Self>,
+        page: &Page,
+        config: &Config,
+        checked: Option<&arch::Progress>,
+        acts: bool,
+    ) {
         let stands = self.stands.borrow().clone();
         let busy = self.busy.get();
         let group = adw::PreferencesGroup::new();
-        group.set_title("The Gate");
-        group.set_description(Some(
-            "The gate refuses a commit that newly breaks an assertion, whatever makes it. The seal is your signature over the assertions: a change to them counts only once you approve it.",
-        ));
-        let mark = |ok: bool| {
-            let image = gtk::Image::from_icon_name(if ok {
-                "emblem-ok-symbolic"
-            } else {
-                "dialog-warning-symbolic"
-            });
-            image.add_css_class(if ok { "success" } else { "warning" });
-            image
-        };
+        if !acts {
+            group.set_title("How Things Stand");
+        }
         let does = |label: &str, suggested: bool, run: fn(&Rc<Console>)| {
             let made = button(label, suggested);
             made.set_sensitive(busy.is_none());
@@ -628,98 +928,159 @@ impl Console {
             });
             made
         };
-
-        // The gate.
+        let warning = || {
+            let image = gtk::Image::from_icon_name("dialog-warning-symbolic");
+            image.add_css_class("warning");
+            image.upcast::<gtk::Widget>()
+        };
         let said = gate_recheck::strip(&stands.gate, &self.rechecks.borrow());
         let gate = said.gate;
-        let row = adw::ActionRow::new();
-        row.add_css_class("drift-gate");
-        row.set_title(&esc(&gate.title));
-        row.set_subtitle(&esc(&gate.lines.join("\n")));
-        row.set_subtitle_lines(0);
-        if said.waiting {
-            // Neither mark is due until what is not pushed is checked
-            // again.
-            let spinner = gtk::Spinner::new();
-            spinner.start();
-            row.add_prefix(&spinner);
-        } else if !matches!(stands.gate, Gate::Unknown) {
-            row.add_prefix(&mark(gate.ok));
+        let seal = stands.seal.strip();
+        // The one thing to do next is the one marked: approve what
+        // waits, then put the gate in place, then check what went
+        // round it.
+        let next = if seal.approve {
+            Next::Approve
+        } else if gate.install.is_some() {
+            Next::Install
+        } else if gate.check {
+            Next::Check
+        } else {
+            Next::Nothing
+        };
+
+        // The gate.
+        let details = gate.details();
+        let head = Head::new(acts && !details.is_empty());
+        head.says(&gate.title, gate.summary.as_deref());
+        head.widget().add_css_class("drift-gate");
+        head.widget().set_tooltip_text(Some(
+            "The gate refuses a commit that newly breaks an assertion, whatever makes it.",
+        ));
+        // Neither mark is due until what is not pushed is checked again.
+        head.prefix(&tone_mark(
+            gate.tone,
+            said.waiting || matches!(stands.gate, Gate::Unknown),
+        ));
+        if acts {
+            let mut buttons = Vec::new();
+            if gate.check {
+                buttons.push(does(
+                    "Check Them Now",
+                    next == Next::Check,
+                    Console::check_unchecked,
+                ));
+            }
+            if gate.uninstall {
+                buttons.push(does("Uninstall", false, Console::uninstall_gate));
+            }
+            if let Some(label) = gate.install {
+                buttons.push(does(label, next == Next::Install, Console::install_gate));
+            }
+            head.suffixes(&buttons);
+            if let Head::Opens(row) = &head {
+                for line in &details {
+                    row.add_row(&lines_row(line, &[], None, None));
+                }
+                self.remembers(row, "stand|gate", gate.tone == Tone::Attention);
+            }
+        } else if let Head::Plain(row) = &head {
+            self.goes_to(row, Section::Requirements);
         }
-        if gate.check {
-            row.add_suffix(&does("Check Them Now", true, Console::check_unchecked));
+        group.add(head.widget());
+        // What asks for something to be done is said whether or not
+        // the rest is.
+        for notice in &gate.notices {
+            let row = lines_row(notice, &[], Some(&warning()), None);
+            row.add_css_class("drift-notice");
+            group.add(&row);
         }
-        if gate.uninstall {
-            row.add_suffix(&does("Uninstall", false, Console::uninstall_gate));
-        }
-        if let Some(label) = gate.install {
-            row.add_suffix(&does(label, true, Console::install_gate));
-        }
-        group.add(&row);
-        for commit in &gate.unchecked {
-            let line = adw::ActionRow::new();
-            line.set_title(&esc(commit));
-            line.add_css_class("monospace");
-            line.add_css_class("property");
-            group.add(&line);
+        if acts {
+            for commit in &gate.unchecked {
+                let line = adw::ActionRow::new();
+                line.set_title(&esc(commit));
+                line.add_css_class("monospace");
+                line.add_css_class("property");
+                group.add(&line);
+            }
         }
 
         // The seal.
-        let seal = stands.seal.strip();
-        let row = adw::ActionRow::new();
-        row.add_css_class("drift-seal");
-        row.set_title(&esc(&seal.title));
-        let plain: Vec<&str> = seal
-            .lines
-            .iter()
-            .take_while(|line| !line.weaker)
-            .take(if seal.approve { 2 } else { usize::MAX })
-            .map(|line| line.text.as_str())
-            .collect();
-        row.set_subtitle(&esc(&plain.join("\n")));
-        row.set_subtitle_lines(0);
-        if !matches!(stands.seal, Seal::Unknown) {
-            if seal.start && seal.ok {
-                // Not sealing yet is a choice, and nothing is wrong.
-                let image = gtk::Image::from_icon_name("dialog-information-symbolic");
-                image.add_css_class("dim-label");
-                row.add_prefix(&image);
-            } else {
-                row.add_prefix(&mark(seal.ok));
+        let details = seal.details();
+        let head = Head::new(acts && !details.is_empty());
+        head.says(&seal.title, seal.summary.as_deref());
+        head.widget().add_css_class("drift-seal");
+        head.widget().set_tooltip_text(Some(
+            "The seal is your signature over the assertions: a change to them counts only once you approve it.",
+        ));
+        head.prefix(&tone_mark(seal.tone, matches!(stands.seal, Seal::Unknown)));
+        if acts {
+            let mut buttons = Vec::new();
+            if seal.approve {
+                buttons.push(does("Approve", next == Next::Approve, |console| {
+                    console.seal(false);
+                }));
             }
+            if seal.start {
+                buttons.push(does("Start Sealing", false, |console| console.seal(true)));
+            }
+            head.suffixes(&buttons);
+            if let Head::Opens(row) = &head {
+                // Why it waits; then what changed, a row each: what
+                // makes the gate hold less first, and marked. Plain
+                // rows, and the first of them: accepting a family's
+                // debt is hundreds of changes, and each row is laid out.
+                let plain = details
+                    .iter()
+                    .take_while(|line| !line.weaker)
+                    .take(if seal.approve { 2 } else { usize::MAX })
+                    .count();
+                for line in &details[..plain] {
+                    row.add_row(&lines_row(&line.text, &[], None, None));
+                }
+                let changes = &details[plain..];
+                for line in changes.iter().take(assertions::CHANGES_SHOWN) {
+                    let image = line.weaker.then(&warning);
+                    let change = lines_row(&line.text, &[], image.as_ref(), None);
+                    if line.weaker {
+                        change.add_css_class("drift-weaker");
+                    }
+                    row.add_row(&change);
+                }
+                if let Some(more) = assertions::more_changes(changes.len()) {
+                    let rest = lines_row(&more, &[], None, None);
+                    rest.add_css_class("dim-label");
+                    row.add_row(&rest);
+                }
+                self.remembers(row, "stand|seal", seal.tone == Tone::Attention);
+            }
+        } else if let Head::Plain(row) = &head {
+            self.goes_to(row, Section::Requirements);
         }
-        if seal.approve {
-            row.add_suffix(&does("Approve", true, |console| console.seal(false)));
-        }
-        if seal.start {
-            row.add_suffix(&does("Start Sealing", false, |console| console.seal(true)));
+        group.add(head.widget());
+
+        // The assertions, all together.
+        let stand = assertions::summary(&config.requirements, checked);
+        let row = adw::ActionRow::new();
+        row.add_css_class("drift-stand");
+        row.set_title(&esc(&stand.title));
+        row.set_subtitle(&esc(stand.detail.as_deref().unwrap_or_default()));
+        row.set_subtitle_lines(0);
+        let checking = self
+            .window
+            .upgrade()
+            .as_ref()
+            .and_then(crate::flow::checking)
+            .is_some();
+        row.add_prefix(&tone_mark(
+            stand.tone,
+            checking && stand.tone == Tone::Unknown,
+        ));
+        if !acts {
+            self.goes_to(&row, Section::Requirements);
         }
         group.add(&row);
-        if seal.approve {
-            // What changed, a row each: what makes the gate hold less
-            // first, and marked.
-            // Plain rows, and the first of them: accepting a family's
-            // debt is hundreds of changes, and each row is laid out.
-            let changes: Vec<_> = seal.lines.iter().skip(plain.len()).collect();
-            for line in changes.iter().take(assertions::CHANGES_SHOWN) {
-                let image = line.weaker.then(|| {
-                    let image = gtk::Image::from_icon_name("dialog-warning-symbolic");
-                    image.add_css_class("warning");
-                    image.upcast::<gtk::Widget>()
-                });
-                let change = lines_row(&line.text, &[], image.as_ref(), None);
-                if line.weaker {
-                    change.add_css_class("drift-weaker");
-                }
-                group.add(&change);
-            }
-            if let Some(more) = assertions::more_changes(changes.len()) {
-                let rest = lines_row(&more, &[], None, None);
-                rest.add_css_class("dim-label");
-                group.add(&rest);
-            }
-        }
-        if let Some(doing) = busy {
+        if let Some(doing) = busy.filter(|_| acts) {
             let row = adw::ActionRow::new();
             row.set_title(&esc(doing));
             let spinner = gtk::Spinner::new();
@@ -778,71 +1139,51 @@ impl Console {
         glib::idle_add_local_once(move || this.draw());
     }
 
-    /// An assertion's row: its sentence and how it stands, and under it
-    /// the form for its kind and what breaks it.
+    /// Marks the form `key` as one the person changed something in.
+    fn touch(&self, key: &str) {
+        self.touched.borrow_mut().insert(key.to_owned());
+    }
+
+    /// Shuts the form `key` and forgets what was typed in it.
+    fn shut_form(&self, key: &str) {
+        if key == "new" {
+            self.asserting.replace(Draft::new());
+            self.open.borrow_mut().remove("new");
+        } else {
+            self.assert_changing.borrow_mut().remove(key);
+            self.open.borrow_mut().remove(&form_key(key));
+        }
+        self.touched.borrow_mut().remove(key);
+        self.previews.borrow_mut().remove(key);
+    }
+
+    /// The form of an assertion, for its kind, its rows given to `row`:
+    /// a new one (`key` "new"), or `requirement` being changed.
     fn assertion_form(
         self: &Rc<Self>,
         key: &str,
         draft: &Draft,
         config: &Config,
         requirement: Option<&Requirement>,
-        checked: Option<&arch::Progress>,
-    ) -> adw::ExpanderRow {
-        let row = adw::ExpanderRow::new();
-        match requirement {
-            None => {
-                row.set_title("Add an Assertion");
-                row.set_subtitle(
-                    "Paths pass a mark, every write goes through one, calls are made only here, or there is no path",
-                );
-            }
-            Some(requirement) => {
-                row.set_title(&esc(&requirement.name));
-                let stands = assertions::standing(requirement, checked);
-                // Its places wrap where they are joined.
-                row.set_subtitle(&esc(&assertions::soft(&format!(
-                    "{}. {}",
-                    requirement.sentence(),
-                    stands.said()
-                ))));
-                row.set_subtitle_lines(0);
-                if checked.is_some() {
-                    let mark = gtk::Image::from_icon_name(if stands.holds() {
-                        "emblem-ok-symbolic"
-                    } else {
-                        "dialog-warning-symbolic"
-                    });
-                    mark.add_css_class(if stands.holds() { "success" } else { "warning" });
-                    row.add_prefix(&mark);
-                }
-            }
-        }
-        row.set_expanded(self.open.borrow().contains(key));
-        let weak = Rc::downgrade(self);
-        let opened = key.to_owned();
-        row.connect_expanded_notify(move |row| {
-            if let Some(console) = weak.upgrade()
-                && !console.drawing.get()
-            {
-                if row.is_expanded() {
-                    console.open.borrow_mut().insert(opened.clone());
-                } else {
-                    console.open.borrow_mut().remove(&opened);
-                }
-            }
-        });
+        row: &Rows,
+    ) {
         let was = requirement.map(|requirement| requirement.name.clone());
 
         // How it reads and what is wrong with it, kept in step with what
-        // is typed; Save waits while something is wrong.
+        // is typed; Save waits while something is wrong. A form nobody
+        // has typed in is not told of mistakes: what it still needs is
+        // one quiet line.
         let reads = adw::ActionRow::new();
-        reads.add_css_class("property");
         reads.set_subtitle_lines(0);
+        let wrong = gtk::Image::from_icon_name("dialog-warning-symbolic");
+        wrong.add_css_class("warning");
+        // At its end: a mark not shown leaves its room at the start.
+        reads.add_suffix(&wrong);
         let save = button(if requirement.is_some() { "Save" } else { "Add" }, true);
         let update: Rc<dyn Fn()> = {
             let weak = Rc::downgrade(self);
             let (key, was) = (key.to_owned(), was.clone());
-            let (reads, save) = (reads.clone(), save.clone());
+            let (reads, save, wrong) = (reads.clone(), save.clone(), wrong.clone());
             Rc::new(move || {
                 let Some(console) = weak.upgrade() else {
                     return;
@@ -854,12 +1195,23 @@ impl Console {
                     .as_ref()
                     .map(|config| draft.problems(config, was.as_deref()))
                     .unwrap_or_default();
-                reads.set_title("Reads as");
-                reads.set_subtitle(&esc(&if problems.is_empty() {
-                    draft.sentence()
+                let quiet = !problems.is_empty() && !console.touched.borrow().contains(&key);
+                wrong.set_visible(!problems.is_empty() && !quiet);
+                if quiet {
+                    reads.remove_css_class("property");
+                    reads.add_css_class("dim-label");
+                    reads.set_title(&esc(&assertions::still_needed(&problems)));
+                    reads.set_subtitle("");
                 } else {
-                    problems.join(". ")
-                }));
+                    reads.remove_css_class("dim-label");
+                    reads.add_css_class("property");
+                    reads.set_title("Reads as");
+                    reads.set_subtitle(&esc(&if problems.is_empty() {
+                        draft.sentence()
+                    } else {
+                        problems.join(". ")
+                    }));
+                }
                 save.set_sensitive(problems.is_empty());
             })
         };
@@ -873,6 +1225,7 @@ impl Console {
                         return;
                     }
                     console.change_draft(&key, |draft| change(draft));
+                    console.touch(&key);
                     update();
                 }
             })
@@ -1017,7 +1370,7 @@ impl Console {
                 row.add_row(&choice("Calls of", "calls", &draft.calls, None, |d, v| {
                     d.calls = v;
                 }));
-                self.places(&row, key, draft);
+                self.places(row, key, draft);
             }
         }
 
@@ -1046,7 +1399,7 @@ impl Console {
                         &format!("{name} is taken out{}", console.waits_said()),
                     )
                 {
-                    console.assert_changing.borrow_mut().remove(&removed);
+                    console.shut_form(&removed);
                     console.read_stands();
                 }
             });
@@ -1082,17 +1435,21 @@ impl Console {
             let draft = console.draft_at(&saved_key);
             let said = format!("{} is written{}", draft.name.trim(), console.waits_said());
             if console.apply(vec![draft.edit(was.as_deref())], &said) {
-                if saved_key == "new" {
-                    console.asserting.replace(Draft::new());
-                    console.open.borrow_mut().remove("new");
-                } else {
-                    console.assert_changing.borrow_mut().remove(&saved_key);
-                }
-                console.previews.borrow_mut().remove(&saved_key);
+                console.shut_form(&saved_key);
                 console.read_stands();
                 console.draw();
             }
         });
+        let cancel = button("Cancel", false);
+        let weak = Rc::downgrade(self);
+        let cancelled = key.to_owned();
+        cancel.connect_clicked(move |_| {
+            if let Some(console) = weak.upgrade() {
+                console.shut_form(&cancelled);
+                console.draw_soon();
+            }
+        });
+        actions.add_suffix(&cancel);
         actions.add_suffix(&save);
         row.add_row(&actions);
         update();
@@ -1103,13 +1460,6 @@ impl Console {
                 row.add_row(&line);
             }
         }
-        // What breaks it: the broken first, each going to its place.
-        if let Some(requirement) = requirement {
-            for line in self.break_rows(checked, &requirement.name) {
-                row.add_row(&line);
-            }
-        }
-        row
     }
 
     /// What is said after a change where the folder seals.
@@ -1123,7 +1473,7 @@ impl Console {
 
     /// The places an Only Here allows, a row each, and the ways to add
     /// one.
-    fn places(self: &Rc<Self>, row: &adw::ExpanderRow, key: &str, draft: &Draft) {
+    fn places(self: &Rc<Self>, row: &Rows, key: &str, draft: &Draft) {
         for (index, place) in draft.only_in.iter().enumerate() {
             let line = adw::ActionRow::new();
             line.set_title(&esc(place));
@@ -1142,6 +1492,7 @@ impl Console {
                             draft.only_in.remove(index);
                         }
                     });
+                    console.touch(&changed);
                     console.draw_soon();
                 }
             });
@@ -1159,6 +1510,7 @@ impl Console {
                 console.change_draft(&changed, |draft| {
                     draft.add_place(&place);
                 });
+                console.touch(&changed);
                 console.draw_soon();
             }
         });
@@ -1184,6 +1536,7 @@ impl Console {
                         console.change_draft(&changed, |draft| {
                             draft.add_place(file);
                         });
+                        console.touch(&changed);
                         console.draw_soon();
                     }
                 }
@@ -1304,7 +1657,7 @@ impl Console {
                 let icon = match broken.state {
                     BreakState::Broken => "dialog-warning-symbolic",
                     BreakState::NotSure => "dialog-question-symbolic",
-                    BreakState::Accepted => "emblem-ok-symbolic",
+                    BreakState::Accepted => "object-select-symbolic",
                 };
                 let image = gtk::Image::from_icon_name(icon);
                 if broken.state == BreakState::Broken {
@@ -1369,14 +1722,14 @@ impl Console {
             Some(census) if census.working() => "How this folder does each thing today.".to_owned(),
             Some(census) => census.said(),
         })));
-        let take = button(
-            if census.is_some() {
-                "Find Them Again"
-            } else {
-                "Find the Ways"
-            },
-            census.is_none(),
-        );
+        // The one marked button of the page is at its top.
+        let take = if census.is_some() {
+            button("Find Them Again", false)
+        } else {
+            let take = gtk::Button::with_label("Find the Ways");
+            take.set_valign(gtk::Align::Center);
+            take
+        };
         // Not while one is under way: a second click starts nothing.
         take.set_sensitive(!working);
         let weak = self.window.clone();
@@ -1513,11 +1866,15 @@ impl Console {
 
     fn accepted(self: &Rc<Self>, page: &Page, checked: Option<&arch::Progress>) {
         let stands = self.stands.borrow();
-        if stands.accepted.is_empty() && stands.problem.is_none() {
-            return;
-        }
         let group = adw::PreferencesGroup::new();
         group.set_title("Accepted Breaks");
+        if stands.accepted.is_empty() && stands.problem.is_none() {
+            let none = lines_row("Nothing is accepted: every break blocks.", &[], None, None);
+            none.add_css_class("dim-label");
+            group.add(&none);
+            page.add(&group);
+            return;
+        }
         group.set_description(Some(&esc(&match &stands.problem {
             Some(problem) => format!(
                 ".drift/accepted.toml cannot be read: {problem}. Until it is fixed by hand, nothing is accepted."
@@ -1571,6 +1928,112 @@ impl Console {
         }
         page.add(&group);
     }
+}
+
+/// The key a requirement's form is open under, from the key of its
+/// row (`req|` and its name).
+pub(super) fn form_key(key: &str) -> String {
+    format!("form|{key}")
+}
+
+/// Where a form's rows go: into a group of its own, or under an
+/// assertion's row.
+struct Rows<'a>(&'a dyn Fn(&gtk::Widget));
+
+impl Rows<'_> {
+    fn add_row(&self, row: &impl IsA<gtk::Widget>) {
+        (self.0)(row.upcast_ref());
+    }
+}
+
+/// Which of the buttons at the top is the one thing to do next.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Next {
+    Approve,
+    Install,
+    Check,
+    Nothing,
+}
+
+/// A row at the top that says how something stands: one that opens,
+/// where it has more to say, or a plain one.
+enum Head {
+    Plain(adw::ActionRow),
+    Opens(adw::ExpanderRow),
+}
+
+impl Head {
+    fn new(opens: bool) -> Self {
+        if opens {
+            Head::Opens(adw::ExpanderRow::new())
+        } else {
+            Head::Plain(adw::ActionRow::new())
+        }
+    }
+
+    /// Its title, and the one sentence under it.
+    fn says(&self, title: &str, summary: Option<&str>) {
+        let (title, summary) = (esc(title), esc(summary.unwrap_or_default()));
+        match self {
+            Head::Plain(row) => {
+                row.set_title(&title);
+                row.set_subtitle(&summary);
+                row.set_subtitle_lines(0);
+            }
+            Head::Opens(row) => {
+                row.set_title(&title);
+                row.set_subtitle(&summary);
+                row.set_subtitle_lines(0);
+            }
+        }
+    }
+
+    fn prefix(&self, widget: &impl IsA<gtk::Widget>) {
+        match self {
+            Head::Plain(row) => row.add_prefix(widget),
+            Head::Opens(row) => row.add_prefix(widget),
+        }
+    }
+
+    /// Its buttons, from the left. A row that opens puts each one it
+    /// is given before the ones it has, so it is given them backwards.
+    fn suffixes(&self, widgets: &[gtk::Button]) {
+        match self {
+            Head::Plain(row) => widgets.iter().for_each(|widget| row.add_suffix(widget)),
+            Head::Opens(row) => widgets
+                .iter()
+                .rev()
+                .for_each(|widget| row.add_suffix(widget)),
+        }
+    }
+
+    fn widget(&self) -> &gtk::Widget {
+        match self {
+            Head::Plain(row) => row.upcast_ref(),
+            Head::Opens(row) => row.upcast_ref(),
+        }
+    }
+}
+
+/// The mark beside what says how something stands; a spinner while it
+/// is `turning`, which is while it is being found out.
+pub(super) fn tone_mark(tone: Tone, turning: bool) -> gtk::Widget {
+    if turning {
+        let spinner = gtk::Spinner::new();
+        spinner.start();
+        return spinner.upcast();
+    }
+    let (icon, class) = match tone {
+        // A tick every icon theme has: Adwaita has no emblem-ok.
+        Tone::Good => ("object-select-symbolic", "success"),
+        Tone::Attention => ("dialog-warning-symbolic", "warning"),
+        // Nothing is wrong: not sealing yet, say, is a choice.
+        Tone::Info => ("dialog-information-symbolic", "dim-label"),
+        Tone::Unknown => ("dialog-question-symbolic", "dim-label"),
+    };
+    let image = gtk::Image::from_icon_name(icon);
+    image.add_css_class(class);
+    image.upcast()
 }
 
 /// A line that says what is being done, beside a spinner that turns

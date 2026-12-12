@@ -51,6 +51,20 @@ pub(crate) fn census(window: &Window) -> Option<Census> {
     window.flows().state.borrow().adopt.found.clone()
 }
 
+/// How many families the census that is done found; None while none
+/// is done. Nothing of the census is copied to say it.
+pub(crate) fn census_found(window: &Window) -> Option<usize> {
+    window
+        .flows()
+        .state
+        .borrow()
+        .adopt
+        .found
+        .as_ref()
+        .filter(|census| census.done && !census.cancelled)
+        .map(|census| census.families.len())
+}
+
 /// The number of the census under way or last taken: which one it is.
 pub(crate) fn census_number(window: &Window) -> Option<u64> {
     window.flows().state.borrow().adopt.census
@@ -368,6 +382,10 @@ fn write(window: &Window, proposal: &Proposal) {
         }
     }
     window.say(&said);
+    // The new assertion is where it is seen: the console's Assertions.
+    if let Some(console) = window.console() {
+        console.choose_pane(assertions::Pane::Assertions);
+    }
     changed(window);
 }
 
