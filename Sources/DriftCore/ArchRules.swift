@@ -118,11 +118,15 @@ public enum ArchRules {
         /// For a call that carries a capability where it may not be: what
         /// it carries, why, and what to use.
         public var capability: CapabilityBreak?
+        /// For a dependency a manifest lists that the lock does not
+        /// record: which. It has no path of its own; its path is its
+        /// line, at both ends.
+        public var package: PackageBreak?
         public var path: Flow.Path
 
         private enum CodingKeys: String, CodingKey {
             case requirement, through, by, uncertain, accepted, said, file, at, fingerprint, calls, callee, shown, onlyIn, path
-            case capability
+            case capability, package
         }
 
         public init(from decoder: any Decoder) throws {
@@ -141,7 +145,15 @@ public enum ArchRules {
             shown = try container.decodeIfPresent(String.self, forKey: .shown)
             onlyIn = try container.decodeIfPresent([String].self, forKey: .onlyIn) ?? []
             capability = try container.decodeIfPresent(CapabilityBreak.self, forKey: .capability)
-            path = try container.decode(Flow.Path.self, forKey: .path)
+            package = try container.decodeIfPresent(PackageBreak.self, forKey: .package)
+            if let path = try container.decodeIfPresent(Flow.Path.self, forKey: .path) {
+                self.path = path
+            } else {
+                // A place, with no path (a new package's line): the
+                // place at both ends.
+                let end = Flow.End(rule: requirement, kind: package == nil ? "place" : "package", file: file, function: nil, functionAt: nil, at: at, text: "", indent: nil)
+                path = Flow.Path(source: end, hops: [], sink: end, confidence: 1.0, fingerprint: fingerprint)
+            }
         }
 
         /// What it is known by: its own fingerprint, or its path's.
@@ -150,6 +162,11 @@ public enum ArchRules {
         /// Whether it is one the gate would block on: drift is sure of it
         /// and nobody accepted it.
         public var blocks: Bool { !uncertain && !accepted }
+
+        /// Whether it would break once a person confirmed what drift read
+        /// of its package (docs/capabilities.md, "Confirmed"): said apart
+        /// from what drift is not sure of, and never blocking.
+        public var waitsForConfirmation: Bool { capability?.unconfirmed != nil }
 
         /// What it is known by from one check to the next: the
         /// requirement and its fingerprint, or where it is if it has
@@ -282,7 +299,7 @@ public enum ArchRules {
             let said = broken.said.hasPrefix(prefix) ? String(broken.said.dropFirst(prefix.count)) : broken.said
             return Row(
                 title: broken.requirement,
-                detail: "\(broken.file):\(broken.at.line + 1)   \(said)\(broken.uncertain ? "   (not sure)" : "")",
+                detail: "\(broken.file):\(broken.at.line + 1)   \(said)\(broken.waitsForConfirmation ? "   (not confirmed)" : broken.uncertain ? "   (not sure)" : "")",
                 file: broken.file,
                 at: broken.at.start
             )
