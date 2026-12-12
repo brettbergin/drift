@@ -1,5 +1,273 @@
 # Capabilities, held to real code
 
+## Only lookups block (0.1.63-0.1.65)
+
+**No false block on ten real applications.** Adopted fresh with
+0.1.65 on netbox, CTFd, mastodon, GitLab, juice-shop, immich's server,
+GitHub's cli, gitea, ripgrep and lemmy (Python, TypeScript and
+JavaScript, Ruby, Go, Rust), every `drift check` exits 0 with nothing
+new, and none of the 1907 accepted sites is false: 1767 are true and
+140 arguable. Every commit the hooks refused was right to be refused,
+with or without `--no-verify`, and every sanctioned commit passed. A
+new dependency was refused until it was recorded and sealed. What
+drift read in a package and no person confirmed blocks nowhere: 160
+calls wait for a confirmation, of which 64 are true, 60 arguable and
+36 misread, so confirming is a judgment a person has to make, as
+designed. Confirming what the review got clearly right brought 47
+breaks back, 43 true and 4 arguable, and a new call of each confirmed
+package was refused. Two bugs were found and fixed, test first: the
+package a Ruby call is said to be of where a gem reopens another
+gem's constant, and `drift gate install` in a copied repository. An
+upgrade from 0.1.62 changes no break on five repositories, and
+Flow's paths are byte-identical to main's.
+
+December 2026. A release build of 67cb583 (0.1.65) with the two
+fixes, beside release builds of 0.1.62 and of origin/main (823e8de)
+for the upgrade and Flow, each with its own packs. Each application
+was a copy, its installed packages hard-linked (`vendor/bundle`,
+`node_modules`, `vendor`, `.venv`), at most two copies at a time.
+
+### How each was adopted
+
+`drift gate seal --init`, `drift gate init`, `drift capabilities
+choose CAP=PLACE` for two or three of the census's top capabilities
+(the first sure way of each), `drift capabilities sync`, `drift
+capabilities record NAME --none` for each package a manifest lists
+that is installed nowhere, `drift gate seal`, `drift gate install`;
+then `drift check`, `drift capabilities review` and `drift gate
+status`. The packages recorded as none were each folder's npm
+`package.json` without its `node_modules` (netbox 19, CTFd 28 of 30,
+mastodon 95, gitea 55 of 57, GitLab 208) and a few Go and Python
+tools.
+
+### Per application
+
+Accepted sites and the not confirmed were read one by one (all 160
+not confirmed, not a sample). "Came back" is what confirming the
+packages the review got clearly right brought back as accepted
+breaks: `choose` had accepted them as debt while they waited.
+
+| Application | Held | Accepted (true / arguable / false) | Not sure | Not confirmed (true / arguable / misread) | Confirmed, came back |
+|---|---|---|---|---|---|
+| netbox | random, config, http | 47 (29 / 18 / 0) | 993 | 6 (2 / 1 / 3) | feedparser net.http: 1, arguable |
+| CTFd | random, config, hashing; then signing | 106 (55 / 51 / 0) | 58 | 8 (0 / 4 / 4) | itsdangerous crypto.sign: none; a new `Signer.sign` refused |
+| mastodon | config, random, signing | 172 (169 / 3 / 0) | 39 | 18 (6 / 9 / 3) | webpush crypto.sign, mail random, webauthn random.secure: 9 (6 / 3) |
+| GitLab | config, files-write, hashing | 965 (942 / 23 / 0) | 51 | 48 (17 / 19 / 12) | octokit env, devise crypto.kdf, gitlab-labkit env, opentelemetry-sdk env: 16, all true |
+| juice-shop | config, files-write, http | 84 (65 / 19 / 0) | 118 | 3 (1 / 2 / 0) | ng2-file-upload net.http: 1, true |
+| immich server | files-write, config, hashing; then subprocess | 24 (20 / 4 / 0) | 21 | 6 (0 / 3 / 3) | exiftool-vendored proc: 1, true |
+| cli | files-write, config, subprocess | 264 (261 / 3 / 0) | 94 | 37 (22 / 15 / 0) | go-gh fs.write, cobra fs.write, pty proc: 9, all true |
+| gitea | files-write, hashing, subprocess | 223 (204 / 19 / 0) | 14 | 34 (16 / 7 / 11) | x/crypto crypto.kdf, goleveldb fs.write, bleve fs.write: 10, all true |
+| ripgrep | config, subprocess | 14 (14 / 0 / 0) | 0 | 0 | nothing waits |
+| lemmy | config, subprocess, signing | 8 (8 / 0 / 0) | 28 | 0 | nothing waits |
+| All ten | | 1907 (1767 / 140 / 0) | 1416 | 160 (64 / 60 / 36) | 47 (43 / 4) |
+
+Every site accepted at adoption is a door of the runtime's table:
+what is read in a package waits for a confirmation. The arguable
+ones: code built into bundles under `dist/` and `static/`
+(netbox 14, CTFd 51: `Math.random`, `fetch`), challenge snippets that
+are data (juice-shop's `data/static/codefixes`, 19), an HMAC or a
+digest object handed to one counted as hashing (gitea 10, GitLab 19),
+`chmod` and `chtimes` as writing a file (gitea 9, GitLab 1), the
+environment handed whole to a child or changed (cli 3, immich 4,
+GitLab 2, netbox's `os.environ.setdefault` 3), a key loaded rather
+than made as signing (mastodon 3), `HTTPServer` (netbox 1) and
+`BCrypt::Password.new(hash).cost` (GitLab 1). GitLab's 38
+`File.open` sites are all write modes.
+
+Not sure is what is not sure: a guess by a method's name inside a
+package (netbox's 993 are django forms and filters said to reach
+randomness by name), or a call not sure to be of the package. None
+blocks, and none blocked before.
+
+### False blocks
+
+None. Nothing blocked in any adopted folder, and every refusal in
+the agent runs and after a confirmation was of a call that does what
+the capability is. The three false blocks the last proof found on
+gems (Rake keeping `ENV` as it is made, Prawn's constructor, js-routes
+hashing its defaults) are on mastodon and GitLab again, as not
+confirmed and misread: said, never blocking.
+
+Two bugs were found, neither a false block, and fixed test first. No
+expectation was changed.
+
+- **The package of a reopened Ruby constant.** On mastodon `drift
+  check` said `Mail.random_tag` in `config/environments/production.rb`
+  was of actionmailbox, and told the owner to run `drift capabilities
+  confirm actionmailbox random`, which changed nothing: the lock
+  records the name under mail, and `review` said mail. actionmailbox
+  reopens mail's `Mail`, and the package was looked up by the call's
+  first name, which found the first gem with a name under `Mail`.
+  Whether the call holds was right all along (a confirmation of mail
+  made it hold); only the package said, its version and the command
+  were wrong. Now the package of a call is the one whose entry has
+  its name, then the one its module is of, then by its first name
+  (`Packages::of_site`), in the check and in the census.
+  `drift-flow/tests/confirmed.rs`,
+  `a_call_of_a_constant_another_gem_reopens_is_of_the_gem_that_records_its_name`,
+  failed on the package before the fix. On mastodon only that one
+  line changed (`mail 2.9.1`, `drift capabilities confirm mail
+  random`); the census is the same way for way.
+- **`drift gate install` in a copy of a gated repository.** The GitLab
+  copy carried `.git/drift/gate.json` naming the hooks folder of the
+  repository it was copied from. `gate install` wrote the hooks and
+  kept that record, so `gate status` said the gate was not in place
+  and to run `drift gate install`, which changed nothing. The same
+  comes of a `core.hooksPath` set after the install. Now installing
+  where git runs hooks from another folder writes that folder into the
+  record and keeps the rest (when, which drift, what was there before).
+  `drift-gate/tests/gate.rs`,
+  `installing_again_where_git_now_runs_hooks_puts_the_gate_back_in_place`,
+  failed on the status before the fix. On the copy, status then said
+  in place, with the two adoption commits made before the install
+  listed as unchecked; `drift gate status --check` checked them.
+
+### What waits for a confirmation, read
+
+Of the 160 calls that would break once a person confirmed what their
+package reaches, 64 are true: Octokit's default endpoints and
+Labkit's tracing read the environment, `Mail.random_tag`,
+`WebAuthn.generate_user_id`, `Webpush.generate_key`, go-gh writing
+its config, cobra writing docs, pbkdf2 and scrypt, leveldb and bleve
+opening their files, ng2-file-upload, exiftool's process. 60 are
+arguable: a package that reads a default from the environment when
+the folder passes the value (`dataset.connect`, `Redis.new`,
+`RedisLock.acquire`, Coverband, Recaptcha), a digest made in passing
+(`Labkit::Redis::Script.new` hashes its script for EVALSHA), a key
+made for encryption counted as signing (`Webpush::Encryption.encrypt`),
+key derivation inside encryption (`Encryptor`), a job id (Sidekiq),
+go-gh's cache and state folders. 36 are misread: a constructor or a
+lookup that reaches what the package does elsewhere (Rake's
+application reading the terminal's width, 8 on mastodon and GitLab;
+js-routes 4; Prawn; PIL's font lookup; svgwrite, whose constructor
+reaches every method; openpgp parsing and key reading said to sign,
+9 on gitea; ActiveSupport's instrumenter id; `Zip::OutputStream.write_buffer`).
+So the review's list is a reading list: about two in five are what
+they are said to be, and a person has to read the chain before
+confirming, which is what `review` shows.
+
+### Timings
+
+Seconds, each step once, release build, a quiet machine. The agent's
+steps are git commits through the hooks: a direct use outside the
+one way, the same with `--no-verify` (refused by the
+reference-transaction hold), the sanctioned way, a new dependency in
+the manifest (and again with `--no-verify`), the dependency recorded
+but not sealed (refused: the lock is not sealed, and the full check
+runs), and sealed. The last column is a new call of a confirmed
+package outside its way.
+
+| Application | Census, cold | init | sync | check | Direct | `--no-verify` | Sanctioned | New dependency (`--no-verify`) | Recorded, unsealed | Sealed | Confirmed, new call |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| netbox | 29.3 | 20.7 | 14.9 | 13.2 | 27.1 | 13.9 | 14.0 | 13.4 (13.8) | 27.1 | 13.3 | 14.4 |
+| CTFd | 27.4 | 29.9 | 21.7 | 22.1 | 21.6 | 21.9 | 21.3 | 20.6 (22.3) | 41.5 | 22.0 | 21.9 |
+| mastodon | 14.3 | 3.3 | 4.9 | 2.1 | 2.69 | 2.88 | 2.83 | 2.52 (2.83) | 5.02 | 2.63 | 2.60 |
+| GitLab | 19.4 | 7.2 | 10.9 | 3.7 | 3.07 | 3.09 | 3.43 | 3.05 (3.12) | 6.18 | 3.39 | 3.02 |
+| juice-shop | 17.9 | 2.6 | 16.6 | 1.8 | 1.34 | 1.59 | 1.52 | 1.39 (1.60) | 2.57 | 1.59 | 1.27 |
+| immich server | 12.1 | 2.9 | 8.9 | 2.0 | 1.45 | 1.70 | 1.61 | 1.47 (1.66) | 2.79 | 1.66 | 1.40 |
+| cli | 12.9 | 2.1 | 1.5 | 1.2 | 1.45 | 1.74 | 1.72 | 1.51 (1.68) | 2.90 | 1.75 | 1.44 |
+| gitea | 36.0 | 5.1 | 3.6 | 3.2 | 3.24 | 3.56 | 3.60 | 3.51 (3.62) | 6.98 | 3.71 | 3.23 |
+| ripgrep | 35.7 | | | | 1.83 | 1.10 | 1.17 | 0.97 (1.17) | 1.86 | 1.17 | |
+| lemmy | 25.0 | 2.4 | 4.2 | 1.3 | 2.43 | 1.48 | 1.36 | 1.20 (1.49) | 2.33 | 1.34 | |
+
+A refusal takes 1.3 to 3.6 s on eight of the ten. netbox's first took
+27 s because no check of the commit before it was kept; CTFd's take
+21 s because each check reads its 67 Python packages. CTFd's warm
+census takes 17.3 s with 0.1.62 and 0.1.65 alike: the cost is not
+new. A confirmation took 1.2 to 2.1 s where it was timed (mastodon,
+GitLab). The staged check itself is
+most of a refusal (netbox: written out 0.29 s, checked 8.8 s, 13.8 s
+in all).
+
+On gitea and immich the first try at the sanctioned way was wrong
+code of this run's (an import path that does not exist, a function
+that is not exported) and passed for that; written right, each passed,
+and its path goes through the sanctioned function.
+
+### An upgrade from 0.1.62
+
+The five repositories the last proofs adopted with layout-1 locks
+(flask, juice-shop, gocli and ripgrep, and GitLab with its gems),
+checked by 0.1.62 and by the new binary: the working tree, every
+commit since adoption (`drift check --commit`), and staged probes of
+direct uses. Compared by each break's and each not-sure line's
+fingerprint, status, file, line, capability, door, origin, holds and
+package, and the exit.
+
+| Repository | Accepted | Not sure | Commits | Probes that block, by both |
+|---|---|---|---|---|
+| flask | 18 | 3 | 7, all exit 0 | `os.environ`, `HTTPSConnection`; `requests.post` and `send_file` pass |
+| ripgrep | 14 | 6 | 4 | `Command::new`, `fs::write`; `same_file` and `OpenOptions` pass |
+| juice-shop | 98 | 7 | 3 | `process.env`, `fetch` POST, `https.get`; semver passes |
+| gocli | 300 | 179 | 5 | `exec.Command`, `os.Getenv`, `http.Get`; huh and md2man pass |
+| GitLab | 1015 | 63 | 5 | 7: four through the layout-1 lock (`JsRoutes.configuration`, `Prawn::Document.new`, `Octokit::Default.web_endpoint`, `Rake::Task.task_defined?`), three through the table (`Net::HTTP.get`, `ENV`, `OpenSSL::Digest::SHA256.hexdigest`) |
+
+0.1.65 as stamped matched 0.1.62 in every field. With the fixes, every
+break, exit and hold is the same; three not-sure lines on GitLab now
+name the gem that records their name, the first fix's doing:
+`RuboCop::CLI.new` and `RuboCop::ConfigStore.new` are rubocop's (0.1.62
+said gitlab-styles, which reopens `RuboCop`), and
+`Doorkeeper::OpenidConnect::IdToken.new` is doorkeeper-openid_connect's
+(it said doorkeeper). After `drift capabilities sync` wrote each lock
+again as layout 2 (confirmed lines: flask 5, ripgrep 2, juice-shop 5,
+gocli 15, GitLab 64, its layout-1 certain effects kept as confirmed),
+the tree and the probes are again the same. A layout-1 lock loses no
+block.
+
+### Flow's paths
+
+Read on copies of the corpora by `flow.start` and `flow.poll`, each
+binary with its packs: main (823e8de), 0.1.62, 0.1.65, and 0.1.65 with
+the fixes.
+
+| Repository | main | 0.1.62, 0.1.65, 0.1.65 with the fixes |
+|---|---|---|
+| flask | 36 files, 6 paths | byte-identical to main |
+| juice-shop | 418 files, 95 paths | byte-identical to main |
+| sqlmap | 597 files, 500 paths (also with `limit = 3000`) | byte-identical to main |
+
+The corpora's `git status` stayed clean.
+
+### Tests
+
+The engine's suite, 2204 passed, 0 failed, 5 ignored; `cargo fmt
+--check` and `clippy -D warnings` clean; `make linux-lint` clean and
+`make linux-test` 521 passed; `Scripts/gate-e2e.sh` on the release
+build: every step went as said.
+
+### What is still open
+
+- A guess never holds, even where its package is confirmed: lemmy's
+  `jsonwebtoken::encode` outside its way passed with a not-sure line
+  (its signing is by a method's name inside the package), so lemmy's
+  signing is held by nothing that blocks until a person declares what
+  `encode` does.
+- A name of a confirmed package that the lock does not record passes
+  until `drift capabilities sync`. cli's `doc.GenMarkdownTree` was
+  said as not confirmed, with the command. CTFd's
+  `URLSafeTimedSerializer(..).dumps` passed without a word: the
+  hook's staged check does not see the git-ignored `.venv` (Go falls
+  back to the module cache), and where it is installed its signing
+  is a guess.
+- Code built into bundles (`dist/`, `static/`) and data that is code
+  (juice-shop's codefixes) count as the folder's own until it
+  `ignore`s them.
+- A capability's one way is one place across languages: netbox's
+  Python calls are told to use a TypeScript function.
+- At most 200 packages are read (immich, GitLab and lemmy reached
+  it). On GitLab `sync` then takes a second run to settle, adding six
+  names with no effect, because packages already in the lock do not
+  count toward the bound.
+- A check of a folder of many packages is slow (CTFd 21 s, netbox
+  13 s), as with 0.1.62.
+- Where only the lock changed since the seal, the refusal names
+  `.drift/effects.lock` first, but its general line under that names
+  `flow.toml`, `accepted.toml` and `owners`, not the lock.
+- `drift gate init`'s family census offers ripgrep's `benchsuite`,
+  which the capability census leaves out as tooling.
+- The Mac's Packages panel and Not Recorded list are owed (from
+  0.1.63 and 0.1.64).
+
 ## After the lists were deleted
 
 **Nothing moved, and 0 of the 23 false sites block.** With the

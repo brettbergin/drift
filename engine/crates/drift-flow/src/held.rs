@@ -497,12 +497,10 @@ pub fn check_capabilities(
                 let (used, via) = if first.origin == Origin::Table {
                     (None, Vec::new())
                 } else {
-                    // Of a package read, the one its module is of, whose
-                    // name may be a path (Go's); else by its first name.
-                    let used = holding
-                        .packages
-                        .owner(&first.module)
-                        .or_else(|| holding.packages.package(package(&first.module)));
+                    // Of a package read, the one whose entry has the
+                    // name; else the one its module is of, whose name
+                    // may be a path (Go's); else by its first name.
+                    let used = holding.packages.of_site(&first.module, &first.name);
                     let via: Vec<String> = holding
                         .packages
                         .name(&door)

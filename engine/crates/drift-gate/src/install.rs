@@ -216,6 +216,12 @@ pub fn hooks_dir(repo: &Repo) -> Result<PathBuf, String> {
         .join(repo.git(&["rev-parse", "--git-path", "hooks"])?))
 }
 
+/// Whether `one` and `other` are the same folder, however written.
+pub(crate) fn same_folder(one: &Path, other: &Path) -> bool {
+    let whole = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    whole(one) == whole(other)
+}
+
 /// When and where the gate was installed: `drift/gate.json` under git's
 /// own folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -466,9 +472,20 @@ fn install_in(asked: &Asked) -> Result<String, String> {
         None => write_record(&repo, &git_dir, &dir)?,
         // A record an earlier drift wrote as TOML is written as it now
         // is, saying what it said, and the old file taken away.
-        Some(before) if !record(&git_dir).exists() => {
+        Some(mut before) if !record(&git_dir).exists() => {
+            if !same_folder(Path::new(&before.hooks), &dir) {
+                before.hooks = dir.to_string_lossy().into_owned();
+            }
             keep_record(&git_dir, &before)?;
             let _ = fs::remove_file(record_before(&git_dir));
+        }
+        // Written where git runs hooks now (a `core.hooksPath` set
+        // since, or a copy of the repository): the record says so, or
+        // status would go on saying the gate is not in place. When it
+        // was installed, and what was there before it, stand.
+        Some(mut before) if !same_folder(Path::new(&before.hooks), &dir) => {
+            before.hooks = dir.to_string_lossy().into_owned();
+            keep_record(&git_dir, &before)?;
         }
         Some(_) => {}
     }
