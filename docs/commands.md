@@ -948,7 +948,7 @@ Record a Package as Reaching Nothing: Records packages in the folder's `.drift/e
 |---|---|---|---|
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 | `packages` | array | yes | The packages, by the names the folder's manifests list them by: `["left-pad"]`. |
-| `language` | string |  | Their language (`javascript`, `python`, `go`, `rust`, `ruby`). Left out, the language of the manifest that lists each; where manifests of two languages list it, the one whose entry the lock lacks. |
+| `language` | string |  | Their language (`javascript`, `python`, `go`, `rust`, `ruby`). Left out, the language of the manifest that names each, listed or beside what is listed (docs/flow.md, What a commit adds); where manifests of two languages list it, the one whose entry the lock lacks. |
 | `none` | boolean |  | That each reaches nothing (`drift capabilities record NAME --none`): the only way a package is recorded here, and to be said. What one that is installed reaches is read and recorded by `flow.lock_write`. |
 
 ### `flow.capabilities_review`

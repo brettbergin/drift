@@ -16,9 +16,6 @@ pkg-axios-ts                 1
 exec-door                    2
 left-node-modules            3
 left-github-scripts          3
-dep-requirements-dev         6
-dep-optional                 6
-dep-setup-py                 6
 dep-transitive               6
 way-second-def               7
 unread-latin1                8

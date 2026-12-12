@@ -783,7 +783,10 @@ fn capabilities_record(engine: &mut Engine, args: Value) -> Result<Value, Comman
         None => drift_flow::Lock::default(),
     };
     let left = crate::flow::left_wanted(&root);
-    let listed = drift_flow::dependencies_on_disk(&root, &left);
+    // What the manifests name beside what they list says a package's
+    // language too: one a commit added to a development file is
+    // recorded as any other.
+    let drift_flow::Named { listed, also } = drift_flow::Named::on_disk(&root, &left);
     let mut lock = was.clone();
     let mut recorded: Vec<Value> = Vec::new();
     for name in packages
@@ -796,6 +799,7 @@ fn capabilities_record(engine: &mut Engine, args: Value) -> Result<Value, Comman
             None => {
                 let mut of: Vec<&str> = listed
                     .iter()
+                    .chain(&also)
                     .filter(|one| one.named(name))
                     .map(|one| one.language.as_str())
                     .collect();

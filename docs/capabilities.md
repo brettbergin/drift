@@ -409,6 +409,13 @@ above. A folder without the setting is unaffected, and `no_unrecorded`
 keeps holding where it is said. What each manifest counts is in
 docs/flow.md, New packages.
 
+A commit is held to more than what is listed: a package it adds to a
+development requirements file, to optional dependencies or a group,
+to `setup.py`, `setup.cfg`, a `Pipfile`, or a manifest below the top
+breaks the same way, when no manifest named it at the commit before
+and the lock does not record it. What stood when the folder was
+adopted is not held against it (docs/flow.md, What a commit adds).
+
 It is decided once (`EffectSite::holds`; docs/flow.md, "Whether a site
 holds"): a door of the table holds where it is sure and certain; a
 declared entry where the call is sure; a recorded one where the call

@@ -556,6 +556,77 @@ fn base_found(
     Ok((base, false))
 }
 
+/// What the tree written out at `root` adds to its manifests, beside
+/// what they list, that `lock` does not record and no manifest of the
+/// commit `base` named (`drift_flow::added_packages`): each as
+/// `arch.poll` says a new package. The base's manifests are read from
+/// git, and only when something may have been added: not where no
+/// manifest differs between the base and `checked`, the tree written
+/// out, when it is one git knows.
+fn added_packages(
+    repo: &Repo,
+    (base, checked): (&str, Option<&str>),
+    sub: &Path,
+    root: &Path,
+    project: &Project,
+    lock: Option<&str>,
+) -> Result<Vec<Value>, Unreadable> {
+    let left = drift_flow::Left::of(Some(project));
+    let lock = lock.map(|text| drift_flow::Lock::parse(text).0);
+    let now = drift_flow::Named::on_disk(root, &left);
+    let nothing = drift_flow::Named::default();
+    if drift_flow::added_packages(&now, &nothing, lock.as_ref()).is_empty() {
+        return Ok(Vec::new());
+    }
+    let tree = repo.tree_of(base)?;
+    if let Some(checked) = checked
+        && !repo
+            .changed(&tree, checked)?
+            .iter()
+            .any(|path| drift_flow::is_manifest(path))
+    {
+        return Ok(Vec::new());
+    }
+    let lead = sub.to_string_lossy();
+    let lead = lead.trim_matches('/');
+    let paths: Vec<String> = repo
+        .manifests(&tree)?
+        .into_iter()
+        .filter(|path| {
+            lead.is_empty()
+                || path
+                    .strip_prefix(lead)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .collect();
+    let scratch = Scratch::new()?;
+    repo.write_paths(&tree, &scratch, &paths)?;
+    let before = drift_flow::Named::on_disk(&scratch.tree().join(sub), &left);
+    Ok(drift_flow::added_packages(&now, &before, lock.as_ref())
+        .iter()
+        .map(|broken| {
+            let place = broken.place();
+            let mut entry = json!({
+                "requirement": broken.requirement,
+                "through": broken.through,
+                "by": broken.by,
+                "uncertain": broken.uncertain,
+                "said": broken.said(),
+                "file": place.file,
+                "at": place.at,
+                "fingerprint": broken.fingerprint,
+            });
+            if let drift_flow::Breaks::Package(package) = &broken.breaks {
+                entry["package"] = json!({
+                    "language": package.language,
+                    "name": package.name,
+                });
+            }
+            entry
+        })
+        .collect())
+}
+
 /// Checks as `options` ask, and says what was found as a report whose
 /// `exit` is the exit status.
 ///
@@ -856,6 +927,25 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             commit,
             kept,
         });
+    }
+
+    // What the change adds to a manifest beside what the manifests
+    // list (a development file, an optional group, `setup.py`): new
+    // against the commit before, so told only where there is one.
+    let mut found = found;
+    if project.unrecorded_blocks()
+        && let Some(repo) = &repo
+        && let Some(base) = base_said.as_ref().and_then(|base| base.commit.as_deref())
+    {
+        let added = added_packages(
+            repo,
+            (base, tree_checked.as_deref()),
+            &sub,
+            &root,
+            &project,
+            lock.as_deref(),
+        )?;
+        found.broken.extend(added);
     }
 
     let messages: Vec<(&str, Option<String>, Option<String>)> = found.config["requirements"]
