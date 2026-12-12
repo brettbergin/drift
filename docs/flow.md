@@ -3174,8 +3174,19 @@ it is doing and the last census stays shown.
   line: Record in the Lock records each one that is installed, as
   read, and **Record as None** records one as a person's, declared to
   reach nothing (`flow.capabilities_record`; New packages, above), for
-  one installed nowhere drift looks. On Linux;
-  the Mac does not show Confirm or Not Recorded yet.
+  one installed nowhere drift looks.
+- **Not confirmed** (on the Mac). After the capabilities, the packages
+  the census found waiting for a person (`unconfirmed`, and
+  `flow.capabilities_review` for more): each with what it reaches
+  that a held capability carries, how far it is called, and what is
+  confirmed of it already; **Confirm <effect>** confirms that effect
+  alone and **Confirm All** every one listed, by
+  `flow.capabilities_confirm`, and either takes the census again. One
+  the lock does not record as it is says the command to run first.
+  Choosing one goes to where it is first called. A call that waits
+  for a confirmation is said as "not confirmed" in a problem's lines
+  and in the list of what is broken, with what to run, and never
+  blocks.
 - **Make This the Sanctioned Way...** (`flow.point_capability`, in
   the editor's menu) points at the function the caret is in
   (`flow.capability_point`; a census is taken first if the folder

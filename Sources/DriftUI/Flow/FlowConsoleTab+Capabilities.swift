@@ -7,8 +7,10 @@ import DriftCore
 // ones folded away; a capability's ways a page at a time, each with why
 // it is the capability; Make This the One Way, Add a Sanctioned Place
 // and Stop Holding; the functions that look like a sanctioned way, to
-// Confirm or Dismiss; and the packages the folder uses, with Record in
-// the Lock. What it says is `CapabilitiesConsole`, in DriftCore, in the
+// Confirm or Dismiss; the packages waiting for a person to confirm what
+// drift read of them (only what a person confirmed blocks); and the
+// packages the folder uses, with Confirm, Unconfirm and Record in the
+// Lock. What it says is `CapabilitiesConsole`, in DriftCore, in the
 // words drift for Linux uses; here it is drawn.
 
 /// Why a way is its capability, once asked: its chains, or why they
@@ -53,6 +55,10 @@ struct CapsState {
     /// The capabilities open, by name, and whether the quiet ones show.
     var open: Set<String> = []
     var quietShown = false
+    /// The packages waiting for a confirmation: the census's first page
+    /// and those Show More had, and how many are left.
+    var review: [CapabilitiesConsole.Unconfirmed] = []
+    var reviewMore = 0
     /// What says how the census and the read are getting on, changed in
     /// place.
     weak var said: NSTextField?
@@ -135,6 +141,8 @@ extension FlowConsoleTab {
             caps.found = found
             caps.done = id
             caps.whys = [:]
+            caps.review = found.unconfirmed
+            caps.reviewMore = found.unconfirmedMore
         }
         caps.changes += 1
         redrawCapabilities()
@@ -358,6 +366,39 @@ extension FlowConsoleTab {
         written(CapabilitiesConsole.packageDecidedSaid(claimed: capability, package: one.package))
     }
 
+    /// Confirm and Unconfirm of what drift read of a package: every
+    /// effect, or those named; says what came of it, and takes the
+    /// census again.
+    private func confirmPackage(_ package: String, language: String, effects: [String]? = nil, confirm: Bool) {
+        let answer: JSONValue
+        do {
+            answer = try workspace.confirmPackage(package, language: language, effects: effects, confirm: confirm)
+        } catch {
+            tell(confirm ? "It was not confirmed" : "It was not taken back", "\(error)")
+            return
+        }
+        var said = CapabilitiesConsole.confirmationSaid(answer, confirm: confirm)
+        if !seal.seals {
+            said = said.replacingOccurrences(of: ". It waits for a seal, as any change to .drift does", with: "")
+        }
+        written(said)
+    }
+
+    /// Show More of the packages waiting for a confirmation.
+    private func moreReview() {
+        guard let id = caps.done else { return }
+        do {
+            let page = try workspace.reviewPackages(census: id, offset: caps.review.count)
+            caps.review += page.unconfirmed
+            caps.reviewMore = page.more
+        } catch {
+            say("No more could be had: \(error)")
+            return
+        }
+        caps.changes += 1
+        rebuild(keepScroll: true)
+    }
+
     /// Show in Capabilities, from a requirement over one: the section,
     /// with the capability open.
     func showCapability(_ name: String) {
@@ -379,6 +420,9 @@ extension FlowConsoleTab {
             if !found.unclaimed.isEmpty {
                 views += part("caps.unclaimed", key: caps.changes) { unclaimedViews(found) }
             }
+            if !caps.review.isEmpty {
+                views += part("caps.review", key: caps.changes) { reviewViews() }
+            }
             if let quiet = found.quietSaid {
                 let key: [AnyHashable] = [caps.changes, caps.quietShown]
                 views += part("caps.quiet", key: key) { quietViews(quiet) }
@@ -388,8 +432,13 @@ extension FlowConsoleTab {
                     }
                 }
             }
-        } else if let found = caps.found, !found.unclaimed.isEmpty {
-            views += part("caps.unclaimed", key: caps.changes) { unclaimedViews(found) }
+        } else if let found = caps.found {
+            if !found.unclaimed.isEmpty {
+                views += part("caps.unclaimed", key: caps.changes) { unclaimedViews(found) }
+            }
+            if !caps.review.isEmpty {
+                views += part("caps.review", key: caps.changes) { reviewViews() }
+            }
         }
         let packagesKey: [AnyHashable] = [caps.packagesChanges, caps.packagesAsked]
         views += part("caps.packages", key: packagesKey) { packagesViews() }
@@ -544,6 +593,56 @@ extension FlowConsoleTab {
         return views
     }
 
+    /// Review: the packages drift read to reach what a requirement
+    /// holds that no person confirmed, each with what it reaches, Confirm
+    /// for each effect and Confirm All. Choosing one goes to where it is
+    /// first called.
+    private func reviewViews() -> [NSView] {
+        let width = contentWidth - 320
+        var views: [NSView] = []
+        let heading = small(CapabilitiesConsole.reviewHeading(caps.review.count, more: caps.reviewMore))
+        heading.font = .boldSystemFont(ofSize: NSFont.smallSystemFontSize)
+        register(heading, "caps.review")
+        views.append(heading)
+        views.append(smallWrapping(CapabilitiesConsole.reviewNote, width: contentWidth - 200))
+        for (number, one) in caps.review.enumerated() {
+            let key = "caps.review.\(number)"
+            let go = ClickLabel(Assertions.soft("\(one.title)  (not confirmed)"), wraps: true, width: width) { [weak self] in
+                if let first = one.first { self?.onGo(first.file, Int(first.at.line)) }
+            }
+            go.toolTip = "Its calls are said, and do not block, until a person confirms it"
+            register(go, key)
+            let detail = smallWrapping(Assertions.soft(one.detail), width: width)
+            register(detail, "\(key).detail")
+            var lines: [NSView] = [go, detail]
+            if !one.canConfirm {
+                lines.append(smallWrapping("Not in the lock as it is yet: run \(one.command)", width: width))
+            }
+            let all = button("Confirm All", "\(key).confirm") { [weak self] in
+                self?.confirmPackage(one.package, language: one.language, effects: one.effects.map(\.effect), confirm: true)
+            }
+            all.toolTip = "Vouch in .drift/effects.lock that \(one.package) reaches \(one.effects.map(\.effect).joined(separator: ", ")): calls of it that do block from then on where they break a requirement. It waits for a seal like any change to .drift."
+            all.isEnabled = one.canConfirm
+            views.append(row([column(lines), all]))
+            for (index, effect) in one.effects.enumerated() {
+                let said = smallWrapping(effect.said, width: width)
+                register(said, "\(key).effect.\(index)")
+                let confirm = button("Confirm \(effect.effect)", "\(key).effect.\(index).confirm") { [weak self] in
+                    self?.confirmPackage(one.package, language: one.language, effects: [effect.effect], confirm: true)
+                }
+                confirm.toolTip = "Vouch that \(one.package) reaches \(effect.effect), and only that"
+                confirm.isEnabled = one.canConfirm
+                views.append(row([said, confirm]))
+            }
+        }
+        if caps.reviewMore > 0 {
+            let left = small("\(caps.reviewMore) more")
+            register(left, "caps.review.more.said")
+            views.append(row([left, button("Show More", "caps.review.more") { [weak self] in self?.moreReview() }]))
+        }
+        return views
+    }
+
     /// A way: its name, where it is and who calls it, its first sites,
     /// and Why and Make This the One Way.
     private func wayViews(
@@ -659,7 +758,24 @@ extension FlowConsoleTab {
         for (index, one) in used.prefix(paged.shown).enumerated() {
             let title = label(one.title)
             register(title, "caps.package.\(index)")
-            views.append(column([title, smallWrapping(one.detail)]))
+            let detail = smallWrapping(one.detail)
+            register(detail, "caps.package.\(index).detail")
+            var parts: [NSView] = [column([title, detail])]
+            if one.canConfirm {
+                let confirm = button("Confirm", "caps.package.\(index).confirm") { [weak self] in
+                    self?.confirmPackage(one.name, language: one.language, confirm: true)
+                }
+                confirm.toolTip = "Vouch in .drift/effects.lock that \(one.name) reaches \(one.unconfirmed.joined(separator: ", ")): calls of it that do block from then on where they break a requirement. It waits for a seal like any change to .drift."
+                parts.append(confirm)
+            }
+            if one.canUnconfirm {
+                let unconfirm = button("Unconfirm", "caps.package.\(index).unconfirm") { [weak self] in
+                    self?.confirmPackage(one.name, language: one.language, confirm: false)
+                }
+                unconfirm.toolTip = "Take back what was confirmed of \(one.name) (\(one.confirmed.joined(separator: ", "))): calls of it are said, and do not block."
+                parts.append(unconfirm)
+            }
+            views.append(parts.count == 1 ? parts[0] : row(parts))
         }
         if let shownMore = paged.more {
             views.append(more(shownMore, "caps.packages.more") { [weak self] in

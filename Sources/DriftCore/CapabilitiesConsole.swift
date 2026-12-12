@@ -674,6 +674,10 @@ public enum CapabilitiesConsole {
         public var unclaimed: [Unclaimed] = []
         /// How many more there are than those said.
         public var unclaimedMore = 0
+        /// Packages waiting for a person to confirm them (`unconfirmed`),
+        /// the first five, and how many more.
+        public var unconfirmed: [Unconfirmed] = []
+        public var unconfirmedMore = 0
 
         public init(done: Bool = false, cancelled: Bool = false, phase: String = "", files: Int = 0, read: Int = 0) {
             self.done = done
@@ -685,7 +689,7 @@ public enum CapabilitiesConsole {
 
         private enum CodingKeys: String, CodingKey {
             case done, cancelled, phase, files, read, testsLeftOut, truncated, problems, capabilities
-            case unclaimed, unclaimedMore
+            case unclaimed, unclaimedMore, unconfirmed, unconfirmedMore
         }
 
         public init(from decoder: any Decoder) throws {
@@ -702,6 +706,9 @@ public enum CapabilitiesConsole {
             let unclaimed: [JSONValue] = try c.get(.unclaimed, [])
             self.unclaimed = unclaimed.compactMap { try? $0.read(as: Unclaimed.self) }
             unclaimedMore = try c.get(.unclaimedMore, 0)
+            let unconfirmed: [JSONValue] = try c.get(.unconfirmed, [])
+            self.unconfirmed = unconfirmed.compactMap { try? $0.read(as: Unconfirmed.self) }
+            unconfirmedMore = try c.get(.unconfirmedMore, 0)
         }
 
         /// Whether it is under way.
@@ -994,15 +1001,36 @@ public enum CapabilitiesConsole {
 
     // MARK: Packages
 
+    /// An effect a name of a package reaches, as drift read it.
+    public struct NameEffect: Decodable, Equatable, Sendable {
+        public var effect: String
+        /// Whether it was worked out with no link by a name alone.
+        public var certain: Bool
+        /// Whether the package uses what it reads only inside.
+        public var inside: Bool
+
+        private enum CodingKeys: String, CodingKey {
+            case effect, certain, inside
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            effect = try c.get(.effect, "")
+            certain = try c.get(.certain, false)
+            inside = try c.get(.inside, false)
+        }
+    }
+
     /// A name of a package the folder calls.
     public struct PackageName: Decodable, Equatable, Sendable {
         public var name: String
         public var calls: Int
         public var recorded: Bool
         public var unresolved: Bool
+        public var effects: [NameEffect]
 
         private enum CodingKeys: String, CodingKey {
-            case name, calls, recorded, unresolved
+            case name, calls, recorded, unresolved, effects
         }
 
         public init(from decoder: any Decoder) throws {
@@ -1011,6 +1039,7 @@ public enum CapabilitiesConsole {
             calls = try c.get(.calls, 0)
             recorded = try c.get(.recorded, false)
             unresolved = try c.get(.unresolved, false)
+            effects = try c.get(.effects, [])
         }
     }
 
@@ -1025,9 +1054,13 @@ public enum CapabilitiesConsole {
         public var reaches: [String]
         public var native: Bool
         public var names: [PackageName]
+        /// Of a package the lock records: the effects a person confirmed
+        /// of it there, by their exact names (docs/capabilities.md,
+        /// "Confirmed"). Only those block.
+        public var confirmed: [String]
 
         private enum CodingKeys: String, CodingKey {
-            case language, name, direct, version, found, how, reaches, native, names
+            case language, name, direct, version, found, how, reaches, native, names, confirmed
         }
 
         public init(from decoder: any Decoder) throws {
@@ -1041,6 +1074,7 @@ public enum CapabilitiesConsole {
             reaches = try c.get(.reaches, [])
             native = try c.get(.native, false)
             names = try c.get(.names, [])
+            confirmed = try c.get(.confirmed, [])
         }
 
         /// "fakehttp 1.2.3".
@@ -1053,8 +1087,65 @@ public enum CapabilitiesConsole {
             if native { parts.append("compiled code: effects unknown") }
             parts.append(reaches.isEmpty ? "reaches nothing" : "reaches \(reaches.joined(separator: ", "))")
             if !names.isEmpty { parts.append("\(count(names.count, "name", "names")) called") }
+            if !confirmed.isEmpty { parts.append("confirmed: \(confirmed.joined(separator: ", "))") }
+            let waiting = unconfirmed
+            if !waiting.isEmpty { parts.append("not confirmed: \(waiting.joined(separator: ", "))") }
             return parts.filter { !$0.isEmpty }.joined(separator: CapabilitiesConsole.dot)
         }
+
+        /// Of a package the lock records as drift read it: the effects
+        /// its names reach certainly, and not only inside, that no
+        /// person confirmed. Its calls that reach them are said, and
+        /// never block, until one does. What Confirm confirms.
+        public var unconfirmed: [String] {
+            guard how == "lock" else { return [] }
+            let waiting = names.flatMap(\.effects)
+                .filter { $0.certain && !$0.inside && !confirmed.contains($0.effect) }
+                .map(\.effect)
+            return Array(Set(waiting)).sorted()
+        }
+
+        /// Whether Confirm has something to confirm.
+        public var canConfirm: Bool { !unconfirmed.isEmpty }
+
+        /// Whether Unconfirm has something to take back.
+        public var canUnconfirm: Bool { how == "lock" && !confirmed.isEmpty }
+    }
+
+    /// What `flow.capabilities_confirm` and `flow.capabilities_unconfirm`
+    /// are asked for a package: every effect as the lock records it, or
+    /// those named.
+    public struct ConfirmArguments: Encodable, Equatable, Sendable {
+        public var workspace: UInt64
+        public var package: String
+        public var language: String?
+        public var effects: [String]?
+
+        public init(workspace: UInt64, package: String, language: String?, effects: [String]? = nil) {
+            self.workspace = workspace
+            self.package = package
+            self.language = language.flatMap { $0.isEmpty ? nil : $0 }
+            self.effects = effects
+        }
+
+        public init(workspace: UInt64, package: Package, effects: [String]? = nil) {
+            self.init(workspace: workspace, package: package.name, language: package.language, effects: effects)
+        }
+    }
+
+    /// What a confirmation, or one taken back, came to, in a sentence.
+    public static func confirmationSaid(_ answer: JSONValue, confirm: Bool) -> String {
+        let package = answer["package"]?.string ?? ""
+        let changed = (answer[confirm ? "added" : "removed"]?.array ?? []).compactMap(\.string)
+        if changed.isEmpty {
+            return confirm ? "\(package): nothing more to confirm" : "\(package): nothing confirmed to take back"
+        }
+        let them = changed.count == 1 ? "it" : "them"
+        var said = confirm
+            ? "\(package): confirmed \(changed.joined(separator: ", ")). Its calls that reach \(them) block from now on where they break a requirement"
+            : "\(package): took back \(changed.joined(separator: ", ")). Its calls that reach \(them) are said from now on, and do not block"
+        if answer["waits_for_seal"]?.bool == true { said += ". It waits for a seal, as any change to .drift does" }
+        return said
     }
 
     /// How a package is known, in words.
@@ -1175,8 +1266,13 @@ public enum CapabilitiesConsole {
             [
                 PackageList(
                     title: "Unrecorded",
-                    meaning: "Read where installed and not in the lock: one machine's answer, and a call through one never blocks until it is recorded.",
+                    meaning: "Read where installed and not in the lock: one machine's answer, and a call through one never blocks until it is recorded and a person confirms it.",
                     items: unrecorded + unrecordedNames
+                ),
+                PackageList(
+                    title: "Not confirmed",
+                    meaning: "Recorded in the lock as drift read them, and confirmed by no person: calls of them are said and never block. Confirm what you vouch for.",
+                    items: used.filter(\.canConfirm).map { "\($0.name): \($0.unconfirmed.joined(separator: ", "))" }
                 ),
                 PackageList(
                     title: "Unknown",
@@ -1593,6 +1689,137 @@ public enum CapabilitiesConsole {
         return "\(package) is not suggested again. Taking the census again"
     }
 
+    // MARK: Packages waiting for a confirmation
+
+    /// What is said under the list.
+    public static let reviewNote =
+        "Packages drift read to reach what a requirement holds, that no person confirmed in .drift/effects.lock: their calls are said, and never block until a person confirms them. Confirm what you vouch for; what the lock does not record yet is synced first (drift capabilities sync)."
+
+    /// An effect of a package waiting for a confirmation.
+    public struct ReviewEffect: Decodable, Equatable, Sendable {
+        public var effect: String
+        /// The capabilities a call that reaches it carries.
+        public var capabilities: [String]
+        /// The door at its end.
+        public var via: String
+        /// The names of the package called that reach it.
+        public var names: [String]
+        public var files: Int
+        public var calls: Int
+
+        private enum CodingKeys: String, CodingKey {
+            case effect, capabilities, via, names, files, calls
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            effect = try c.decode(String.self, forKey: .effect)
+            capabilities = try c.get(.capabilities, [])
+            via = try c.get(.via, "")
+            names = try c.get(.names, [])
+            files = try c.get(.files, 0)
+            calls = try c.get(.calls, 0)
+        }
+
+        /// "db, for database: pg.Client, 3 files, 5 calls".
+        public var said: String {
+            var head = effect
+            if !capabilities.isEmpty { head += ", for \(capabilities.joined(separator: ", "))" }
+            var parts: [String] = []
+            if !names.isEmpty { parts.append(names.joined(separator: ", ")) }
+            parts.append("\(count(files, "file", "files")), \(count(calls, "call", "calls"))")
+            return "\(head): \(parts.joined(separator: ", "))"
+        }
+    }
+
+    /// A package the census found waiting for a person
+    /// (`flow.capabilities_review`).
+    public struct Unconfirmed: Decodable, Equatable, Sendable {
+        public var language: String
+        public var package: String
+        public var version: String?
+        /// `lock`, or `read` where it is installed and not recorded.
+        public var how: String
+        /// Whether the lock records every name the effects are of.
+        public var recorded: Bool
+        public var effects: [ReviewEffect]
+        public var confirmed: [String]
+        public var files: Int
+        public var calls: Int
+        public var first: FirstCall?
+        /// What to run: `drift capabilities confirm pg db`.
+        public var command: String
+
+        private enum CodingKeys: String, CodingKey {
+            case language, package, version, how, recorded, effects, confirmed, files, calls, first, command
+        }
+
+        private enum FirstKeys: String, CodingKey {
+            case file, at
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            language = try c.get(.language, "")
+            package = try c.decode(String.self, forKey: .package)
+            version = try c.decodeIfPresent(String.self, forKey: .version)
+            how = try c.get(.how, "")
+            recorded = try c.get(.recorded, false)
+            effects = try c.get(.effects, [])
+            confirmed = try c.get(.confirmed, [])
+            files = try c.get(.files, 0)
+            calls = try c.get(.calls, 0)
+            if (try? c.decodeNil(forKey: .first)) == false, c.contains(.first) {
+                let f = try c.nestedContainer(keyedBy: FirstKeys.self, forKey: .first)
+                first = FirstCall(file: try f.get(.file, ""), at: try f.place(.at) ?? CapabilitiesConsole.nowhere)
+            } else {
+                first = nil
+            }
+            command = try c.get(.command, "")
+        }
+
+        /// "pg 8.11.0".
+        public var title: String { version.map { "\(package) \($0)" } ?? package }
+
+        /// How it is known, how far it is called, and what is confirmed.
+        public var detail: String {
+            var parts = [how == "lock" ? howSaid(how) : "read where it is installed, not in the lock"]
+            parts.append("\(count(files, "file", "files")), \(count(calls, "call", "calls"))")
+            if let first { parts.append("first at \(CapabilitiesConsole.whereOf(first.file, first.at))") }
+            if !confirmed.isEmpty { parts.append("confirmed: \(confirmed.joined(separator: ", "))") }
+            return parts.joined(separator: CapabilitiesConsole.dot)
+        }
+
+        /// Whether drift can confirm it as it is: the lock records it
+        /// and every name the effects are of.
+        public var canConfirm: Bool { how == "lock" && recorded && !effects.isEmpty }
+    }
+
+    /// A page of `flow.capabilities_review`.
+    public struct Review: Decodable, Equatable, Sendable {
+        public var offset: Int
+        public var unconfirmed: [Unconfirmed]
+        public var more: Int
+
+        private enum CodingKeys: String, CodingKey {
+            case offset, unconfirmed, more
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            offset = try c.get(.offset, 0)
+            let all: [JSONValue] = try c.get(.unconfirmed, [])
+            unconfirmed = all.compactMap { try? $0.read(as: Unconfirmed.self) }
+            more = try c.get(.more, 0)
+        }
+    }
+
+    /// The heading of the list: "Not confirmed: 2 packages and 4 more".
+    public static func reviewHeading(_ shown: Int, more: Int) -> String {
+        let heading = "Not confirmed: \(count(shown, "package", "packages"))"
+        return more > 0 ? "\(heading) and \(more) more" : heading
+    }
+
     // MARK: Make This the Sanctioned Way...
 
     /// What `flow.capability_point` is asked, of the caret in `file`:
@@ -1954,9 +2181,13 @@ extension ArchRules {
         public var holds: Bool
         public var uses: [Use]
         public var unrecordedPackage: String?
+        /// For a call that would break the requirement once a person
+        /// confirmed what its package reaches: what to confirm. It does
+        /// not block.
+        public var unconfirmed: Waiting?
 
         private enum CodingKeys: String, CodingKey {
-            case capability, title, shown, onlyIn, door, why, holds, unrecordedPackage
+            case capability, title, shown, onlyIn, door, why, holds, unrecordedPackage, unconfirmed
             case uses = "use"
         }
 
@@ -1971,11 +2202,18 @@ extension ArchRules {
             holds = try c.get(.holds, false)
             uses = try c.get(.uses, [])
             unrecordedPackage = try c.decodeIfPresent(String.self, forKey: .unrecordedPackage)
+            unconfirmed = try c.decodeIfPresent(Waiting.self, forKey: .unconfirmed)
         }
 
         /// The three lines `drift check` says under such a break:
-        /// `breaks:`, `why:` and `use:`.
+        /// `breaks:`, `why:` and `use:`; for one that waits for a
+        /// confirmation, `not confirmed:`, `why:` and `run:`.
         public var lines: [String] {
+            if let unconfirmed {
+                var lines = ["not confirmed: \(shown.isEmpty ? door : shown) \(unconfirmed.would(capability))", "why:    \(why)"]
+                if !unconfirmed.command.isEmpty { lines.append("run:    \(unconfirmed.command)") }
+                return lines
+            }
             let breaks = unrecordedPackage.map { "unrecorded package \($0): .drift/effects.lock does not say what it does" }
                 ?? "\(capability) (\(title)): \(shown) is called here, outside \(onlyIn.joined(separator: ", "))"
             let uses = unrecordedPackage != nil
@@ -1984,6 +2222,40 @@ extension ArchRules {
             var lines = ["breaks: \(breaks)", "why:    \(why)"]
             if !uses.isEmpty { lines.append("use:    \(uses)") }
             return lines
+        }
+    }
+
+    /// What a call waits for before it blocks: a person's confirmation
+    /// of what drift read of its package.
+    public struct Waiting: Decodable, Equatable, Sendable {
+        public var package: String
+        /// The effects to confirm, by their exact names. Empty where what
+        /// the call reaches is confirmed already and the lock does not
+        /// record the name called.
+        public var effects: [String]
+        /// Whether `.drift/effects.lock` records the name called.
+        public var recorded: Bool
+        /// What to run: `drift capabilities confirm pg db`.
+        public var command: String
+
+        private enum CodingKeys: String, CodingKey {
+            case package, effects, recorded, command
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            package = try c.get(.package, "")
+            effects = try c.get(.effects, [])
+            recorded = try c.get(.recorded, false)
+            command = try c.get(.command, "")
+        }
+
+        /// "would break 'http' if octokit net.http were confirmed", as
+        /// `drift check` says it.
+        public func would(_ capability: String) -> String {
+            effects.isEmpty
+                ? "would break '\(capability)' once .drift/effects.lock records what it calls of \(package)"
+                : "would break '\(capability)' if \(package) \(effects.joined(separator: " and ")) were confirmed"
         }
     }
 
@@ -2065,6 +2337,24 @@ extension Workspace {
     }
 
     /// Holds `capability` to one way no more (`flow.capabilities_demote`).
+    /// Confirm, or Unconfirm, what drift read of a package
+    /// (`flow.capabilities_confirm`, `flow.capabilities_unconfirm`).
+    public func confirmPackage(_ package: String, language: String?, effects: [String]? = nil, confirm: Bool) throws(EngineError) -> JSONValue {
+        let arguments = CapabilitiesConsole.ConfirmArguments(workspace: id, package: package, language: language, effects: effects)
+        return try session.run(confirm ? .flowCapabilitiesConfirm : .flowCapabilitiesUnconfirm, arguments)
+    }
+
+    /// A further page of the packages waiting for a person
+    /// (`flow.capabilities_review`).
+    public func reviewPackages(census: UInt64, offset: Int, limit: Int = 20) throws(EngineError) -> CapabilitiesConsole.Review {
+        struct Arguments: Encodable {
+            var capabilities: UInt64
+            var offset: Int
+            var limit: Int
+        }
+        return try session.run(.flowCapabilitiesReview, Arguments(capabilities: census, offset: offset, limit: limit))
+    }
+
     public func demoteCapability(_ capability: String) throws(EngineError) -> JSONValue {
         struct Arguments: Encodable {
             var workspace: UInt64
