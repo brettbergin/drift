@@ -6,7 +6,14 @@
 //! hooks the gate was installed in, and which commits of the branch
 //! checked out, made since the gate was installed, the ledger does not
 //! speak for. `--check` (or `gate check-unchecked`) checks those now,
-//! each against the commit before it, and enters what passes. It also
+//! each against the commit before it, and enters what passes.
+//!
+//! The ledger is a file whoever can commit can write, so status does
+//! not rest on it: what this branch holds that is not pushed is checked
+//! again as one change, reading nothing kept under `.git`
+//! ([`crate::gate::How::Witness`]), and a ledger that says a commit
+//! passed which does not is said to be wrong. It says which language
+//! packs the hooks read, and whether they are the installed drift's. It also
 //! counts the packages `.drift/effects.lock` records as drift read them
 //! whose effects that carry a capability no person confirmed: their
 //! calls are said, and do not block, until one does
@@ -21,7 +28,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::gate::gate_check;
+use crate::gate::{How, gate_check};
 use crate::git::Repo;
 use crate::install::{self, HOOKS, Installed};
 use crate::ledger;
@@ -34,16 +41,25 @@ pub const SCHEMA: u32 = 1;
 pub const USAGE: &str = "\
 drift gate status: is the gate in place, and what went round it.
 
-Usage: drift gate status [PATH] [--json] [--check]
+Usage: drift gate status [PATH] [--json] [--check] [--no-recheck]
        drift gate check-unchecked [PATH] [--json]
 
-  --json     the same for programs
-  --check    check the commits never checked now, each against the one
-             before it, and enter in the ledger what passes
+  --json        the same for programs
+  --check       check the commits never checked now, each against the
+                one before it, and enter in the ledger what passes
+  --no-recheck  do not check again what is not pushed: say only what
+                the ledger says (quick, and only as true as that file)
+
+What this branch holds that is not pushed is checked again each time, as
+one change, reading nothing kept under .git: the ledger and the kept
+checks are files whoever can commit can write. Status reads no
+DRIFT_PACKS, DRIFT_GRAMMARS, DRIFT_RESOURCES or DRIFT_OWNERS, as the
+hooks read none, and says which language packs the hooks read.
 
 Exit status: 0 the three hooks are drift's, their program is there, git
-runs them, and no commit of this branch made since the gate was
-installed is unchecked; 1 otherwise; 2 there is no checkout here.
+runs them, no commit of this branch made since the gate was installed
+is unchecked, and what is not pushed passes checked again; 1 otherwise;
+2 there is no checkout here.
 ";
 
 /// One hook, as it is found.
@@ -170,6 +186,97 @@ pub struct Status {
     /// Whether such a dependency blocks a commit: the folder says
     /// `[packages] unrecorded = "block"`.
     pub unrecorded_blocks: bool,
+    /// The language packs the hooks read.
+    pub resources: Reads,
+    /// How many lines of the ledger do not count here: judged with
+    /// other packs than the hooks read, or under pinned owners.
+    pub not_counted: usize,
+    /// What checking again what is not pushed came to
+    /// ([`rechecked`]); None where there is nothing not pushed, or it
+    /// was not asked for.
+    pub rechecked: Option<Rechecked>,
+    /// The variables of the environment that were set and ignored.
+    pub ignored: Vec<String>,
+    /// Whether checking again was not asked for ([`of`],
+    /// `--no-recheck`).
+    pub recheck_skipped: bool,
+}
+
+/// The language packs the gate's hooks read, as status finds them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reads {
+    /// The packs.
+    pub packs: PathBuf,
+    /// Their built grammars.
+    pub grammars: PathBuf,
+    /// `install`: where `drift gate install --packs` recorded;
+    /// `beside`: beside the program the hooks run.
+    pub from: &'static str,
+    /// Whether they are the ones beside the program the hooks run: the
+    /// installed drift's.
+    pub usual: bool,
+    /// The digest of the packs ([`crate::resources::packs_digest`]).
+    pub digest: Option<String>,
+    /// What is missing of them, if anything: the hooks then refuse
+    /// every commit they have to read.
+    pub missing: Option<String>,
+}
+
+impl Reads {
+    /// The packs' mark, as a line of the ledger carries it.
+    #[must_use]
+    pub fn mark(&self) -> String {
+        self.digest
+            .as_ref()
+            .map_or_else(|| "-".to_string(), |digest| digest[..16].to_string())
+    }
+}
+
+/// What checking again came to: the commit checked out, as one change
+/// since the last commit that is pushed or was there before the gate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rechecked {
+    /// The commit checked.
+    pub commit: String,
+    /// What it was compared with; None, nothing: all of it was new.
+    pub base: Option<String>,
+    /// How many commits that covers.
+    pub commits: usize,
+    /// The exit status of the check: 0 nothing new is broken.
+    pub exit: i32,
+    /// What the check said, when it did not pass.
+    pub said: Option<String>,
+    /// Whether the ledger had said every one of those commits was
+    /// checked.
+    pub ledger_said_checked: bool,
+}
+
+/// The language packs the hooks read: what the install recorded, or
+/// the ones beside the program the hooks run (this program, where no
+/// hook names one).
+fn reads(installed: Option<&Installed>, hooks: &[Hook]) -> Reads {
+    let program = hooks
+        .iter()
+        .filter(|hook| hook.program_present)
+        .find_map(|hook| hook.program.as_ref().map(PathBuf::from))
+        .or_else(|| std::env::current_exe().ok());
+    let recorded = installed.map(Installed::resources).unwrap_or_default();
+    let from = if recorded.packs.is_some() || recorded.grammars.is_some() {
+        "install"
+    } else {
+        "beside"
+    };
+    let found = crate::resources::find(&recorded, |_| None, program.as_deref());
+    Reads {
+        usual: program
+            .as_deref()
+            .is_some_and(|program| crate::resources::usual(&found, program)),
+        digest: crate::resources::packs_digest(&found.packs),
+        missing: found.missing(),
+        packs: found.packs,
+        grammars: found.grammars,
+        from,
+    }
 }
 
 /// What the folder at `root`'s manifests list that its lock does not
@@ -203,11 +310,7 @@ fn waiting(root: &Path) -> Option<Vec<(String, Vec<String>)>> {
         return Some(Vec::new());
     };
     let (lock, _) = drift_flow::Lock::parse(&text);
-    let resources = crate::resources::find(
-        &crate::resources::Asked::default(),
-        |name| std::env::var(name).ok(),
-        std::env::current_exe().ok().as_deref(),
-    );
+    let (resources, _) = crate::resources::of(&crate::resources::Asked::default());
     let shipped = fs::read_to_string(resources.packs.join(drift_flow::CAPABILITIES_FILE)).ok()?;
     let (capabilities, _) = drift_flow::Capabilities::parse(&shipped);
     let capabilities = match fs::read_to_string(root.join(crate::check::ASSERTIONS))
@@ -227,7 +330,7 @@ fn same(one: &Path, other: &Path) -> bool {
 
 /// The commits of the branch checked out, made since the gate was
 /// installed, that the ledger does not speak for: oldest first.
-fn unchecked(repo: &Repo, git_dir: &Path, installed: &Installed) -> Vec<Unchecked> {
+fn unchecked(repo: &Repo, git_dir: &Path, installed: &Installed, packs: &str) -> Vec<Unchecked> {
     let Ok(head) = repo.commit_of("HEAD") else {
         return Vec::new();
     };
@@ -242,7 +345,10 @@ fn unchecked(repo: &Repo, git_dir: &Path, installed: &Installed) -> Vec<Unchecke
     let Ok(commits) = ledger::listed(repo, &range) else {
         return Vec::new();
     };
-    let mut unchecked: Vec<Unchecked> = ledger::unspoken(&commits, &ledger::read(git_dir))
+    // Lines judged with other packs than the hooks read, or under
+    // pinned owners, do not speak for a commit here.
+    let entries = ledger::counting(&ledger::read(git_dir), packs);
+    let mut unchecked: Vec<Unchecked> = ledger::unspoken(&commits, &entries)
         .into_iter()
         .map(|commit| Unchecked {
             subject: repo
@@ -269,27 +375,109 @@ fn look(repo: &Repo) -> Result<Status, String> {
         .as_ref()
         .is_some_and(|installed| !same(Path::new(&installed.hooks), &hooks_dir));
     let (unrecorded, unrecorded_blocks) = new_packages(repo.root());
+    let hooks: Vec<Hook> = HOOKS.iter().map(|name| hook(&hooks_dir, name)).collect();
+    let resources = reads(installed.as_ref(), &hooks);
+    let packs = resources.mark();
+    let entries = ledger::read(&git_dir);
     Ok(Status {
         root: repo.root().to_path_buf(),
-        hooks: HOOKS.iter().map(|name| hook(&hooks_dir, name)).collect(),
+        hooks,
         hooks_dir,
         hooks_path,
         away,
         unchecked: installed
             .as_ref()
-            .map(|installed| unchecked(repo, &git_dir, installed))
+            .map(|installed| unchecked(repo, &git_dir, installed, &packs))
             .unwrap_or_default(),
         installed,
         branch: repo.git(&["symbolic-ref", "-q", "--short", "HEAD"]).ok(),
-        entries: ledger::read(&git_dir).len(),
+        not_counted: entries.len() - ledger::counting(&entries, &packs).len(),
+        entries: entries.len(),
         unconfirmed: waiting(repo.root()),
         unrecorded,
         unrecorded_blocks,
+        resources,
+        rechecked: None,
+        ignored: Vec::new(),
+        recheck_skipped: true,
     })
 }
 
-/// How the gate stands in the checkout `folder` is in: what `drift gate
-/// status` says, for a window to show.
+/// Checks again what the branch checked out holds that is not pushed
+/// and was not there before the gate: the commit checked out, as one
+/// change since the last commit that is, reading nothing kept under
+/// `.git` and entering nothing in the ledger. Where that does not pass
+/// and the ledger had said the commit was checked, the commit is listed
+/// with what its check came to: the ledger was wrong.
+fn recheck(repo: &Repo, status: &mut Status) {
+    let Some(installed) = &status.installed else {
+        return;
+    };
+    let Ok(head) = repo.commit_of("HEAD") else {
+        return;
+    };
+    let mut range = vec![head.clone()];
+    range.extend(
+        installed
+            .heads
+            .iter()
+            .filter(|commit| repo.commit_of(commit).is_ok())
+            .map(|commit| format!("^{commit}")),
+    );
+    range.extend(crate::hooks::not_refs(repo, &["refs/remotes"]));
+    let Ok(commits) = ledger::listed(repo, &range) else {
+        return;
+    };
+    if commits.is_empty() {
+        return;
+    }
+    let base = crate::hooks::left_from(&commits, &head);
+    let held = gate_check(repo, &head, base.as_deref(), How::Witness);
+    let ledger_said_checked = !commits.iter().any(|(commit, _)| {
+        status
+            .unchecked
+            .iter()
+            .any(|unchecked| &unchecked.commit == commit)
+    });
+    if !held.passed() && !status.unchecked.iter().any(|commit| commit.commit == head) {
+        status.unchecked.push(Unchecked {
+            subject: repo
+                .git(&["log", "-1", "--format=%s", &head])
+                .unwrap_or_default(),
+            commit: head.clone(),
+            checked: Some(held.exit),
+            said: Some(held.said.clone()),
+        });
+    }
+    status.rechecked = Some(Rechecked {
+        commit: head,
+        base,
+        commits: commits.len(),
+        exit: held.exit,
+        said: (!held.passed()).then_some(held.said),
+        ledger_said_checked,
+    });
+}
+
+/// How the gate stands in the checkout `folder` is in, as [`of`] says
+/// it, with what is not pushed checked again ([`Status::rechecked`]):
+/// what `drift gate status` prints. It runs the engine, and takes as
+/// long as two checks of the whole folder do.
+///
+/// # Errors
+///
+/// As [`of`].
+pub fn rechecked(folder: &Path) -> Result<Status, String> {
+    let repo = install::repo_at(Some(folder))?;
+    let mut status = look(&repo)?;
+    status.recheck_skipped = false;
+    recheck(&repo, &mut status);
+    Ok(status)
+}
+
+/// How the gate stands in the checkout `folder` is in, by the hooks
+/// and the ledger alone: quick, and only as true as the ledger is
+/// ([`rechecked`] checks again, as `drift gate status` does).
 ///
 /// # Errors
 ///
@@ -317,7 +505,9 @@ pub fn check_unchecked(folder: &Path) -> Result<Status, String> {
 fn check_now(repo: &Repo, status: &mut Status) -> Result<(), String> {
     for commit in &mut status.unchecked {
         let base = repo.first_parent(&commit.commit);
-        let held = gate_check(repo, &commit.commit, base.as_deref());
+        // Reading nothing kept: what is kept can be written by whoever
+        // made the commit round the gate.
+        let held = gate_check(repo, &commit.commit, base.as_deref(), How::Fresh);
         commit.checked = Some(held.exit);
         if !held.passed() {
             commit.said = Some(held.said);
@@ -348,10 +538,16 @@ impl Status {
                 .all(|hook| hook.state == "drift" && hook.program_present)
     }
 
-    /// Whether all is in place and nothing is unchecked.
+    /// Whether all is in place, nothing is unchecked, and what was
+    /// checked again passed.
     #[must_use]
     pub fn ok(&self) -> bool {
-        self.in_place() && self.left() == 0
+        self.in_place()
+            && self.left() == 0
+            && self
+                .rechecked
+                .as_ref()
+                .is_none_or(|again| again.exit == EXIT_CLEAN)
     }
 
     /// It as `drift gate status --json` writes it.
@@ -399,6 +595,24 @@ impl Status {
                 .map(|commit| commit.commit.clone())
                 .collect::<Vec<_>>(),
             "ledger": self.entries,
+            "ledger_not_counted": self.not_counted,
+            "resources": {
+                "packs": self.resources.packs.to_string_lossy(),
+                "grammars": self.resources.grammars.to_string_lossy(),
+                "from": self.resources.from,
+                "usual": self.resources.usual,
+                "digest": self.resources.digest,
+                "missing": self.resources.missing,
+            },
+            "rechecked": self.rechecked.as_ref().map(|again| json!({
+                "commit": again.commit,
+                "base": again.base,
+                "commits": again.commits,
+                "exit": again.exit,
+                "ledger_said_checked": again.ledger_said_checked,
+            })),
+            "recheck_skipped": self.recheck_skipped,
+            "environment_ignored": self.ignored,
             "unconfirmed_packages": self.unconfirmed.as_ref().map(Vec::len),
             "unrecorded_dependencies": self.unrecorded.len(),
             "new_packages": if self.unrecorded_blocks { "block" } else { "allow" },
@@ -424,8 +638,10 @@ impl Status {
             "drift gate: {} in {}.",
             if !self.in_place() {
                 "NOT in place"
-            } else if self.left() > 0 {
+            } else if !self.ok() {
                 "in place, and gone round"
+            } else if !self.resources.usual {
+                "in place, with language packs that are not the installed drift's"
             } else {
                 "in place"
             },
@@ -483,6 +699,35 @@ impl Status {
         if mend {
             let _ = writeln!(text, "Put it back in place: drift gate install");
         }
+        let digest = self
+            .resources
+            .digest
+            .as_ref()
+            .map_or_else(|| "unreadable".to_string(), |digest| digest[..16].to_string());
+        let _ = writeln!(
+            text,
+            "The hooks read the language packs at {} ({}; digest {digest}).",
+            self.resources.packs.display(),
+            match (self.resources.usual, self.resources.from) {
+                (true, _) => "the installed drift's".to_string(),
+                (false, "install") =>
+                    "as `drift gate install --packs` recorded: not the installed drift's"
+                        .to_string(),
+                (false, _) => "not the installed drift's".to_string(),
+            }
+        );
+        if let Some(missing) = &self.resources.missing {
+            let _ = writeln!(
+                text,
+                "They cannot be read ({missing}): the hooks refuse every commit they have to read."
+            );
+        }
+        for name in &self.ignored {
+            let _ = writeln!(
+                text,
+                "{name} is set in this environment and was ignored, as the hooks ignore it."
+            );
+        }
         let on = self
             .branch
             .as_ref()
@@ -533,6 +778,55 @@ impl Status {
             if left.iter().any(|commit| commit.checked.is_none()) {
                 let _ = writeln!(text, "Check them now: drift gate status --check");
             }
+        }
+        if self.not_counted > 0 {
+            let _ = writeln!(
+                text,
+                "{} of the ledger {} judged with other language packs than the hooks read, or \
+                 under owners pinned from outside: not counted here.",
+                match self.not_counted {
+                    1 => "1 line".to_string(),
+                    n => format!("{n} lines"),
+                },
+                if self.not_counted == 1 { "was" } else { "were" },
+            );
+        }
+        match &self.rechecked {
+            Some(again) => {
+                let since = again.base.as_ref().map_or_else(
+                    || "the first commit".to_string(),
+                    |base| base[..base.len().min(12)].to_string(),
+                );
+                let covers = match again.commits {
+                    1 => "1 commit not pushed".to_string(),
+                    n => format!("{n} commits not pushed"),
+                };
+                if again.exit == EXIT_CLEAN {
+                    let _ = writeln!(
+                        text,
+                        "Checked again now, reading nothing kept: {} ({covers}) breaks nothing new since {since}.",
+                        &again.commit[..12]
+                    );
+                } else {
+                    let _ = writeln!(
+                        text,
+                        "Checked again now, reading nothing kept: {} ({covers}) does NOT pass, compared with {since}.{}",
+                        &again.commit[..12],
+                        if again.ledger_said_checked {
+                            " And the ledger says it was checked: the ledger here is not to be trusted (docs/gate.md)."
+                        } else {
+                            ""
+                        }
+                    );
+                }
+            }
+            None if self.recheck_skipped => {
+                let _ = writeln!(
+                    text,
+                    "What is not pushed was not checked again (--no-recheck): the above is the ledger's word alone."
+                );
+            }
+            None => {}
         }
         if let Some(waiting) = self
             .unconfirmed
@@ -616,6 +910,7 @@ pub fn no_repository(why: &str) -> Value {
 pub fn main(args: &[String], check: bool) -> i32 {
     let mut check = check;
     let mut as_json = false;
+    let mut again = true;
     let mut path: Option<PathBuf> = None;
     for arg in args {
         match arg.as_str() {
@@ -625,6 +920,7 @@ pub fn main(args: &[String], check: bool) -> i32 {
             }
             "--json" => as_json = true,
             "--check" => check = true,
+            "--no-recheck" => again = false,
             other if other.starts_with('-') || path.is_some() => {
                 eprintln!("drift gate status: {other} is not an option here\n\n{USAGE}");
                 return EXIT_BAD;
@@ -647,7 +943,15 @@ pub fn main(args: &[String], check: bool) -> i32 {
             return EXIT_BAD;
         }
     };
+    // Status speaks for the gate: it reads the packs the hooks read,
+    // and nothing of the kind from the environment.
+    let ignored = install::as_gate(&repo.common_dir().unwrap_or_default());
+    eprint!(
+        "{}",
+        crate::resources::ignored_said("drift gate status", &ignored)
+    );
     let found = look(&repo).and_then(|mut status| {
+        status.ignored = ignored.iter().map(|(name, _)| (*name).to_string()).collect();
         if check {
             check_now(&repo, &mut status)?;
             for commit in &status.unchecked {
@@ -655,6 +959,19 @@ pub fn main(args: &[String], check: bool) -> i32 {
                     eprintln!("drift gate: commit {}:", &commit.commit[..12]);
                     eprint!("{said}");
                 }
+            }
+        }
+        if again {
+            status.recheck_skipped = false;
+            recheck(&repo, &mut status);
+            if let Some(Rechecked {
+                commit,
+                said: Some(said),
+                ..
+            }) = &status.rechecked
+            {
+                eprintln!("drift gate: commit {}, checked again:", &commit[..12]);
+                eprint!("{said}");
             }
         }
         Ok(status)

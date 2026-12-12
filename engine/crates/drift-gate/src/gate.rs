@@ -22,8 +22,9 @@ pub const USAGE: &str = "\
 drift gate: hold every commit of a repository to its assertions.
 
 Usage: drift gate install [PATH] [--if-missing block|allow] [--program FILE]
+                          [--packs DIR] [--grammars DIR]
        drift gate uninstall [PATH]
-       drift gate status [PATH] [--json] [--check]
+       drift gate status [PATH] [--json] [--check] [--no-recheck]
        drift gate check-unchecked [PATH]
        drift gate init [PATH] [--choose KIND=PLACE]... [--dry-run]
        drift gate seal [PATH] [--init] [--key FILE] [--yes] ...
@@ -33,9 +34,11 @@ Usage: drift gate install [PATH] [--if-missing block|allow] [--program FILE]
                      reference-transaction, pre-push), beside any there
   uninstall          take them out, and put back what was there
   status             whether the hooks are in place and drift's, whether
-                     git is pointed at other hooks, and which commits of
-                     this branch were never checked; exit 0 when all is
-                     in place and nothing is unchecked, else 1
+                     git is pointed at other hooks, which language packs
+                     the hooks read, and which commits of this branch
+                     were never checked; what is not pushed is checked
+                     again, whatever the ledger says; exit 0 when all is
+                     in place and nothing is unchecked or broken, else 1
   status --check     check those commits now, and enter what passes
   check-unchecked    the same as status --check
   init               show how the folder does each thing today, and
@@ -100,13 +103,38 @@ pub fn seal_check(repo: &Repo, commit: &str, base: Option<&str>) -> Option<Held>
     }
 }
 
+/// How the gate checks a commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    /// As the hold does: what `pre-commit` kept as passed a moment ago
+    /// is taken, and what a base was found to break is read where it
+    /// is kept.
+    Kept,
+    /// Reading nothing that is kept under `.git`, nor the store of what
+    /// was found in files: every file is read through. What `pre-push`
+    /// and `drift gate status` do, since what is kept there can be
+    /// written by whoever can commit.
+    Fresh,
+    /// As [`How::Fresh`], and what passes is not entered in the ledger:
+    /// how `drift gate status` looks again at what the ledger says
+    /// passed, without adding to what it is looking at.
+    Witness,
+}
+
+/// The packs this process's checks read, by their mark
+/// ([`crate::resources::packs_mark`]).
+#[must_use]
+pub fn packs_mark() -> String {
+    crate::resources::packs_mark(&crate::resources::of(&crate::resources::Asked::default()).0.packs)
+}
+
 /// Holds `commit` to the gate: is it let through, compared with `base`
 /// (None: nothing before it, all it breaks is new)? What passes is
-/// entered in the ledger.
+/// entered in the ledger, with what judged it.
 ///
 /// This is the one place the gate decides about a commit. The hooks
-/// (`reference-transaction`, `pre-push`), `gate status --check`, and
-/// nothing else call it.
+/// (`reference-transaction`, `pre-push`), `gate status`, and nothing
+/// else call it.
 ///
 /// The seal is asked about first: a commit whose `.drift/flow.toml`,
 /// `.drift/accepted.toml`, or `.drift/owners` is not sealed by an owner
@@ -115,9 +143,13 @@ pub fn seal_check(repo: &Repo, commit: &str, base: Option<&str>) -> Option<Held>
 /// with the seal's own report. So a commit that takes the assertions
 /// out altogether is refused too, where they were sealed.
 #[must_use]
-pub fn gate_check(repo: &Repo, commit: &str, base: Option<&str>) -> Held {
+pub fn gate_check(repo: &Repo, commit: &str, base: Option<&str>, how: How) -> Held {
+    let packs = packs_mark();
     let entered = || {
-        if let Err(why) = ledger::enter(repo, commit, base) {
+        if how == How::Witness {
+            return;
+        }
+        if let Err(why) = ledger::enter(repo, commit, base, &ledger::Judged::by_gate(&packs)) {
             eprintln!("drift gate: the ledger could not be written: {why}");
         }
     };
@@ -136,16 +168,19 @@ pub fn gate_check(repo: &Repo, commit: &str, base: Option<&str>) -> Held {
             said: String::new(),
         };
     }
-    // The same tree, compared with the same commit and held to the same
-    // assertions, passed a moment ago as what was staged (`pre-commit`):
-    // the engine is not started again for it.
-    if let (Ok(tree), Ok(git_dir)) = (repo.tree_of(commit), repo.common_dir())
+    // The same tree, compared with the same commit, held to the same
+    // assertions and read by the same packs, passed a moment ago as
+    // what was staged (`pre-commit`): the engine is not started again
+    // for it.
+    if how == How::Kept
+        && let (Ok(tree), Ok(git_dir)) = (repo.tree_of(commit), repo.common_dir())
         && cache::passed(&cache::passed_entry(
             &git_dir,
             &tree,
             base,
             &cache::assertions_of(repo, commit, ""),
             "",
+            &packs,
         ))
     {
         entered();
@@ -159,6 +194,7 @@ pub fn gate_check(repo: &Repo, commit: &str, base: Option<&str>) -> Held {
         commit: Some(commit.to_string()),
         base: base.map(str::to_string),
         no_base: base.is_none(),
+        fresh: how != How::Kept,
         ..Options::default()
     };
     match check::run(&options) {

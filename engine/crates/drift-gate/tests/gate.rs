@@ -120,7 +120,12 @@ fn a_clean_commit_passes_and_is_entered_in_the_ledger() {
         .collect();
     assert_eq!(line.len(), 6, "{line:?}");
     assert_eq!(line[1], before, "the commit it was compared with");
-    assert_eq!(line[2].len(), 16, "a hash of the assertions held: {line:?}");
+    // A hash of the assertions held, and the mark of the packs that
+    // read it (tests/quiet.rs holds it to the packs' digest).
+    let judged: Vec<&str> = line[2].split('.').collect();
+    assert_eq!(judged.len(), 2, "{line:?}");
+    assert_eq!(judged[0].len(), 16, "a hash of the assertions held: {line:?}");
+    assert_eq!(judged[1].len(), 16, "the packs that read it: {line:?}");
     assert_eq!(line[3], env!("CARGO_PKG_VERSION"));
     assert!(line[4].ends_with('Z') && line[4].contains('T'), "{line:?}");
     assert_eq!(line[5], "pass");
@@ -819,10 +824,22 @@ fn a_gate_whose_program_is_gone_blocks_and_says_how_to_mend_it() {
     assert_eq!(status.code, 1, "{status:?}");
     assert_eq!(status.json()["hooks"][1]["program_present"], json!(false));
 
-    // One on the search path is run in its place.
-    let bin = repo.top().join("bin");
+    // One on the search path is run in its place, and reads the packs
+    // beside itself, as an installed drift has them: a hook takes none
+    // from the environment.
+    let bin = repo.top().join("prefix/bin");
     fs::create_dir_all(&bin).unwrap();
     fs::copy(env!("CARGO_BIN_EXE_drift-check"), bin.join("drift-check")).unwrap();
+    let share = repo.top().join("prefix/share/drift");
+    fs::create_dir_all(&share).unwrap();
+    #[cfg(unix)]
+    for (from, to) in [("packs", "packs"), ("build/grammars", "grammars")] {
+        std::os::unix::fs::symlink(
+            fs::canonicalize(common::checkout().join(from)).unwrap(),
+            share.join(to),
+        )
+        .unwrap();
+    }
     let path = format!(
         "{}:{}",
         bin.display(),
@@ -1006,7 +1023,27 @@ fn reverting_the_commit_that_fixed_a_break_is_refused() {
 
 #[test]
 fn what_pre_commit_checked_is_not_checked_again_for_the_commit_made_of_it() {
-    let repo = gated(APP_CHECKED);
+    // The hooks read grammars recorded at install, which this test
+    // can take away: a hook takes none from the environment, so
+    // `DRIFT_GRAMMARS` could not say it.
+    let repo = committed(APP_CHECKED);
+    let grammars = repo.beside("resources").join("grammars");
+    fs::create_dir_all(&grammars).unwrap();
+    for entry in fs::read_dir(common::checkout().join("build/grammars"))
+        .unwrap()
+        .flatten()
+    {
+        if entry.path().is_file() {
+            fs::copy(entry.path(), grammars.join(entry.file_name())).unwrap();
+        }
+    }
+    let grammars = fs::canonicalize(&grammars).unwrap();
+    let away = grammars.with_file_name("away");
+    let recorded = grammars.to_string_lossy().into_owned();
+    let ran = repo.check(&["gate", "install", "--grammars", &recorded]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let gone = || fs::rename(&grammars, &away).unwrap();
+    let back = || fs::rename(&away, &grammars).unwrap();
     let cache = repo.root().join(".git/drift/check-cache");
     let passes = || {
         fs::read_dir(&cache)
@@ -1018,24 +1055,28 @@ fn what_pre_commit_checked_is_not_checked_again_for_the_commit_made_of_it() {
             })
             .unwrap_or(0)
     };
-    // With the packs gone, a commit cannot be checked: the engine is
-    // needed, and the hold refuses what it cannot check.
-    let nowhere = [("DRIFT_PACKS", "/nonexistent/packs")];
+    // With the grammars gone, a commit cannot be checked: the engine
+    // is needed, and the hold refuses what it cannot check.
+    let nowhere: [(&str, &str); 0] = [];
     repo.write("notes.py", "def notes():\n    return 1\n");
     repo.git(&["add", "-A"]);
     let before = head(&repo);
     let args = ["commit", "-q", "--no-verify", "-m", "notes"];
+    gone();
     let ran = repo.try_git_in(&repo.root(), &args, &nowhere);
     assert_ne!(ran.code, 0, "{ran:?}");
     assert_eq!(head(&repo), before);
     assert_eq!(passes(), 0);
+    back();
 
     // What is staged is checked, as pre-commit checks it, and passes.
-    let staged = repo.check(&["--staged", "--base", "HEAD"]);
+    let staged = repo.check(&["--staged", "--base", "HEAD", "--grammars", &recorded]);
     assert_eq!(staged.code, 0, "{staged:?}");
     assert_eq!(passes(), 1);
-    // The commit made of it is the same tree against the same commit:
-    // the hold lets it through without the engine, and enters it.
+    // The commit made of it is the same tree against the same commit,
+    // read by the same packs: the hold lets it through without the
+    // engine, and enters it.
+    gone();
     let ran = repo.try_git_in(&repo.root(), &args, &nowhere);
     assert_eq!(ran.code, 0, "{ran:?}");
     let made = head(&repo);
@@ -1048,6 +1089,7 @@ fn what_pre_commit_checked_is_not_checked_again_for_the_commit_made_of_it() {
     let ran = repo.try_git_in(&repo.root(), &args, &nowhere);
     assert_ne!(ran.code, 0, "{ran:?}");
     assert_eq!(head(&repo), made);
+    back();
 
     // What is staged and breaks an assertion is not kept as passed.
     repo.write("app.py", APP);

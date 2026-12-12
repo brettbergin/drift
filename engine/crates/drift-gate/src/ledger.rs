@@ -3,20 +3,29 @@
 //! for each commit the gate let through. A line is only ever added:
 //!
 //! ```text
-//! <commit> <base, or -> <assertions> <drift's version> <when> pass
+//! <commit> <base, or -> <judged by> <drift's version> <when> pass
 //! ```
 //!
 //! `base` is the commit it was compared with (`-`: none, all of it was
-//! new), and `assertions` a hash of the `.drift/flow.toml` and
-//! `.drift/accepted.toml` it was held to. A line speaks for its commit
+//! new). `judged by` is what it was held to and what read it, with
+//! dots between: a hash of the `.drift/flow.toml` and
+//! `.drift/accepted.toml`; the first 16 digits of the digest of the
+//! language packs ([`crate::resources::packs_digest`]); and `pinned`
+//! where the owners whose seal counted were pinned from outside
+//! (`--owners`, `DRIFT_OWNERS`). A drift before this one wrote the hash
+//! alone, and reads a line of this one as it read its own. A line speaks for its commit
 //! and for the commits that came with it since its base: a rebase or a
 //! pull moves a branch over several commits at once, and the check of
 //! where it lands is the check of them all. A commit on a branch that
 //! no line speaks for got there round the gate.
 //!
 //! The ledger is a file in the working copy's `.git`: it says what this
-//! gate saw, to whoever asks honestly. It is not proof, and CI does not
-//! read it (docs/gate.md).
+//! gate saw, to whoever asks honestly. It is not proof: whoever can
+//! commit can add a line. So a line judged with other packs than the
+//! gate's, or under pinned owners, does not count for the gate
+//! ([`Entry::counts`]); `drift gate status` and `pre-push` check what
+//! is not pushed again whatever the lines say; and CI does not read it
+//! (docs/gate.md).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -38,6 +47,11 @@ pub struct Entry {
     pub base: Option<String>,
     /// A hash of the assertions it was held to.
     pub assertions: String,
+    /// The packs that read it, by the first 16 digits of their digest;
+    /// None in a line of a drift that did not say.
+    pub packs: Option<String>,
+    /// Whether the owners whose seal counted were pinned from outside.
+    pub pinned: bool,
     /// The drift that checked it.
     pub drift: String,
     /// When, RFC 3339 in UTC.
@@ -65,10 +79,16 @@ pub fn read(git_dir: &Path) -> Vec<Entry> {
             let [commit, base, assertions, drift, at, result] = words.as_slice() else {
                 return None;
             };
+            let mut judged = assertions.split('.');
+            let assertions = judged.next().unwrap_or_default();
+            let packs = judged.next().map(str::to_string);
+            let pinned = judged.any(|word| word == "pinned");
             Some(Entry {
                 commit: (*commit).to_string(),
                 base: (*base != "-").then(|| (*base).to_string()),
-                assertions: (*assertions).to_string(),
+                assertions: assertions.to_string(),
+                packs,
+                pinned,
                 drift: (*drift).to_string(),
                 at: (*at).to_string(),
                 result: (*result).to_string(),
@@ -77,16 +97,76 @@ pub fn read(git_dir: &Path) -> Vec<Entry> {
         .collect()
 }
 
-/// Whether the ledger holds `commit` as checked. It reads the file and
-/// asks git nothing: this is what a hook does first.
+/// What judged a commit: the packs that read it, and whether its
+/// owners were pinned from outside.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Judged {
+    /// The packs, by [`crate::resources::packs_mark`].
+    pub packs: String,
+    /// Whether the owners whose seal counted were pinned from outside.
+    pub pinned: bool,
+}
+
+impl Judged {
+    /// As the gate judges: by the packs `packs` marks, under no pin.
+    #[must_use]
+    pub fn by_gate(packs: &str) -> Self {
+        Self {
+            packs: packs.to_string(),
+            pinned: false,
+        }
+    }
+}
+
+impl Entry {
+    /// Whether the line was written by this drift: then it says which
+    /// packs judged the commit.
+    fn ours(&self) -> bool {
+        self.drift == drift_kernel::version() && self.packs.is_some()
+    }
+
+    /// Whether the line counts for a gate whose packs are `packs`
+    /// ([`crate::resources::packs_mark`]): never under pinned owners;
+    /// a line of this drift, only with the gate's packs; a line of
+    /// another drift, as it stands (what that drift read is not known
+    /// here, and what is not pushed is checked again).
+    #[must_use]
+    pub fn counts(&self, packs: &str) -> bool {
+        !self.pinned && (!self.ours() || self.packs.as_deref() == Some(packs))
+    }
+
+    /// Whether the line says this drift, with the gate's packs and
+    /// under no pin, let its commit through: what the hold takes as
+    /// already checked.
+    #[must_use]
+    pub fn by_this_gate(&self, packs: &str) -> bool {
+        self.result == "pass"
+            && !self.pinned
+            && self.ours()
+            && self.packs.as_deref() == Some(packs)
+    }
+}
+
+/// The lines of `entries` that count for a gate whose packs are
+/// `packs` ([`Entry::counts`]).
 #[must_use]
-pub fn holds(git_dir: &Path, commit: &str) -> bool {
-    fs::read_to_string(path(git_dir)).is_ok_and(|text| {
-        text.lines().any(|line| {
-            line.strip_prefix(commit)
-                .is_some_and(|rest| rest.starts_with(' ') && rest.ends_with(" pass"))
-        })
-    })
+pub fn counting(entries: &[Entry], packs: &str) -> Vec<Entry> {
+    entries
+        .iter()
+        .filter(|entry| entry.counts(packs))
+        .cloned()
+        .collect()
+}
+
+/// Whether the ledger holds `commit` as let through by this drift with
+/// the packs `packs` marks, under no pin ([`Entry::by_this_gate`]). It
+/// reads the file and asks git nothing: this is what a hook does
+/// first.
+#[must_use]
+pub fn holds(git_dir: &Path, commit: &str, packs: &str) -> bool {
+    read(git_dir)
+        .iter()
+        .any(|entry| entry.commit == commit && entry.by_this_gate(packs))
 }
 
 /// A hash of the assertions a check holds to: the two files' text.
@@ -105,24 +185,35 @@ pub fn assertions_of(repo: &Repo, commit: &str) -> String {
     assertions_hash(&text(ASSERTIONS), &text(ACCEPTED))
 }
 
-/// Enters `commit` as let through, compared with `base`. A commit
-/// already entered against the same base is not entered twice.
+/// Enters `commit` as let through, compared with `base`, judged as
+/// `judged` says. A commit already entered against the same base and
+/// judged the same by this drift is not entered twice.
 ///
 /// # Errors
 ///
 /// When the ledger cannot be written.
-pub fn enter(repo: &Repo, commit: &str, base: Option<&str>) -> Result<(), String> {
+pub fn enter(
+    repo: &Repo,
+    commit: &str,
+    base: Option<&str>,
+    judged: &Judged,
+) -> Result<(), String> {
     let git_dir = repo.common_dir()?;
-    if read(&git_dir)
-        .iter()
-        .any(|entry| entry.commit == commit && entry.base.as_deref() == base)
-    {
+    if read(&git_dir).iter().any(|entry| {
+        entry.commit == commit
+            && entry.base.as_deref() == base
+            && entry.ours()
+            && entry.packs.as_deref() == Some(judged.packs.as_str())
+            && entry.pinned == judged.pinned
+    }) {
         return Ok(());
     }
     let line = format!(
-        "{commit} {} {} {} {} pass\n",
+        "{commit} {} {}.{}{} {} {} pass\n",
         base.unwrap_or("-"),
         assertions_of(repo, commit),
+        judged.packs,
+        if judged.pinned { ".pinned" } else { "" },
         drift_kernel::version(),
         now()
     );
@@ -152,7 +243,11 @@ pub fn enter_checked(report: &crate::output::Report) {
     };
     if fs::canonicalize(repo.root()).is_ok_and(|top| top == folder) {
         let base = report.base.as_ref().and_then(|base| base.commit.as_deref());
-        if let Err(why) = enter(&repo, commit, base) {
+        let judged = Judged {
+            packs: report.packs.mark(),
+            pinned: report.seal.pinned,
+        };
+        if let Err(why) = enter(&repo, commit, base, &judged) {
             eprintln!("drift check: the ledger could not be written: {why}");
         }
     }
@@ -274,6 +369,8 @@ mod tests {
             commit: commit.into(),
             base: base.map(str::to_string),
             assertions: "0".into(),
+            packs: None,
+            pinned: false,
             drift: "0".into(),
             at: "0".into(),
             result: "pass".into(),
@@ -314,6 +411,48 @@ mod tests {
         assert!(unspoken(&all, &[entry("d", None)]).is_empty());
         // A line for a commit that is not listed speaks for none here.
         assert_eq!(unspoken(&all, &[entry("z", None)]), ["d", "c", "b"]);
+    }
+
+    #[test]
+    fn a_line_counts_by_what_judged_it() {
+        let git_dir =
+            std::env::temp_dir().join(format!("drift-gate-ledger-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&git_dir);
+        fs::create_dir_all(git_dir.join("drift")).unwrap();
+        let version = drift_kernel::version();
+        fs::write(
+            path(&git_dir),
+            format!(
+                "a - 00ff 0.1.60 2026-12-09T10:00:00Z pass\n\
+                 b a 00ff.aaaa {version} 2026-12-09T10:00:00Z pass\n\
+                 c b 00ff.bbbb {version} 2026-12-09T10:00:00Z pass\n\
+                 d c 00ff.aaaa.pinned {version} 2026-12-09T10:00:00Z pass\n\
+                 e d 00ff.aaaa 0.0.1 2026-12-09T10:00:00Z pass\n\
+                 not a line\n"
+            ),
+        )
+        .unwrap();
+        let entries = read(&git_dir);
+        assert_eq!(entries.len(), 5);
+        assert_eq!(entries[1].assertions, "00ff");
+        assert_eq!(entries[1].packs.as_deref(), Some("aaaa"));
+        assert!(entries[3].pinned && !entries[1].pinned);
+        // For the list of what was checked: a line of another drift as
+        // it stands; a line of this one only with the gate's packs;
+        // none under a pin.
+        let counted: Vec<String> = counting(&entries, "aaaa")
+            .into_iter()
+            .map(|entry| entry.commit)
+            .collect();
+        assert_eq!(counted, ["a", "b", "e"]);
+        // For the hold: only what this drift judged with these packs.
+        let held: Vec<bool> = ["a", "b", "c", "d", "e", "z"]
+            .iter()
+            .map(|commit| holds(&git_dir, commit, "aaaa"))
+            .collect();
+        assert_eq!(held, [false, true, false, false, false, false]);
+        assert!(holds(&git_dir, "c", "bbbb"));
+        let _ = fs::remove_dir_all(&git_dir);
     }
 
     #[test]
