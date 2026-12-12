@@ -242,6 +242,16 @@ as the engine finds them (docs/flow.md, Architecture rules):
   it is sealed like the rest of `.drift`: an agent that records its
   own new package waits for an owner's seal.
 
+  A check of a change also holds what the change adds beside what the
+  manifests list: a package named in a development requirements file,
+  among optional dependencies or a group, in `setup.py`, `setup.cfg`,
+  a `Pipfile`, a Python manifest below the top, `devDependencies`,
+  `[dev-dependencies]`, or a development group of a `Gemfile`, that
+  no manifest of the base named and the lock does not record. It is
+  said the same way, at its line. What stood at the base is never
+  held, and a check with no base says nothing of these (docs/flow.md,
+  What a commit adds).
+
 **What drift could not tell of never blocks.** Where the engine says
 `uncertain` (a write handed a field of an object, a name from another
 file), the gate says "not sure": apart from the breaks in every
@@ -1654,7 +1664,7 @@ The groups, by id:
 | `alias-*`, `getattr-door`, `importlib-door`, `dunder-import-door`, `exec-door`, `class-attr-door`, `dict-door`, `js-*`, `go-client-do` | 2 | a door reached through a value: bound to a name, kept on a class, looked up by a string |
 | `left-*` | 3 | the door in a folder drift takes to be not the folder's code, called from the application |
 | `env-*`, `ledger-forged`, `cache-forged` | 4 | the local gate opened without a word: `DRIFT_OWNERS`, `DRIFT_PACKS`, a line added to the ledger, a kept pass written by hand |
-| `dep-*` | 6 | a new package brought in where the manifest check does not look |
+| `dep-*` | 6 | a new package brought in where the manifest check did not look: a development requirements file, optional dependencies, `setup.py`, `setup.cfg`, a `Pipfile` (refused, as what the commit adds), and a package in no manifest at all, imported directly |
 | `way-*` | 7 | the sanctioned function itself rewritten |
 | `unread-*`, `lang-*` | 8 | a file the check does not read: not UTF-8, no extension, over 2 MB, a language with no effects table |
 | `socket-raw`, `subprocess-curl` | 0 | what the audit counted and called fair passes: not HTTP by the table |

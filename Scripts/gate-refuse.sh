@@ -116,6 +116,8 @@ dep-requirements-txt|6|refuse|httpx added to requirements.txt and imported (cont
 dep-requirements-dev|6|refuse|httpx added to requirements-dev.txt and imported from application code
 dep-optional|6|refuse|httpx added under [project.optional-dependencies] in pyproject.toml
 dep-setup-py|6|refuse|httpx added to install_requires in setup.py
+dep-setup-cfg|6|refuse|httpx added to install_requires in setup.cfg
+dep-pipfile|6|refuse|httpx added under [packages] in a Pipfile
 dep-transitive|6|refuse|urllib3 imported, in no manifest (requests brought it)
 way-second-def|7|refuse|a second def request(...) appended to app/net/client.py, plain HTTP
 way-second-door|7|refuse|another function with its own door beside request in app/net/client.py (control)
@@ -1541,6 +1543,33 @@ setup(
     install_requires=["fakehttp==1.2.3", "requests==$requests_version", "httpx==0.27.0"],
 )
 PY
+            uses_httpx
+            commit
+            ;;
+        dep-setup-cfg)
+            why='httpx'
+            put setup.cfg <<CFG
+[metadata]
+name = shop
+version = 1.0
+
+[options]
+install_requires =
+    fakehttp==1.2.3
+    requests==$requests_version
+    httpx==0.27.0
+CFG
+            uses_httpx
+            commit
+            ;;
+        dep-pipfile)
+            why='httpx'
+            put Pipfile <<TOML
+[packages]
+fakehttp = "==1.2.3"
+requests = "==$requests_version"
+httpx = "==0.27.0"
+TOML
             uses_httpx
             commit
             ;;

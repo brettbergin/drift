@@ -1928,12 +1928,13 @@ matches names (`PyYAML`, `pyyaml`, `py_yaml`), by the entry's name or
 by what it was installed as (`distributions`).
 
 The manifests, and of each the program's direct dependencies, not
-what only its development or tests need:
+what only its development or tests need (that is held only as a commit
+adds it: What a commit adds, below):
 
 | Language | Manifests | Counted | Not counted |
 |---|---|---|---|
-| JavaScript | each `package.json` at the top and up to three folders in | `dependencies`, `optionalDependencies` | `devDependencies`, `peerDependencies`; a folder (`file:`, `link:`, `workspace:`, `portal:`, a path) |
-| Python | at the top: `pyproject.toml`, `requirements*.txt`, `requirements/*.txt` | `[project] dependencies`, `[tool.poetry.dependencies]`, each requirement | optional dependencies, groups and extras; a requirements file whose name says dev, test, lint, docs, ci or typing; a path or a URL that names no package; `uv.lock` and `poetry.lock` are not read |
+| JavaScript | each `package.json` at the top and up to three folders in | `dependencies`, `optionalDependencies` | `devDependencies`, `peerDependencies` (but as a commit adds one: What a commit adds, below); a folder (`file:`, `link:`, `workspace:`, `portal:`, a path) |
+| Python | at the top: `pyproject.toml`, `requirements*.txt`, `requirements/*.txt` | `[project] dependencies`, `[tool.poetry.dependencies]`, each requirement | optional dependencies, groups and extras, a requirements file whose name says dev, test, lint, docs, ci or typing, `setup.py`, `setup.cfg`, `Pipfile`, and a manifest below the top (each but as a commit adds one, below); a path or a URL that names no package; `uv.lock` and `poetry.lock` are not read |
 | Go | each `go.mod` at the top and up to three folders in | each `require` | `// indirect`, `tool`, a module the folder holds, one replaced by a folder |
 | Rust | the top's `Cargo.toml`, its workspace's members, and the crates of the folder its path dependencies name | `[dependencies]`, `[build-dependencies]`, and those of each `[target.*]`, by the name code writes (`serde-json` as `serde_json`) | `[dev-dependencies]`; a crate of the folder |
 | Ruby | the top's `Gemfile` and `Gemfile.lock` | each gem of the `Gemfile`, and each of the lock's `DEPENDENCIES` | a gem only in the development or test group, or in an optional one; one from a folder (`path:`, `PATH`); one that is Ruby's own, a default or a bundled gem (`json`, `net-http`), whose constants are the runtime's whatever the lock says |
@@ -1958,6 +1959,61 @@ starts with nothing unrecorded but what is installed nowhere.
 at its line; `flow.lock_write` says what is still not recorded once
 written; `drift gate status` counts them. The call-level check of a
 requirement over capabilities (`no_unrecorded`) is as it was.
+
+### What a commit adds
+
+A package named in a manifest beside what the table above counts is a
+new package too, where a commit adds it: a check of a change (`drift
+check --staged`, `--commit`, `--base`, the gate's hooks) breaks `New
+packages are recorded` at its line when
+
+- a manifest of the tree checked names it, in a place that is not
+  counted (the table below),
+- no manifest of the commit it is compared with named it, counted or
+  not, by its language and its name, wherever it stood, and
+- the lock does not record it.
+
+It is the same lookup, made twice: the manifests' text now, the
+manifests' text at the base (read from git), and the lock's. Nothing
+is installed, read or run, and no name of any package is known to
+drift.
+
+| Language | Named, and counted only as a commit adds it |
+|---|---|
+| JavaScript | `devDependencies`, `peerDependencies` |
+| Python, at the top | a requirements file whose name says dev, test, lint, docs, ci or typing; in `pyproject.toml`: `[project.optional-dependencies]`, `[dependency-groups]`, `[build-system] requires`, `[tool.poetry.group.*.dependencies]`, `[tool.poetry.dev-dependencies]`, `[tool.uv] dev-dependencies`, `[tool.pdm.dev-dependencies]` (not the project named for its own extras, `shop[http]`); `setup.py`: the strings written out in `install_requires=`, `extras_require=`, `setup_requires=`, `tests_require=`; `setup.cfg`: those of `[options]` and each extra of `[options.extras_require]`; `Pipfile`: `[packages]` and `[dev-packages]`, but a `path` |
+| Python, up to three folders in | all of the above, and `requirements*.txt`, `requirements/*.txt`, `[project] dependencies` and `[tool.poetry.dependencies]` there |
+| Rust | `[dev-dependencies]`, and those of each `[target.*]`, but a crate of the folder |
+| Ruby | a gem only in the development or test group, or in an optional one, but one from a folder |
+
+What stood is not held against the folder. A development group as it
+was when the folder was adopted breaks nothing, in any check; a line
+whose version changes adds no name; a name moved from one manifest to
+another is not added. `drift check` of a folder with nothing to
+compare with (no `--staged`, `--commit` or `--base`; the first commit
+of all; `--no-base`), the editor, `drift gate status` and `sync` do not
+count these: only what the table of the section above counts is listed
+there. So an added package is recorded by `drift capabilities sync`
+once the folder's code imports it and it is installed, as any package
+the code uses is, or by `drift capabilities record NAME --none`, which
+finds its language in these manifests too.
+
+What this does not see:
+
+- **What is worked out.** A `setup.py` whose requirements are a name,
+  a call, or a file it reads names nothing: the file is read as text
+  and never run. `environment.yml` (conda), `uv.lock`, `poetry.lock`
+  and `Pipfile.lock` are not read.
+- **A package in no manifest**, there because another brought it, and
+  imported directly: no manifest's text says it. That is held at the
+  import, not here.
+- **A package named long ago and first imported now.** A development
+  package that stood at adoption and is imported from application code
+  by a later commit adds no name to a manifest. That, too, is the
+  import's to hold.
+- **Go's `// indirect` lines**, which a change of one direct module
+  rewrites by the dozen, and a manifest under a folder that is not the
+  program's (above).
 
 ## A folder's own rules: .drift/flow.toml
 

@@ -126,8 +126,8 @@ pub use lookalike::{
     Lookalike, MOST_TRIVIAL, ROWS, SHAPE_WEIGHT, THRESHOLD, capability_lookalikes, score,
 };
 pub use manifests::{
-    Dependency, NEW_PACKAGES, NewPackage, dependencies, dependencies_on_disk, is_manifest,
-    new_package_breaks, unrecorded_dependencies,
+    Dependency, NEW_PACKAGES, Named, NewPackage, added_packages, dependencies,
+    dependencies_on_disk, is_manifest, named, new_package_breaks, unrecorded_dependencies,
 };
 pub use packages::{
     Asked as PackagesAsked, Binding, ClassOutline, ClassRead, Environment, Got, Held, Located,

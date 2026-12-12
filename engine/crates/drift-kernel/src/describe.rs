@@ -1785,7 +1785,7 @@ const ALL: &[Described] = &[
             opt(
                 "language",
                 STRING,
-                "Their language (`javascript`, `python`, `go`, `rust`, `ruby`). Left out, the language of the manifest that lists each; where manifests of two languages list it, the one whose entry the lock lacks.",
+                "Their language (`javascript`, `python`, `go`, `rust`, `ruby`). Left out, the language of the manifest that names each, listed or beside what is listed (docs/flow.md, What a commit adds); where manifests of two languages list it, the one whose entry the lock lacks.",
             ),
             opt(
                 "none",
