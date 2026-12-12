@@ -688,3 +688,20 @@ effect = "db"
 module = "SQLite3::Database"
 names = ["new", "open"]
 native = true
+
+# --- what a door can be lost through -----------------------------------
+
+# What takes a constant in by a name it is handed, and what runs text
+# as code. They are no doors and have no effect: where one names a
+# constant that holds doors with a string or a symbol written out
+# (`Object.const_get("Net::HTTP")`), the constant is taken in there;
+# where the name is worked out as the program runs, or text is run,
+# drift cannot tell what is reached, and says so
+# (docs/capabilities.md, "Mentions of a door").
+[[load]]
+module = ""
+names = ["const_get"]
+
+[[run]]
+module = ""
+names = ["eval"]

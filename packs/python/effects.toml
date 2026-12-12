@@ -731,3 +731,32 @@ effect = "db"
 module = "duckdb"
 names = ["connect"]
 native = true
+
+# ---- what a door can be lost through ----
+
+# What takes a module in by a name it is handed, and what runs text as
+# code. They are no doors and have no effect: where one names a module
+# that holds doors with strings written out
+# (`importlib.import_module("http.client")`), the module is taken in
+# there; where the name is worked out as the program runs, or text is
+# run, drift cannot tell what is reached, and says so
+# (docs/capabilities.md, "Mentions of a door").
+[[load]]
+module = "importlib"
+names = ["import_module", "__import__"]
+
+[[load]]
+module = ""
+names = ["__import__"]
+
+[[load]]
+module = "builtins"
+names = ["__import__"]
+
+[[run]]
+module = ""
+names = ["exec", "eval"]
+
+[[run]]
+module = "builtins"
+names = ["exec", "eval"]

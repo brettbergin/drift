@@ -92,6 +92,10 @@ pub struct Catalog {
     /// The runtime's doors: what the pack's `effects.toml` says, and
     /// not its `flow.toml`.
     pub effects: Vec<Door>,
+    /// What takes a module in by a name it is handed, or runs text as
+    /// code: what the pack's `effects.toml` says (`[[load]]`,
+    /// `[[run]]`).
+    pub loaders: Vec<crate::effects::Loader>,
     /// Where a stranger's data comes in.
     pub sources: Vec<Rule>,
     /// Where it must not reach unchecked.
@@ -440,6 +444,7 @@ impl Catalog {
             spaces: file.spaces,
             globals: file.globals,
             effects: Vec::new(),
+            loaders: Vec::new(),
             sources: rules("source", file.sources)?,
             sinks: rules("sink", file.sinks)?,
             marks: rules("mark", file.marks)?,

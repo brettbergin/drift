@@ -26,6 +26,10 @@ use crate::link;
 use crate::own;
 use crate::{Call, Function, Import, Place};
 
+pub use mentions::{Loader, Marked, Mention, MentionKind, UseAs, held_said};
+
+#[path = "effects_mentions.rs"]
+mod mentions;
 #[path = "effects_ruby.rs"]
 mod ruby;
 #[path = "effects_rust.rs"]
@@ -126,6 +130,10 @@ pub struct Door {
 pub struct Effects {
     /// Its doors, in the order it writes them.
     pub doors: Vec<Door>,
+    /// What takes a module in by a name handed to it, or runs text as
+    /// code (`[[load]]`, `[[run]]`): no doors, and what a door can be
+    /// lost through ([`Mention`]).
+    pub loaders: Vec<Loader>,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +169,17 @@ struct DoorFile {
 struct EffectsFile {
     #[serde(default, rename = "door")]
     doors: Vec<DoorFile>,
+    #[serde(default, rename = "load")]
+    loads: Vec<LoaderFile>,
+    #[serde(default, rename = "run")]
+    runs: Vec<LoaderFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoaderFile {
+    module: String,
+    names: Vec<String>,
 }
 
 /// `module` without the `.*` or `::*` it ends in, if it ends in one:
@@ -313,7 +332,31 @@ impl Effects {
                 Err(why) => problems.push(why),
             }
         }
-        (Self { doors }, problems)
+        let mut loaders = Vec::new();
+        for (runs, files) in [(false, file.loads), (true, file.runs)] {
+            for loader in files {
+                let names: Vec<String> = loader
+                    .names
+                    .iter()
+                    .map(|name| name.trim().to_string())
+                    .filter(|name| !name.is_empty())
+                    .collect();
+                if names.is_empty() {
+                    problems.push(format!(
+                        "what {} of {} has no names: it would find nothing",
+                        if runs { "runs text" } else { "takes a module in" },
+                        loader.module.trim()
+                    ));
+                    continue;
+                }
+                loaders.push(Loader {
+                    module: loader.module.trim().to_string(),
+                    names,
+                    runs,
+                });
+            }
+        }
+        (Self { doors, loaders }, problems)
     }
 }
 
@@ -515,6 +558,16 @@ pub struct Use {
     /// (`os.environ["X"] = v`).
     #[serde(default)]
     pub whole: bool,
+    /// Where it is written: what is done with what it names
+    /// ([`UseAs`]). What a mention of a door that is called is told
+    /// by ([`Mention`]).
+    #[serde(default, skip_serializing_if = "UseAs::is_value")]
+    pub how: UseAs,
+    /// A name looked up in it by a string written out, where one is:
+    /// `"HTTPSConnection"` of `getattr(http.client, "HTTPSConnection")`,
+    /// `get` of `https["get"]` and of `Net::HTTP.send(:get, uri)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 /// One name of a door, made ready.
@@ -537,6 +590,9 @@ enum Kind {
     Call { args: Option<usize> },
     /// A mention, and whether a value is put in it ([`Use::put`]).
     Use { put: bool },
+    /// A door that is called, named and not called ([`Mention`]):
+    /// whatever a call of it would be handed.
+    Named,
 }
 
 impl Named {
@@ -547,6 +603,7 @@ impl Named {
                 !self.writes && self.args.is_none_or(|wanted| args == Some(wanted))
             }
             Kind::Use { put } => self.uses && self.writes == put,
+            Kind::Named => !self.uses,
         }
     }
 }
@@ -578,6 +635,8 @@ pub(crate) struct Doors {
     any_uses: bool,
     /// How a call is told to be one.
     told: Told,
+    /// What a door can be named through, and not called ([`Mention`]).
+    named: mentions::Named,
 }
 
 /// What says which door a call of one file is.
@@ -937,9 +996,10 @@ struct Hit<'a> {
 impl Doors {
     /// `doors` made ready, with `globals` the names of the object
     /// every global name is a member of.
-    pub(crate) fn new(doors: &[Door], globals: &[String]) -> Self {
+    pub(crate) fn new(doors: &[Door], loaders: &[Loader], globals: &[String]) -> Self {
         let mut ready = Self {
             globals: globals.to_vec(),
+            named: mentions::Named::new(doors, loaders),
             ..Self::default()
         };
         for door in doors {
@@ -1037,11 +1097,6 @@ impl Doors {
             && self.whole.is_empty()
             && self.further.is_empty()
             && self.typed.is_empty()
-    }
-
-    /// Whether any door is one by a mention.
-    pub(crate) fn any_uses(&self) -> bool {
-        self.any_uses
     }
 
     /// The door that `full`, a name written out from its module, is
@@ -1171,7 +1226,7 @@ impl Doors {
         };
         let (named, name, names) = match kind {
             Kind::Call { .. } => (fit(chain)?, chain, None),
-            Kind::Use { .. } => {
+            Kind::Use { .. } | Kind::Named => {
                 // The most of it that is a door.
                 let mut end = chain.len();
                 loop {
@@ -1199,7 +1254,22 @@ impl Doors {
     /// out.
     fn imported_hit(&self, full: &str, short: usize, long: usize, kind: Kind) -> Option<Hit<'_>> {
         let how = EffectHow::Import;
-        if matches!(kind, Kind::Use { .. }) {
+        if matches!(kind, Kind::Use { .. } | Kind::Named) {
+            // A name of a module every name of which is a door, all
+            // of it.
+            if matches!(kind, Kind::Named)
+                && self.by_name(full, kind).is_none()
+                && let Some((named, module, name)) = self.of_whole(full, kind)
+            {
+                return Some(Hit {
+                    door: named,
+                    module,
+                    name,
+                    names: None,
+                    how,
+                    sure: true,
+                });
+            }
             // The most of it that is a door: `os.environ` of
             // `os.environ.get`.
             let mut end = full.len();
@@ -1437,6 +1507,10 @@ impl Doors {
         }
         let called = found.len();
         for used in uses {
+            // What an import holds is no mention.
+            if used.how == UseAs::Import {
+                continue;
+            }
             // A call found already is the one place.
             if found[..called]
                 .iter()
@@ -1660,24 +1734,26 @@ fn put_in(after: &str) -> (bool, bool) {
 pub(crate) fn uses(
     doors: &Doors,
     mut captured: Vec<Range<usize>>,
-    skipped: &[Range<usize>],
+    marked: &Marked,
     imports: &[Import],
     text: &str,
 ) -> Vec<Use> {
+    let skipped = &marked.skipped;
     captured.sort_by_key(|bytes| (bytes.start, std::cmp::Reverse(bytes.end)));
     captured.dedup();
     let mut found: Vec<Use> = Vec::new();
+    let mut judged: Option<usize> = None;
     for bytes in captured {
-        if bytes.len() > MOST_USE_BYTES
-            || found
-                .last()
-                .is_some_and(|had| had.bytes.start == bytes.start)
-            || skipped
-                .iter()
-                .any(|skip| skip.start <= bytes.start && bytes.end <= skip.end)
-        {
+        // The longest chain that starts in one place is the one
+        // judged, whether or not it is kept.
+        if bytes.len() > MOST_USE_BYTES || judged == Some(bytes.start) {
             continue;
         }
+        // What an import holds is no mention of a door whose mention
+        // is its effect; it is where a door is imported by name.
+        let imported = skipped
+            .iter()
+            .any(|skip| skip.start <= bytes.start && bytes.end <= skip.end);
         let (Some(before), Some(after), Some(written)) = (
             text.get(..bytes.start),
             text.get(bytes.end..),
@@ -1694,6 +1770,7 @@ pub(crate) fn uses(
         let Some(written) = chain(written) else {
             continue;
         };
+        judged = Some(bytes.start);
         // One that a value is put in, or that is deleted, is not
         // read.
         let mut near = after.len().min(MOST_USE_BYTES);
@@ -1706,13 +1783,16 @@ pub(crate) fn uses(
                 rest.is_empty() || !rest.ends_with(|c: char| c.is_ascii() && word(c as u8))
             })
         });
+        let (how, key) = marked.how(&bytes, imported, before, after, put && whole);
         let used = Use {
             written,
             bytes,
             put,
             whole,
+            how,
+            key,
         };
-        if doors.mentions(&used, imports) {
+        if (!imported && doors.mentions(&used, imports)) || doors.may_name(&used, imports) {
             found.push(used);
         }
     }
