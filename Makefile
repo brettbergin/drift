@@ -30,7 +30,7 @@ TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugin
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
 .PHONY: engine build test gate-e2e gate-refuse app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
-	release release-key publish check-update grammars pack-types feature notices icons cask-check \
+	release release-key publish check-update grammars pack-types feature notices icons cask-check action-check \
 	linux linux-run linux-test linux-lint linux-smoke linux-gate-check linux-check linux-bench linux-install linux-dist linux-flatpak \
 	linux-update-check
 
@@ -101,6 +101,13 @@ gate-e2e: grammars
 gate-refuse: grammars
 	$(CARGO) build $(CARGO_FLAGS) --release -p drift-gate
 	Scripts/gate-refuse.sh engine/target/release/drift-check
+
+# The drift-check action's choice of release (docs/gate.md, In CI): the
+# one the folder's seal records. Runs anywhere; with a debug drift-check
+# it reads a real seal too, made with a key it throws away.
+action-check:
+	$(CARGO) build $(CARGO_FLAGS) -p drift-gate --bin drift-check
+	Scripts/action-pin-check.sh engine/target/debug/drift-check
 
 # build/drift.app, release and debug.
 app:

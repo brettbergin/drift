@@ -1833,13 +1833,28 @@ jobs:
         with:
           fetch-depth: 0
       - uses: brettbergin/drift/.github/actions/drift-check@v0.1.51
-        with:
-          version: 0.1.51
 ```
 
-Put the release you use where `0.1.51` is, in both places. Then make
+Put the release whose action you use where `0.1.51` is. Then make
 it required: Settings > Rules > Rulesets, a ruleset for the default
 branch, Require status checks to pass, and add `drift-check`.
+
+**Which drift-check runs** is the release the folder's seal records
+(`drift = "..."` in `.drift/seal`: The pin), so CI checks with the
+drift the owners sealed with and moves to another when an owner seals
+with it, in the pull request that carries the seal. Only a folder
+whose seal records none (one from before the pin, `--no-pin`, or no
+seal) gets the newest release. `version: 0.1.51` names one outright,
+and a drift whose packs are not the seal's then refuses (exit 2);
+`version: latest` asks for the newest whatever the seal says.
+
+The line is read from the head as text, before any seal is verified,
+and that chooses nothing an owner did not: it is under the seal's
+signature, so the release it names refuses a head that rewrote it; a
+release from before the pin does not read a pinned seal at all; an
+earlier seal put back whole is stale by its number; and what is no
+release's number is refused before anything is downloaded
+(`pinned-version.sh` beside the action; `make action-check` holds it).
 
 The action (`.github/actions/drift-check/action.yml`) downloads that
 release's `drift-check` for the runner, checks it against the
@@ -1850,7 +1865,12 @@ drift-check check . --commit <head> --base <base>
 ```
 
 with the pull request's head and base. `fetch-depth: 0` is needed: it
-looks for where the head left the base. What that one command holds:
+looks for where the head left the base. It runs with
+`DRIFT_FLOW_STORE=off` (What is kept between checks): every file is
+read through, so what an earlier run or another job on a shared
+runner kept has no say, and with `DRIFT_OWNERS`, `DRIFT_PACKS`,
+`DRIFT_GRAMMARS` and `DRIFT_RESOURCES` unset. What that one command
+holds:
 
 - **Breaks**: what the head breaks that the commit where it left the
   base does not. A break put in by one commit of the pull request and
@@ -1865,7 +1885,7 @@ looks for where the head left the base. What that one command holds:
 
 | Input | Default | |
 |---|---|---|
-| `version` | `latest` | The release whose `drift-check` runs. `latest` is the newest release that has one. Pin it. |
+| `version` | `pinned` | The release whose `drift-check` runs. `pinned` is the one the folder's seal records, and the newest release only where it records none; a number is that release; `latest` is the newest release that has one, whatever the seal says. |
 | `base` | the pull request's base; for a push, where the branch was | What the head is compared with. |
 | `owners` | none | A file of the owners whose seal counts, outside the checkout. |
 | `strict` | `false` | `--strict`: a check that stopped at a bound fails (exit 3). |
@@ -1875,7 +1895,8 @@ looks for where the head left the base. What that one command holds:
 | `sha256` | none | The SHA-256 the tarball must have, for a pinned version. |
 
 Its outputs are `exit` (Exit status, above), `sarif` (the file, written
-whether or not it is uploaded), and `program`. What the check said is
+whether or not it is uploaded), `program`, `version` (the release
+that ran), and `version-from` (`seal`, `input`, or `latest`). What the check said is
 in the job's summary.
 
 Pinned owners, and SARIF in code scanning:
@@ -1894,7 +1915,6 @@ Pinned owners, and SARIF in code scanning:
         run: printf '%s\n' "$OWNERS" >"$RUNNER_TEMP/owners"
       - uses: brettbergin/drift/.github/actions/drift-check@v0.1.51
         with:
-          version: 0.1.51
           owners: ${{ runner.temp }}/owners
           sarif-upload: true
 ```
@@ -1918,7 +1938,9 @@ Two commands after the download. `HEAD` is the commit to hold and
 `BASE` the branch it merges into, in a clone with its history:
 
 ```sh
-version=0.1.51
+# The release the seal records (The pin); name one where it records none.
+version=$(sed -n 's/^drift = "\(.*\)"$/\1/p' .drift/seal)
+version=${version:-0.1.51}
 name=drift-check-$version-linux-$(uname -m).tar.gz
 url=https://github.com/brettbergin/drift/releases/download/v$version
 curl -fsSLO "$url/$name"
@@ -1926,6 +1948,7 @@ curl -fsSLO "$url/$name.sha256"
 sha256sum -c "$name.sha256"
 tar -xzf "$name"
 
+export DRIFT_FLOW_STORE=off
 drift-check/drift-check --commit "$HEAD" --base "$BASE"
 drift-check/drift-check --commit "$HEAD" --base "$BASE" --format sarif >drift-check.sarif || true
 ```
