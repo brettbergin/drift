@@ -546,3 +546,95 @@ fn a_capability_break_says_breaks_why_and_use() {
     );
     assert!(arch::capability_lines(&progress, "shop/other.py", at).is_empty());
 }
+
+#[test]
+fn a_package_the_lock_records_waits_for_a_person_to_confirm_it() {
+    let packages: Packages = serde_json::from_value(json!({
+        "done": true, "phase": "done", "locked": true,
+        "packages": [
+            {"language": "python", "name": "fakehttp", "direct": true, "version": "1.2.3",
+             "how": "lock", "reaches": ["env", "net.http"],
+             "names": [{"name": "fakehttp.get", "calls": 1, "recorded": true, "effects": [
+                 {"effect": "env", "certain": true, "via": "os.environ"},
+                 {"effect": "net.http", "certain": true, "via": "http.client.HTTPConnection"},
+                 {"effect": "env", "certain": false, "via": "os.getenv", "inside": true},
+             ]}]},
+            {"language": "javascript", "name": "pg", "direct": true, "version": "8.11.0",
+             "how": "lock", "reaches": ["net.raw"], "confirmed": ["net.raw"],
+             "names": [{"name": "pg.Client", "calls": 2, "recorded": true, "effects": [
+                 {"effect": "net.raw", "certain": true, "via": "net.connect"},
+             ]}]},
+            {"language": "python", "name": "crowd", "direct": true, "how": "lock",
+             "reaches": ["proc"],
+             "names": [{"name": "crowd.pair", "calls": 1, "recorded": true, "effects": [
+                 {"effect": "proc", "certain": false, "via": "subprocess.run"},
+             ]}]},
+            {"language": "python", "name": "wrapper", "direct": true, "how": "read",
+             "reaches": ["net.http"],
+             "names": [{"name": "wrapper.fetch", "calls": 1, "recorded": false, "effects": [
+                 {"effect": "net.http", "certain": true, "via": "http.client.HTTPConnection"},
+             ]}]},
+            {"language": "python", "name": "vendor", "direct": true, "how": "declared",
+             "reaches": ["db"], "names": []},
+        ],
+        "unrecorded": ["wrapper"],
+    }))
+    .unwrap();
+    let [fakehttp, pg, crowd, wrapper, vendor] = &packages.packages[..] else {
+        panic!("five packages");
+    };
+    // Recorded, and confirmed by nobody: what it reaches certainly, and
+    // not only inside, waits.
+    assert_eq!(fakehttp.unconfirmed(), ["env", "net.http"]);
+    assert!(fakehttp.can_confirm() && !fakehttp.can_unconfirm());
+    assert!(
+        fakehttp.detail().ends_with("not confirmed: env, net.http"),
+        "{}",
+        fakehttp.detail()
+    );
+    // Confirmed already: it may be taken back.
+    assert!(pg.unconfirmed().is_empty());
+    assert!(!pg.can_confirm() && pg.can_unconfirm());
+    assert!(
+        pg.detail().ends_with("confirmed: net.raw"),
+        "{}",
+        pg.detail()
+    );
+    // A guess has nothing to confirm; a package read and not recorded
+    // is recorded first; a declared one is a person's already.
+    for package in [crowd, wrapper, vendor] {
+        assert!(!package.can_confirm(), "{}", package.name);
+        assert!(!package.can_unconfirm(), "{}", package.name);
+    }
+    let lists = packages.lists();
+    let titles: Vec<&str> = lists.iter().map(|list| list.title).collect();
+    assert_eq!(titles, ["Unrecorded", "Not confirmed"]);
+    assert_eq!(lists[1].items, ["fakehttp: env, net.http"]);
+    assert_eq!(
+        confirm_args(7, fakehttp),
+        json!({"workspace": 7, "package": "fakehttp", "language": "python"})
+    );
+    assert_eq!(
+        confirmation_said(
+            &json!({"package": "fakehttp", "added": ["env", "net.http"],
+                    "confirmed": ["env", "net.http"], "written": true, "waits_for_seal": true}),
+            true
+        ),
+        "fakehttp: confirmed env, net.http. Its calls that reach them block from now on where they break a requirement. It waits for a seal, as any change to .drift does"
+    );
+    assert_eq!(
+        confirmation_said(
+            &json!({"package": "pg", "removed": ["net.raw"], "confirmed": [],
+                    "written": true, "waits_for_seal": false}),
+            false
+        ),
+        "pg: took back net.raw. Its calls that reach it are said from now on, and do not block"
+    );
+    assert_eq!(
+        confirmation_said(
+            &json!({"package": "pg", "added": [], "confirmed": ["net.raw"], "written": false}),
+            true
+        ),
+        "pg: nothing more to confirm"
+    );
+}
