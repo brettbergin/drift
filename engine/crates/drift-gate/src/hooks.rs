@@ -12,16 +12,23 @@
 //!   commit the gate has not let through, the commit is checked; a
 //!   break makes this exit non-zero, and git leaves every ref of the
 //!   transaction where it was.
-//! - `pre-push` checks what is about to leave that the gate never
-//!   checked.
+//! - `pre-push` checks what is about to leave: every time, reading
+//!   nothing kept under `.git`, whatever the ledger says of it. A line
+//!   of the ledger is a note of what a check found, and whoever can
+//!   commit can write one.
 //!
 //! A hook only reads the repository (and adds to the ledger): it moves
 //! no ref, so it never sets itself off.
+//!
+//! A hook takes neither its owners, its language packs, nor its store
+//! of findings from the environment of whoever commits
+//! ([`crate::resources::as_gate`]): each such variable that is set is
+//! said on standard error, and ignored.
 
 use std::io::Read as _;
 
 use crate::check::{self, ASSERTIONS, Options, Unreadable};
-use crate::gate::{Held, gate_check, seal_check};
+use crate::gate::{Held, How, gate_check, seal_check};
 use crate::git::Repo;
 use crate::output::Format;
 use crate::owners::OWNERS;
@@ -50,18 +57,28 @@ fn stdin() -> String {
 /// The checkout the hook was run in. git runs a hook at the top of the
 /// working copy.
 fn here(hook: &str) -> Result<Repo, i32> {
-    install::repo_at(None).map_err(|why| {
+    let repo = install::repo_at(None).map_err(|why| {
         eprintln!(
             "drift gate ({hook}): {why}\n\
              drift gate ({hook}): refused, since nothing could be checked. `drift gate uninstall` takes the gate out."
         );
         EXIT_BAD
-    })
+    })?;
+    // From here on this process is the gate: what the environment of
+    // whoever commits says of owners, packs, and findings is said and
+    // ignored, and the packs are the ones the install recorded or the
+    // ones beside this program.
+    let ignored = install::as_gate(&repo.common_dir().unwrap_or_default());
+    eprint!(
+        "{}",
+        crate::resources::ignored_said(&format!("drift gate ({hook})"), &ignored)
+    );
+    Ok(repo)
 }
 
 /// What every branch, here and of a remote, is at: each as `^<hash>`,
 /// for a list of commits that leaves out what they hold.
-fn not_refs(repo: &Repo, of: &[&str]) -> Vec<String> {
+pub(crate) fn not_refs(repo: &Repo, of: &[&str]) -> Vec<String> {
     let mut args = vec!["for-each-ref", "--format=^%(objectname)"];
     args.extend_from_slice(of);
     repo.git(&args)
@@ -74,7 +91,7 @@ fn not_refs(repo: &Repo, of: &[&str]) -> Vec<String> {
 /// Where a list of commits (each with its parents) was left from, going
 /// back from `tip` by first parents: the first commit not in the list.
 /// None when the list goes back to a first commit.
-fn left_from(commits: &[(String, Vec<String>)], tip: &str) -> Option<String> {
+pub(crate) fn left_from(commits: &[(String, Vec<String>)], tip: &str) -> Option<String> {
     let mut at = tip;
     loop {
         let Some((_, parents)) = commits.iter().find(|(commit, _)| commit == at) else {
@@ -166,16 +183,19 @@ fn reference_transaction(args: &[String]) -> i32 {
         Err(exit) => return exit,
     };
     let git_dir = repo.common_dir().unwrap_or_default();
+    let packs = crate::gate::packs_mark();
     let mut passed: Vec<&str> = Vec::new();
     for (old, new, name) in moves {
         // Already let through, a moment ago for another ref.
         if passed.contains(&new) {
             continue;
         }
-        // Let through before, by the ledger: its check is not made
-        // again, and its seal is still asked about (below), for whose
-        // keys count depends on where this branch is.
-        let entered = ledger::holds(&git_dir, new);
+        // Let through before by this drift with these packs, by the
+        // ledger: its check is not made again, and its seal is still
+        // asked about (below), for whose keys count depends on where
+        // this branch is. A line of another drift, of other packs, or
+        // under pinned owners is not taken: the commit is checked.
+        let entered = ledger::holds(&git_dir, new, &packs);
         // What git hands over as the old value is what the caller
         // said to expect, and all zeros when it said nothing (`git
         // update-ref <ref> <new>`): where the branch is, is asked.
@@ -208,7 +228,7 @@ fn reference_transaction(args: &[String]) -> i32 {
                 said: String::new(),
             })
         } else {
-            gate_check(&repo, new, base.as_deref())
+            gate_check(&repo, new, base.as_deref(), How::Kept)
         };
         if held.passed() {
             passed.push(new);
@@ -226,7 +246,8 @@ fn reference_transaction(args: &[String]) -> i32 {
     EXIT_CLEAN
 }
 
-/// `pre-push`: what is about to leave that the gate never checked.
+/// `pre-push`: what is about to leave, checked now whatever the ledger
+/// says of it, and reading nothing kept under `.git`.
 fn pre_push() -> i32 {
     let input = stdin();
     let repo = match here("pre-push") {
@@ -234,7 +255,7 @@ fn pre_push() -> i32 {
         Err(exit) => return exit,
     };
     let git_dir = repo.common_dir().unwrap_or_default();
-    let entries = ledger::read(&git_dir);
+    let entries = ledger::counting(&ledger::read(&git_dir), &crate::gate::packs_mark());
     // Commits that were here before the gate are not asked about.
     let before: Vec<String> = install::installed(&git_dir)
         .map(|installed| installed.heads)
@@ -273,33 +294,46 @@ fn pre_push() -> i32 {
                 return EXIT_BAD;
             }
         };
-        let unchecked = ledger::unspoken(&commits, &entries);
-        if unchecked.is_empty() {
+        if commits.is_empty() {
             continue;
         }
+        let unchecked = ledger::unspoken(&commits, &entries);
         let base = match &theirs {
             Some(theirs) => repo.merge_base(theirs, &tip),
             None => left_from(&commits, &tip),
         };
         let listed: Vec<&str> = unchecked.iter().map(|commit| short(commit)).collect();
-        let count = match unchecked.len() {
+        let count = |n: usize| match n {
             1 => "1 commit".to_string(),
             n => format!("{n} commits"),
         };
-        let held = gate_check(&repo, &tip, base.as_deref());
+        // Checked now, as one change since what the remote has: a line
+        // of the ledger is not taken for it, and nothing kept is read.
+        let held = gate_check(&repo, &tip, base.as_deref(), How::Fresh);
         if !held.passed() {
             eprint!("{}", held.said);
-            eprintln!(
-                "drift gate (pre-push): {count} of {local} were never checked by the gate here: {}.",
-                listed.join(", ")
-            );
+            if unchecked.is_empty() {
+                eprintln!(
+                    "drift gate (pre-push): the ledger says every commit of {local} about to leave was checked, and checking {} now does not pass: the ledger here is not to be trusted (docs/gate.md).",
+                    short(&tip)
+                );
+            } else {
+                eprintln!(
+                    "drift gate (pre-push): {} of {local} were never checked by the gate here: {}.",
+                    count(unchecked.len()),
+                    listed.join(", ")
+                );
+            }
             eprintln!("drift gate (pre-push): nothing was pushed.");
             return EXIT_BLOCKED;
         }
-        eprintln!(
-            "drift gate (pre-push): {count} of {local} were never checked by the gate here ({}); checked now, nothing new is broken.",
-            listed.join(", ")
-        );
+        if !unchecked.is_empty() {
+            eprintln!(
+                "drift gate (pre-push): {} of {local} were never checked by the gate here ({}); checked now, nothing new is broken.",
+                count(unchecked.len()),
+                listed.join(", ")
+            );
+        }
     }
     EXIT_CLEAN
 }

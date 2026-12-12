@@ -1,0 +1,20 @@
+# What the engine's crates are held to by drift's own gate (docs/gate.md,
+# drift's own repository). The rules over what the code does are in the
+# repository's own .drift; this folder is here because a folder's
+# packages are read from the Cargo.toml at its top.
+#
+# A change to this file or to effects.lock counts only once an owner
+# has sealed it: drift gate seal engine
+
+# The apps Flow's tests read are not the engine's own code, and their
+# manifests are not its dependencies.
+ignore = [
+    "crates/drift-flow/tests/apps/**",
+    "crates/drift-gate/tests/fixtures/**",
+]
+
+# Dependencies (AGENTS.md; docs/PLAN.md, section 5): a crate that
+# effects.lock does not record is refused at its line of Cargo.toml.
+# After adding its line to the plan's table: drift capabilities sync engine
+[packages]
+unrecorded = "block"

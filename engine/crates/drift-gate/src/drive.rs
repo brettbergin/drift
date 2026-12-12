@@ -36,6 +36,10 @@ pub struct Found {
     /// it: null for a folder with no effects lock, whose packages
     /// are not read by a check. Nothing breaks by it.
     pub packages: Value,
+    /// What the check left out, as `arch.poll` says it: how many
+    /// files by each rule, each of them, and each held though a name
+    /// alone would leave it out.
+    pub left_out: Value,
     /// How many files the folder has, and how many were read.
     pub files: u64,
     /// How long listing the folder took, and checking it.
@@ -54,11 +58,14 @@ fn run(engine: &mut Engine, name: &str, args: Value) -> Result<Value, String> {
 /// the store the apps keep it in (`flow.store`), so that a check reads
 /// through only the files no drift has read before: or where
 /// `DRIFT_FLOW_STORE` says, or nowhere if it says `off`. A store that
-/// cannot be opened is said and done without.
+/// cannot be opened is said and done without. In a hook of the gate's
+/// only `off` is taken from the environment.
 pub fn keep_findings(engine: &mut Engine) {
-    let args = match std::env::var("DRIFT_FLOW_STORE") {
-        Ok(off) if off == "off" => return,
-        Ok(path) if !path.is_empty() => json!({"path": path}),
+    // The gate takes no store from the environment of whoever commits
+    // (crate::resources::as_gate): only that there be none.
+    let args = match crate::resources::environment("DRIFT_FLOW_STORE") {
+        Some(off) if off == "off" => return,
+        Some(path) if !path.is_empty() => json!({"path": path}),
         _ => json!({}),
     };
     if let Err(why) = run(engine, "flow.store", args) {
@@ -121,6 +128,25 @@ pub fn check_reading(
     kept: bool,
     packages_too: bool,
 ) -> Result<Found, String> {
+    check_tree(resources, root, kept, packages_too, false)
+}
+
+/// [`check_reading`], with `whole` when `root` is a tree written out
+/// of git (what is staged, a commit): every file in it is one git
+/// holds, so each is read, also one an ignore file names. git ignores
+/// nothing it holds, and a file added though `.gitignore` names its
+/// path (`git add -f`) is in the commit like any other.
+///
+/// # Errors
+///
+/// As [`check`].
+pub fn check_tree(
+    resources: &Resources,
+    root: &Path,
+    kept: bool,
+    packages_too: bool,
+    whole: bool,
+) -> Result<Found, String> {
     let mut engine = Engine::new();
     run(
         &mut engine,
@@ -132,7 +158,11 @@ pub fn check_reading(
         keep_findings(&mut engine);
     }
     let started = Instant::now();
-    let opened = run(&mut engine, "workspace.open", json!({"path": root}))?;
+    let opened = run(
+        &mut engine,
+        "workspace.open",
+        json!({"path": root, "whole": whole}),
+    )?;
     let workspace = opened["id"]
         .as_u64()
         .ok_or("workspace.open gave no folder")?;
@@ -147,7 +177,11 @@ pub fn check_reading(
         .as_u64()
         .ok_or("arch.start gave no check")?;
     run(&mut engine, "arch.wait", json!({"check": check}))?;
-    let mut polled = run(&mut engine, "arch.poll", json!({"check": check}))?;
+    let mut polled = run(
+        &mut engine,
+        "arch.poll",
+        json!({"check": check, "left_out": true}),
+    )?;
     let checking = started.elapsed();
     let config = run(&mut engine, "flow.config", json!({"workspace": workspace}))?;
     // Only a folder that has a lock: without one what a package
@@ -189,6 +223,7 @@ pub fn check_reading(
         problems: strings(&polled["problems"]),
         config,
         packages,
+        left_out: polled["left_out"].take(),
         files: polled["files"].as_u64().unwrap_or(0),
         listing,
         checking,

@@ -139,7 +139,20 @@ pub struct Locked {
     /// reaches one of these may block. What drift read of it and
     /// nobody confirmed is said, and never blocks.
     pub confirmed: Vec<String>,
+    /// The files of the folder's own code that import it, from the
+    /// folder, in order, as they were when the lock was written: the
+    /// places it is held to where the folder holds its imports
+    /// (`[packages] imports`, `crate::imports`). None where the lock
+    /// does not say: one written before, one of a folder that does not
+    /// hold its imports, or a package imported in more files than are
+    /// written down ([`MOST_PLACES`]). It is then held to no place.
+    pub imported_in: Option<Vec<String>>,
 }
+
+/// The most files a package is imported in for the lock to write them
+/// down: one imported in more is the folder's everyday material, held
+/// to no place.
+pub const MOST_PLACES: usize = 8;
 
 impl Locked {
     /// Whether it is the entry of the package `name` of `language`, as
@@ -244,6 +257,7 @@ struct PackageFile {
     #[serde(default, rename = "name_used")]
     names: Vec<NameFile>,
     confirmed: Option<Vec<String>>,
+    imported_in: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -407,6 +421,15 @@ fn checked(package: PackageFile, layout: u32) -> Result<Locked, String> {
         effects: sorted(package.effects),
         names,
         confirmed: sorted(package.confirmed.unwrap_or_default()),
+        imported_in: package.imported_in.map(|places| {
+            sorted(
+                places
+                    .iter()
+                    .map(|place| place.trim().trim_start_matches("./").to_string())
+                    .filter(|place| !place.is_empty())
+                    .collect(),
+            )
+        }),
     };
     // Written before there were confirmations, and sealed as it is:
     // what it records as certain is confirmed.
@@ -714,6 +737,12 @@ impl Lock {
                 confirmed.dedup();
                 out.push_str(&format!("confirmed = {}\n", list(&confirmed)));
             }
+            if let Some(places) = &package.imported_in {
+                let mut places = places.clone();
+                places.sort();
+                places.dedup();
+                out.push_str(&format!("imported_in = {}\n", list(&places)));
+            }
             let mut names: Vec<&LockedName> = package.names.iter().collect();
             names.sort_by(|a, b| a.name.cmp(&b.name));
             for name in names {
@@ -808,6 +837,20 @@ impl Lock {
                     package.name,
                     old.how.word(),
                     package.how.word()
+                ));
+            }
+            if old.imported_in != package.imported_in {
+                changed = true;
+                let places = |places: &Option<Vec<String>>| match places.as_deref() {
+                    None => "held to no place".to_string(),
+                    Some([]) => "imported nowhere".to_string(),
+                    Some(places) => format!("imported in {}", places.join(", ")),
+                };
+                changes.lines.push(format!(
+                    "{} was {} and is {}",
+                    package.name,
+                    places(&old.imported_in),
+                    places(&package.imported_in)
                 ));
             }
             let reached = |package: &Locked| -> BTreeSet<String> {

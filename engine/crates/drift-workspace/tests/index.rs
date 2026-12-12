@@ -49,6 +49,40 @@ fn what_git_ignores_is_left_out() {
     );
 }
 
+/// A tree written out of git holds only what git holds, and git
+/// ignores nothing it holds: opened whole, what an ignore file names
+/// is listed too, and it stays so when the folder is looked at again.
+#[test]
+fn a_folder_opened_whole_lists_what_an_ignore_file_names_too() {
+    let tree = Tree::new(&[
+        (".gitignore", "build/\n*.log\nnode_modules/\n"),
+        (".ignore", "gen/\n"),
+        ("build/out.py", ""),
+        ("x.log", ""),
+        ("gen/a.py", ""),
+        ("app/node_modules/x/wire.py", ""),
+        ("src/a.rs", ""),
+        (".git/HEAD", "ref: refs/heads/main\n"),
+    ]);
+    let all = vec![
+        ".gitignore",
+        ".ignore",
+        "app/node_modules/x/wire.py",
+        "build/out.py",
+        "gen/a.py",
+        "src/a.rs",
+        "x.log",
+    ];
+    let whole = Workspace::open_whole(&tree.path()).expect("the folder opens");
+    assert_eq!(files(&whole), all);
+    whole.refresh();
+    assert_eq!(files(&whole), all);
+    assert_eq!(
+        files(&tree.open()),
+        vec![".gitignore", ".ignore", "src/a.rs"]
+    );
+}
+
 #[test]
 fn the_git_folder_is_left_out_and_other_hidden_files_are_not() {
     let tree = Tree::new(&[

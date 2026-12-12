@@ -27,6 +27,9 @@
 //!   folder's manifests list, installed nowhere drift looks, reach
 //!   nothing (`flow.capabilities_record`): recorded, they are no new
 //!   package (docs/flow.md, New packages).
+//!   A package may be named as a folder is: a word before the options
+//!   is the folder only when it is the last, a folder, and no manifest
+//!   lists it (`record_folder`; docs/gate.md).
 //! - `confirm PACKAGE [EFFECT...]` and `unconfirm`: a person's word on
 //!   what drift read of a package, in `.drift/effects.lock`
 //!   (`flow.capabilities_confirm`, `flow.capabilities_unconfirm`).
@@ -35,6 +38,11 @@
 //!   for a capability (`flow.capabilities_claim`); `dismiss PACKAGE
 //!   [CAPABILITY]` says it is not that capability's, or not any it was
 //!   suggested for (`dismiss_package` of `flow.config_edit`).
+//! - `fingerprint`: takes the fingerprint of each place a requirement
+//!   seals as it is now (`sealed`; docs/capabilities.md, "Sealing the
+//!   way itself"), and writes it to `.drift/flow.toml`
+//!   (`seal_way` of `flow.config_edit`), where it waits for an owner's
+//!   seal. `choose --sealed` seals the places chosen and does this.
 //! - `choose CAP=PLACE[,PLACE]`: makes the places the one way of the
 //!   capability (`flow.capabilities_promote`): the capability and its
 //!   requirement in `.drift/flow.toml`, the lock where it is needed, and
@@ -66,6 +74,7 @@ Usage: drift capabilities [PATH] [options]
        drift capabilities choose CAP=PLACE[,PLACE] [PATH] [options]
        drift capabilities claim PACKAGE CAPABILITY [PATH] [options]
        drift capabilities dismiss PACKAGE [CAPABILITY] [PATH] [options]
+       drift capabilities fingerprint [PATH] [options]
 
 With no word, the census: each capability the folder does (calling out
 over HTTP, reading its configuration, running programs), the most
@@ -107,6 +116,12 @@ suggestions too.
                       a manifest lists it) reaches nothing: for one drift
                       cannot read, installed nowhere it looks. Recorded,
                       it is no new package where new packages block
+                      PATH after the options is the folder, and every
+                      word before them a package. With none after, the
+                      last word before them is the folder only if it is
+                      one and no manifest here lists a package of the
+                      name (config, with a folder config beside it, is
+                      the package; record config --none . says so too)
     --language NAME   its language, where no manifest lists it
   confirm PACKAGE [EFFECT...]
                       vouch in .drift/effects.lock that PACKAGE does EFFECT
@@ -136,7 +151,16 @@ suggestions too.
     --no-accept       accept nothing: what breaks it today blocks
     --no-unrecorded   a call of a package the lock does not record breaks
                       the requirement too
+    --sealed          seal the places chosen: what is at each is held as
+                      it is, and a change to it, or a second definition
+                      of the function, breaks the requirement until its
+                      fingerprint is taken again and an owner seals that
     --dry-run         write nothing; say what would be written
+  fingerprint         take the fingerprint of each place a requirement
+                      seals (sealed = [...] in .drift/flow.toml) as it is
+                      now, and write it there: after an owner has read a
+                      change to a sealed place. Where the folder has
+                      owners it counts once one has run drift gate seal
 
   --capability NAME   only this capability (the census)
   --all               every way, and the quiet capabilities too
@@ -209,6 +233,8 @@ pub enum Doing {
     },
     /// `sync`.
     Sync,
+    /// `fingerprint`.
+    Fingerprint,
     /// `choose CAP=PLACE`.
     Choose(Vec<(String, Vec<String>)>),
     /// `claim PACKAGE CAPABILITY`.
@@ -253,6 +279,8 @@ pub struct Options {
     pub no_accept: bool,
     /// `--no-unrecorded`, for choose.
     pub no_unrecorded: bool,
+    /// `--sealed`, for choose.
+    pub sealed: bool,
     /// `--dry-run`, for choose.
     pub dry_run: bool,
     /// `--language`, for confirm and unconfirm: where two languages
@@ -301,18 +329,21 @@ impl Options {
                 args.next();
                 options.doing = Doing::Sync;
             }
+            Some("fingerprint") => {
+                args.next();
+                options.doing = Doing::Fingerprint;
+            }
             Some("review") => {
                 args.next();
                 options.doing = Doing::Review;
             }
             Some("record") => {
                 args.next();
-                // Each word up to an option is a package, but a folder
-                // that is there: that is the folder.
+                // Each word up to an option is a package; whether the
+                // last of them is the folder is settled once the
+                // options are read (`record_folder`).
                 let mut packages = Vec::new();
-                while let Some(package) = args.next_if(|word| {
-                    !word.starts_with('-') && !std::path::Path::new(word.as_str()).is_dir()
-                }) {
+                while let Some(package) = args.next_if(|word| !word.starts_with('-')) {
                     packages.push(package.clone());
                 }
                 if packages.is_empty() {
@@ -407,6 +438,7 @@ impl Options {
                 "--none" => options.none = true,
                 "--no-accept" => options.no_accept = true,
                 "--no-unrecorded" => options.no_unrecorded = true,
+                "--sealed" => options.sealed = true,
                 "--dry-run" | "-n" => options.dry_run = true,
                 "--capability" => options.capability = Some(value("--capability")?),
                 "--language" => options.language = Some(value("--language")?),
@@ -456,7 +488,17 @@ impl Options {
         only("--package", !options.packages.is_empty(), choosing)?;
         only("--no-accept", options.no_accept, choosing)?;
         only("--no-unrecorded", options.no_unrecorded, choosing)?;
+        only("--sealed", options.sealed, choosing)?;
         only("--dry-run", options.dry_run, choosing)?;
+        if options.path.is_none()
+            && let Doing::Record { packages } = &mut options.doing
+        {
+            options.path = record_folder(
+                packages,
+                |word| std::path::Path::new(word).is_dir(),
+                listed_here,
+            )?;
+        }
         Ok(options)
     }
 
@@ -483,6 +525,51 @@ impl Options {
         }
         Ok(())
     }
+}
+
+/// The folder of `record`, where none was given after its options: the
+/// last of the words before them, taken out of `packages`, when it is
+/// a folder (`is_dir`) and no manifest of the folder the command would
+/// otherwise work in lists a package of the name (`listed`). A package
+/// may be named as a folder beside it is (`config`, `i18n`): listed, the
+/// word is the package. Only the last word is asked about, so every
+/// word before it is a package, and with a folder after the options
+/// every word is.
+fn record_folder(
+    packages: &mut Vec<String>,
+    is_dir: impl Fn(&str) -> bool,
+    listed: impl FnOnce(&str) -> bool,
+) -> Result<Option<PathBuf>, String> {
+    let Some(last) = packages.last() else {
+        return Ok(None);
+    };
+    if !is_dir(last) || listed(last) {
+        return Ok(None);
+    }
+    if packages.len() == 1 {
+        return Err(format!(
+            "{last} is a folder here, and no manifest lists a package {last}: record takes \
+             PACKAGE... --none [PATH]; for a package of the name, give the folder after the \
+             options, as: record {last} --none ."
+        ));
+    }
+    Ok(packages.pop().map(PathBuf::from))
+}
+
+/// Whether a manifest of the folder a command with no folder given
+/// works in (the top of the repository the current folder is in, else
+/// the current folder) lists a package `name`.
+fn listed_here(name: &str) -> bool {
+    let Ok(folder) = check::folder_of(&check::Options::default()) else {
+        return false;
+    };
+    let project = std::fs::read_to_string(folder.join(ASSERTIONS))
+        .ok()
+        .and_then(|text| drift_flow::Project::parse(&text).ok());
+    let left = drift_flow::Left::of(project.as_ref());
+    drift_flow::dependencies_on_disk(&folder, &left)
+        .iter()
+        .any(|one| one.named(name))
 }
 
 fn run(engine: &mut Engine, name: &str, args: Value) -> Result<Value, String> {
@@ -804,6 +891,31 @@ pub fn census_text(folder: &str, found: &Value, all: bool) -> String {
         if !sanctioned.is_empty() {
             let places: Vec<&str> = sanctioned.iter().map(word).collect();
             let _ = writeln!(out, "  sanctioned: {}", places.join(", "));
+        }
+        // The places that name one of its doors and do not call it.
+        let mentions = number(&capability["mentions"]);
+        if mentions > 0 {
+            let _ = writeln!(
+                out,
+                "  named, not called: {} ({} would block outside a sanctioned way)",
+                counted(mentions, "place", "places"),
+                number(&capability["mentions_sure"])
+            );
+            for seen in each(&capability["mentioned"]) {
+                let _ = writeln!(
+                    out,
+                    "    {}:{}  {} ({}{})",
+                    word(&seen["file"]),
+                    number(&seen["at"]["line"]) + 1,
+                    word(&seen["door"]),
+                    word(&seen["kind"]),
+                    if seen["sure"] == json!(true) {
+                        ""
+                    } else {
+                        ", not sure"
+                    }
+                );
+            }
         }
         let mut index = 0;
         for group in each(&capability["groups"]) {
@@ -1736,6 +1848,9 @@ fn choose_main(
         if options.no_unrecorded {
             args["no_unrecorded"] = json!(true);
         }
+        if options.sealed {
+            args["sealed"] = json!(true);
+        }
         let answer = if options.dry_run {
             run(&mut opened.engine, "flow.capabilities_propose", args)
         } else {
@@ -1746,21 +1861,38 @@ fn choose_main(
         .map_err(|why| format!("choose {capability}: {why}"))?;
         answers.push(answer);
     }
+    // The places sealed are held from here on: each as it is now.
+    let taken = if options.sealed && !options.dry_run {
+        fingerprints_taken(&mut opened)?.taken
+    } else {
+        Vec::new()
+    };
     if options.json {
-        return Ok((
-            pretty(&json!({
-                "schema": 1,
-                "drift": drift_kernel::version(),
-                "folder": opened.folder.to_string_lossy(),
-                "dry_run": options.dry_run,
-                "chosen": answers,
-            })),
-            EXIT_CLEAN,
-        ));
+        let mut said = json!({
+            "schema": 1,
+            "drift": drift_kernel::version(),
+            "folder": opened.folder.to_string_lossy(),
+            "dry_run": options.dry_run,
+            "chosen": answers,
+        });
+        if options.sealed {
+            said["sealed"] = json!(taken);
+        }
+        return Ok((pretty(&said), EXIT_CLEAN));
     }
     let mut out = String::new();
     for answer in &answers {
         out.push_str(&choice_text(answer, options));
+    }
+    for one in &taken {
+        let _ = writeln!(
+            out,
+            "{} is sealed as it is now ({}): a change to it, or a second definition, breaks \
+             \"{}\" until its fingerprint is taken again (drift capabilities fingerprint).",
+            word(&one["place"]),
+            word(&one["now"]),
+            word(&one["requirement"]),
+        );
     }
     let wrote = answers
         .iter()
@@ -1779,6 +1911,133 @@ fn choose_main(
             );
         }
         out.push_str("Only what is new blocks now; commit what was written in .drift.\n");
+    }
+    Ok((out, EXIT_CLEAN))
+}
+
+/// What taking the fingerprints of the sealed places came to.
+struct Taken {
+    /// Each fingerprint written, `{requirement, place, stored, now}`.
+    taken: Vec<Value>,
+    /// How many places the folder's requirements seal.
+    sealed: usize,
+    /// Whether what was written waits for an owner's seal.
+    waits_for_seal: bool,
+}
+
+/// Takes the fingerprint of every sealed place that is not as its
+/// entry says, as a check finds them (so that what is written is what
+/// a check compares), and writes each to `.drift/flow.toml`.
+fn fingerprints_taken(opened: &mut Opened) -> Result<Taken, String> {
+    let check = run(
+        &mut opened.engine,
+        "arch.start",
+        json!({"workspace": opened.workspace}),
+    )?["check"]
+        .as_u64()
+        .ok_or("arch.start gave no check")?;
+    run(&mut opened.engine, "arch.wait", json!({"check": check}))?;
+    let checked = run(&mut opened.engine, "arch.poll", json!({"check": check}))?;
+    let sealed = each(&checked["requirements"])
+        .iter()
+        .map(|requirement| each(&requirement["sealed"]).len())
+        .sum();
+    let taken: Vec<Value> = each(&checked["broken"])
+        .iter()
+        .filter(|broken| broken["way"].is_object())
+        .map(|broken| {
+            json!({
+                "requirement": broken["requirement"],
+                "place": broken["way"]["place"],
+                "stored": broken["way"]["stored"],
+                "now": broken["way"]["now"],
+            })
+        })
+        .collect();
+    if taken.is_empty() {
+        return Ok(Taken {
+            taken,
+            sealed,
+            waits_for_seal: false,
+        });
+    }
+    let edits: Vec<Value> = taken
+        .iter()
+        .map(|one| {
+            json!({
+                "op": "seal_way",
+                "requirement": one["requirement"],
+                "place": one["place"],
+                "fingerprint": one["now"],
+            })
+        })
+        .collect();
+    run(
+        &mut opened.engine,
+        "flow.config_edit",
+        json!({"workspace": opened.workspace, "edits": edits}),
+    )?;
+    Ok(Taken {
+        taken,
+        sealed,
+        waits_for_seal: opened.folder.join(crate::owners::OWNERS).is_file(),
+    })
+}
+
+fn fingerprint_main(options: &Options) -> Result<(String, i32), String> {
+    let mut opened = open(options)?;
+    let found = fingerprints_taken(&mut opened)?;
+    if options.json {
+        return Ok((
+            pretty(&json!({
+                "schema": 1,
+                "drift": drift_kernel::version(),
+                "folder": opened.folder.to_string_lossy(),
+                "sealed": found.sealed,
+                "taken": found.taken,
+                "waits_for_seal": found.waits_for_seal,
+            })),
+            EXIT_CLEAN,
+        ));
+    }
+    let mut out = String::new();
+    if found.sealed == 0 {
+        let _ = writeln!(
+            out,
+            "No requirement seals a place: nothing was written. To hold a sanctioned function \
+             as it is, list its place under sealed in its requirement in {ASSERTIONS} (or: drift \
+             capabilities choose CAP=PLACE --sealed)."
+        );
+        return Ok((out, EXIT_CLEAN));
+    }
+    if found.taken.is_empty() {
+        let _ = writeln!(
+            out,
+            "Every sealed place is as its fingerprint says: nothing was written."
+        );
+        return Ok((out, EXIT_CLEAN));
+    }
+    let _ = writeln!(out, "Sealed places, as they are now:");
+    for one in &found.taken {
+        let _ = writeln!(
+            out,
+            "  {}: {} ({})",
+            word(&one["place"]),
+            word(&one["now"]),
+            match one["stored"].as_str() {
+                Some(stored) => format!("it was {stored}"),
+                None => "none was taken before".to_string(),
+            }
+        );
+    }
+    let _ = writeln!(out, "Written to {ASSERTIONS}.");
+    if found.waits_for_seal {
+        let _ = writeln!(
+            out,
+            "This waits for a seal: it counts once an owner has read what changed at these \
+             places and run: {}",
+            crate::seal::HOW
+        );
     }
     Ok((out, EXIT_CLEAN))
 }
@@ -2299,6 +2558,7 @@ pub fn main(args: &[String]) -> i32 {
         Doing::Explain { file, line } => explain_main(&options, file, *line),
         Doing::Point { file, line } => point_main(&options, file, *line),
         Doing::Sync => sync_main(&options),
+        Doing::Fingerprint => fingerprint_main(&options),
         Doing::Review => review_main(&options),
         Doing::Record { packages } => record_main(&options, packages),
         Doing::Confirm { package, effects } => confirmation_main(&options, package, effects, true),
@@ -2333,6 +2593,76 @@ mod tests {
 
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_string()).collect()
+    }
+
+    #[test]
+    fn the_folder_of_record_is_its_last_word_only_when_no_manifest_lists_it() {
+        let settle = |words: &[&str], dirs: &[&str], listed: &[&str]| {
+            let mut packages = args(words);
+            let folder = record_folder(
+                &mut packages,
+                |word| dirs.contains(&word),
+                |word| listed.contains(&word),
+            );
+            (packages, folder)
+        };
+        // No folder among them: all packages.
+        assert_eq!(
+            settle(&["left-pad", "is-even"], &[], &[]),
+            (args(&["left-pad", "is-even"]), Ok(None))
+        );
+        // A folder last, which no manifest lists: the folder.
+        assert_eq!(
+            settle(&["left-pad", "app"], &["app"], &[]),
+            (args(&["left-pad"]), Ok(Some(PathBuf::from("app"))))
+        );
+        // A folder last that a manifest lists: the package.
+        assert_eq!(
+            settle(&["config"], &["config"], &["config"]),
+            (args(&["config"]), Ok(None))
+        );
+        assert_eq!(
+            settle(
+                &["config", "i18n"],
+                &["config", "i18n"],
+                &["config", "i18n"]
+            ),
+            (args(&["config", "i18n"]), Ok(None))
+        );
+        // Only the last is asked about: a folder before it is a package.
+        assert_eq!(
+            settle(&["config", "app"], &["config", "app"], &[]),
+            (args(&["config"]), Ok(Some(PathBuf::from("app"))))
+        );
+        assert_eq!(
+            settle(&["app", "left-pad"], &["app"], &[]),
+            (args(&["app", "left-pad"]), Ok(None))
+        );
+        // A folder alone names no package.
+        let (_, alone) = settle(&["app"], &["app"], &[]);
+        assert!(alone.unwrap_err().contains("record app --none ."));
+    }
+
+    #[test]
+    fn a_folder_after_the_options_of_record_leaves_every_word_a_package() {
+        // `/` is a folder wherever the tests run: after the options it
+        // is the folder, and before them, as it was.
+        let options = Options::parse(&args(&["record", "/", "left-pad", "--none", "/"])).unwrap();
+        assert_eq!(
+            options.doing,
+            Doing::Record {
+                packages: args(&["/", "left-pad"])
+            }
+        );
+        assert_eq!(options.path, Some(PathBuf::from("/")));
+        let options = Options::parse(&args(&["record", "left-pad", "/", "--none"])).unwrap();
+        assert_eq!(
+            options.doing,
+            Doing::Record {
+                packages: args(&["left-pad"])
+            }
+        );
+        assert_eq!(options.path, Some(PathBuf::from("/")));
     }
 
     #[test]

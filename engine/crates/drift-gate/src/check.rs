@@ -14,7 +14,7 @@ use crate::breaks::{Break, Sanctioned, Status, Texts};
 use crate::cache::{self, Base};
 use crate::drive::{self, Found};
 use crate::git::{Repo, Scratch};
-use crate::output::{BaseSaid, Format, Report};
+use crate::output::{BaseSaid, Format, LeftOut, Report};
 use crate::resources::{self, Asked, Resources};
 use crate::{EXIT_BAD, EXIT_BLOCKED, EXIT_CLEAN, EXIT_TRUNCATED};
 
@@ -43,6 +43,10 @@ the current folder is in, or the current folder.
                       the repository (or DRIFT_OWNERS)
   --packs DIR         the language packs (or DRIFT_PACKS)
   --grammars DIR      their built grammars (or DRIFT_GRAMMARS)
+                      A check says when its owners or its packs were
+                      pinned from outside. The gate's hooks read none of
+                      these from the environment (drift gate install
+                      --help).
   --whole             read every file, though only some changed since
                       a base whose breaks are kept
   --all               against a base, list every break that does not
@@ -96,6 +100,12 @@ pub struct Options {
     /// `--all`: against a base, list every break that does not block
     /// and all drift is not sure of, not only what the change brings.
     pub all: bool,
+    /// Nothing kept is read: not what an earlier check found of the
+    /// base or of some files (`.git/drift/check-cache`), nor the store
+    /// of what was found in files. Every file is read through. What
+    /// the gate asks for when it checks again what the ledger says
+    /// passed (crate::gate::How::Fresh); not on the command line.
+    pub fresh: bool,
     /// `--help`.
     pub help: bool,
     /// `--version`.
@@ -242,9 +252,17 @@ fn read_file(root: &Path, name: &str) -> Result<Option<String>, Unreadable> {
 
 /// Runs the engine over `root`, and refuses what says the assertions
 /// cannot be read. What the folder's packages reach is read only
-/// where it has `requirements`: new packages alone read none.
-fn checked(resources: &Resources, root: &Path, requirements: bool) -> Result<Found, Unreadable> {
-    let found = drive::check_reading(resources, root, true, requirements)?;
+/// where it has `requirements`: new packages alone read none. `tree`
+/// says `root` was written out of git, so that every file in it is
+/// read, also one an ignore file names (`drive::check_tree`).
+fn checked(
+    resources: &Resources,
+    root: &Path,
+    requirements: bool,
+    kept: bool,
+    tree: bool,
+) -> Result<Found, Unreadable> {
+    let found = drive::check_tree(resources, root, kept, requirements, tree)?;
     if let Some(problem) = found
         .problems
         .iter()
@@ -348,6 +366,11 @@ struct Narrow {
 /// what it broke there. New packages are told by the manifests and the
 /// lock alone, which are read whole ([`narrow_of`]).
 fn by_file(project: &Project) -> bool {
+    // Where a package may be imported is told by every file's imports
+    // against the lock: every file is read.
+    if project.imports().holds() {
+        return false;
+    }
     let requirements = project.requirements();
     if requirements.is_empty() {
         return project.unrecorded_blocks();
@@ -375,6 +398,7 @@ fn narrow_of(
     options: &Options,
     folder: &Path,
     sub: &Path,
+    packs: &str,
 ) -> Option<Narrow> {
     let sub_said = sub.to_string_lossy();
     let under = |name: &str| {
@@ -419,7 +443,7 @@ fn narrow_of(
     let kept = cache::read(&cache::entry(
         &repo.common_dir().ok()?,
         &base_tree,
-        &keyed(&assertions, lock.as_deref()),
+        &keyed(&assertions, lock.as_deref(), packs),
         &sub_said,
     ))?;
     let broke = kept.files?;
@@ -437,7 +461,6 @@ fn narrow_of(
         return None;
     }
     paths.extend(broke.iter().map(|file| under(file)));
-    paths.extend(repo.ignores(&tree).ok()?);
     // New packages are told by every manifest against the lock.
     if project.unrecorded_blocks() {
         paths.extend(
@@ -476,12 +499,14 @@ fn on_disk_only(repo: &Repo, tree: &str, folder: &Path, path: &str) -> bool {
 
 /// What a commit was found to break, by the assertions as they are now:
 /// kept from an earlier check if one was made, or found.
-/// What a check is kept by, beside the tree: the assertions, and the
-/// effects lock where there is one (what it records holds).
-fn keyed(assertions: &str, lock: Option<&str>) -> String {
+/// What a check is kept by, beside the tree: the assertions, the
+/// effects lock where there is one (what it records holds), and the
+/// packs that read it (`packs`, crate::resources::packs_mark), so that
+/// what other packs found is not read as these packs'.
+fn keyed(assertions: &str, lock: Option<&str>, packs: &str) -> String {
     match lock {
-        Some(lock) => format!("{assertions}\0{}\0{lock}", drift_flow::LOCK),
-        None => assertions.to_string(),
+        Some(lock) => format!("{assertions}\0{}\0{lock}\0packs\0{packs}", drift_flow::LOCK),
+        None => format!("{assertions}\0packs\0{packs}"),
     }
 }
 
@@ -490,20 +515,22 @@ fn base_found(
     commit: &str,
     sub: &Path,
     (assertions, lock): (&str, Option<&str>),
-    resources: &Resources,
+    (resources, packs): (&Resources, &str),
     timings: &Timings,
-    requirements: bool,
+    (requirements, fresh): (bool, bool),
 ) -> Result<(Base, bool), Unreadable> {
     let tree = repo.tree_of(commit)?;
     let entry = repo.common_dir().ok().map(|git_dir| {
         cache::entry(
             &git_dir,
             &tree,
-            &keyed(assertions, lock),
+            &keyed(assertions, lock, packs),
             &sub.to_string_lossy(),
         )
     });
-    if let Some(base) = entry.as_deref().and_then(cache::read) {
+    // Checked again, nothing kept is read: what is found is kept over
+    // whatever was there.
+    if !fresh && let Some(base) = entry.as_deref().and_then(cache::read) {
         if timings.verbose {
             eprintln!("drift check: base: kept from an earlier check");
         }
@@ -527,13 +554,124 @@ fn base_found(
     }
     timings.say("base: written out", started.elapsed());
     let started = Instant::now();
-    let found = checked(resources, &root, requirements)?;
+    let found = checked(resources, &root, requirements, !fresh, true)?;
     timings.say("base: checked", started.elapsed());
     let base = as_base(&found);
     if let Some(entry) = &entry {
         cache::write(entry, &base);
     }
     Ok((base, false))
+}
+
+/// What the tree written out at `root` adds to its manifests, beside
+/// what they list, that `lock` does not record and no manifest of the
+/// commit `base` named (`drift_flow::added_packages`): each as
+/// `arch.poll` says a new package. The base's manifests are read from
+/// git, and only when something may have been added: not where no
+/// manifest differs between the base and `checked`, the tree written
+/// out, when it is one git knows.
+fn added_packages(
+    repo: &Repo,
+    (base, checked): (&str, Option<&str>),
+    sub: &Path,
+    root: &Path,
+    project: &Project,
+    lock: Option<&str>,
+) -> Result<Vec<Value>, Unreadable> {
+    let left = drift_flow::Left::of(Some(project));
+    let lock = lock.map(|text| drift_flow::Lock::parse(text).0);
+    let now = drift_flow::Named::on_disk(root, &left);
+    let nothing = drift_flow::Named::default();
+    if drift_flow::added_packages(&now, &nothing, lock.as_ref()).is_empty() {
+        return Ok(Vec::new());
+    }
+    let tree = repo.tree_of(base)?;
+    if let Some(checked) = checked
+        && !repo
+            .changed(&tree, checked)?
+            .iter()
+            .any(|path| drift_flow::is_manifest(path))
+    {
+        return Ok(Vec::new());
+    }
+    let lead = sub.to_string_lossy();
+    let lead = lead.trim_matches('/');
+    let paths: Vec<String> = repo
+        .manifests(&tree)?
+        .into_iter()
+        .filter(|path| {
+            lead.is_empty()
+                || path
+                    .strip_prefix(lead)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .collect();
+    let scratch = Scratch::new()?;
+    repo.write_paths(&tree, &scratch, &paths)?;
+    let before = drift_flow::Named::on_disk(&scratch.tree().join(sub), &left);
+    Ok(drift_flow::added_packages(&now, &before, lock.as_ref())
+        .iter()
+        .map(|broken| {
+            let place = broken.place();
+            let mut entry = json!({
+                "requirement": broken.requirement,
+                "through": broken.through,
+                "by": broken.by,
+                "uncertain": broken.uncertain,
+                "said": broken.said(),
+                "file": place.file,
+                "at": place.at,
+                "fingerprint": broken.fingerprint,
+            });
+            if let drift_flow::Breaks::Package(package) = &broken.breaks {
+                entry["package"] = json!({
+                    "language": package.language,
+                    "name": package.name,
+                });
+            }
+            entry
+        })
+        .collect())
+}
+
+/// The files of the working tree of `repo` that are not as they are in
+/// `commit`, or are in no commit yet and not ignored, from the folder
+/// `sub` of it. None if git cannot say.
+fn worktree_changed(repo: &Repo, commit: &str, sub: &Path) -> Option<Vec<String>> {
+    let names = |args: &[&str]| -> Option<Vec<String>> {
+        Some(
+            repo.git_raw(args)
+                .ok()?
+                .split('\0')
+                .filter(|path| !path.is_empty())
+                .map(str::to_string)
+                .collect(),
+        )
+    };
+    let mut paths = names(&["diff", "--name-only", "--no-renames", "-z", commit])?;
+    paths.extend(names(&[
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "--full-name",
+        "-z",
+    ])?);
+    let lead = sub.to_string_lossy();
+    let lead = lead.trim_matches('/');
+    Some(
+        paths
+            .into_iter()
+            .filter_map(|path| {
+                if lead.is_empty() {
+                    Some(path)
+                } else {
+                    path.strip_prefix(lead)
+                        .and_then(|rest| rest.strip_prefix('/'))
+                        .map(str::to_string)
+                }
+            })
+            .collect(),
+    )
 }
 
 /// Checks as `options` ask, and says what was found as a report whose
@@ -559,14 +697,16 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         )
         .into());
     }
-    let resources = resources::find(
-        &options.resources,
-        |name| std::env::var(name).ok(),
-        std::env::current_exe().ok().as_deref(),
-    );
+    let (resources, from) = resources::of(&options.resources);
     if let Some(missing) = resources.missing() {
         return Err(missing.into());
     }
+    let packs = crate::output::Packs {
+        path: resources.packs.to_string_lossy().into_owned(),
+        from,
+        digest: resources::packs_digest(&resources.packs),
+    };
+    let packs_mark = packs.mark();
     let sub: PathBuf = repo
         .as_ref()
         .and_then(|repo| {
@@ -575,6 +715,23 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         })
         .unwrap_or_default();
     let mut notes = Vec::new();
+    // Packs named from outside the installed drift decide what is
+    // found: said, so that a pass with them is not read as the gate's.
+    match from {
+        resources::From::Flag => notes.push(format!(
+            "the language packs were pinned from outside with --packs or --grammars ({}), not the ones beside this drift",
+            packs.path
+        )),
+        resources::From::Environment => notes.push(format!(
+            "the language packs were pinned from outside by DRIFT_PACKS, DRIFT_GRAMMARS, or DRIFT_RESOURCES ({}), not the ones beside this drift; the gate's hooks do not read those",
+            packs.path
+        )),
+        resources::From::Install => notes.push(format!(
+            "the language packs are the ones `drift gate install --packs` recorded ({}), not the ones beside this drift",
+            packs.path
+        )),
+        resources::From::Beside => {}
+    }
 
     // What is checked: the folder, or what is staged written out.
     let mut scratch = None;
@@ -590,9 +747,12 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
     // where that says as much as all of them.
     let narrow = match &repo {
         Some(repo)
-            if (options.staged || commit.is_some()) && !options.no_base && !options.whole =>
+            if (options.staged || commit.is_some())
+                && !options.no_base
+                && !options.whole
+                && !options.fresh =>
         {
-            narrow_of(repo, commit.as_deref(), options, &folder, &sub)
+            narrow_of(repo, commit.as_deref(), options, &folder, &sub, &packs_mark)
         }
         _ => None,
     };
@@ -606,7 +766,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             fs::create_dir_all(&root).map_err(|why| format!("what changed: {why}"))?;
             timings.say(
                 &format!(
-                    "{} files that changed since the base, and {} more that broke something there or say what is left out: written out",
+                    "{} files that changed since the base, and {} more that broke something there or are read with them: written out",
                     narrow.changed,
                     narrow.paths.len().saturating_sub(narrow.changed)
                 ),
@@ -701,11 +861,33 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             hold: options.staged || options.strict,
         })?,
     };
+    // The pin: an owner sealed these assertions against one drift's
+    // packs. With others nothing is checked: an answer by other tables
+    // is not the one that was sealed, pass or block (docs/gate.md, The
+    // pin).
+    if let Some(refused) = seal.pin.as_ref().and_then(|pin| {
+        pin.refusal(
+            drift_kernel::version(),
+            packs.digest.as_deref(),
+            &packs.path,
+        )
+    }) {
+        return Err(refused.into());
+    }
+    if seal.pinned {
+        notes.push(
+            "the owners whose seal counts were pinned from outside (--owners or DRIFT_OWNERS), not read from the commit before; the gate's hooks do not read a pin"
+                .to_string(),
+        );
+    }
     if !seal.adopted() && (root.join(ASSERTIONS).is_file() || root.join(ACCEPTED).is_file()) {
         notes.push(crate::seal::Said::NOT_ADOPTED.to_string());
     }
     let folder_said = folder.to_string_lossy().into_owned();
-    if project.requirements().is_empty() && !project.unrecorded_blocks() {
+    if project.requirements().is_empty()
+        && !project.unrecorded_blocks()
+        && !project.imports().holds()
+    {
         let report = Report {
             folder: folder_said,
             mode,
@@ -720,19 +902,28 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             truncated: false,
             problems: Vec::new(),
             notes,
+            left_out: None,
+            holds: project.holds(),
             exit: if seal.blocks {
                 EXIT_BLOCKED
             } else {
                 EXIT_CLEAN
             },
             seal,
+            packs,
         };
         return Ok((report, format));
     }
 
     // What is broken now.
     let requirements = !project.requirements().is_empty();
-    let found = checked(&resources, &root, requirements)?;
+    let found = checked(
+        &resources,
+        &root,
+        requirements,
+        !options.fresh,
+        scratch.is_some(),
+    )?;
     timings.say(&format!("listed {} files", found.files), found.listing);
     timings.say("checked", found.checking);
     // What a commit breaks is kept, as a base's is: the commit after it
@@ -753,7 +944,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         let entry = cache::entry(
             &git_dir,
             tree,
-            &keyed(&assertions, lock.as_deref()),
+            &keyed(&assertions, lock.as_deref(), &packs_mark),
             &sub.to_string_lossy(),
         );
         cache::write(&entry, &as_base(&found));
@@ -793,9 +984,9 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                     commit,
                     &sub,
                     (&assertions, lock.as_deref()),
-                    &resources,
+                    (&resources, &packs_mark),
                     &timings,
-                    requirements,
+                    (requirements, options.fresh),
                 )?;
                 before = Some(base);
                 kept
@@ -806,6 +997,25 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             commit,
             kept,
         });
+    }
+
+    // What the change adds to a manifest beside what the manifests
+    // list (a development file, an optional group, `setup.py`): new
+    // against the commit before, so told only where there is one.
+    let mut found = found;
+    if project.unrecorded_blocks()
+        && let Some(repo) = &repo
+        && let Some(base) = base_said.as_ref().and_then(|base| base.commit.as_deref())
+    {
+        let added = added_packages(
+            repo,
+            (base, tree_checked.as_deref()),
+            &sub,
+            &root,
+            &project,
+            lock.as_deref(),
+        )?;
+        found.broken.extend(added);
     }
 
     let messages: Vec<(&str, Option<String>, Option<String>)> = found.config["requirements"]
@@ -903,6 +1113,58 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         breaks.retain(|broken| broken.touches(&files));
         elsewhere = found - breaks.iter().filter(|broken| sure(broken)).count();
     }
+    // What was left out: of the files the change touches, where the
+    // check is of a change; else of the whole folder.
+    let changed: Option<Vec<String>> = match (&repo, &tree_checked, &base_said) {
+        (Some(repo), Some(tree), Some(base)) => base
+            .commit
+            .as_deref()
+            .and_then(|commit| repo.tree_of(commit).ok())
+            .and_then(|before| repo.changed(&before, tree).ok())
+            .map(|paths| {
+                let lead = sub.to_string_lossy();
+                let lead = lead.trim_matches('/');
+                paths
+                    .into_iter()
+                    .filter_map(|path| {
+                        if lead.is_empty() {
+                            Some(path)
+                        } else {
+                            path.strip_prefix(lead)
+                                .and_then(|rest| rest.strip_prefix('/'))
+                                .map(str::to_string)
+                        }
+                    })
+                    .collect()
+            }),
+        _ => None,
+    };
+    let mut left_out = LeftOut::read(&found.left_out, changed.as_deref());
+    // What was not read blocks where the sealed rules say so, and only
+    // of a change: a file it adds or changes (or every file, where
+    // nothing came before it). What was there at the base is not the
+    // change's.
+    let holds = project.holds();
+    let (unread, unsupported) = (holds.unread == Some(true), holds.unsupported == Some(true));
+    if unread || unsupported {
+        // Which of the files listed are the change's: all, where the
+        // list is of the change already or nothing came before; of a
+        // working tree against a base, those that differ from it.
+        let of_change: Option<Option<Vec<String>>> = match (&base_said, &commit) {
+            _ if changed.is_some() => Some(None),
+            (Some(base), _) if base.commit.is_none() => Some(None),
+            (None, Some(_)) => Some(None),
+            (Some(base), None) if !options.staged => repo
+                .as_ref()
+                .zip(base.commit.as_deref())
+                .and_then(|(repo, commit)| worktree_changed(repo, commit, &sub))
+                .map(Some),
+            _ => None,
+        };
+        if let Some(only) = of_change {
+            left_out.hold(unread, unsupported, only.as_deref());
+        }
+    }
     let (not_sure, breaks): (Vec<Break>, Vec<Break>) = breaks
         .into_iter()
         .partition(|broken| broken.status == Status::NotSure);
@@ -954,6 +1216,9 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                 if requirement["no_unrecorded"] == json!(true) {
                     said["no_unrecorded"] = json!(true);
                 }
+                if !requirement["sealed"].is_null() {
+                    said["sealed"] = requirement["sealed"].clone();
+                }
             }
             if count(true) > 0 {
                 said["uncertain"] = json!(count(true));
@@ -966,9 +1231,9 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         .iter()
         .filter(|broken| broken.status == Status::Blocking)
         .count();
-    let exit = if blocking > 0 || seal.blocks {
+    let exit = if blocking > 0 || seal.blocks || !left_out.blocking.is_empty() {
         EXIT_BLOCKED
-    } else if truncated && options.strict {
+    } else if truncated && (options.strict || holds.truncated == Some(true)) {
         EXIT_TRUNCATED
     } else {
         EXIT_CLEAN
@@ -987,7 +1252,8 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         && exit == EXIT_CLEAN
         && !borrowed
         && options.files.is_none()
-        && options.owners.is_none()
+        // Not under pinned owners: the hold reads no pin.
+        && !seal.pinned
         && let Some(repo) = &repo
         && let Ok(scratch) = Scratch::new()
         && let (Ok(tree), Ok(git_dir)) = (repo.staged_tree(&scratch), repo.common_dir())
@@ -999,6 +1265,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             base_said.as_ref().and_then(|base| base.commit.as_deref()),
             &cache::assertions_of(repo, "", &sub),
             &sub,
+            &packs_mark,
         ));
     }
     timings.say("in all", timings.started.elapsed());
@@ -1019,8 +1286,11 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         truncated,
         problems: found.problems,
         notes,
+        left_out: Some(left_out),
+        holds,
         exit,
         seal,
+        packs,
     };
     Ok((report, format))
 }

@@ -285,6 +285,7 @@ fn a_folders_capability_of_a_shipped_name_changes_what_it_writes_and_keeps_the_r
             weight: 100,
             packages: Vec::new(),
             claims: Vec::new(),
+            may_be: vec!["net.raw".into(), "proc".into()],
             fingerprint: None,
             dismissed: Vec::new(),
             words: ["http", "https", "fetch", "request", "header", "url"]

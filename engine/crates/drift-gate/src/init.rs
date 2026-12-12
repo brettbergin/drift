@@ -17,6 +17,10 @@
 //! packages block (`[packages] unrecorded = "block"`, docs/flow.md, New
 //! packages), which it writes unless the folder says otherwise or
 //! `--unrecorded allow` is given.
+//! And each directory kept for someone else's code that the folder
+//! has today is listed in `ignore` ([`kept_for_others`]), so that the
+//! exemption is one an owner seals (docs/gate.md, What a check leaves
+//! out).
 
 use std::fmt::Write as _;
 use std::fs;
@@ -64,6 +68,29 @@ unless the folder says otherwise: a commit that adds a dependency
 manifest. Record what the manifests list with drift capabilities sync
 (and drift capabilities record NAME --none for one installed nowhere).
 
+And [check] unread = \"block\", unless the folder says otherwise: a
+commit that adds or changes a file of a language drift reads that it
+cannot read (not UTF-8, over 2 MB) is refused; what is there today is
+left alone (docs/gate.md, What a check does not read).
+
+And [packages] imports = \"recorded\", unless the folder says
+otherwise: the folder's own code may not import a package the lock
+does not record; nor, outside the places of a capability's one way, a
+package the lock records only in them. A package used in one file
+that is no one way's place may still be imported elsewhere: --imports
+places holds that one to its file too. A package imported today that
+is installed nowhere drift looks is accepted as it stands
+(.drift/accepted.toml): only one a commit adds blocks. Where a held
+package is imported is written to the lock by drift capabilities sync
+(imported_in), and sealed with it (docs/capabilities.md, Imports of a
+package).
+
+And it lists in ignore each directory called node_modules, vendor,
+third_party or thirdparty the folder has today (\"vendor/**\"), so that
+what is left out as someone else's code is what an owner sealed: a
+directory of such a name made later is held wherever the folder's own
+code reaches it (docs/gate.md, What a check leaves out).
+
   --choose KIND=PLACE   the sanctioned way of a family: a function as
                         listed (cipher=app/security/crypto.py::seal),
                         or a file or glob of files; several places with
@@ -78,6 +105,15 @@ manifest. Record what the manifests list with drift capabilities sync
                         whether a dependency the lock does not record
                         blocks a commit (default: block, unless the
                         folder says)
+  --unread block|say    whether a file drift cannot read, added or
+                        changed by a commit, blocks it (default: block,
+                        unless the folder says)
+  --imports places|recorded|allow
+                        what is held of where the folder's own code
+                        imports a package (default: recorded, unless
+                        the folder says): places also holds a package
+                        recorded in one file to that file; allow holds
+                        nothing
   --dry-run             write nothing; show what would be written
   --all                 list every way (the first 10 of a family are)
   --json                the census, and what was chosen, as JSON
@@ -104,6 +140,13 @@ pub struct Options {
     /// `--unrecorded`: whether a dependency the lock does not record
     /// blocks (true), or not; None, as the folder says, else it does.
     pub unrecorded: Option<bool>,
+    /// `--unread`: whether a file drift cannot read that a commit adds
+    /// or changes blocks (true), or is only said; None, as the folder
+    /// says, else it blocks.
+    pub unread: Option<bool>,
+    /// `--imports`: what is held of where the folder's own code
+    /// imports a package; None, as the folder says, else `recorded`.
+    pub imports: Option<drift_flow::Imports>,
     /// `--dry-run`.
     pub dry_run: bool,
     /// `--all`.
@@ -142,6 +185,21 @@ impl Options {
                             return Err(format!("--unrecorded is block or allow, not {other:?}"));
                         }
                     };
+                }
+                "--unread" => {
+                    options.unread = match value("--unread")?.as_str() {
+                        "block" => Some(true),
+                        "say" => Some(false),
+                        other => {
+                            return Err(format!("--unread is block or say, not {other:?}"));
+                        }
+                    };
+                }
+                "--imports" => {
+                    let said = value("--imports")?;
+                    options.imports = Some(drift_flow::Imports::of(&said).ok_or_else(|| {
+                        format!("--imports is places, recorded or allow, not {said:?}")
+                    })?);
                 }
                 "--all" => options.all = true,
                 "--json" => options.json = true,
@@ -526,6 +584,75 @@ fn rfc3339(seconds: u64) -> String {
     )
 }
 
+/// The imports that stand where a folder comes to hold its imports
+/// (`[packages] imports`, written just now): each package the folder's
+/// own code imports that `drift capabilities sync` would not record
+/// (it is in no lock, and the lock as it would be written now has no
+/// entry of it: installed nowhere drift looks), as the entry
+/// that accepts it. Once a package, as the check breaks once a package;
+/// a package that is installed is left for the lock to record.
+fn imports_standing(
+    engine: &mut Engine,
+    workspace: u64,
+    by: &str,
+    at: &str,
+) -> Result<Vec<Accepted>, String> {
+    let check = run(engine, "arch.start", json!({"workspace": workspace}))?["check"]
+        .as_u64()
+        .ok_or("arch.start gave no check")?;
+    run(engine, "arch.wait", json!({"check": check}))?;
+    let checked = run(engine, "arch.poll", json!({"check": check}))?;
+    let standing: Vec<&Value> = each(&checked["broken"])
+        .iter()
+        .filter(|broken| {
+            broken["package"]["import"] == json!("unrecorded") && broken["accepted"] != json!(true)
+        })
+        .collect();
+    if standing.is_empty() {
+        return Ok(Vec::new());
+    }
+    // What the lock would say, were it written now: nothing is.
+    let read = run(
+        engine,
+        "flow.packages_start",
+        json!({"workspace": workspace, "recording": true}),
+    )?["packages"]
+        .as_u64()
+        .ok_or("flow.packages_start gave no read")?;
+    run(engine, "flow.packages_wait", json!({"packages": read}))?;
+    let would = run(
+        engine,
+        "flow.lock_write",
+        json!({"workspace": workspace, "packages": read, "dry_run": true}),
+    )?;
+    // Not by the list of what is installed nowhere (`unknown`), which
+    // is of the packages the folder's calls are followed into: one
+    // taken in by its name where it is used is in neither.
+    let recorded: Vec<&str> = each(&would["changes"]["packages_added"])
+        .iter()
+        .map(word)
+        .collect();
+    Ok(standing
+        .into_iter()
+        .filter(|broken| !recorded.contains(&word(&broken["package"]["name"])))
+        .map(|broken| Accepted {
+            fingerprint: word(&broken["fingerprint"]).to_string(),
+            requirement: Some(word(&broken["requirement"]).to_string()),
+            by: Some(by.to_string()),
+            at: Some(at.to_string()),
+            why: Some(format!(
+                "imports {}, there before the folder held its imports (gate init)",
+                word(&broken["package"]["name"])
+            )),
+            place: Some(format!(
+                "{}:{}",
+                word(&broken["file"]),
+                broken["at"]["line"].as_u64().unwrap_or(0) + 1
+            )),
+        })
+        .collect())
+}
+
 /// Who accepts: git's `user.name` in the folder, else who git is told
 /// the author is, else who is logged in.
 pub(crate) fn who(folder: &Path) -> String {
@@ -612,6 +739,104 @@ fn proposal_text(proposal: &Value, dry_run: bool) -> String {
     out
 }
 
+/// How deep a directory kept for someone else's code is looked for.
+const DEEPEST_KEPT: usize = 6;
+
+/// The directories of the folder that are called what someone else's
+/// code is kept in (`drift_flow::KEPT_FOR_OTHERS`: `vendor`,
+/// `node_modules`, `third_party`, `thirdparty`) and hold a file git
+/// tracks, or would (not ignored); in a folder git does not have,
+/// any file. Each as `ignore` lists one (`app/vendor/**`), the
+/// outermost only, less those the folder's rules already list or say
+/// are its own.
+fn kept_for_others(folder: &Path) -> Vec<String> {
+    let project = fs::read_to_string(folder.join(ASSERTIONS))
+        .ok()
+        .and_then(|text| drift_flow::Project::parse(&text).ok());
+    let left = drift_flow::Left::of(project.as_ref());
+    let mut found: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut take = |path: &str| {
+        let parts: Vec<&str> = path.split('/').collect();
+        let Some(at) = parts[..parts.len().saturating_sub(1)]
+            .iter()
+            .position(|part| drift_flow::KEPT_FOR_OTHERS.contains(part))
+        else {
+            return;
+        };
+        if at >= DEEPEST_KEPT || left.listed(path) || left.says_own(path) {
+            return;
+        }
+        found.insert(format!("{}/**", parts[..=at].join("/")));
+    };
+    let tracked = crate::git::Repo::discover(folder).and_then(|repo| {
+        let top = fs::canonicalize(repo.root()).ok()?;
+        let sub = folder
+            .strip_prefix(&top)
+            .ok()?
+            .to_string_lossy()
+            .into_owned();
+        let printed = repo
+            .git_raw(&[
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--full-name",
+                "--",
+                if sub.is_empty() { "." } else { sub.as_str() },
+            ])
+            .ok()?;
+        Some((sub, printed))
+    });
+    match tracked {
+        Some((sub, printed)) => {
+            for path in printed.split('\0').filter(|path| !path.is_empty()) {
+                let inside = if sub.is_empty() {
+                    Some(path)
+                } else {
+                    path.strip_prefix(sub.as_str())
+                        .and_then(|rest| rest.strip_prefix('/'))
+                };
+                if let Some(inside) = inside {
+                    take(inside);
+                }
+            }
+        }
+        None => {
+            fn walk(top: &Path, dir: &Path, depth: usize, take: &mut dyn FnMut(&str)) {
+                let Ok(entries) = fs::read_dir(dir) else {
+                    return;
+                };
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let name = entry.file_name();
+                    if name == ".git" {
+                        continue;
+                    }
+                    let Ok(inside) = path.strip_prefix(top) else {
+                        continue;
+                    };
+                    let inside = inside.to_string_lossy().replace('\\', "/");
+                    if path.is_dir() {
+                        let kept = name
+                            .to_str()
+                            .is_some_and(|name| drift_flow::KEPT_FOR_OTHERS.contains(&name));
+                        if kept {
+                            // Any file under it will do.
+                            take(&format!("{inside}/_"));
+                        } else if depth < DEEPEST_KEPT {
+                            walk(top, &path, depth + 1, take);
+                        }
+                    }
+                }
+            }
+            walk(folder, folder, 0, &mut take);
+        }
+    }
+    found.into_iter().collect()
+}
+
 /// `drift gate init` as `options` ask: what it prints, and its exit
 /// status. At a terminal (`interactive`) a family done several ways is
 /// asked about on `input`, and what was chosen is confirmed before it
@@ -685,13 +910,53 @@ pub fn run_init(
     let folder_said = folder.to_string_lossy().into_owned();
     // Whether new packages block: as asked, else as the folder says,
     // else they do. Written where that is not what the folder says.
-    let said_unrecorded = fs::read_to_string(folder.join(ASSERTIONS))
+    let said_project = fs::read_to_string(folder.join(ASSERTIONS))
         .ok()
-        .and_then(|text| drift_flow::Project::parse(&text).ok())
-        .and_then(|project| project.unrecorded());
+        .and_then(|text| drift_flow::Project::parse(&text).ok());
+    let said_unrecorded = said_project
+        .as_ref()
+        .and_then(drift_flow::Project::unrecorded);
+    // What is held of imports: as asked, else as the folder says, else
+    // a package is held to where the lock records it. Written where
+    // that is not what the folder says.
+    let said_imports = said_project
+        .as_ref()
+        .and_then(drift_flow::Project::imports_said);
+    let imports = options
+        .imports
+        .or(said_imports)
+        .unwrap_or(drift_flow::Imports::Recorded);
+    let imports_switch = (said_imports != Some(imports)
+        && (imports.holds() || said_imports.is_some()))
+    .then_some(imports);
     let unrecorded = options.unrecorded.or(said_unrecorded).unwrap_or(true);
     let switch = (said_unrecorded != Some(unrecorded) && (unrecorded || said_unrecorded.is_some()))
         .then_some(unrecorded);
+    // Whether a file drift cannot read blocks the commit that adds or
+    // changes it: as asked, else as the folder says, else it does.
+    // Written where the folder says nothing and it is to block, or
+    // where what was asked is not what the folder says.
+    let said_now = fs::read_to_string(folder.join(ASSERTIONS))
+        .ok()
+        .and_then(|text| drift_flow::Project::parse(&text).ok());
+    let said_unread = said_now.as_ref().and_then(|project| project.holds().unread);
+    let unread = options.unread.or(said_unread).unwrap_or(true);
+    // Only where the folder is held to something: a check of a folder
+    // that asserts nothing reads nothing, and holds nothing by this.
+    let held_to_something = unrecorded
+        || !options.choose.is_empty()
+        || !options.capabilities.is_empty()
+        || said_now
+            .as_ref()
+            .is_some_and(|project| !project.requirements().is_empty());
+    let unread_switch =
+        (held_to_something && said_unread != Some(unread) && (unread || said_unread.is_some()))
+            .then_some(unread);
+    // The directories kept for someone else's code that the folder
+    // has today, each listed in `ignore` so that the exemption is one
+    // an owner seals: after this, only what is listed stays out of a
+    // requirement over a capability whatever calls it.
+    let kept = kept_for_others(&folder);
     // The capabilities, beside the families.
     let capable = run(
         &mut engine,
@@ -834,6 +1099,7 @@ pub fn run_init(
     let accepted_after =
         accepted::append(&accepted_before, &debt).map_err(|why| format!("{ACCEPTED}: {why}"))?;
     let switch_written = switch.is_some() && !options.dry_run;
+    let imports_written = imports_switch.is_some() && !options.dry_run;
     let mut edits: Vec<Value> = Vec::new();
     if write_it {
         edits.extend(
@@ -845,6 +1111,20 @@ pub fn run_init(
     if let (Some(block), true) = (switch, switch_written) {
         edits.push(json!({"op": "unrecorded", "block": block}));
     }
+    if let (Some(hold), true) = (imports_switch, imports_written) {
+        edits.push(json!({"op": "imports", "hold": hold.word()}));
+    }
+    let unread_written = unread_switch.is_some() && !options.dry_run;
+    if let (Some(block), true) = (unread_switch, unread_written) {
+        edits.push(json!({"op": "check", "key": "unread", "block": block}));
+    }
+    let kept_written = !kept.is_empty() && !options.dry_run;
+    if kept_written {
+        edits.extend(
+            kept.iter()
+                .map(|path| json!({"op": "ignore", "path": path})),
+        );
+    }
     if !edits.is_empty() {
         run(
             &mut engine,
@@ -852,11 +1132,39 @@ pub fn run_init(
             json!({"workspace": workspace, "edits": edits}),
         )?;
     }
-    if write_it && accepted_after != accepted_before {
-        if let Some(parent) = accepted_path.parent() {
-            fs::create_dir_all(parent).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+    // What is accepted is added to the file as it is now, not as it
+    // was read before anything was written: a way chosen by its
+    // capability (`flow.capabilities_promote`, above) has written what
+    // breaks it there meanwhile, and those entries stay.
+    let accept = |entries: &[Accepted]| -> Result<(), String> {
+        let had = match fs::read_to_string(&accepted_path) {
+            Ok(text) => text,
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(why) => return Err(format!("{ACCEPTED}: {why}")),
+        };
+        let with = accepted::append(&had, entries).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+        if with != had {
+            if let Some(parent) = accepted_path.parent() {
+                fs::create_dir_all(parent).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+            }
+            fs::write(&accepted_path, with).map_err(|why| format!("{ACCEPTED}: {why}"))?;
         }
-        fs::write(&accepted_path, &accepted_after).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+        Ok(())
+    };
+    if write_it && accepted_after != accepted_before {
+        accept(&debt)?;
+    }
+    // Where this wrote that the folder holds its imports: what is
+    // imported today that the lock will not record stands, accepted as
+    // the breaks of a new assertion are. Worked out as the check works
+    // it out, now that the rule is written.
+    let imports_debt = if imports_written && imports.holds() {
+        imports_standing(&mut engine, workspace, &by, &at)?
+    } else {
+        Vec::new()
+    };
+    if !imports_debt.is_empty() {
+        accept(&imports_debt)?;
     }
 
     // Whether the folder's assertions are sealed: what was written
@@ -888,7 +1196,19 @@ pub fn run_init(
             "written": write_it,
             "new_packages": if unrecorded { "block" } else { "allow" },
             "new_packages_written": switch_written,
-            "waits_for_seal": ((write_it && !proposals.is_empty()) || switch_written) && sealing,
+            "unread": if unread { "block" } else { "say" },
+            "unread_written": unread_written,
+            "imports": imports.word(),
+            "imports_written": imports_written,
+            "imports_accepted": imports_debt,
+            "ignore": kept,
+            "ignore_written": kept_written,
+            "waits_for_seal": ((write_it && !proposals.is_empty())
+                || switch_written
+                || imports_written
+                || unread_written
+                || kept_written)
+                && sealing,
         });
         let text = serde_json::to_string_pretty(&report).unwrap_or_default();
         writeln!(out, "{text}").map_err(said)?;
@@ -909,7 +1229,7 @@ pub fn run_init(
             )
         }
     } else if proposals.is_empty() {
-        let nothing = if switch_written {
+        let nothing = if switch_written || imports_written {
             "No sanctioned way was chosen."
         } else {
             "Nothing was written."
@@ -970,8 +1290,111 @@ pub fn run_init(
             .map_err(said)?;
         }
     }
+    if let Some(block) = unread_switch {
+        if unread_written && block {
+            writeln!(
+                out,
+                "\ndrift gate init: wrote [check] unread = \"block\" to {ASSERTIONS}: a commit \
+                 that adds or changes a file of a language drift reads, and that it cannot read \
+                 (not UTF-8, over 2 MB), is refused. What is there today is left alone; an owner \
+                 lists a file that need not be read under ignore."
+            )
+            .map_err(said)?;
+        } else if unread_written {
+            writeln!(
+                out,
+                "\ndrift gate init: took [check] unread out of {ASSERTIONS}: a file drift cannot \
+                 read is said, and blocks nothing."
+            )
+            .map_err(said)?;
+        } else {
+            writeln!(
+                out,
+                "\nWould be written to {ASSERTIONS}: [check] unread = \"{}\"",
+                if block { "block" } else { "say" }
+            )
+            .map_err(said)?;
+        }
+    }
+    if let Some(hold) = imports_switch {
+        if !imports_written {
+            writeln!(
+                out,
+                "\nWould be written to {ASSERTIONS}: [packages] imports = \"{}\"",
+                hold.word()
+            )
+            .map_err(said)?;
+        } else if hold.holds() {
+            writeln!(
+                out,
+                "\ndrift gate init: wrote [packages] imports = \"{}\" to {ASSERTIONS}: a commit \
+                 whose code imports a package {} does not record is refused at the import, and \
+                 so is one that imports a package the lock records only in the places of a \
+                 capability's one way{}. What is imported today stands. Record where each \
+                 package is imported: drift capabilities sync.",
+                hold.word(),
+                drift_flow::LOCK,
+                if hold == drift_flow::Imports::Places {
+                    ", or in one file, anywhere else"
+                } else {
+                    " outside them"
+                }
+            )
+            .map_err(said)?;
+            if !imports_debt.is_empty() {
+                writeln!(
+                    out,
+                    "Accepted in {ACCEPTED}, as they stand: {} imported today and installed nowhere \
+                     drift looks, which the lock will not record. Only a package a commit adds \
+                     blocks.",
+                    counted(imports_debt.len() as u64, "package", "packages")
+                )
+                .map_err(said)?;
+                for one in &imports_debt {
+                    writeln!(
+                        out,
+                        "  {} {}",
+                        one.place.as_deref().unwrap_or_default(),
+                        one.why.as_deref().unwrap_or_default()
+                    )
+                    .map_err(said)?;
+                }
+            }
+        } else {
+            writeln!(
+                out,
+                "\ndrift gate init: took [packages] imports out of {ASSERTIONS}: where a package \
+                 is imported blocks nothing."
+            )
+            .map_err(said)?;
+        }
+    }
+    if !kept.is_empty() {
+        writeln!(
+            out,
+            "\n{} ignore = [{}]: someone else's code kept in the folder today. What is listed \
+             stays out of every requirement over a capability whatever calls it; a directory \
+             of such a name that is not listed is held wherever the folder's own code reaches \
+             it (docs/gate.md, What a check leaves out).",
+            if kept_written {
+                format!("drift gate init: wrote to {ASSERTIONS}:")
+            } else {
+                format!("Would be written to {ASSERTIONS}:")
+            },
+            kept.iter()
+                .map(|path| format!("\"{path}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+        .map_err(said)?;
+    }
     writeln!(out, "\n{last}").map_err(said)?;
-    if (write_it && !proposals.is_empty()) || switch_written {
+    if (write_it && !proposals.is_empty())
+        || switch_written
+        || imports_written
+        || unread_written
+        || kept_written
+    {
         // What is next: the change counts once sealed, where the
         // folder's assertions are; and it is held where the gate is in.
         if sealing {

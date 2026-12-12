@@ -591,6 +591,118 @@ struct CapabilitiesConsoleTests {
         #expect(nothing.shown.isEmpty)
     }
 
+    /// What `arch.poll` says of a break of `http` at line 9 of
+    /// `app/sync.py`, where `shown` is what is named; `mention` is the
+    /// rest of its `capability`, from a comma on, or nothing for a call.
+    private static func mentioned(_ mention: String) throws -> ArchRules.Progress {
+        let end = #"{"rule": "http", "kind": "capability", "file": "app/sync.py", "function": null, "at": {"line": 9, "column": 9, "end_line": 9, "end_column": 13}, "text": ""}"#
+        return try decode("""
+        {"done": true, "cancelled": false, "files": 1, "read": 1, "truncated": false, "problems": [],
+         "requirements": [],
+         "broken": [{
+          "requirement": "one way to call out over HTTP", "uncertain": false,
+          "said": "one way to call out over HTTP", "file": "app/sync.py",
+          "at": {"line": 9, "column": 9, "end_line": 9, "end_column": 13},
+          "fingerprint": "a", "calls": "http", "callee": "KEPT", "shown": "KEPT",
+          "only_in": ["app/net.py::request"],
+          "path": {"source": \(end), "hops": [], "sink": \(end), "confidence": 1.0},
+          "capability": {"capability": "http", "title": "HTTP calls", "shown": "KEPT",
+                         "only_in": ["app/net.py::request"], "door": "http.client.HTTPSConnection",
+                         "holds": true, "why": "said of it", "use": []\(mention)}
+         }]}
+        """)
+    }
+
+    @Test("A break without a mention decodes, and is a call as it always was")
+    func aBreakWithoutAMentionIsACall() throws {
+        let progress = try Self.mentioned("")
+        let called = try #require(progress.broken[0].capability)
+        #expect(called.mention == nil)
+        #expect(ArchRules.capabilityLines(progress, file: "app/sync.py", line: 9, column: 9) == [
+            "breaks: http (HTTP calls): KEPT is called here, outside app/net.py::request",
+            "why:    said of it",
+        ])
+        // One that says null of it is a call too.
+        let null = try #require(try Self.mentioned(#", "mention": null"#).broken[0].capability)
+        #expect(null.mention == nil)
+        #expect(null.lines == called.lines)
+    }
+
+    @Test(
+        "A door named and not called says what was done with it",
+        arguments: [
+            ("door", "is named here"),
+            ("holder", "is handed on here"),
+            ("member", "is handed on here"),
+            ("made", "is made here"),
+            ("imported", "is imported here"),
+            ("loaded", "is taken in here"),
+            ("hidden", "hides what it reaches here"),
+            // A kind this drift does not know says what a call says.
+            ("later", "is called here"),
+        ]
+    )
+    func aMentionSaysWhatWasDone(kind: String, done: String) throws {
+        let progress = try Self.mentioned(#", "mention": "\#(kind)""#)
+        #expect(progress.broken[0].capability?.mention == kind)
+        #expect(ArchRules.capabilityLines(progress, file: "app/sync.py", line: 9, column: 9) == [
+            "breaks: http (HTTP calls): KEPT \(done), outside app/net.py::request",
+            "why:    said of it",
+        ])
+    }
+
+    @Test("A mention changes nothing of what waits or of an unrecorded package")
+    func aMentionChangesOnlyTheBreaksLine() throws {
+        var named = try #require(try Self.mentioned(#", "mention": "door""#).broken[0].capability)
+        named.unrecordedPackage = "fakehttp"
+        #expect(named.lines == [
+            "breaks: unrecorded package fakehttp: .drift/effects.lock does not say what it does",
+            "why:    said of it",
+            "use:    run drift capabilities sync, and seal what it writes",
+        ])
+    }
+
+    @Test("What a later check says besides is read past: what it left out by rule, a break's way, what may be a capability, a seal's pin")
+    func whatALaterCheckSaysIsReadPast() throws {
+        let end = #"{"rule": "http", "kind": "capability", "file": "app/net/raw.py", "function": null, "at": {"line": 4, "column": 5, "end_line": 4, "end_column": 11}, "text": ""}"#
+        let progress: ArchRules.Progress = try Self.decode("""
+        {"done": true, "cancelled": false, "files": 3, "read": 1, "truncated": false, "problems": [],
+         "left_out": {"files": 2, "not_checked": 2, "by_rule": {"generated": 0, "encoding": 1, "size": 0, "language": 1, "unknown": 0},
+                      "blocking": [{"file": "app/x.bin", "rule": "encoding"}]},
+         "not_checked": 2, "check": {"unread": "block", "unsupported": "say", "truncated": "block"},
+         "requirements": [{"name": "one way to call out over HTTP", "from": "", "to": "", "through": null,
+                           "calls": "http", "only_in": ["app/net.py::request"], "broken": 0, "uncertain": 1,
+                           "capability": "http", "may_be": ["net.raw", "proc"]}],
+         "broken": [{
+          "requirement": "one way to call out over HTTP", "uncertain": true, "way": "may",
+          "said": "one way to call out over HTTP", "file": "app/net/raw.py",
+          "at": {"line": 4, "column": 5, "end_line": 4, "end_column": 11},
+          "fingerprint": "a", "calls": "http", "callee": "socket", "shown": "socket",
+          "only_in": ["app/net.py::request"],
+          "path": {"source": \(end), "hops": [], "sink": \(end), "confidence": 0.5},
+          "capability": {"capability": "http", "title": "HTTP calls", "shown": "socket",
+                         "only_in": ["app/net.py::request"], "door": "socket.socket", "holds": false,
+                         "may_be": ["net.raw"], "way": "may", "why": "said of it", "use": []}
+         }]}
+        """)
+        #expect(progress.requirements.count == 1)
+        #expect(progress.broken.count == 1)
+        #expect(progress.broken[0].uncertain)
+        #expect(ArchRules.capabilityLines(progress, file: "app/net/raw.py", line: 4, column: 5) == [
+            "breaks: http (HTTP calls): socket is called here, outside app/net.py::request",
+            "why:    said of it",
+        ])
+        let seal = Assertions.seal(Assertions.Ran(
+            exit: 0, out: #"{"state": "sealed", "signer": "a", "serial": 2, "pinned": true, "pin": {"file": ".git/drift/owners", "at": "x"}}"#, err: ""
+        ))
+        guard case let .status(status) = seal else {
+            Issue.record("the seal's status was not read")
+            return
+        }
+        #expect(status.state == "sealed")
+        #expect(status.pinned)
+    }
+
     @Test("A capability's break says breaks, why, and use")
     func aCapabilityBreakSaysBreaksWhyAndUse() throws {
         let end = #"{"rule": "http", "kind": "capability", "file": "shop/billing/sync.py", "function": null, "at": {"line": 9, "column": 9, "end_line": 9, "end_column": 16}, "text": ""}"#

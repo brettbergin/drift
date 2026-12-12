@@ -31,6 +31,17 @@ calls = '''
 (macro_invocation macro: (_) @callee) @call @macro
 '''
 
+# What may be a mention of one of the runtime's doors that is called,
+# named and not called (`let f = TcpStream::connect;`;
+# docs/capabilities.md, "Mentions of a door"): a path or a name as
+# @use, and what holds names that are no mention, a `use`, as @skip. A
+# type's name (`stream: &TcpStream`) is no path of this kind.
+uses = '''
+(scoped_identifier) @use
+(identifier) @use
+(use_declaration) @skip
+'''
+
 # What functions are written in (docs/flow.md, how a call is worked
 # out): a module written in its file, as @module, and an `impl` or a
 # trait, as @type, each all of it as @space and by its @name.
@@ -56,6 +67,24 @@ builtins = [
     "to_uppercase", "is_some", "is_none", "is_ok", "is_err", "filter",
     "filter_map", "enumerate", "zip", "rev", "take", "skip",
 ]
+
+# What a file takes in. Rust's names are told by its paths and its
+# `use`s, not from here; this says only which files a file makes part
+# of its crate: a module it declares (`mod wire;`, the file beside it
+# or under it), one it declares at a path (`#[path = "../x/wire.rs"]`),
+# and a file it includes. Read to tell what the folder's own code
+# reaches (docs/flow.md, "What is left out, and what the gate still
+# holds").
+imports = '''
+(mod_item name: (identifier) @loaded !body)
+(attribute_item
+  (attribute (identifier) @_path value: (string_literal) @loaded.path)
+  (#eq? @_path "path"))
+(macro_invocation
+  macro: (identifier) @_include
+  (token_tree . (string_literal) @loaded.path .)
+  (#eq? @_include "include"))
+'''
 
 # The kinds of node the grammar gives the language's literals: its
 # integers, and its strings with their quotes. A package's files are

@@ -115,6 +115,12 @@ impl File {
         }
     }
 
+    /// Whether the file itself defines the constant `first`: what it
+    /// means by that name is then its own.
+    pub(super) fn owns(&self, first: &str) -> bool {
+        self.constants.contains(first)
+    }
+
     /// The door `call` is, in the file that is `written`.
     pub(super) fn hit<'a>(
         &self,

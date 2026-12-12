@@ -59,6 +59,14 @@ capability `encryption`, and what was accepted under it still is
 still a mark the packs ship, and a folder can still write its own
 families as marks.
 
+**The place itself** is not held by `only_in`, which says where a
+thing may be done and not what is done there. A requirement over a
+capability can seal its places (`sealed`; docs/capabilities.md,
+"Sealing the way itself"): the function that is the one way is then
+held as it was when an owner sealed it, and a change to it, or a
+second definition of it, blocks until an owner seals again. It is off
+unless the folder says it.
+
 ## The gate
 
 The gate is drift's own. It rests on git and on drift, and on nothing
@@ -110,15 +118,22 @@ set, and `drift gate uninstall` takes them out:
   nothing, so a fast-forward to a checked commit is not checked again;
   nor is a branch going back, or a new name for a commit a branch
   already holds. A rebase is checked once, where the branch lands.
-- `pre-push` checks what is about to leave that drift has not
-  checked, at its tip against what the remote has, and refuses the
-  push if it breaks an assertion or carries assertions that are not
-  sealed.
+- `pre-push` checks what is about to leave, at its tip against what
+  the remote has, every time and whatever the ledger says, and
+  refuses the push if it breaks an assertion or carries assertions
+  that are not sealed.
+- The hooks take neither their owners nor their language packs from
+  the environment of whoever commits: `DRIFT_OWNERS`, `DRIFT_PACKS`
+  and the like are said and ignored there (docs/gate.md, What the
+  hooks do not take from the environment).
 
 **What has been checked is written down.** Each commit the gate lets
 through is entered in a ledger under `.git/drift/` with the assertions
-it was held to and the commit it was compared with; an entry speaks
-for the commits that came with it since. A commit on a branch that no
+it was held to, the drift and the language packs that judged it, and
+the commit it was compared with; an entry speaks for the commits that
+came with it since. The ledger is a note, not proof: anyone who can
+commit can write a line, so `drift gate status` and `pre-push` check
+what is not pushed again, and CI is the hold. A commit on a branch that no
 entry speaks for got there round the gate. `drift gate status` says whether the hooks are
 in place and are drift's, whether `core.hooksPath` points away from
 them, and which commits were never checked; a drift window on the
@@ -220,6 +235,13 @@ On the Mac and Linux both (what each part does is in docs/flow.md,
 - Breaks are underlined as typed, as now, for every kind.
 
 ## What it will not do
+
+- **Pass over a file without saying so.** A file a change touches
+  that no assertion was held in (not UTF-8, too large, of a language
+  drift has no table for, text of no language it knows) is counted
+  and named by the check and by the hook, and blocks where the
+  folder's sealed `[check]` says so (docs/gate.md, What a check does
+  not read). It is still not read.
 
 - **Block on a guess.** A gate that blocks on a false path is turned
   off. Only Here is exact: a call of a name is there or it is not. A

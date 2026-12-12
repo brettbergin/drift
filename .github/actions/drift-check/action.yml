@@ -14,8 +14,18 @@
 #     with:
 #       fetch-depth: 0
 #   - uses: brettbergin/drift/.github/actions/drift-check@v0.1.51
-#     with:
-#       version: 0.1.51
+#
+# The drift-check that runs is the release the folder's seal records
+# (drift = "..." in .drift/seal: docs/gate.md, The pin), so CI checks
+# with the drift the owners sealed with. Only a folder whose seal
+# records none gets the newest release. The line is read from the head
+# before anything is verified, and that is safe: it is under the seal's
+# signature, so a head that rewrites it is refused as unsealed by
+# whichever release it names, and a release from before the pin does
+# not read a pinned seal at all.
+#
+# Nothing is kept between runs and nothing is read from a store a
+# runner shares: DRIFT_FLOW_STORE=off.
 #
 # Linux runners, x86-64 and arm64, with glibc 2.39 or later
 # (ubuntu-24.04), git, curl, jq and tar; ssh-keygen where assertions are
@@ -26,8 +36,8 @@ description: Hold a pull request to its assertions (.drift/flow.toml) with drift
 
 inputs:
   version:
-    description: "The drift release whose drift-check runs, as 0.1.51 or v0.1.51; latest is the newest release that has one. Pin it."
-    default: latest
+    description: "The drift release whose drift-check runs, as 0.1.51 or v0.1.51. pinned (the default) is the release the checked folder's seal records (drift in .drift/seal), and the newest release only where the seal records none; latest is the newest release that has a drift-check, whatever the seal says."
+    default: pinned
   base:
     description: "What the head is compared with: a commit or a ref. By default the pull request's base, and for a push the commit the branch was at."
     default: ""
@@ -63,6 +73,12 @@ outputs:
   program:
     description: "The drift-check that ran, by its whole path."
     value: ${{ steps.get.outputs.program }}
+  version:
+    description: "The release whose drift-check ran."
+    value: ${{ steps.get.outputs.version }}
+  version-from:
+    description: "Where that version is from: seal (the folder's pin), input (version was given), or latest."
+    value: ${{ steps.get.outputs.from }}
 
 runs:
   using: composite
@@ -70,11 +86,14 @@ runs:
     - name: Get drift-check
       id: get
       shell: bash
+      working-directory: ${{ github.workspace }}
       env:
         ASKED: ${{ inputs.version }}
         SHA256: ${{ inputs.sha256 }}
         GH_TOKEN: ${{ inputs.token }}
         DRIFT_REPO: brettbergin/drift
+        FOLDER: ${{ inputs.path }}
+        PR_HEAD: ${{ github.event.pull_request.head.sha }}
       run: |
         set -euo pipefail
         if [[ $(uname -s) != Linux ]]; then
@@ -91,22 +110,41 @@ runs:
             ;;
         esac
         version=${ASKED#v}
+        from=input
+        if [[ $version == pinned ]]; then
+          # The release the head's seal records (docs/gate.md, The pin):
+          # read as text, before there is a drift-check to read it with.
+          if ! version=$("$GITHUB_ACTION_PATH/pinned-version.sh" "$FOLDER" "${PR_HEAD:-HEAD}"); then
+            echo "::error::drift check: the seal's drift is no release's number"
+            exit 2
+          fi
+          seal=.drift/seal
+          if [[ -n $version ]]; then
+            from=seal
+            echo "drift check: $seal records drift $version: that release's drift-check runs"
+          else
+            version=latest
+            echo "drift check: $seal records no drift: the newest release's drift-check runs"
+          fi
+        fi
         if [[ $version == latest ]]; then
+          from=latest
           # The newest release that has this runner's drift-check: a
           # release gets its Linux files some minutes after it is published.
           version=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/$DRIFT_REPO/releases?per_page=30" |
             jq -r --arg arch "$arch" '
               [.[] | select(.draft or .prerelease | not)
-                   | select(any(.assets[]; .name == "drift-check-\(.tag_name | ltrimstr("v"))-linux-\($arch).tar.gz"))
-                   | .tag_name | ltrimstr("v")] | first // ""')
+                   | (.tag_name | ltrimstr("v")) as $v
+                   | select(any(.assets[]; .name == "drift-check-\($v)-linux-\($arch).tar.gz"))
+                   | $v] | first // ""')
           if [[ -z $version ]]; then
             echo "::error::drift check: no release of $DRIFT_REPO has a drift-check for linux-$arch"
             exit 2
           fi
         fi
         if [[ ! $version =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
-          echo "::error::drift check: version is latest or a number such as 0.1.51, not $ASKED"
+          echo "::error::drift check: version is pinned, latest, or a number such as 0.1.51, not $version (asked: $ASKED)"
           exit 2
         fi
         name="drift-check-$version-linux-$arch.tar.gz"
@@ -125,6 +163,8 @@ runs:
         program="$into/drift-check/drift-check"
         "$program" --version
         echo "program=$program" >>"$GITHUB_OUTPUT"
+        echo "version=$version" >>"$GITHUB_OUTPUT"
+        echo "from=$from" >>"$GITHUB_OUTPUT"
 
     - name: Check
       id: check
@@ -145,6 +185,10 @@ runs:
         # The pin is this step's alone: nothing a workflow's environment
         # names gets a say.
         unset DRIFT_OWNERS DRIFT_PACKS DRIFT_GRAMMARS DRIFT_RESOURCES
+        # Every file is read through: what an earlier run, or another
+        # job on a runner that is shared, kept of what files hold has no
+        # say in what this check finds.
+        export DRIFT_FLOW_STORE=off
         head=${PR_HEAD:-$(git rev-parse HEAD)}
         base=$BASE
         if [[ -z $base ]]; then

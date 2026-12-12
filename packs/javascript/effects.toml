@@ -739,3 +739,30 @@ effect = "db"
 module = "pg-native"
 names = ["default"]
 native = true
+
+# ----------------------------------------------------------------------
+# what a door can be lost through
+# ----------------------------------------------------------------------
+
+# What takes a module in by a name it is handed, and what runs text as
+# code. They are no doors and have no effect: where one names a module
+# that holds doors with strings written out (`await
+# import("node:https")`, `require("node:" + "https")`), the module is
+# taken in there; where the name is worked out as the program runs, or
+# text is run, drift cannot tell what is reached, and says so
+# (docs/capabilities.md, "Mentions of a door"). `const x =
+# require("m")` and `require("m").name` are imports, as they were.
+[[load]]
+module = ""
+names = ["require", "import"]
+
+[[run]]
+module = ""
+names = ["eval", "Function"]
+
+[[run]]
+module = "vm"
+names = [
+    "runInThisContext", "runInNewContext", "runInContext", "compileFunction",
+    "Script",
+]

@@ -7,7 +7,12 @@
 //!
 //! The gate and the seal are asked through `drift_gate`, as `drift gate
 //! status` and `drift gate seal` ask, on a thread of their own: they run
-//! git and `ssh-keygen`. What is not drawing is
+//! git and `ssh-keygen`. The gate is asked twice: by its hooks and its
+//! ledger, which is quick, and then with what is not pushed checked
+//! again (`drift_gate::status::rechecked`), which takes as long as two
+//! checks of the folder do, one at a time and never on the thread that
+//! draws; until that answers, the strip says it is the ledger's word
+//! alone (`drift_shell::gate_recheck`). What is not drawing is
 //! `drift_shell::assertions`.
 
 use std::path::{Path, PathBuf};
@@ -21,6 +26,7 @@ use crate::flow::adopt;
 use drift_shell::arch;
 use drift_shell::assertions::{self, AcceptedEntry, BreakState, Draft, Gate, Kind, Proposal, Seal};
 use drift_shell::flow_console::{self, Config, Requirement};
+use drift_shell::gate_recheck::{self, Answer, Asked, At};
 
 /// How the gate, the seal, and what is accepted stand in a folder.
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +61,16 @@ fn gate_of(root: &Path) -> Gate {
             .map_or_else(|error| Gate::Failed(error.to_string()), Gate::Status),
         Err(why) => Gate::Failed(why),
     }
+}
+
+/// How the gate stands in `root` with what is not pushed checked
+/// again. It runs the engine over the folder, twice: only ever for a
+/// thread of its own.
+fn rechecked(root: &Path) -> Answer {
+    if drift_gate::git::Repo::discover(root).is_none() {
+        return Answer::plain(Gate::NoRepository);
+    }
+    Answer::of(drift_gate::status::rechecked(root).map(|status| status.json()))
 }
 
 fn seal_of(root: &Path) -> Seal {
@@ -119,12 +135,70 @@ impl Console {
         self.open.borrow_mut().insert("new".to_owned());
     }
 
+    /// The folder the strip is of and where the window knows its
+    /// checkout to be, without asking git: what a check of what is not
+    /// pushed is asked of, and what its answer is held to when it comes.
+    fn recheck_asked(&self) -> Option<Asked> {
+        let window = self.window.upgrade()?;
+        let (_, folder) = window.workspace()?;
+        let at = window
+            .header_head()
+            .filter(|(_, repository)| folder.starts_with(repository))
+            .map(|(head, _)| At {
+                branch: head.branch,
+                commit: head.commit,
+            });
+        Some(Asked { folder, at })
+    }
+
+    /// Asks the gate to check again what is not pushed. One is out at
+    /// a time; asked while one is out, one more is started when it is
+    /// back (`drift_shell::gate_recheck`).
+    fn recheck(self: &Rc<Self>) {
+        let Some(asked) = self.recheck_asked() else {
+            return;
+        };
+        let asking = self.rechecks.borrow_mut().ask(asked);
+        if let Some(start) = asking.start {
+            self.start_recheck(start);
+        }
+        if asking.forgot {
+            // The strip is the ledger's word alone again.
+            self.draw();
+        }
+    }
+
+    /// Runs the check of `asked` on a thread of its own; its answer
+    /// comes back on the main loop, and is kept or dropped there.
+    fn start_recheck(self: &Rc<Self>, asked: Asked) {
+        let weak = Rc::downgrade(self);
+        let folder = asked.folder;
+        let checking = gio::spawn_blocking(move || rechecked(&folder));
+        glib::spawn_future_local(async move {
+            let answer = checking
+                .await
+                .unwrap_or_else(|_| Answer::plain(Gate::Failed("the check stopped".to_owned())));
+            let Some(console) = weak.upgrade() else {
+                return;
+            };
+            let now = console.recheck_asked();
+            let arrived = console.rechecks.borrow_mut().arrived(answer, now);
+            if let Some(start) = arrived.start {
+                console.start_recheck(start);
+            }
+            if arrived.kept {
+                console.draw();
+            }
+        });
+    }
+
     /// Asks again how the gate and the seal stand, and draws them when
     /// the answer differs.
     pub(super) fn read_stands(self: &Rc<Self>) {
         let Some(root) = self.root() else {
             return;
         };
+        self.recheck();
         let asked = self.stands_asked.get() + 1;
         self.stands_asked.set(asked);
         let weak = Rc::downgrade(self);
@@ -556,13 +630,20 @@ impl Console {
         };
 
         // The gate.
-        let gate = stands.gate.strip();
+        let said = gate_recheck::strip(&stands.gate, &self.rechecks.borrow());
+        let gate = said.gate;
         let row = adw::ActionRow::new();
         row.add_css_class("drift-gate");
         row.set_title(&esc(&gate.title));
         row.set_subtitle(&esc(&gate.lines.join("\n")));
         row.set_subtitle_lines(0);
-        if !matches!(stands.gate, Gate::Unknown) {
+        if said.waiting {
+            // Neither mark is due until what is not pushed is checked
+            // again.
+            let spinner = gtk::Spinner::new();
+            spinner.start();
+            row.add_prefix(&spinner);
+        } else if !matches!(stands.gate, Gate::Unknown) {
             row.add_prefix(&mark(gate.ok));
         }
         if gate.check {

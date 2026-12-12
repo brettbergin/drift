@@ -305,6 +305,48 @@ pub struct CapabilityWays {
     /// Every way, in the order they are said.
     #[serde(skip)]
     pub ways: Vec<CapabilityWay>,
+    /// How many places name one of its doors and do not call it
+    /// ([`crate::Mention`]): a door handed on as a value, the module
+    /// that holds its doors handed on, a type whose methods are its
+    /// doors made. Each would break a requirement over it outside its
+    /// places. Left out where there are none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub mentions: usize,
+    /// How many of them are lookups, and so would block.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub mentions_sure: usize,
+    /// The first few of them, in the order of the files.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mentioned: Vec<MentionSeen>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // What serde calls it with.
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
+/// The most mentions a capability's census shows.
+const MOST_MENTIONED: usize = 5;
+
+/// A place that names a door of a capability and does not call it, as
+/// a census shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MentionSeen {
+    /// The file, from the folder.
+    pub file: String,
+    /// Where it is.
+    pub at: Place,
+    /// Its line, to show.
+    pub text: String,
+    /// Where `text` starts on the line, in UTF-16 units.
+    pub indent: u32,
+    /// What kind of mention it is.
+    pub kind: crate::MentionKind,
+    /// What is named, written out from its module.
+    pub door: String,
+    /// Whether it is a lookup, and so would block outside the
+    /// capability's places.
+    pub sure: bool,
 }
 
 impl CapabilityWays {
@@ -590,6 +632,42 @@ pub fn capability_census_of(
             }
         }
     }
+    // The places a capability's doors are named and not called, by
+    // capability: what the folder leaves out is left out, as its
+    // ways are.
+    let mut mentioned: Vec<Vec<MentionSeen>> = vec![Vec::new(); defined.len()];
+    for (index, file) in files.iter().enumerate() {
+        if file.facts.mentions.is_empty() {
+            continue;
+        }
+        let out = left_in
+            .entry(index)
+            .or_insert_with(|| left.in_file(&file.path, &file.facts.text));
+        if out.all() {
+            continue;
+        }
+        for mention in &file.facts.mentions {
+            if out.at(mention.bytes.start) {
+                continue;
+            }
+            let sites = crate::held::mention_sites(mention);
+            let of = capabilities.carried(&sites);
+            let by: BTreeSet<usize> = (0..sites.len())
+                .flat_map(|site| of[site].iter().copied())
+                .collect();
+            for at in by {
+                mentioned[at].push(MentionSeen {
+                    file: file.path.clone(),
+                    at: mention.at,
+                    text: mention.text.clone(),
+                    indent: mention.indent,
+                    kind: mention.kind,
+                    door: mention.door(),
+                    sure: mention.sure,
+                });
+            }
+        }
+    }
     // A place is in several capabilities, and is counted once.
     let mut counted: HashMap<Scope, Counted> = HashMap::new();
     let mut found: Vec<(usize, CapabilityWays)> = Vec::new();
@@ -729,6 +807,9 @@ pub fn capability_census_of(
                 sanctioned: capability.sanctioned.clone(),
                 sanctioned_missing,
                 ways,
+                mentions: mentioned[at].len(),
+                mentions_sure: mentioned[at].iter().filter(|seen| seen.sure).count(),
+                mentioned: mentioned[at].iter().take(MOST_MENTIONED).cloned().collect(),
             },
         ));
     }

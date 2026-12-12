@@ -40,9 +40,20 @@ spaces = '''
 # What may be a mention of one of the runtime's doors (effects.toml,
 # `uses = true`): a constant, and not one that is a name in another
 # (`Config::ENV`).
+# And of a constant that holds doors that are called, put in a name
+# or handed on (`K = Net::HTTP`; docs/capabilities.md, "Mentions of a
+# door"): @typed where it is only a type asked about (`is_a?`,
+# `rescue`, `when`).
 uses = '''
 (constant) @use
+(scope_resolution) @use
 (scope_resolution scope: (_) name: (constant) @skip)
+(call
+  method: (identifier) @asker
+  arguments: (argument_list) @typed
+  (#any-of? @asker "is_a?" "kind_of?" "instance_of?"))
+(exceptions) @typed
+(when pattern: (_) @typed)
 '''
 
 # The kinds of node the grammar gives the language's literals: its

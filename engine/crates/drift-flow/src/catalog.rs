@@ -97,6 +97,10 @@ pub struct Catalog {
     /// The runtime's doors: what the pack's `effects.toml` says, and
     /// not its `flow.toml`.
     pub effects: Vec<Door>,
+    /// What takes a module in by a name it is handed, or runs text as
+    /// code: what the pack's `effects.toml` says (`[[load]]`,
+    /// `[[run]]`).
+    pub loaders: Vec<crate::effects::Loader>,
     /// Where a stranger's data comes in.
     pub sources: Vec<Rule>,
     /// Where it must not reach unchecked.
@@ -169,6 +173,11 @@ pub struct Requirement {
     /// folder's effects lock does not name breaks it too, whatever
     /// the package does.
     pub no_unrecorded: bool,
+    /// Of one about a capability: the places held as they were when an
+    /// owner sealed them (`crate::sealed`), each a place as `only_in`
+    /// writes one, and after it, once it is taken, the fingerprint of
+    /// what is there. Empty, the usual: nothing is held so.
+    pub sealed: Vec<String>,
 }
 
 /// How a requirement's mark is to be passed.
@@ -325,6 +334,7 @@ struct RequirementFile {
     only_in: Option<Vec<String>>,
     capability: Option<String>,
     no_unrecorded: Option<bool>,
+    sealed: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -357,6 +367,50 @@ struct ProjectFile {
     // (`crate::manifests`).
     #[serde(default)]
     packages: PackagesFile,
+    // What blocks of what a check did not read (`crate::unread`).
+    #[serde(default)]
+    check: CheckFile,
+}
+
+/// `[check]`: what a folder holds a check itself to. Each is `block`
+/// or `say`; left out, it is said and does not block.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckFile {
+    /// A file of a language drift reads that a change adds or changes
+    /// and that could not be read (not UTF-8, too large).
+    unread: Option<String>,
+    /// A file a change adds or changes that is of a language drift
+    /// has no table of effects for, or text of no language it knows.
+    unsupported: Option<String>,
+    /// A check that stopped at a bound.
+    truncated: Option<String>,
+}
+
+/// What a folder holds a check itself to (`[check]`): for each, `Some(true)`
+/// it blocks, `Some(false)` the folder says it is only said, None the
+/// folder says nothing (and it is only said).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Holds {
+    /// `unread`: a file of a language drift reads that a change adds
+    /// or changes and that could not be read.
+    pub unread: Option<bool>,
+    /// `unsupported`: a file a change adds or changes of a language
+    /// drift has no table of effects for, or text of no language it
+    /// knows.
+    pub unsupported: Option<bool>,
+    /// `truncated`: a check that stopped at a bound.
+    pub truncated: Option<bool>,
+}
+
+/// `[check] key = "block"` or `"say"`.
+fn holds(key: &str, said: Option<&str>) -> Result<Option<bool>, String> {
+    match said.map(str::trim) {
+        None => Ok(None),
+        Some("say") => Ok(Some(false)),
+        Some("block") => Ok(Some(true)),
+        Some(other) => Err(format!("[check] {key} is \"{other}\": it is block or say")),
+    }
 }
 
 /// `[packages]`: what a folder holds of the packages its manifests
@@ -368,6 +422,10 @@ struct PackagesFile {
     /// not record breaks "New packages are recorded"; `allow`, or
     /// left out: it does not.
     unrecorded: Option<String>,
+    /// What the folder holds of where its own code imports a package
+    /// (`crate::imports`): `recorded`, `places`, or `allow`; left out,
+    /// it is allow.
+    imports: Option<String>,
 }
 
 /// What is wrong with `text` as TOML, in one line: the line it is on,
@@ -461,6 +519,7 @@ impl Catalog {
             globals: file.globals,
             literals: file.literals,
             effects: Vec::new(),
+            loaders: Vec::new(),
             sources: rules("source", file.sources)?,
             sinks: rules("sink", file.sinks)?,
             marks: rules("mark", file.marks)?,
@@ -497,6 +556,11 @@ pub struct Project {
     /// unrecorded = "block"`, true; `"allow"`, false); None where it
     /// says neither.
     unrecorded: Option<bool>,
+    /// What it holds a check itself to (`[check]`).
+    holds: Holds,
+    /// What it holds of where its own code imports a package
+    /// (`[packages] imports`); None where it does not say.
+    imports: Option<crate::imports::Imports>,
 }
 
 /// `file` as a requirement, if it can mean something.
@@ -512,6 +576,35 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
             "the requirement \"{name}\" says no_unrecorded and no capability: it is about the \
              packages a capability's calls go through"
         ));
+    }
+    if file.sealed.is_some() && file.capability.is_none() {
+        return Err(format!(
+            "the requirement \"{name}\" says sealed and no capability: it holds the places a \
+             capability is done in as they were when an owner sealed them"
+        ));
+    }
+    let sealed: Vec<String> = file
+        .sealed
+        .unwrap_or_default()
+        .into_iter()
+        .map(word)
+        .collect();
+    for (at, entry) in sealed.iter().enumerate() {
+        let (place, _) = crate::sealed::sealed_entry(entry);
+        if !place_is_right(place) {
+            return Err(format!(
+                "the requirement \"{name}\" has \"{entry}\" in sealed, which names no place: a \
+                 glob of files, or file::function, and after it the fingerprint drift took"
+            ));
+        }
+        if sealed[..at]
+            .iter()
+            .any(|had| crate::sealed::sealed_entry(had).0 == place)
+        {
+            return Err(format!(
+                "the requirement \"{name}\" seals \"{place}\" twice"
+            ));
+        }
     }
     if let Some(capability) = file.capability.map(word) {
         if file.calls.is_some() {
@@ -555,6 +648,7 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
             only_in,
             capability: Some(capability),
             no_unrecorded: file.no_unrecorded.unwrap_or(false),
+            sealed,
             ..Requirement::default()
         });
     }
@@ -742,7 +836,31 @@ impl Project {
                     ));
                 }
             },
+            holds: Holds {
+                unread: holds("unread", file.check.unread.as_deref())?,
+                unsupported: holds("unsupported", file.check.unsupported.as_deref())?,
+                truncated: holds("truncated", file.check.truncated.as_deref())?,
+            },
+            imports: match file.packages.imports.as_deref().map(str::trim) {
+                None => None,
+                Some(word) => match crate::imports::Imports::of(word) {
+                    Some(imports) => Some(imports),
+                    None => {
+                        return Err(format!(
+                            "[packages] imports is \"{word}\": it is places, recorded or allow"
+                        ));
+                    }
+                },
+            },
         })
+    }
+
+    /// What the folder holds a check itself to (`[check]`): whether a
+    /// file a change adds or changes that was not read blocks, and
+    /// whether a check that stopped at a bound does (`crate::unread`).
+    #[must_use]
+    pub fn holds(&self) -> Holds {
+        self.holds
     }
 
     /// Whether a package its manifests list that its effects lock does
@@ -751,6 +869,20 @@ impl Project {
     #[must_use]
     pub fn unrecorded_blocks(&self) -> bool {
         self.unrecorded == Some(true)
+    }
+
+    /// What the folder holds of where its own code imports a package
+    /// (`[packages] imports`, `crate::imports`): nothing where it does
+    /// not say.
+    #[must_use]
+    pub fn imports(&self) -> crate::imports::Imports {
+        self.imports.unwrap_or_default()
+    }
+
+    /// What the folder says of it, None where it says nothing.
+    #[must_use]
+    pub fn imports_said(&self) -> Option<crate::imports::Imports> {
+        self.imports
     }
 
     /// What the folder says of a package the lock does not record:

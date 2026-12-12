@@ -36,7 +36,8 @@ use serde_json::{Value, json};
 
 use crate::commands::parse;
 use crate::flow::{
-    KeptFiles, Progress, Shared, catalogs_for, left_wanted, look_wanted, read_folder, tests_wanted,
+    KeptFiles, Progress, Shared, catalogs_for, left_wanted, look_wanted, read_folder_with,
+    tests_wanted,
 };
 use crate::flow_packages::{Reading, packages_of};
 use crate::{CommandError, CommandSpec, Engine};
@@ -59,6 +60,17 @@ pub(crate) struct Taken {
     /// What the folder leaves out of its ways: files that are read
     /// and followed like any other, and listed and counted nowhere.
     pub(crate) left: Left,
+    /// The files a pack calls tests that the folder's own code
+    /// reaches (`drift_flow::left_reach`), read as the rest are. They
+    /// are in no summary and are no way of anything; a check of a
+    /// requirement over a capability holds them as the folder's own,
+    /// so what a choice of a capability's one way would break counts
+    /// their sites too (`flow.capabilities_propose`): what an adoption
+    /// accepts is then all a check holds. Empty where the folder says
+    /// its tests are looked through: they are among `files` then.
+    pub(crate) tests_reached: Vec<File>,
+    /// Every file a pack calls a test that was left out, by its path.
+    pub(crate) tests: std::collections::BTreeSet<String>,
 }
 
 /// A summary under way or over, and the folder it is of.
@@ -109,16 +121,22 @@ pub(crate) fn sum_up(
     let mut languages = Languages::new(packs);
     let (catalogs, mut problems) = catalogs_for(root, languages.packs());
     let mut readers = Readers::new(catalogs);
-    let mut read = read_folder(
+    // The tests are read too, and kept apart: only to tell which of
+    // them the folder's own code reaches.
+    let (all_read, tests) = read_folder_with(
         root,
         files,
         tests_wanted(root),
+        true,
         &mut languages,
         &mut readers,
         unsaved,
         kept,
         shared,
     )?;
+    let (mut tests_read, mut read): (Vec<File>, Vec<File>) = all_read
+        .into_iter()
+        .partition(|file| tests.contains(&file.path));
     // What the folder's packages reach, by its lock or as they are
     // installed: a call of one's name is then a site, as a call of
     // one of the runtime's doors is.
@@ -134,6 +152,23 @@ pub(crate) fn sum_up(
     packages.apply(&mut read);
     shared.change(|progress| progress.counting = true);
     let all = summaries(&read, known, bounds);
+    let left = left_wanted(root);
+    // Of the tests, those the folder's own code reaches, as a check
+    // of a requirement over a capability works it out.
+    let tests_reached = if tests_read.is_empty() {
+        Vec::new()
+    } else {
+        packages.apply(&mut tests_read);
+        let own = read.len();
+        read.append(&mut tests_read);
+        let reach = drift_flow::left_reach(&read, &left, &tests, bounds);
+        let mut reached = read.split_off(own);
+        reached.retain(|file| reach.contains_key(&file.path));
+        reached
+    };
+    if shared.cancelled.load(Ordering::Relaxed) {
+        return None;
+    }
     problems.extend(readers.take_problems());
     problems.append(&mut packages.problems);
     problems.extend(languages.take_problems());
@@ -142,7 +177,9 @@ pub(crate) fn sum_up(
             all,
             files: read,
             packages,
-            left: left_wanted(root),
+            left,
+            tests_reached,
+            tests,
         },
         problems,
     ))

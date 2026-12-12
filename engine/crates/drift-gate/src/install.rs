@@ -241,6 +241,36 @@ pub struct Installed {
     /// that were there before the gate, which it is not asked about.
     #[serde(default)]
     pub heads: Vec<String>,
+    /// The language packs the hooks read, where `gate install --packs`
+    /// said: None, the ones beside the program they run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packs: Option<String>,
+    /// Their built grammars, where `--grammars` said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grammars: Option<String>,
+}
+
+impl Installed {
+    /// The packs and grammars recorded for the hooks, as what a check
+    /// is asked for.
+    #[must_use]
+    pub fn resources(&self) -> crate::resources::Asked {
+        crate::resources::Asked {
+            packs: self.packs.as_ref().map(PathBuf::from),
+            grammars: self.grammars.as_ref().map(PathBuf::from),
+        }
+    }
+}
+
+/// Makes this process the gate's ([`crate::resources::as_gate`]), with
+/// the packs the install under `git_dir` recorded: what was ignored of
+/// the environment, to be said.
+pub fn as_gate(git_dir: &Path) -> Vec<(&'static str, String)> {
+    crate::resources::as_gate(
+        installed(git_dir)
+            .map(|installed| installed.resources())
+            .unwrap_or_default(),
+    )
 }
 
 /// Where the record of the install is, under git's own folder.
@@ -279,10 +309,17 @@ pub fn installed(git_dir: &Path) -> Option<Installed> {
             .flatten()
             .filter_map(|head| head.as_str().map(str::to_string))
             .collect(),
+        packs: None,
+        grammars: None,
     })
 }
 
-fn write_record(repo: &Repo, git_dir: &Path, hooks: &Path) -> Result<(), String> {
+fn write_record(
+    repo: &Repo,
+    git_dir: &Path,
+    hooks: &Path,
+    resources: &crate::resources::Asked,
+) -> Result<(), String> {
     let commit = repo.commit_of("HEAD").ok();
     let mut heads: Vec<String> = repo
         .git(&[
@@ -306,8 +343,14 @@ fn write_record(repo: &Repo, git_dir: &Path, hooks: &Path) -> Result<(), String>
         commit,
         hooks: hooks.to_string_lossy().into_owned(),
         heads,
+        packs: resources.packs.as_ref().map(|path| said_whole(path)),
+        grammars: resources.grammars.as_ref().map(|path| said_whole(path)),
     };
     keep_record(git_dir, &installed)
+}
+
+fn said_whole(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
 }
 
 /// Writes `installed` as the record of the install.
@@ -344,6 +387,7 @@ pub const USAGE: &str = "\
 drift gate install: hold every commit of a repository to its assertions.
 
 Usage: drift gate install [PATH] [--if-missing block|allow] [--program FILE]
+                          [--packs DIR] [--grammars DIR]
        drift gate uninstall [PATH]
 
 Writes three git hooks (pre-commit, reference-transaction, pre-push)
@@ -356,6 +400,14 @@ Installing again changes nothing; uninstall puts back what was there.
                       (the default; it says how to mend it) or allow
   --program FILE      the drift-check the hooks run, by its whole path
                       (by default the one that is installing them)
+  --packs DIR         the language packs the hooks read, written down in
+  --grammars DIR      the repository's .git with their built grammars;
+                      by default the ones beside the program. The hooks
+                      read no DRIFT_PACKS, DRIFT_GRAMMARS, DRIFT_RESOURCES
+                      or DRIFT_OWNERS from the environment of whoever
+                      commits: this is how they are given other packs,
+                      and `drift gate status` says where they are.
+                      Uninstalling forgets them.
 ";
 
 /// What was asked of install or uninstall.
@@ -363,6 +415,7 @@ struct Asked {
     path: Option<PathBuf>,
     missing: Missing,
     program: Option<String>,
+    resources: crate::resources::Asked,
     help: bool,
 }
 
@@ -371,6 +424,7 @@ fn parse(args: &[String]) -> Result<Asked, String> {
         path: None,
         missing: Missing::Block,
         program: None,
+        resources: crate::resources::Asked::default(),
         help: false,
     };
     let mut args = args.iter();
@@ -388,6 +442,8 @@ fn parse(args: &[String]) -> Result<Asked, String> {
                     .ok_or_else(|| format!("--if-missing is block or allow, not {word:?}"))?;
             }
             "--program" => asked.program = Some(value("--program")?),
+            "--packs" => asked.resources.packs = Some(value("--packs")?.into()),
+            "--grammars" => asked.resources.grammars = Some(value("--grammars")?.into()),
             other if other.starts_with('-') => {
                 return Err(format!("{other} is not an option here"));
             }
@@ -419,8 +475,30 @@ pub fn repo_at(path: Option<&Path>) -> Result<Repo, String> {
     })
 }
 
+/// The packs and grammars named at install, each by its whole path.
+/// What is not there is not written down: the hooks would refuse every
+/// commit.
+fn named(asked: &crate::resources::Asked) -> Result<crate::resources::Asked, String> {
+    let whole = |path: &Option<PathBuf>, what: &str| -> Result<Option<PathBuf>, String> {
+        path.as_ref()
+            .map(|path| {
+                fs::canonicalize(path)
+                    .ok()
+                    .filter(|whole| whole.is_dir())
+                    .ok_or_else(|| format!("{what} {} is not a folder", path.display()))
+            })
+            .transpose()
+    };
+    Ok(crate::resources::Asked {
+        packs: whole(&asked.packs, "--packs")?,
+        grammars: whole(&asked.grammars, "--grammars")?,
+    })
+}
+
 fn install_in(asked: &Asked) -> Result<String, String> {
     let repo = repo_at(asked.path.as_deref())?;
+    let resources = named(&asked.resources)?;
+    let given = resources.packs.is_some() || resources.grammars.is_some();
     let program = match &asked.program {
         Some(program) => program.clone(),
         None => std::env::current_exe()
@@ -469,7 +547,19 @@ fn install_in(asked: &Asked) -> Result<String, String> {
     }
     let git_dir = repo.common_dir()?;
     match installed(&git_dir) {
-        None => write_record(&repo, &git_dir, &dir)?,
+        None => write_record(&repo, &git_dir, &dir, &resources)?,
+        // Installed again with packs named: they are written down, and
+        // when the gate came is as it was.
+        Some(mut before) if given => {
+            if let Some(packs) = &resources.packs {
+                before.packs = Some(said_whole(packs));
+            }
+            if let Some(grammars) = &resources.grammars {
+                before.grammars = Some(said_whole(grammars));
+            }
+            keep_record(&git_dir, &before)?;
+            let _ = fs::remove_file(record_before(&git_dir));
+        }
         // A record an earlier drift wrote as TOML is written as it now
         // is, saying what it said, and the old file taken away.
         Some(mut before) if !record(&git_dir).exists() => {
@@ -489,8 +579,20 @@ fn install_in(asked: &Asked) -> Result<String, String> {
         }
         Some(_) => {}
     }
+    let recorded = installed(&git_dir).unwrap_or_default();
+    let mut reads = String::new();
+    for (what, path) in [
+        ("the language packs", &recorded.packs),
+        ("the built grammars", &recorded.grammars),
+    ] {
+        if let Some(path) = path {
+            reads.push_str(&format!(
+                "  they read {what} at {path}, as said here, and not the ones beside that program\n"
+            ));
+        }
+    }
     Ok(format!(
-        "drift gate: installed in {}\n{said}  they run {program}\n\
+        "drift gate: installed in {}\n{said}  they run {program}\n{reads}\
          A commit that newly breaks an assertion of .drift/flow.toml is now refused, whatever makes it.\n",
         dir.display()
     ))
@@ -563,6 +665,7 @@ pub fn install_at(folder: &Path, program: &Path, missing: Missing) -> Result<Str
         path: Some(folder.to_path_buf()),
         missing,
         program: Some(program.to_string_lossy().into_owned()),
+        resources: crate::resources::Asked::default(),
         help: false,
     })
 }
@@ -579,6 +682,7 @@ pub fn uninstall_at(folder: &Path) -> Result<String, String> {
         path: Some(folder.to_path_buf()),
         missing: Missing::Block,
         program: None,
+        resources: crate::resources::Asked::default(),
         help: false,
     })
 }

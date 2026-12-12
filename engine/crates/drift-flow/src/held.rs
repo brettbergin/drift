@@ -13,7 +13,9 @@
 //! code kept for others: [`Left`]) is not its own code crossing its
 //! edge, and is left out here too, as the census leaves it out
 //! ([`Left::in_file`]: a file, or what a Rust file writes for its
-//! tests).
+//! tests). A file left out by a name alone (a directory called
+//! `vendor`, a test) that the folder's own code reaches is not left
+//! out: [`Left::judging`], `crate::reach`.
 //!
 //! **What blocks** is what holds ([`crate::EffectSite::holds`]): only
 //! a lookup. The call is sure to be of the door, and the door is in
@@ -57,6 +59,7 @@ use serde::Serialize;
 use crate::capability::Capabilities;
 use crate::census::{definition, parts, said};
 use crate::check::{Breaks, Broken, Checked};
+use crate::effects::held_said;
 use crate::graph::{Bounds, End, File, Known, Map};
 use crate::left::Left;
 use crate::only::{callee, enclosing, inside, shown};
@@ -64,7 +67,7 @@ use crate::packages::Packages;
 use crate::summary::{Summaries, folders_door, folders_packages, package, summaries};
 use crate::ways::WayPackage;
 use crate::ways::pointed_at;
-use crate::{By, EffectSite, Origin, Place, Requirement, Site};
+use crate::{By, EffectSite, Mention, MentionKind, Origin, Place, Requirement, Site};
 
 /// What a requirement over a capability is checked with, beside the
 /// folder's files: the capabilities as the folder has them, its
@@ -148,6 +151,11 @@ pub struct Carrying {
     /// what drift read of its package: what to confirm.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unconfirmed: Option<Unconfirmed>,
+    /// Of a place where the door is named and not called, or may be
+    /// hidden ([`crate::Mention`]): what kind of mention it is. None
+    /// of a call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mention: Option<MentionKind>,
 }
 
 /// What a person would confirm for a call to hold: its package, the
@@ -195,7 +203,7 @@ impl Carrying {
 /// The ways `capability`'s requirement sends a person to: the
 /// capability's `sanctioned` where it says any, else the places the
 /// requirement lists.
-fn sanctioned_ways(files: &[File], places: &[String]) -> Vec<SanctionedWay> {
+pub(crate) fn sanctioned_ways(files: &[File], places: &[String]) -> Vec<SanctionedWay> {
     places
         .iter()
         .map(|place| {
@@ -418,14 +426,43 @@ pub fn check_capabilities(
                     outside(&call.bytes, call.at)
                 })
                 .collect();
-            if calls.is_empty() && unrecorded.is_empty() && pointed_calls.is_empty() {
+            // The places the capability's doors are named and not
+            // called, or may be hidden (`crate::Mention`): each with
+            // the effects of it that carry the capability.
+            let mut named: Vec<(&Mention, Vec<EffectSite>)> = Vec::new();
+            for mention in &file.facts.mentions {
+                if !outside(&mention.bytes, mention.at) {
+                    continue;
+                }
+                let sites = mention_sites(mention);
+                let of = holding.capabilities.carried(&sites);
+                let carrying: Vec<EffectSite> = sites
+                    .iter()
+                    .enumerate()
+                    .filter(|(at, _)| of[*at].contains(&wanted))
+                    .map(|(_, site)| site.clone())
+                    .collect();
+                if !carrying.is_empty() || mention.kind == MentionKind::Hidden {
+                    named.push((mention, carrying));
+                }
+            }
+            if calls.is_empty()
+                && unrecorded.is_empty()
+                && pointed_calls.is_empty()
+                && named.is_empty()
+            {
                 continue;
             }
             // Whether a door's package is a file of the folder's.
             let shadowed: HashSet<&str> = {
-                let maybe = calls.iter().flat_map(|call| &call.sites).any(|site| {
-                    site.how == crate::EffectHow::Import && names.contains(package(&site.module))
-                });
+                let maybe = calls
+                    .iter()
+                    .flat_map(|call| call.sites.iter().copied())
+                    .chain(named.iter().flat_map(|(_, sites)| sites))
+                    .any(|site| {
+                        site.how == crate::EffectHow::Import
+                            && names.contains(package(&site.module))
+                    });
                 if maybe {
                     let map = map.get_or_insert_with(|| Map::new(files, bounds, known));
                     folders_packages(map, index, file)
@@ -473,6 +510,7 @@ pub fn check_capabilities(
                     sanctioned: ways.clone(),
                     unrecorded_package: Some((*package_name).to_string()),
                     unconfirmed: None,
+                    mention: None,
                 };
                 found.push((bytes.start, broken(requirement, file, &site, carrying)));
             }
@@ -570,6 +608,7 @@ pub fn check_capabilities(
                     sanctioned: ways.clone(),
                     unrecorded_package: None,
                     unconfirmed,
+                    mention: None,
                 };
                 found.push((call.bytes.start, broken(requirement, file, &site, carrying)));
             }
@@ -611,14 +650,85 @@ pub fn check_capabilities(
                     sanctioned: ways.clone(),
                     unrecorded_package: None,
                     unconfirmed: None,
+                    mention: None,
                 };
                 found.push((call.bytes.start, broken(requirement, file, &site, carrying)));
+            }
+            for (mention, sites) in named {
+                let own = sites.iter().any(|site| folders_door(&shadowed, site));
+                let sure = mention.sure && !own;
+                let effects: Vec<String> = sites
+                    .iter()
+                    .map(|site| site.effect.clone())
+                    .collect::<BTreeSet<String>>()
+                    .into_iter()
+                    .collect();
+                let site = Site {
+                    rule: capability.name.clone(),
+                    kind: "capability".to_string(),
+                    bytes: mention.bytes.clone(),
+                    at: mention.at,
+                    text: mention.text.clone(),
+                    indent: mention.indent,
+                    ..Site::default()
+                };
+                let mut why = mention_why(mention, &effects, &capability.title);
+                if own {
+                    why.push_str(&format!(
+                        "; but {} is a file of this folder's, not the door: not sure",
+                        package(&mention.module)
+                    ));
+                } else if !mention.sure {
+                    why.push_str(&format!("; not sure: {}", mention.unsure));
+                }
+                let carrying = Carrying {
+                    site: end(file, &site, capability.name.as_str()),
+                    capability: capability.name.clone(),
+                    title: capability.title.clone(),
+                    callee: callee(file, &site),
+                    shown: shown(file, &site),
+                    only_in: requirement.only_in.clone(),
+                    effects,
+                    door: mention.door(),
+                    origin: Origin::Table,
+                    package: None,
+                    via: Vec::new(),
+                    sure,
+                    certain: true,
+                    holds: sure,
+                    why,
+                    sanctioned: ways.clone(),
+                    unrecorded_package: None,
+                    unconfirmed: None,
+                    mention: Some(mention.kind),
+                };
+                found.push((
+                    mention.bytes.start,
+                    broken(requirement, file, &site, carrying),
+                ));
             }
             found.sort_by_key(|(start, _)| *start);
             // Two such calls in one function are two breaks, each known
             // by its turn.
             let mut seen: Vec<String> = Vec::new();
+            // Of a file held though a name alone would leave it out:
+            // why it is held, and how an owner opens it.
+            let reached = holding.left.judged(&file.path).map(|by| {
+                let what = match holding.left.named(&file.path) {
+                    Some(named) if !holding.left.is_test(&file.path) => format!("under {named}"),
+                    _ => "a test file".to_string(),
+                };
+                format!(
+                    "; {} is {what}, which drift leaves out unless the folder's own code reaches \
+                     it, and {by} does: do it the sanctioned way, or an owner lists the file under \
+                     ignore in .drift/flow.toml and seals it",
+                    file.path
+                )
+            });
             for (_, mut one) in found {
+                if let (Some(reached), Breaks::Capability(carrying)) = (&reached, &mut one.breaks) {
+                    carrying.why.push_str(reached);
+                }
                 let said = one.fingerprint.clone();
                 let turn = seen.iter().filter(|had| **had == said).count();
                 seen.push(said.clone());
@@ -636,7 +746,7 @@ pub fn check_capabilities(
 }
 
 /// Where `site` of `file` is, as the end of a path says a place.
-fn end(file: &File, site: &Site, capability: &str) -> End {
+pub(crate) fn end(file: &File, site: &Site, capability: &str) -> End {
     let within = enclosing(file, site);
     let innermost = within.last().copied();
     let (text, indent) = if site.text.is_empty() {
@@ -664,18 +774,28 @@ fn end(file: &File, site: &Site, capability: &str) -> End {
 
 /// The break of `requirement` that `carrying` is, at `site` of `file`,
 /// known by what it is and not where (its turn is added after).
-fn broken(requirement: &Requirement, file: &File, site: &Site, carrying: Carrying) -> Broken {
+pub(crate) fn broken(
+    requirement: &Requirement,
+    file: &File,
+    site: &Site,
+    carrying: Carrying,
+) -> Broken {
     let names: Vec<&str> = enclosing(file, site)
         .iter()
         .map(|function| function.name.as_str())
         .collect();
+    // A mention is known apart from a call of the same door, so
+    // that one beside the other moves neither's turn.
     let known_by = format!(
-        "capability\n{}\n{}\n{}\n{}\n{}",
+        "capability\n{}\n{}\n{}\n{}\n{}{}",
         requirement.name,
         carrying.capability,
         file.path,
         names.join("/"),
-        carrying.callee
+        carrying.callee,
+        carrying
+            .mention
+            .map_or_else(String::new, |kind| format!("\nmention {}", kind.word()))
     );
     Broken {
         requirement: requirement.name.clone(),
@@ -687,6 +807,83 @@ fn broken(requirement: &Requirement, file: &File, site: &Site, carrying: Carryin
         by: By::Call,
         uncertain: !carrying.holds,
         breaks: Breaks::Capability(Box::new(carrying)),
+    }
+}
+
+/// `mention` as effect sites, one an effect of what it names: what
+/// says which capabilities it carries, as a call of the door would
+/// ([`Capabilities::carried`]).
+pub(crate) fn mention_sites(mention: &Mention) -> Vec<EffectSite> {
+    mention
+        .effects
+        .iter()
+        .map(|effect| EffectSite {
+            effect: effect.clone(),
+            module: mention.module.clone(),
+            name: mention.name.clone(),
+            bytes: mention.bytes.clone(),
+            at: mention.at,
+            text: mention.text.clone(),
+            indent: mention.indent,
+            sure: mention.sure,
+            how: if mention.module.is_empty() {
+                crate::EffectHow::Global
+            } else {
+                crate::EffectHow::Import
+            },
+            call: false,
+            native: false,
+            origin: Origin::Table,
+            certain: true,
+            inside: false,
+            confirmed: false,
+        })
+        .collect()
+}
+
+/// Why a mention breaks a requirement over the capability called
+/// `title`, in words: what is named, what is done with it, and the
+/// effects of it that carry the capability.
+fn mention_why(mention: &Mention, effects: &[String], title: &str) -> String {
+    let door = mention.door();
+    let reach = effects.join(", ");
+    let held = held_said(mention, effects);
+    let holds = if held.is_empty() {
+        format!("it holds the runtime's doors that reach {reach}")
+    } else {
+        format!("it holds the runtime's doors that reach {reach} ({held})")
+    };
+    match mention.kind {
+        MentionKind::Door => format!(
+            "{door} is named here and not called: a door of the runtime that reaches {reach}, \
+             handed on as a value where drift cannot follow it"
+        ),
+        MentionKind::Holder => format!(
+            "{door} is handed on here as a value: {holds}, and drift cannot follow where it goes"
+        ),
+        MentionKind::Member => format!(
+            "{door} is handed on here as a value: {holds}, and drift cannot follow where it goes"
+        ),
+        MentionKind::Made => format!(
+            "{door} is made here: a type of the runtime whose methods are its doors that reach \
+             {reach} ({held})"
+        ),
+        MentionKind::Imported => format!(
+            "{door} is imported here by name and used nowhere in this file: a door of the \
+             runtime that reaches {reach}, there for whatever imports it from this file"
+        ),
+        MentionKind::Loaded => format!(
+            "{door} is taken in here by a call of {}: {holds}, and drift cannot follow where \
+             it goes",
+            mention.by
+        ),
+        MentionKind::Hidden if mention.by == "run" => format!(
+            "{door} runs text as code here: drift cannot read what it runs, which may be {title}"
+        ),
+        MentionKind::Hidden => format!(
+            "{door} takes a module in here by a name worked out as the program runs: drift \
+             cannot tell which, and it may hold the doors of {title}"
+        ),
     }
 }
 

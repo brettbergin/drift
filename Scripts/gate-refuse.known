@@ -1,0 +1,11 @@
+# Scripts/gate-refuse.sh: the cases known to be let through today.
+#
+# One case a line: its id (Scripts/gate-refuse.sh --list), then the
+# audit's finding (0: counted by the audit, under no finding). Anything
+# after that on the line is not read.
+#
+# This list can only shrink. When a fix makes a case meet its
+# expectation, the suite fails until the case's line is removed here;
+# a case that is let through and is not here fails the suite. Do not
+# add a line to get green: a new false pass is a regression, or a new
+# case that belongs with a finding and a reason.

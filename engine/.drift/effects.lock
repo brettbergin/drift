@@ -1,0 +1,333 @@
+# What drift read of this folder's dependencies (docs/flow.md, "The effects
+# lock"). An entry that says how = "read" is drift's: write it again
+# (flow.lock_write), do not edit it. What drift read blocks a commit only
+# for the effects a person confirmed (confirmed, written by drift
+# capabilities confirm). One that says how = "declared" is a person's,
+# and is kept as it is said.
+version = 2
+
+[[package]]
+language = "rust"
+name = "ignore"
+version = "0.4.35"
+digest = "0cb63f86aba95aaefa857cb43e15f25d"
+how = "read"
+reaches = ["clock", "clock.sleep", "env", "fs.read"]
+
+[[package.name_used]]
+name = "ignore.WalkBuilder.new"
+effects = [
+    { effect = "env", certain = false, via = "std::env::var_os" },
+    { effect = "fs.read", certain = false, via = "std::fs::File::open" },
+    { effect = "fs.write", certain = false, via = "std::fs::OpenOptions::new" },
+]
+
+[[package.name_used]]
+name = "ignore.gitignore.GitignoreBuilder.new"
+effects = [
+    { effect = "env", certain = false, via = "std::env::var_os" },
+    { effect = "fs.read", certain = false, via = "std::fs::File::open" },
+]
+
+[[package.name_used]]
+name = "ignore.gitignore.gitconfig_excludes_path"
+effects = [
+    { effect = "env", certain = false, via = "std::env::var_os", inside = true },
+    { effect = "fs.read", certain = true, via = "std::fs::File::open" },
+]
+
+[[package.name_used]]
+name = "ignore.overrides.OverrideBuilder.new"
+effects = []
+
+[[package]]
+language = "rust"
+name = "memchr"
+version = "2.8.3"
+digest = "3e23951acdd05ba3172b161599fe4fb5"
+how = "read"
+reaches = []
+
+[[package.name_used]]
+name = "memchr.memchr"
+effects = []
+
+[[package.name_used]]
+name = "memchr.memchr_iter"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "memchr.memmem.Finder.new"
+effects = []
+
+[[package.name_used]]
+name = "memchr.memrchr"
+unresolved = true
+effects = []
+
+[[package]]
+language = "rust"
+name = "regex"
+version = "1.13.2"
+digest = "88918bb8794055ad495e1c2c9482bccb"
+how = "read"
+reaches = []
+
+[[package.name_used]]
+name = "regex.bytes.RegexBuilder.new"
+effects = []
+
+[[package.name_used]]
+name = "regex.escape"
+effects = []
+
+[[package]]
+language = "rust"
+name = "rusqlite"
+version = "0.43.0"
+digest = "bfd1650ac495107ca3c1b72fbdc7699d"
+how = "read"
+reaches = ["clock.sleep"]
+
+[[package.name_used]]
+name = "rusqlite.Connection.open"
+effects = [
+    { effect = "clock.sleep", certain = false, via = "std::thread::sleep" },
+    { effect = "db", certain = false, via = "libsqlite3_sys::rusqlite_extension_init2" },
+]
+
+[[package.name_used]]
+name = "rusqlite.Connection.open_with_flags"
+effects = [
+    { effect = "clock.sleep", certain = false, via = "std::thread::sleep" },
+    { effect = "db", certain = false, via = "libsqlite3_sys::rusqlite_extension_init2" },
+]
+
+[[package]]
+language = "rust"
+name = "serde"
+version = "1.0.229"
+digest = "a4dae93d738a2d009291403cc3028367"
+how = "read"
+reaches = []
+
+[[package]]
+language = "rust"
+name = "serde_json"
+version = "1.0.154"
+digest = "dba63c78a891604d0fc2d0e31d107986"
+how = "read"
+reaches = []
+
+[[package.name_used]]
+name = "serde_json.Map.new"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.Value.Array"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "serde_json.Value.Bool"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "serde_json.Value.Object"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "serde_json.Value.String"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "serde_json.Value.from"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.from_slice"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.from_str"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.from_value"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.to_string_pretty"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.to_value"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.to_vec"
+effects = []
+
+[[package]]
+language = "rust"
+name = "toml"
+version = "1.2.3+spec-1.1.0"
+digest = "87d32191ee60570a49895a4ae7603f35"
+how = "read"
+reaches = ["env", "stream"]
+
+[[package.name_used]]
+name = "toml.Value.String"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "toml.from_str"
+effects = []
+
+[[package.name_used]]
+name = "toml.to_string"
+effects = []
+
+[[package]]
+language = "rust"
+name = "toml_edit"
+version = "0.25.21+spec-1.1.0"
+digest = "57851d6573b78a50f358494a30dcfaee"
+how = "read"
+reaches = ["env", "stream"]
+
+[[package.name_used]]
+name = "toml_edit.Array.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "toml_edit.ArrayOfTables.new"
+effects = []
+
+[[package.name_used]]
+name = "toml_edit.DocumentMut.new"
+effects = []
+
+[[package.name_used]]
+name = "toml_edit.InlineTable.new"
+effects = []
+
+[[package.name_used]]
+name = "toml_edit.Item.ArrayOfTables"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "toml_edit.Item.Table"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "toml_edit.Item.Value"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "toml_edit.Table.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "toml_edit.Value.Array"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "toml_edit.Value.InlineTable"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "toml_edit.Value.from"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "toml_edit.value"
+effects = []
+
+[[package]]
+language = "rust"
+name = "tree_sitter"
+version = "0.27.2"
+digest = "4b5a7954588132c20193a5b8d4f7f7fb"
+how = "read"
+reaches = ["native"]
+
+[[package.name_used]]
+name = "tree_sitter.Language.new"
+effects = [
+    { effect = "native", certain = true, via = "tree_sitter.Language.new" },
+]
+
+[[package.name_used]]
+name = "tree_sitter.ParseOptions.new"
+effects = [
+    { effect = "native", certain = true, via = "tree_sitter.ParseOptions.new" },
+]
+
+[[package.name_used]]
+name = "tree_sitter.Parser.new"
+effects = [
+    { effect = "native", certain = true, via = "tree_sitter.Parser.new" },
+]
+
+[[package.name_used]]
+name = "tree_sitter.Point.new"
+effects = [
+    { effect = "native", certain = true, via = "tree_sitter.Point.new" },
+]
+
+[[package.name_used]]
+name = "tree_sitter.Query.new"
+effects = [
+    { effect = "native", certain = true, via = "tree_sitter.Query.new" },
+]
+
+[[package.name_used]]
+name = "tree_sitter.QueryCursor.new"
+effects = [
+    { effect = "native", certain = true, via = "tree_sitter.QueryCursor.new" },
+]
+
+[[package]]
+language = "rust"
+name = "tree_sitter_language"
+version = "0.1.9"
+digest = "f059bf9d978f25b844506bf3bee09617"
+how = "read"
+reaches = ["native"]
+
+[[package.name_used]]
+name = "tree_sitter_language.LanguageFn.from_raw"
+effects = [
+    { effect = "native", certain = true, via = "tree_sitter_language.LanguageFn.from_raw" },
+]
+
+[[package]]
+language = "rust"
+name = "unicode_segmentation"
+version = "1.13.3"
+digest = "58551825266175ceea64551aaf720c66"
+how = "read"
+reaches = []
+
+[[package.name_used]]
+name = "unicode_segmentation.GraphemeCursor.new"
+effects = []
+
+[[package.name_used]]
+name = "unicode_segmentation.UnicodeSegmentation.graphemes"
+unresolved = true
+effects = []

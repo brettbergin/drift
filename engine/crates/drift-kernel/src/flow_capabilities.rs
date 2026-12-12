@@ -783,7 +783,10 @@ fn capabilities_record(engine: &mut Engine, args: Value) -> Result<Value, Comman
         None => drift_flow::Lock::default(),
     };
     let left = crate::flow::left_wanted(&root);
-    let listed = drift_flow::dependencies_on_disk(&root, &left);
+    // What the manifests name beside what they list says a package's
+    // language too: one a commit added to a development file is
+    // recorded as any other.
+    let drift_flow::Named { listed, also } = drift_flow::Named::on_disk(&root, &left);
     let mut lock = was.clone();
     let mut recorded: Vec<Value> = Vec::new();
     for name in packages
@@ -796,6 +799,7 @@ fn capabilities_record(engine: &mut Engine, args: Value) -> Result<Value, Comman
             None => {
                 let mut of: Vec<&str> = listed
                     .iter()
+                    .chain(&also)
                     .filter(|one| one.named(name))
                     .map(|one| one.language.as_str())
                     .collect();
@@ -1030,6 +1034,10 @@ struct ChooseArgs {
     /// Whether a call of a package the lock does not name breaks it.
     #[serde(default)]
     no_unrecorded: Option<bool>,
+    /// Whether the places chosen are sealed: held as they are once
+    /// their fingerprints are taken (`drift_flow::sealed_ways`).
+    #[serde(default)]
+    sealed: Option<bool>,
     /// For `flow.capabilities_promote`: whether what breaks it today is
     /// accepted, as debt. True unless said.
     #[serde(default)]
@@ -1255,6 +1263,24 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
             .no_unrecorded
             .or_else(|| had.map(|requirement| requirement.no_unrecorded))
             .filter(|on| *on),
+        // Each place chosen is to be sealed, after those that are:
+        // with no fingerprint yet, which a check takes
+        // (`drift capabilities fingerprint`). Not asked for, the line
+        // is left as the file has it.
+        sealed: (args.sealed == Some(true)).then(|| {
+            let mut sealed: Vec<String> = had
+                .map(|requirement| requirement.sealed.clone())
+                .unwrap_or_default();
+            for place in &places {
+                if !sealed
+                    .iter()
+                    .any(|had| drift_flow::sealed_entry(had).0 == place.as_str())
+                {
+                    sealed.push(place.clone());
+                }
+            }
+            sealed
+        }),
         ..RequirementEntry::default()
     };
     let edits = vec![
@@ -1279,19 +1305,32 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
         .cloned()
         .ok_or_else(|| bad_choice("the requirement was not written"))?;
     let taken = &found.taken;
+    let bounds = Bounds::default();
+    // As a check holds it: a file a name alone leaves out that the
+    // folder's own code reaches is the folder's (docs/flow.md, What
+    // is left out, and what the gate still holds).
+    // And so is a test it reaches: those are held with the folder's
+    // own files, so that what this accepts is all a check holds.
+    let with_tests: Vec<drift_flow::File>;
+    let files: &[drift_flow::File] = if taken.tests_reached.is_empty() {
+        &taken.files
+    } else {
+        with_tests = taken
+            .files
+            .iter()
+            .chain(&taken.tests_reached)
+            .cloned()
+            .collect();
+        &with_tests
+    };
+    let reach = drift_flow::left_reach(files, &taken.left, &taken.tests, &bounds);
+    let left = taken.left.clone().judging(taken.tests.clone(), reach);
     let holding = Holding {
         capabilities: &capabilities,
         packages: &taken.packages,
-        left: &taken.left,
+        left: &left,
     };
-    let bounds = Bounds::default();
-    let checked = check_capabilities(
-        &taken.files,
-        std::slice::from_ref(&held),
-        &holding,
-        &bounds,
-        &[],
-    );
+    let checked = check_capabilities(files, std::slice::from_ref(&held), &holding, &bounds, &[]);
     // Every call that carries it, wherever it is: what is inside the
     // places is what the choice lets be.
     let everywhere = Requirement {
@@ -1300,7 +1339,7 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
         ..held.clone()
     };
     let all = check_capabilities(
-        &taken.files,
+        files,
         std::slice::from_ref(&everywhere),
         &holding,
         &bounds,
@@ -1318,15 +1357,10 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
         no_unrecorded: false,
         ..held.clone()
     };
-    let outside_chosen = check_capabilities(
-        &taken.files,
-        std::slice::from_ref(&chosen),
-        &holding,
-        &bounds,
-        &[],
-    )
-    .broken
-    .len();
+    let outside_chosen =
+        check_capabilities(files, std::slice::from_ref(&chosen), &holding, &bounds, &[])
+            .broken
+            .len();
     if allowed == 0 || outside_chosen >= all.broken.len() {
         return Err(bad_choice(format!(
             "nothing that carries {name} is done in {}: every call of it would break the \

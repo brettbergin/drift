@@ -34,10 +34,25 @@
 //!    a Rust file of the folder's, what is written for its tests
 //!    inside it (`#[cfg(test)]` items, `mod tests`), [`Left::tests_in`].
 //!
+//! **Under a requirement over a capability, a name alone is no free
+//! pass.** Rules 3 and 4, and a file its pack calls a test, leave a
+//! file out by nothing an owner signed: anyone can make a directory
+//! called `vendor`. So a check asks which of those files the folder's
+//! own code reaches ([`crate::left_reach`]: an import that names the
+//! file, a load of it by a name or a path written out, or a call
+//! worked out surely to be into it, from the folder's own code or
+//! from a file reached so), and holds those as the
+//! folder's own ([`Left::judging`]). What stays out is what nothing
+//! of the folder's reaches, a copy of a package kept where its
+//! language keeps packages, and what `ignore` lists (2): that file is
+//! sealed, so that exemption is an owner's.
+//!
 //! Beside these, tooling folders are listed last: a way under
 //! `script/`, `scripts/`, `tools/` or `hack/` at the folder's top is
 //! ranked after the program's own in the census ([`Left::listed_last`]),
 //! and is left out of nothing.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::catalog::Project;
 use crate::only::glob;
@@ -66,6 +81,40 @@ pub struct Left {
     own: Vec<String>,
     /// Whether directories of the usual names are left out.
     usual: bool,
+    /// The files a pack calls tests, where a check read them
+    /// ([`Left::judging`]): left out as tests are.
+    tests: BTreeSet<String>,
+    /// The files left out by a name alone, or as tests, that the
+    /// folder's own code reaches, each with the file that reaches it:
+    /// held as the folder's own ([`Left::judging`]).
+    judged: BTreeMap<String, String>,
+}
+
+/// The rule a file is left out by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LeftBy {
+    /// The folder's own rules list it (`ignore`): what an owner
+    /// sealed.
+    Ignore,
+    /// It is under a directory of a usual name (`vendor`,
+    /// `node_modules`, `.github`, ...), and nothing of the folder's
+    /// own code reaches it.
+    Name,
+    /// Its language's pack calls it a test, and nothing of the
+    /// folder's own code reaches it.
+    Tests,
+}
+
+impl LeftBy {
+    /// The word a report says it by: `ignore`, `name`, `tests`.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Ignore => "ignore",
+            Self::Name => "name",
+            Self::Tests => "tests",
+        }
+    }
 }
 
 impl Left {
@@ -91,20 +140,95 @@ impl Left {
     /// Whether `path`, from the folder, is left out.
     #[must_use]
     pub fn out(&self, path: &str) -> bool {
-        if self.own.iter().any(|pattern| glob(pattern, path)) {
-            return false;
+        self.by(path).is_some()
+    }
+
+    /// The rule `path`, from the folder, is left out by; None for one
+    /// that is not: the folder's own code, and what its own code
+    /// reaches ([`Left::judging`]).
+    #[must_use]
+    pub fn by(&self, path: &str) -> Option<LeftBy> {
+        if self.says_own(path) {
+            return None;
         }
-        if self.ignore.iter().any(|pattern| glob(pattern, path)) {
-            return true;
+        if self.listed(path) {
+            return Some(LeftBy::Ignore);
         }
-        self.usual && {
-            let mut names: Vec<&str> = path.split(['/', '\\']).collect();
-            // The last is the file's own name.
-            names.pop();
-            names
-                .iter()
-                .any(|name| KEPT_FOR_OTHERS.contains(name) || TOOLING.contains(name))
+        if self.judged.contains_key(path) {
+            return None;
         }
+        if self.tests.contains(path) {
+            return Some(LeftBy::Tests);
+        }
+        self.named(path).map(|_| LeftBy::Name)
+    }
+
+    /// Whether the folder says `path` is its own (`"!app/vendor/**"`).
+    #[must_use]
+    pub fn says_own(&self, path: &str) -> bool {
+        self.own.iter().any(|pattern| glob(pattern, path))
+    }
+
+    /// Whether the folder's rules list `path` in `ignore`: left out
+    /// by what an owner sealed, whatever reaches it.
+    #[must_use]
+    pub fn listed(&self, path: &str) -> bool {
+        !self.says_own(path) && self.ignore.iter().any(|pattern| glob(pattern, path))
+    }
+
+    /// The directory of a usual name `path` is under, the outermost:
+    /// `vendor` of `app/vendor/six.py`. None where there is none, or
+    /// nothing is left out by default.
+    #[must_use]
+    pub fn named<'a>(&self, path: &'a str) -> Option<&'a str> {
+        if !self.usual {
+            return None;
+        }
+        let mut names: Vec<&str> = path.split(['/', '\\']).collect();
+        // The last is the file's own name.
+        names.pop();
+        names
+            .into_iter()
+            .find(|name| KEPT_FOR_OTHERS.contains(name) || TOOLING.contains(name))
+    }
+
+    /// This, as a check of requirements over capabilities has it:
+    /// with `tests`, the files a pack calls tests that were read, left
+    /// out as tests are; and with `reached`, the files left out by a
+    /// name alone or as tests that the folder's own code reaches
+    /// ([`crate::left_reach`]), each with the file that reaches it,
+    /// left out no longer.
+    #[must_use]
+    pub fn judging(mut self, tests: BTreeSet<String>, reached: BTreeMap<String, String>) -> Self {
+        self.tests = tests;
+        self.judged = reached;
+        self
+    }
+
+    /// Of a file held because the folder's own code reaches it though
+    /// a name alone, or its being a test, would leave it out: the file
+    /// that reaches it.
+    #[must_use]
+    pub fn judged(&self, path: &str) -> Option<&str> {
+        if self.says_own(path) || self.listed(path) {
+            return None;
+        }
+        self.judged.get(path).map(String::as_str)
+    }
+
+    /// Every file held so, with the file that reaches it.
+    pub fn all_judged(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.judged
+            .iter()
+            .filter(|(path, _)| self.judged(path).is_some())
+            .map(|(path, by)| (path.as_str(), by.as_str()))
+    }
+
+    /// Whether `path` is one a pack calls a test, as a check was told
+    /// ([`Left::judging`]).
+    #[must_use]
+    pub fn is_test(&self, path: &str) -> bool {
+        self.tests.contains(path)
     }
 
     /// The bytes of `text`, the file at `path`, that are written for
@@ -114,42 +238,10 @@ impl Left {
     /// own, or where nothing is left out by default.
     #[must_use]
     pub fn tests_in(&self, path: &str, text: &str) -> Vec<std::ops::Range<usize>> {
-        if !self.usual
-            || !path.ends_with(".rs")
-            || self.own.iter().any(|pattern| glob(pattern, path))
-        {
+        if !self.usual || !path.ends_with(".rs") || self.says_own(path) {
             return Vec::new();
         }
-        let mut found: Vec<std::ops::Range<usize>> = Vec::new();
-        let mut from = 0;
-        while from < text.len() {
-            let marked = text[from..].find("#[cfg(test)]").map(|at| from + at);
-            let module = ["mod tests", "mod test "]
-                .iter()
-                .filter_map(|lead| {
-                    let mut at = from;
-                    while let Some(found) = text[at..].find(lead) {
-                        let start = at + found;
-                        let before = text[..start].chars().next_back();
-                        let after = text[start + lead.len()..].trim_start();
-                        if before.is_none_or(|c| !c.is_alphanumeric() && c != '_')
-                            && after.starts_with('{')
-                        {
-                            return Some(start);
-                        }
-                        at = start + lead.len();
-                    }
-                    None
-                })
-                .min();
-            let Some(start) = [marked, module].into_iter().flatten().min() else {
-                break;
-            };
-            let end = item_end(text, start);
-            found.push(start..end);
-            from = end.max(start + 1);
-        }
-        found
+        written_for_tests(text)
     }
 
     /// Whether `path`, from the folder, is under one of the tooling
@@ -189,6 +281,42 @@ impl Left {
             tests: self.tests_in(path, text),
         }
     }
+}
+
+/// The bytes of `text`, a Rust file's, that are written for its
+/// tests: an item marked `#[cfg(test)]` and a `mod tests` (or `mod
+/// test`), whole ([`Left::tests_in`]).
+pub(crate) fn written_for_tests(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut found: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut from = 0;
+    while from < text.len() {
+        let marked = text[from..].find("#[cfg(test)]").map(|at| from + at);
+        let module = ["mod tests", "mod test "]
+            .iter()
+            .filter_map(|lead| {
+                let mut at = from;
+                while let Some(found) = text[at..].find(lead) {
+                    let start = at + found;
+                    let before = text[..start].chars().next_back();
+                    let after = text[start + lead.len()..].trim_start();
+                    if before.is_none_or(|c| !c.is_alphanumeric() && c != '_')
+                        && after.starts_with('{')
+                    {
+                        return Some(start);
+                    }
+                    at = start + lead.len();
+                }
+                None
+            })
+            .min();
+        let Some(start) = [marked, module].into_iter().flatten().min() else {
+            break;
+        };
+        let end = item_end(text, start);
+        found.push(start..end);
+        from = end.max(start + 1);
+    }
+    found
 }
 
 /// What of one file is left out ([`Left::in_file`]).

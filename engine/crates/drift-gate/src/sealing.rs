@@ -53,6 +53,11 @@ with the change.
   --remove-owner NAME  take an owner out, and seal
   --owners FILE        the owners that count, pinned from outside the
                        repository (or DRIFT_OWNERS), as for drift check
+  --pin                seal again though nothing changed, to record this
+                       drift: its version and the digest of its language
+                       packs. A drift with other packs then does not
+                       check the folder. Every new seal records them
+  --no-pin             seal with no drift recorded: any drift checks it
   --yes                do not ask before signing
   --status             say how the seal stands and what changed; sign
                        nothing (--json for a program)
@@ -348,6 +353,10 @@ struct SealOptions {
     add_owner: Option<PathBuf>,
     remove_owner: Option<String>,
     owners: Option<PathBuf>,
+    /// `--pin`: seal though nothing changed, to record this drift.
+    pin: bool,
+    /// `--no-pin`: record no drift.
+    no_pin: bool,
     status: bool,
     json: bool,
     commit: Option<String>,
@@ -370,6 +379,8 @@ impl SealOptions {
                 "--init" => options.init = true,
                 "--yes" | "-y" => options.yes = true,
                 "--status" => options.status = true,
+                "--pin" => options.pin = true,
+                "--no-pin" => options.no_pin = true,
                 "--json" => options.json = true,
                 "--key" => options.key = Some(value("--key")?.into()),
                 "--identity" => options.identity = Some(value("--identity")?),
@@ -391,6 +402,9 @@ impl SealOptions {
         }
         if options.init && (options.add_owner.is_some() || options.remove_owner.is_some()) {
             return Err("--init starts the owners; add or take out an owner after it".into());
+        }
+        if options.pin && options.no_pin {
+            return Err("--pin records this drift and --no-pin records none: give one".into());
         }
         if options.add_owner.is_some() && options.identity.is_none() {
             return Err("--add-owner needs --identity: who the key's owner is".into());
@@ -555,8 +569,14 @@ fn seal_main(args: &[String]) -> Result<i32, String> {
     }
 
     let ready = match prepare(&folder, history.as_ref(), &sub, &options)? {
-        Prepared::Already { signer, at } => {
+        Prepared::Already { signer, at, pinned } => {
             println!("drift gate seal: already sealed by {signer} ({at}); nothing changed since.");
+            if !pinned && !options.no_pin {
+                println!(
+                    "It records no drift, so a drift with other language packs checks it too. To \
+                     record this one: {HOW} --pin"
+                );
+            }
             return Ok(EXIT_CLEAN);
         }
         Prepared::Ready(ready) => ready,
@@ -591,6 +611,20 @@ fn seal_main(args: &[String]) -> Result<i32, String> {
             "The owners are first set here: no commit before lists any, so {OWNERS} as it is now \
              is the one that counts."
         );
+    }
+    match &ready.pin {
+        Some(pin) => println!(
+            "It records drift {} and its language packs ({}): a drift with other packs will not \
+             check this folder until an owner seals again with it.",
+            pin.drift, pin.packs
+        ),
+        None if options.no_pin => {
+            println!("It records no drift (--no-pin): any drift checks this folder.");
+        }
+        None => eprintln!(
+            "drift gate seal: warning: this drift's language packs cannot be read, so the seal \
+             records no drift: any drift checks this folder."
+        ),
     }
     if let Some(warning) = ready.plain_key() {
         eprintln!("drift gate seal: warning: {warning}");
@@ -642,6 +676,8 @@ struct Ready {
     /// since it, in words.
     last: Option<(String, String)>,
     changes: Vec<crate::describe_change::Change>,
+    /// The drift the seal records ([`seal::Pin`]): this one, or none.
+    pin: Option<seal::Pin>,
 }
 
 /// What asking to seal comes to before anything is signed.
@@ -650,6 +686,8 @@ enum Prepared {
     Already {
         signer: String,
         at: String,
+        /// Whether that seal records a drift.
+        pinned: bool,
     },
     Ready(Box<Ready>),
 }
@@ -707,12 +745,29 @@ fn prepare(
     };
     let signer = signer.identity.clone();
 
+    // The drift the seal is to record: this one, unless told not to.
+    let pin = if options.no_pin {
+        None
+    } else {
+        seal::Pin::here()
+    };
     if owners_new.is_none() {
         let verdict = seal::judge(&files, &ground.trust, ground.before.as_deref())?;
-        if verdict.state == State::Sealed {
+        // A seal that stands is made again only for its pin: one that
+        // holds other packs than this drift's, one to take off
+        // (--no-pin), or one to put on where there is none (--pin). A
+        // seal from before the pin is not made again unasked.
+        let pin_stands = match (&verdict.pin, &pin) {
+            (Some(sealed), Some(here)) => sealed.packs == here.packs,
+            (Some(_), None) => !options.no_pin,
+            (None, Some(_)) => !options.pin,
+            (None, None) => true,
+        };
+        if verdict.state == State::Sealed && pin_stands {
             return Ok(Prepared::Already {
                 signer: verdict.signer.unwrap_or_else(|| "an owner".to_string()),
                 at: verdict.at.unwrap_or_else(|| "no time said".to_string()),
+                pinned: verdict.pin.is_some(),
             });
         }
     }
@@ -727,6 +782,7 @@ fn prepare(
         signer,
         last: last.map(|(_, who, at)| (who, at)),
         changes,
+        pin,
     })))
 }
 
@@ -769,7 +825,8 @@ impl Ready {
         };
         let serial =
             number(self.files.seal.as_deref()).max(number(self.ground.before.as_deref())) + 1;
-        let mut made = Seal::over(&self.files, serial, &self.signer, &seal::now());
+        let mut made =
+            Seal::over(&self.files, serial, &self.signer, &seal::now()).pinned(self.pin.take());
         made.signature = self.key.sign(&made.message())?;
         self.files.seal = Some(made.written().into_bytes());
         // Not written unless it would count: a seal that does not verify
@@ -871,7 +928,7 @@ pub fn seal_folder(folder: &Path, how: &Sealing) -> Result<Sealed, String> {
         ..SealOptions::default()
     };
     match prepare(&folder, history.as_ref(), &sub, &options)? {
-        Prepared::Already { signer, at } => Ok(Sealed::Already { signer, at }),
+        Prepared::Already { signer, at, .. } => Ok(Sealed::Already { signer, at }),
         Prepared::Ready(mut ready) => {
             ready.key.no_terminal = true;
             ready.finish().map(Sealed::Made)

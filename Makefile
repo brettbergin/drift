@@ -29,8 +29,8 @@ LINKED_LIB := build/engine/libdrift.a
 TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
-.PHONY: engine build test gate-e2e app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
-	release release-key publish check-update grammars pack-types feature notices icons cask-check \
+.PHONY: engine build test gate-e2e gate-refuse app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
+	release release-key publish check-update grammars pack-types feature notices icons cask-check action-check \
 	linux linux-run linux-test linux-lint linux-smoke linux-gate-check linux-check linux-bench linux-install linux-dist linux-flatpak \
 	linux-update-check
 
@@ -92,6 +92,22 @@ test: engine grammars
 gate-e2e: grammars
 	$(CARGO) build $(CARGO_FLAGS) --release -p drift-gate
 	Scripts/gate-e2e.sh engine/target/release/drift-check
+
+# The must-refuse suite (docs/gate.md): the ways round the gate that the
+# audit tried, each as a real commit in the same scratch repository.
+# It fails when something is let through that Scripts/gate-refuse.known
+# does not list, and when something listed there is now refused: the
+# list of false passes can only shrink.
+gate-refuse: grammars
+	$(CARGO) build $(CARGO_FLAGS) --release -p drift-gate
+	Scripts/gate-refuse.sh engine/target/release/drift-check
+
+# The drift-check action's choice of release (docs/gate.md, In CI): the
+# one the folder's seal records. Runs anywhere; with a debug drift-check
+# it reads a real seal too, made with a key it throws away.
+action-check:
+	$(CARGO) build $(CARGO_FLAGS) -p drift-gate --bin drift-check
+	Scripts/action-pin-check.sh engine/target/debug/drift-check
 
 # build/drift.app, release and debug.
 app:

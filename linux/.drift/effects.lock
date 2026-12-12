@@ -1,0 +1,1015 @@
+# What drift read of this folder's dependencies (docs/flow.md, "The effects
+# lock"). An entry that says how = "read" is drift's: write it again
+# (flow.lock_write), do not edit it. What drift read blocks a commit only
+# for the effects a person confirmed (confirmed, written by drift
+# capabilities confirm). One that says how = "declared" is a person's,
+# and is kept as it is said.
+version = 2
+
+[[package]]
+language = "rust"
+name = "adw"
+version = "0.9.2"
+digest = "e037606c4ed5059e4ad644b05f32e26a"
+how = "read"
+reaches = ["native"]
+
+[[package.name_used]]
+name = "adw.AboutDialog.builder"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.ActionRow.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.AlertDialog.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.Application.new"
+effects = [
+    { effect = "native", certain = true, via = "libadwaita_sys.adw_application_new" },
+]
+
+[[package.name_used]]
+name = "adw.ApplicationWindow.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.Bin.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.Clamp.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.ComboRow.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.Dialog.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.EntryRow.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.ExpanderRow.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.HeaderBar.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.NavigationPage.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.NavigationSplitView.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.PreferencesGroup.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.PreferencesPage.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.PreferencesRow.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.SpinRow.with_range"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.StyleManager.default"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.SwitchRow.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.ToolbarView.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.Window.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "adw.WindowTitle.new"
+unresolved = true
+effects = []
+
+[[package]]
+language = "rust"
+name = "drift_flow"
+digest = "c1a8bc10bed051a731d2c935a27caa8f"
+how = "read"
+reaches = ["clock", "env", "fs.read", "stream"]
+
+[[package.name_used]]
+name = "drift_flow.accepted.AcceptedFile.parse"
+effects = []
+
+[[package]]
+language = "rust"
+name = "drift_gate"
+digest = "ed3578d4e6a782cea550dda5a9042faa"
+how = "read"
+reaches = ["clock", "clock.sleep", "db", "env", "fs.read", "fs.write", "proc", "stream"]
+
+[[package.name_used]]
+name = "drift_gate.git.Repo.discover"
+effects = [
+    { effect = "env", certain = false, via = "std::env::var_os" },
+    { effect = "fs.write", certain = false, via = "std::fs::copy" },
+]
+
+[[package.name_used]]
+name = "drift_gate.install.install_at"
+effects = [
+    { effect = "clock", certain = true, via = "std::time::SystemTime::now" },
+    { effect = "fs.read", certain = true, via = "std::fs::read_to_string" },
+    { effect = "fs.write", certain = true, via = "std::fs::create_dir_all" },
+]
+
+[[package.name_used]]
+name = "drift_gate.seal.History.discover"
+effects = []
+
+[[package.name_used]]
+name = "drift_gate.sealing.Sealing.default"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "drift_gate.sealing.seal_folder"
+effects = [
+    { effect = "env", certain = false, via = "std::env::var_os", inside = true },
+    { effect = "fs.read", certain = true, via = "std::fs::canonicalize" },
+    { effect = "fs.write", certain = true, via = "std::fs::DirBuilder::new" },
+    { effect = "proc", certain = true, via = "std::process::Command::new" },
+]
+
+[[package.name_used]]
+name = "drift_gate.sealing.status_of"
+effects = [
+    { effect = "fs.read", certain = true, via = "std::fs::canonicalize" },
+    { effect = "fs.write", certain = true, via = "std::fs::DirBuilder::new" },
+    { effect = "proc", certain = true, via = "std::process::Command::new" },
+]
+
+[[package.name_used]]
+name = "drift_gate.status.of"
+effects = [
+    { effect = "env", certain = false, via = "std::env::var", inside = true },
+    { effect = "fs.read", certain = true, via = "std::fs::read_to_string" },
+]
+
+[[package.name_used]]
+name = "drift_gate.status.rechecked"
+effects = [
+    { effect = "clock", certain = true, via = "std::time::Instant::now" },
+    { effect = "db", certain = false, via = "rusqlite::Connection::open_with_flags" },
+    { effect = "env", certain = false, via = "std::env::var", inside = true },
+    { effect = "fs.read", certain = true, via = "std::fs::read_to_string" },
+    { effect = "fs.write", certain = true, via = "std::fs::create_dir_all" },
+    { effect = "proc", certain = true, via = "std::process::Command::new" },
+    { effect = "stream", certain = true, via = "eprintln!" },
+]
+
+[[package]]
+language = "rust"
+name = "drift_kernel"
+digest = "3549d68c83217dd4e69e855c48d1cb19"
+how = "read"
+reaches = ["clock", "clock.sleep", "db", "env", "fs.read", "fs.write", "stream"]
+
+[[package.name_used]]
+name = "drift_kernel.Engine.new"
+effects = [
+    { effect = "clock", certain = false, via = "std::time::Instant::now" },
+    { effect = "db", certain = false, via = "rusqlite::Connection::open_with_flags" },
+    { effect = "env", certain = false, via = "std::env::var_os" },
+    { effect = "fs.read", certain = false, via = "std::fs::canonicalize" },
+    { effect = "fs.write", certain = false, via = "std::fs::create_dir_all" },
+]
+
+[[package.name_used]]
+name = "drift_kernel.roles"
+effects = []
+
+[[package.name_used]]
+name = "drift_kernel.version"
+effects = []
+
+[[package]]
+language = "rust"
+name = "gtk"
+version = "0.11.5"
+digest = "2b21ad7828ef227e3e11bf7e5cddab86"
+how = "read"
+reaches = ["native"]
+
+[[package.name_used]]
+name = "gtk.Adjustment.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Allocation.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Box.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Button.from_icon_name"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Button.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Button.with_label"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.CheckButton.with_label"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.ColorDialog.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.ColorDialogButton.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.CssProvider.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.DragSource.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.DrawingArea.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.DropDown.from_strings"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.DropTarget.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Entry.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.EventControllerFocus.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.EventControllerKey.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.EventControllerMotion.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Expander.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.FileDialog.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.FileLauncher.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.FontDialog.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Frame.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.GestureClick.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.GestureDrag.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.IMMulticontext.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.IconTheme.for_display"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Image.from_icon_name"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Image.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Label.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.ListBox.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.ListBoxRow.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.ListView.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.MenuButton.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.MultiSelection.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Overlay.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Paned.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Popover.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.PopoverMenu.from_model"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.PopoverMenuBar.from_model"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Revealer.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Scale.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.ScrolledWindow.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.ScrolledWindow.static_type"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.SearchEntry.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Separator.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Settings.default"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.SignalListItemFactory.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.SingleSelection.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Snapshot.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Spinner.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Stack.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.StringList.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Switch.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.TextBuffer.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.TextTag.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.TextView.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.TextView.with_buffer"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.ToggleButton.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.ToggleButton.with_label"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.TreeExpander.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.TreeListModel.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.UriLauncher.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.WidgetPaintable.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Window.list_toplevels"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Window.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.Window.set_default_icon_name"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.accelerator_get_label"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.accelerator_parse"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gdk.ContentProvider.for_value"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gdk.Display.default"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gdk.DragAction.empty"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gdk.FileList.from_array"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gdk.FileList.static_type"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gdk.RGBA.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gdk.RGBA.parse"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gdk.Rectangle.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gdk.Texture.for_pixbuf"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gdk_pixbuf.Pixbuf.from_file_at_size"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.AppInfo.launch_default_for_uri"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.Application.default"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.Credentials.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.File.for_path"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.Menu.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.MenuItem.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.SimpleAction.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.SimpleAction.new_stateful"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.SimpleActionGroup.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.SocketService.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.Subprocess.newv"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.SubprocessLauncher.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.UnixSocketAddress.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.bus_get"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.prelude.ActionGroupExt.activate_action"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gio.spawn_blocking"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.BoxedAnyObject.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.Char.from"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.DateTime.from_unix_local"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.ExitCode.from"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.GString.default"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.MainContext.default"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.Object.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.home_dir"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.idle_add_local_once"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.markup_escape_text"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.monotonic_time"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.spawn_future_local"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.timeout_add_local"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.timeout_add_local_once"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.timeout_add_seconds_local"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.timeout_add_seconds_local_once"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.timeout_future"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.glib.user_name"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.graphene.Point.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.graphene.Rect.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.graphene.Size.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gsk.RoundedRect.from_rect"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.gsk.RoundedRect.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.pango.AttrColor.new_foreground"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.pango.AttrColor.new_underline_color"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.pango.AttrInt.new_style"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.pango.AttrInt.new_underline"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.pango.AttrInt.new_weight"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.pango.AttrList.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.pango.FontDescription.from_string"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.pango.FontDescription.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.pango.Layout.new"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.prelude.WidgetExt.activate_action"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.prelude.WidgetExt.display"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "gtk.style_context_add_provider_for_display"
+unresolved = true
+effects = []
+
+[[package]]
+language = "rust"
+name = "pango"
+version = "0.22.9"
+digest = "a70c02984d1d528e3a0b1be106b99b8e"
+how = "read"
+reaches = ["native"]
+
+[[package.name_used]]
+name = "pango.FontDescription.from_string"
+unresolved = true
+effects = []
+
+[[package]]
+language = "rust"
+name = "serde"
+version = "1.0.229"
+digest = "a4dae93d738a2d009291403cc3028367"
+how = "read"
+reaches = []
+
+[[package]]
+language = "rust"
+name = "serde_json"
+version = "1.0.157"
+digest = "c2b2193874ca2e4a3be4956862bf3b3f"
+how = "read"
+reaches = []
+
+[[package.name_used]]
+name = "serde_json.Map.new"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.Number.from_f64"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.Value.Array"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "serde_json.Value.Bool"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "serde_json.Value.Object"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "serde_json.Value.String"
+unresolved = true
+effects = []
+
+[[package.name_used]]
+name = "serde_json.Value.from"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.from_slice"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.from_str"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.from_value"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.to_string"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.to_string_pretty"
+effects = []
+
+[[package.name_used]]
+name = "serde_json.to_value"
+effects = []
+
+[[package]]
+language = "rust"
+name = "sha2"
+version = "0.11.3"
+digest = "fb65dc11859a147e48d11546013657b4"
+how = "read"
+reaches = ["clock.sleep", "native", "random.secure"]
+
+[[package.name_used]]
+name = "sha2.Sha256.digest"
+unresolved = true
+effects = []
+
+[[package]]
+language = "rust"
+name = "toml"
+version = "1.2.3+spec-1.1.0"
+digest = "87d32191ee60570a49895a4ae7603f35"
+how = "read"
+reaches = ["env", "stream"]
+
+[[package.name_used]]
+name = "toml.de.DeTable.parse_recoverable"
+effects = []
+
+[[package]]
+language = "rust"
+name = "ureq"
+version = "3.6.0"
+digest = "021ac09d00158983b0c5a88e1946a450"
+how = "read"
+reaches = ["clock", "clock.sleep", "crypto.cipher", "crypto.digest", "crypto.kdf", "crypto.sign", "env", "fs.read", "native", "net.raw", "random.secure", "stream"]
+
+[[package.name_used]]
+name = "ureq.Agent.config_builder"
+unresolved = true
+effects = []

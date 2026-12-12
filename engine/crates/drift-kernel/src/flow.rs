@@ -122,6 +122,12 @@ pub(crate) struct Progress {
     /// each requirement with how many paths do.
     pub(crate) checked: drift_flow::Checked,
     pub(crate) requirements: Vec<Value>,
+    /// For a check of a folder's requirements: each file that was
+    /// left out of it, with the rule that left it out, and each held
+    /// though a name alone would leave it out, with the file that
+    /// reaches it.
+    pub(crate) left_out: Vec<(String, &'static str)>,
+    pub(crate) judged: Vec<(String, String)>,
     /// For a census: what it found, and the files it read, which what
     /// choosing a way would break is worked out from.
     pub(crate) census: Option<(drift_flow::Census, Arc<Vec<File>>)>,
@@ -551,6 +557,30 @@ pub(crate) fn read_folder(
     kept: &Mutex<Kept>,
     shared: &Shared,
 ) -> Option<Vec<File>> {
+    read_folder_with(
+        root, files, tests, false, languages, readers, unsaved, kept, shared,
+    )
+    .map(|(files, _)| files)
+}
+
+/// As [`read_folder`], and the files a pack calls tests that are left
+/// out (none where `tests` says they are looked through), by their
+/// paths. With `tests_too` those are read as well, and are among the
+/// files given back: a check of requirements over capabilities then
+/// asks which of them the folder's own code reaches
+/// (`drift_flow::left_reach`), and holds only those.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn read_folder_with(
+    root: &Path,
+    files: &[String],
+    tests: bool,
+    tests_too: bool,
+    languages: &mut Languages,
+    readers: &mut Readers,
+    unsaved: &HashMap<String, String>,
+    kept: &Mutex<Kept>,
+    shared: &Shared,
+) -> Option<(Vec<File>, std::collections::BTreeSet<String>)> {
     let text_of = |path: &str| {
         unsaved
             .get(path)
@@ -558,6 +588,7 @@ pub(crate) fn read_folder(
             .or_else(|| fs::read_to_string(root.join(path)).ok())
     };
     let mut tests_left_out = 0;
+    let mut left_as_tests = std::collections::BTreeSet::new();
     let wanted: Vec<(String, String)> = files
         .iter()
         .filter_map(|path| {
@@ -574,13 +605,16 @@ pub(crate) fn read_folder(
             };
             if !tests && is_test() {
                 tests_left_out += 1;
-                return None;
+                left_as_tests.insert(path.clone());
+                if !tests_too {
+                    return None;
+                }
             }
             Some((path.clone(), language))
         })
         .collect();
     shared.change(|progress| {
-        progress.files = wanted.len();
+        progress.files = wanted.len() - if tests_too { tests_left_out } else { 0 };
         progress.tests_left_out = tests_left_out;
     });
     let read = {
@@ -597,7 +631,10 @@ pub(crate) fn read_folder(
     }
     shared.change(|progress| progress.parsed = read.parsed);
     // What is kept stays as it is: the search has its own of each.
-    Some(read.files.iter().map(|file| File::clone(file)).collect())
+    Some((
+        read.files.iter().map(|file| File::clone(file)).collect(),
+        left_as_tests,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]

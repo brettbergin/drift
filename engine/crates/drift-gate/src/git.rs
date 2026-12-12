@@ -335,26 +335,6 @@ impl Repo {
             .map_err(|why| why.to_string())
     }
 
-    /// The paths in `tree` of the files that say what a listing leaves
-    /// out (`.gitignore`, `.ignore`).
-    ///
-    /// # Errors
-    ///
-    /// When git cannot.
-    pub fn ignores(&self, tree: &str) -> Result<Vec<String>, String> {
-        self.git_raw(&["ls-tree", "-r", "--name-only", "-z", tree])
-            .map(|printed| {
-                printed
-                    .split('\0')
-                    .filter(|path| {
-                        matches!(path.rsplit('/').next(), Some(".gitignore" | ".ignore"))
-                    })
-                    .map(str::to_string)
-                    .collect()
-            })
-            .map_err(|why| why.to_string())
-    }
-
     /// Writes what `commit` holds out to `scratch`'s tree, by an index
     /// of the gate's own: the repository's is not touched.
     ///

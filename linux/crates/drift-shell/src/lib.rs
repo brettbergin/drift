@@ -25,6 +25,7 @@ pub mod flow_rules;
 pub mod folds;
 pub mod fuzzy;
 pub mod gate_cli;
+pub mod gate_recheck;
 pub mod git;
 pub mod git_folders;
 pub mod header;

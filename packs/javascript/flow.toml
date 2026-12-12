@@ -57,17 +57,24 @@ imports = '''
   value: (call_expression
     function: (identifier) @require
     arguments: (arguments . (string (string_fragment) @module)))
-  (#eq? @require "require"))
+  (#eq? @require "require"))(import_statement source: (string (string_fragment) @loaded))
+(export_statement source: (string (string_fragment) @loaded))
 '''
 
-# What may be a mention of one of the runtime's doors whose mention is
-# its effect (effects.toml, `uses = true`): `process.env`. A name, or a
-# chain of names, as @use; what holds names that are no mention, as
-# @skip.
+# What may be a mention of one of the runtime's doors (effects.toml):
+# of one whose mention is its effect (`uses = true`: `process.env`),
+# and of one that is called, named and not called (`const g =
+# https.get`; docs/capabilities.md, "Mentions of a door"). A name, or
+# a chain of names, as @use; what holds names that are no mention, an
+# import or the names `require` is taken into, as @skip.
 uses = '''
 (member_expression) @use
 (identifier) @use
 (import_statement) @skip
+(variable_declarator
+  name: (_) @skip
+  value: (call_expression function: (identifier) @require)
+  (#eq? @require "require"))
 '''
 
 # The names of the object every global name is a member of too:

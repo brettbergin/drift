@@ -64,6 +64,16 @@ fn over(base: &Catalog, own: &Catalog) -> Catalog {
             );
             doors
         },
+        loaders: {
+            let mut loaders = base.loaders.clone();
+            loaders.extend(
+                own.loaders
+                    .iter()
+                    .filter(|loader| !base.loaders.contains(loader))
+                    .cloned(),
+            );
+            loaders
+        },
         sources: rules(&base.sources, &own.sources),
         sinks: rules(&base.sinks, &own.sinks),
         marks: rules(&base.marks, &own.marks),
@@ -90,6 +100,7 @@ impl Catalogs {
                     if let Ok(table) = fs::read_to_string(pack.root.join("effects.toml")) {
                         let (effects, wrong) = Effects::parse(&table);
                         catalog.effects = effects.doors;
+                        catalog.loaders = effects.loaders;
                         problems.extend(
                             wrong
                                 .into_iter()

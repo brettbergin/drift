@@ -111,7 +111,33 @@ pub(crate) fn packages_of(
     reading: &Mutex<Reading>,
 ) -> Packages {
     packages_read(
-        root, files, languages, lasting, live, false, shared, reading,
+        root, files, languages, lasting, live, false, None, shared, reading,
+    )
+}
+
+/// As [`packages_of`], with what the folder leaves out as a check has
+/// it (`left`): a file its own code reaches is its own, and what that
+/// imports is the folder's too (`drift_flow::Left::judging`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn packages_of_with(
+    root: &Path,
+    files: &[File],
+    languages: &mut Languages,
+    lasting: Option<Arc<dyn Lasting>>,
+    left: &Left,
+    shared: &Shared,
+    reading: &Mutex<Reading>,
+) -> Packages {
+    packages_read(
+        root,
+        files,
+        languages,
+        lasting,
+        false,
+        false,
+        Some(left),
+        shared,
+        reading,
     )
 }
 
@@ -127,6 +153,7 @@ fn packages_read(
     lasting: Option<Arc<dyn Lasting>>,
     live: bool,
     recording: bool,
+    judging: Option<&Left>,
     shared: &Shared,
     reading: &Mutex<Reading>,
 ) -> Packages {
@@ -140,7 +167,7 @@ fn packages_read(
         .unwrap_or_default();
     // What the folder's own code imports: not what a copy of someone
     // else's kept in it does.
-    let left = Left::of(project.as_ref());
+    let left = judging.map_or_else(|| Left::of(project.as_ref()), Left::clone);
     // The packs' catalogs alone: what is kept of a package's file is
     // then the same whatever folder asks.
     let (catalogs, _) = Catalogs::load(languages.packs());
@@ -177,6 +204,20 @@ fn packages_read(
     );
     problems.append(&mut packages.problems);
     packages.problems = problems;
+    // Where each package is imported, for a folder that holds its
+    // imports: what a lock written from this records.
+    if let Some(project) = project.as_ref().filter(|project| project.imports().holds()) {
+        let places = drift_flow::imports::places(files, &left, Some(root), &|path| {
+            fs::read_to_string(root.join(path)).ok()
+        });
+        // Only of a package that is held to its places: one imported
+        // about the folder is written with none.
+        packages.places = Some(drift_flow::imports::held_places(
+            places,
+            project.imports(),
+            project.requirements(),
+        ));
+    }
     packages
 }
 
@@ -301,6 +342,7 @@ fn take(
         lasting,
         live,
         recording,
+        None,
         shared,
         reading,
     );

@@ -454,6 +454,21 @@ To look through them too, say so in the folder's own rules:
 tests = true
 ```
 
+A test is not a place to put what a requirement would refuse. Under a
+requirement over a capability (`capability`, `only_in`) the test
+files are read as well, and one the folder's own code reaches is held
+as the folder's own: a file of the folder's own code, or a file
+reached so, imports it, or makes a call worked out to be into it by
+an import or by where the language says names are (never by a name
+alone). `app/seed.py` that imports `app/tests/factories.py` makes
+that file the folder's code; a test that opens a door for itself, and
+a test only tests import, stay left out. An entry of `ignore` that
+names the test leaves it out whatever reaches it, and that file is
+sealed. What is left out is counted, by rule, by `arch.poll`
+(`left_out`) and by `drift check` (docs/gate.md, What a check leaves
+out). A requirement over paths, or over the calls of a mark, leaves
+tests out as above.
+
 `flow.start` takes `tests` as well, which goes over what the folder
 says for that one look.
 
@@ -556,12 +571,16 @@ builtins = ["join", "items", "split", "read_text"]
 
 # Optional. What may be a mention of one of the runtime's doors
 # (Effects, below): a name or a chain of names as @use, and what
-# holds names that are no mention as @skip.
+# holds names that are no mention as @skip. What a mention is there
+# for, where the tree says: @typed (a type only), @tested (asked
+# about, not used), @made (a type made a value of, with @use), and
+# @looked (a call that takes a name out of what it is handed).
 uses = '''
 (attribute) @use
 (identifier) @use
 (import_statement) @skip
 (import_from_statement) @skip
+(type) @typed
 '''
 
 [[source]]
@@ -754,7 +773,8 @@ And nowhere else:
   `const fs = fake()`); `const fs = require("fs")` in a function is
   the module still.
 - A door named and not called is no site, unless its mention is the
-  effect: `const read = fs.readFileSync`, `kind = hashes.SHA256`.
+  effect: `const read = fs.readFileSync`, `kind = hashes.SHA256`. It
+  is a mention (Mentions, below), kept apart from the sites.
 
 Every site says how it was worked out (`how`: `import`, `global`, or
 `name`) and whether it is `sure`. A site is sure except: a name the
@@ -889,12 +909,53 @@ the mode `File.open`, `File.new` and `open` are handed (they are
 call sent to nothing, handed nothing and written without brackets
 (`fork`), which the tree does not read as a call, so it is missed.
 
+### Mentions
+
+A door named and not called is kept as a mention, beside the sites
+and not among them: `flow.effects`, summaries, the lock and what is
+read of a package are as they were. Two things read mentions: a
+requirement over a capability, which a sure mention breaks outside
+its places (docs/capabilities.md, "Mentions of a door", which has
+the rule in full), and the census over capabilities, which counts
+them.
+
+Each is `{kind, effects, module, name, holds, by, at, text, sure,
+unsure}`. `kind` is what was done:
+
+| `kind` | What | Sure |
+|---|---|---|
+| `door` | The door as a value, or taken from its module by a key written out | yes, unless the door is one of the language's own names, or says `args`, `mode` or `typed` |
+| `holder` | The module or class that holds doors, handed on (`holds` names them) | yes; in Ruby only where it is put in a name |
+| `member` | A value of the module that a door is a method of (`http.DefaultClient`, `sys.stdout`) | never |
+| `made` | A type whose methods are doors (`typed`), made (`@made`) | yes |
+| `imported` | The door imported by name and used nowhere in the file's code | yes, unless the name is written again in a string or a comment |
+| `loaded` | A loader (`[[load]]`) called with a module that holds doors, written out or joined from strings written out | yes |
+| `hidden` | A loader handed a name worked out as the program runs, or a runner (`[[run]]`: `exec`, `eval`) | never; it has no effect and is said under every requirement over a capability |
+
+A mention is by import, as a site is: the name resolves through the
+file's imports to an entry of the table. A name the file imports
+from two places, or puts something of its own in too, is not sure. A
+name a function is handed or declares, one imported inside another
+function, a use captured `@typed` or `@tested`, an assignment's
+target and a call are no mention. Where a use is the same place as a
+site, the site stands and there is no mention.
+
+How it is told from what is written, with no tree beyond the query:
+`UseAs` (`value`, `stored`, `called`, `typed`, `tested`, `made`,
+`import`, `looked`) is worked out per use from the captures and the
+text beside it (`x = USE`, `USE(`, `USE ==`, `in USE`).
+
+A requirement's break by a mention has a fingerprint of its own (the
+site's, with the kind), so a call accepted does not accept a mention
+on its line; a call's fingerprint is what it was.
+
 ### What is kept
 
 Sites are among what is kept of a file (`effects`, beside its
 sources and sinks), and are judged from what the file's tree said as
 marks are: a table changed reads no file through again, unless what
-changed is which doors are doors by a mention. `flow.effects` answers
+changed is which doors are doors by a mention. Mentions are kept
+with them (`mentions`, left out where there are none). `flow.effects` answers
 with one file's.
 
 ## Effect summaries
@@ -1867,12 +1928,13 @@ matches names (`PyYAML`, `pyyaml`, `py_yaml`), by the entry's name or
 by what it was installed as (`distributions`).
 
 The manifests, and of each the program's direct dependencies, not
-what only its development or tests need:
+what only its development or tests need (that is held only as a commit
+adds it: What a commit adds, below):
 
 | Language | Manifests | Counted | Not counted |
 |---|---|---|---|
-| JavaScript | each `package.json` at the top and up to three folders in | `dependencies`, `optionalDependencies` | `devDependencies`, `peerDependencies`; a folder (`file:`, `link:`, `workspace:`, `portal:`, a path) |
-| Python | at the top: `pyproject.toml`, `requirements*.txt`, `requirements/*.txt` | `[project] dependencies`, `[tool.poetry.dependencies]`, each requirement | optional dependencies, groups and extras; a requirements file whose name says dev, test, lint, docs, ci or typing; a path or a URL that names no package; `uv.lock` and `poetry.lock` are not read |
+| JavaScript | each `package.json` at the top and up to three folders in | `dependencies`, `optionalDependencies` | `devDependencies`, `peerDependencies` (but as a commit adds one: What a commit adds, below); a folder (`file:`, `link:`, `workspace:`, `portal:`, a path) |
+| Python | at the top: `pyproject.toml`, `requirements*.txt`, `requirements/*.txt` | `[project] dependencies`, `[tool.poetry.dependencies]`, each requirement | optional dependencies, groups and extras, a requirements file whose name says dev, test, lint, docs, ci or typing, `setup.py`, `setup.cfg`, `Pipfile`, and a manifest below the top (each but as a commit adds one, below); a path or a URL that names no package; `uv.lock` and `poetry.lock` are not read |
 | Go | each `go.mod` at the top and up to three folders in | each `require` | `// indirect`, `tool`, a module the folder holds, one replaced by a folder |
 | Rust | the top's `Cargo.toml`, its workspace's members, and the crates of the folder its path dependencies name | `[dependencies]`, `[build-dependencies]`, and those of each `[target.*]`, by the name code writes (`serde-json` as `serde_json`) | `[dev-dependencies]`; a crate of the folder |
 | Ruby | the top's `Gemfile` and `Gemfile.lock` | each gem of the `Gemfile`, and each of the lock's `DEPENDENCIES` | a gem only in the development or test group, or in an optional one; one from a folder (`path:`, `PATH`); one that is Ruby's own, a default or a bundled gem (`json`, `net-http`), whose constants are the runtime's whatever the lock says |
@@ -1897,6 +1959,120 @@ starts with nothing unrecorded but what is installed nowhere.
 at its line; `flow.lock_write` says what is still not recorded once
 written; `drift gate status` counts them. The call-level check of a
 requirement over capabilities (`no_unrecorded`) is as it was.
+
+### What a commit adds
+
+A package named in a manifest beside what the table above counts is a
+new package too, where a commit adds it: a check of a change (`drift
+check --staged`, `--commit`, `--base`, the gate's hooks) breaks `New
+packages are recorded` at its line when
+
+- a manifest of the tree checked names it, in a place that is not
+  counted (the table below),
+- no manifest of the commit it is compared with named it, counted or
+  not, by its language and its name, wherever it stood, and
+- the lock does not record it.
+
+It is the same lookup, made twice: the manifests' text now, the
+manifests' text at the base (read from git), and the lock's. Nothing
+is installed, read or run, and no name of any package is known to
+drift.
+
+| Language | Named, and counted only as a commit adds it |
+|---|---|
+| JavaScript | `devDependencies`, `peerDependencies` |
+| Python, at the top | a requirements file whose name says dev, test, lint, docs, ci or typing; in `pyproject.toml`: `[project.optional-dependencies]`, `[dependency-groups]`, `[build-system] requires`, `[tool.poetry.group.*.dependencies]`, `[tool.poetry.dev-dependencies]`, `[tool.uv] dev-dependencies`, `[tool.pdm.dev-dependencies]` (not the project named for its own extras, `shop[http]`); `setup.py`: the strings written out in `install_requires=`, `extras_require=`, `setup_requires=`, `tests_require=`; `setup.cfg`: those of `[options]` and each extra of `[options.extras_require]`; `Pipfile`: `[packages]` and `[dev-packages]`, but a `path` |
+| Python, up to three folders in | all of the above, and `requirements*.txt`, `requirements/*.txt`, `[project] dependencies` and `[tool.poetry.dependencies]` there |
+| Rust | `[dev-dependencies]`, and those of each `[target.*]`, but a crate of the folder |
+| Ruby | a gem only in the development or test group, or in an optional one, but one from a folder |
+
+What stood is not held against the folder. A development group as it
+was when the folder was adopted breaks nothing, in any check; a line
+whose version changes adds no name; a name moved from one manifest to
+another is not added. `drift check` of a folder with nothing to
+compare with (no `--staged`, `--commit` or `--base`; the first commit
+of all; `--no-base`), the editor, `drift gate status` and `sync` do not
+count these: only what the table of the section above counts is listed
+there. So an added package is recorded by `drift capabilities sync`
+once the folder's code imports it and it is installed, as any package
+the code uses is, or by `drift capabilities record NAME --none`, which
+finds its language in these manifests too.
+
+What this does not see:
+
+- **What is worked out.** A `setup.py` whose requirements are a name,
+  a call, or a file it reads names nothing: the file is read as text
+  and never run. `environment.yml` (conda), `uv.lock`, `poetry.lock`
+  and `Pipfile.lock` are not read.
+- **A package in no manifest**, there because another brought it, and
+  imported directly: no manifest's text says it. That is held at the
+  import, not here.
+- **A package named long ago and first imported now.** A development
+  package that stood at adoption and is imported from application code
+  by a later commit adds no name to a manifest. That, too, is the
+  import's to hold.
+- **Go's `// indirect` lines**, which a change of one direct module
+  rewrites by the dozen, and a manifest under a folder that is not the
+  program's (above).
+
+## Imports of a package
+
+Where a folder says so, its own code may import a package only where
+`.drift/effects.lock` records it (docs/capabilities.md, "Imports of a
+package"). It is a lookup of each file's imports in the lock and in
+the places of the folder's requirements over capabilities: no package
+is read and nothing installed is looked at.
+
+```toml
+[packages]
+imports = "recorded"     # or "places", or "allow"; left out, it is allow
+```
+
+- `recorded`: an import of a package the lock has no entry of breaks
+  `Packages are imported where they are recorded`, once a package; and
+  an import of a package the lock records as imported only in files
+  among a requirement's `only_in`, made outside them, breaks that
+  requirement.
+- `places`: that, and an import of a package the lock records in one
+  file, made in another, breaks `Packages are imported where they are
+  recorded`.
+
+`drift gate init` writes `recorded`, unless the folder says otherwise
+or `--imports` is given. Under `recorded` a package used in one file
+that is no requirement's place can spread to other files unless the
+owner opts into `places`. The lock of such a folder says where each
+package is imported, written by `drift capabilities sync` and every
+other write of the lock:
+
+```toml
+[[package]]
+language = "python"
+name = "requests"
+how = "read"
+reaches = ["env", "net.http"]
+imported_in = ["app/net/client.py"]
+```
+
+`imported_in` is the files of the folder's own code that import the
+package, from the folder, in order. It is written only of a package
+that is held when the lock is written: one imported only in files
+among a requirement's `only_in`, and with `places` one imported in a
+single file (and in no more than 8). It is left out of every other
+package, of a person's entry unless they write it, and of every
+package where the folder does not hold its imports (so that a folder that does not is written the lock it always
+was, which a drift from before reads). A package with no `imported_in`
+is held to no place. What a package is: what the language's locator
+says an import is of, not its runtime (the table each locator keeps of
+the language's own modules), not a module of the folder's, not an
+import written from the importing file, and not a name no registry of
+the language could hold (`@/x`, `virtual:x`). A break is `{requirement,
+said, file, at, fingerprint, package}` with `package` `{language, name,
+import, places, loaded}`: `import` is `unrecorded`, `capability` or
+`place`, `places` what the lock records, `loaded` whether a call took
+the module in by name. `arch.poll` sums the first and third up last,
+as `{name: "Packages are imported where they are recorded", packages:
+"imports", imports, broken}`; the second is counted with its
+requirement.
 
 ## A folder's own rules: .drift/flow.toml
 
@@ -1931,7 +2107,13 @@ marks at other definitions, are rules of their own.
 `[dependencies]` says where the folder's packages are installed, by
 language, each a path from the folder (Dependencies, above).
 `[packages] unrecorded = "block"` holds the folder to its new packages
-(New packages, above).
+(New packages, above), and `[packages] imports` to where its packages
+are imported (Imports of a package, above). `[check]` says whether what a check did not
+read blocks the commit that adds or changes it (`unread`,
+`unsupported`), and whether a check that stopped at a bound does
+(`truncated`): each `"block"` or `"say"`, and said only where left
+out (docs/gate.md, What a check does not read; `check` of
+`flow.config_edit`, `{op, key, block}`).
 
 `ignore` says what is in the folder and is not its own code:
 
@@ -1956,8 +2138,8 @@ file keeps them.
 
 What is left out is left out of four things and no more: the census
 over capabilities (such a file is no way, and is counted in no
-capability), a requirement over a capability (the same places: a call
-there breaks nothing), the functions an effect summary lists and counts
+capability), a requirement over a capability (with one difference,
+below), the functions an effect summary lists and counts
 (`flow.summary_poll`, which says how many files as `left_out`; a
 `file` asked for by name is answered all the same), and the finding
 of the packages a folder imports (what only a vendored copy imports
@@ -1968,6 +2150,66 @@ it as anywhere: the gate does not go by `ignore`, and what a requirement
 leaves alone it says itself (`only_in`). `flow.config` says the list.
 A drift from before this refuses a `.drift/flow.toml` that has
 `ignore`, as it does any key it does not know.
+
+**What is left out, and what the gate still holds.** An entry of
+`ignore` is written in a file an owner seals, so what it names is
+left out of a requirement over a capability whatever calls it. A
+directory's name is not: anyone can make one called `vendor`. So
+under a requirement over a capability a file left out only by such a
+name (`node_modules`, `vendor`, `third_party`, `thirdparty`,
+`.github`, `benches`, `benchsuite`), or as a test, is left out only
+while nothing of the folder's own code reaches it
+(`drift_flow::left_reach`). It is reached when a file of the folder's
+own code, or a file reached so:
+
+- imports it, where the import names that one file: Python's
+  `from app.vendor.client import fetch`, `import app.vendor.client`,
+  `from .vendor import client`, and a module found by the end of its
+  path where exactly one file ends so; JavaScript's
+  `require("./vendor/client")` and `import ... from "./vendor/client"`;
+- takes it in with no name of its own (`@loaded` of a pack's
+  `imports`): `from app.vendor.client import *`, `import
+  "./vendor/x.js"`, `export ... from "./vendor/x.js"`; in Rust a
+  module it declares (`mod vendor;`), one at a path (`#[path =
+  "..."]`) and `include!("...")`, what it writes for its tests apart;
+  in Go a package of the folder's own module it imports, whatever it
+  calls it (`import _ ".../third_party/wire"`);
+- calls what the runtime's table says takes a module in by its name
+  or a file in by its path (`[[load]]`, and `path = true`;
+  docs/packs.md), handed strings written out:
+  `importlib.import_module("app.vendor.client")`,
+  `require("./vendor/client").fetch`, `await import("./x.js")`,
+  `importlib.util.spec_from_file_location("wire",
+  ".github/scripts/wire.py")`, `runpy.run_path(...)`, Ruby's
+  `require_relative "../vendor/wire"`, `load`, and `require` of a
+  path. A path is from the file's own folder or from the top of the
+  folder. A name or a path worked out as the program runs, text that
+  is run, and a path only written (`open(...)`) reach nothing;
+- or makes a call worked out to be into it by an import, or by where
+  the language says names are: a function of a Go package the
+  folder's own module names (`example.com/shop/third_party/kit`; the
+  files beside it are reached with it, a package being a folder), a
+  path in Rust (`crate::third_party::save`), a constant in Ruby
+  (`Kit.fetch`, wherever `Kit` is opened). A call told by its name
+  alone reaches nothing.
+
+A file reached is the folder's own, whole: its calls are held as any
+other file's, the packages it imports are the folder's, and a break
+in it says which file reaches it. Never reached, whatever calls
+them: what `ignore` lists; a Go file under `vendor/` (Go lets nothing
+import a path through `vendor`: it is a package kept by `go mod
+vendor`, read as a package and held by the lock); a Rust file of a
+crate of its own under such a directory (a `Cargo.toml` between the
+directory and the file, as `cargo vendor` keeps one). A package under
+`node_modules` asked for by its name is never worked out to be a file
+of the folder's, so it stays a package too.
+
+The census, the effect summary and the editor's lists still leave
+out by the name alone, so that a real vendored tree does not crowd
+them. `drift gate init` lists the `node_modules`, `vendor`,
+`third_party` and `thirdparty` directories a folder has when it
+adopts the gate in `ignore` (`ignore` of `flow.config_edit`), so that
+an owner seals them; `drift gate seal` says an entry added as weaker.
 
 The editor changes the file in two more ways, as text, and likewise
 leaves the rest as it is written, comments and all (`FlowRules` in
@@ -2182,6 +2424,7 @@ capability = "http"
 only_in = ["app/net/client.py::request"]
 message = "Call out over HTTP with app.net.client.request"   # optional
 no_unrecorded = true   # optional: a package the lock does not name breaks it too
+sealed = ["app/net/client.py::request w1-1-5a0c41d2..."]   # optional: the place held as it is
 ```
 
 - It goes alone: `calls`, `from`, `to`, `through`, and `by` are
@@ -2198,6 +2441,23 @@ no_unrecorded = true   # optional: a package the lock does not name breaks it to
   effect was worked out with no call by a name alone or is recorded in
   `.drift/effects.lock`. Every other call that carries the capability
   is a break that is not sure (`uncertain`), said and never counted.
+- With `sealed`, what is at each place it lists is held as it was
+  when an owner sealed it (docs/capabilities.md, "Sealing the way
+  itself"). An entry is a place as `only_in` writes one and, after a
+  space, the fingerprint drift took of it (`drift capabilities
+  fingerprint`; `seal_way` of `flow.config_edit`): `w1-`, how many
+  definitions it is of, `-`, and 32 hexadecimal digits, of the text
+  of every definition of the function in the files the place names
+  (with the lines straight over each), or of all of each file for a
+  place that is files. A place whose fingerprint now is another, or
+  that has none written, breaks the requirement surely, at what is
+  there (`drift_flow::sealed_ways`); `arch.poll` gives the break a
+  `way`, `{place, stored, now, definitions}`, and that place alone as its `path`. Its
+  fingerprint as a break is of the requirement, the place, and `now`.
+  `sealed` without `capability` is refused, as is a place written
+  twice, or an entry that names no place. Left out, nothing of the
+  kind is held. A drift from before `sealed` refuses the file for the
+  key it does not know, as it does any.
 - With `no_unrecorded = true`, each call outside the places of a
   package the folder imports that the lock does not name breaks it
   too: "unrecorded package loose: run drift capabilities sync", not
@@ -2499,6 +2759,13 @@ functions = ["app/money.py::add", "app/money.py::Money.round"]
   `digest`, `sha`, ... for `hashing`): what Unclaimed packages, below,
   looks for, and nothing else. Of a name drift ships, a folder's take
   the place of drift's.
+- **`may_be`** are effects of other capabilities that may be this
+  one though no table says so (shipped: `net.raw` and `proc` for
+  `http`, `proc` for `network`): a call of such a door outside the
+  places a requirement over this capability lists is said as not
+  sure, and never blocks (docs/capabilities.md, "What may carry
+  another"). Of a name drift ships, a folder's take the place of
+  drift's: `may_be = []` says none.
 - A capability that is wrong refuses the file, as any entry does: a
   name that is not such a name, two of one name, an effect that is
   none, something excepted that is under none of the effects, an empty
@@ -2539,6 +2806,12 @@ read as its capability (Only here, "Families, read as capabilities").
   door, not one it reaches through the functions it calls. It is where
   the folder's code crosses its edge for that kind of work. Its
   `place` is as `sanctioned` writes it.
+- **Named, not called.** A capability that has a way says the
+  mentions of its doors too (Effects, Mentions): `mentions` (how
+  many), `mentions_sure` (how many would break a requirement outside
+  its places) and `mentioned`, each `{file, at, text, indent, kind,
+  door, sure}`. All three are left out where there are none. `drift
+  capabilities` prints them as "named, not called".
 - **What it goes through** (`via`) is the package its doors are of:
   `urllib` for `urllib.request.urlopen`, `http` for
   `http.client.HTTPSConnection`, and nothing for the language's own
@@ -3329,7 +3602,14 @@ form is for the requirements of paths and calls.
 
 In the editor, a break of a requirement over a capability says, in
 its hover and as the next problem, the lines `drift check` says:
-`breaks:`, `why:` and `use:`. **Why Is This a Capability?**
+`breaks:`, `why:` and `use:`. Where the door is named there and not
+called (the break's `capability` has `mention`: docs/capabilities.md,
+"Mentions of a door"), the first line says what was done in place of
+"is called here", as `drift check` does and on Linux and the Mac
+alike: "is named here", "is handed on here", "is made here", "is
+imported here", "is taken in here", "hides what it reaches here". A
+break with no `mention`, which is every break of a drift from before
+mentions, says "is called here". **Why Is This a Capability?**
 (`flow.why_capability`, in Flow and the editor's menu) sums the
 folder up if it has not (`flow.summary_start`) and asks `flow.why` of
 the caret: a popover under it shows what the call there reaches (or,
@@ -3366,7 +3646,7 @@ HTTP Calls? on `requests.get(url)`.
 | `flow.summary_cancel` | `summary`                                  | Calls it off and forgets it |
 | `flow.summary_wait` | `summary`                                    | For tests: does not answer until the summaries are done |
 | `flow.config`  | `workspace`                                       | Everything that sets what is looked for, as one thing (above) |
-| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire`, `capability`, `uncapability`, `sanction`, `confirm`, `dismiss`, `claim`, `dismiss_package` |
+| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire`, `capability`, `uncapability`, `sanction`, `confirm`, `dismiss`, `claim`, `dismiss_package`, `unrecorded`, `imports` (`{op: "imports", hold}`: `places`, `recorded`, or `allow`, which takes the line out), `ignore` (`{op: "ignore", path}`: adds a path to `ignore`) |
 | `flow.config_try` | `workspace`, `as`, `language`, `query?`, `symbols?` | `{places, truncated, problem}`: where the rule would find its places, nothing written |
 | `flow.capabilities_start` | `workspace`, `summary?`, `depth?`      | `{capabilities, listing}`: a number for the census over capabilities (above). A folder has one at a time |
 | `flow.capabilities_poll` | `capabilities`, and any of `capability`, `offset`, `limit`, `chains` | `{done, cancelled, phase, files, read, tests_left_out, problems, truncated, unfinished, total, capabilities}`: each capability as `{name, title, does, effects, except, quiet, folder, ways_total, ways_sure, vias, files, sanctioned, sanctioned_missing, offset, more, groups}`, each group `{via, language, from, total, ways}` |

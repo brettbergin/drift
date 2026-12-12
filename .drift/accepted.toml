@@ -1,0 +1,58 @@
+# Breaks that were here when the rules were written: debt, to pay down.
+# Only a new break blocks. An entry counts once an owner has sealed
+# this file (drift gate seal).
+[[accepted]]
+fingerprint = "f4bf0fd0d5657c2f"
+requirement = "one way to run another program"
+by = "Claude Code, for an owner to seal"
+at = 2026-12-12T18:17:11Z
+why = "there when subprocess was given one way"
+where = "engine/crates/drift-gate/src/sealing.rs:278"
+
+[[accepted]]
+fingerprint = "a23497e420703037"
+requirement = "one way to run another program"
+by = "Claude Code, for an owner to seal"
+at = 2026-12-12T18:17:11Z
+why = "there when subprocess was given one way"
+where = "engine/crates/drift-git/examples/log-budget.rs:46"
+
+[[accepted]]
+fingerprint = "6f345b561f1ae12d"
+requirement = "one way to run another program"
+by = "Claude Code, for an owner to seal"
+at = 2026-12-12T18:17:11Z
+why = "there when subprocess was given one way"
+where = "engine/crates/drift-git/examples/log-budget.rs:127"
+
+[[accepted]]
+fingerprint = "8533d0cd46dbfe12"
+requirement = "one way to run another program"
+by = "Claude Code, for an owner to seal"
+at = 2026-12-12T18:17:11Z
+why = "there when subprocess was given one way"
+where = "linux/crates/drift-gtk/src/header.rs:376"
+
+[[accepted]]
+fingerprint = "8ee7b23a90c27bdd"
+requirement = "one way to run another program"
+by = "Claude Code, for an owner to seal"
+at = 2026-12-12T18:17:11Z
+why = "there when subprocess was given one way"
+where = "linux/crates/drift-gtk/src/main.rs:520"
+
+[[accepted]]
+fingerprint = "dea3d8676b615b6a"
+requirement = "one way to run another program"
+by = "Claude Code, for an owner to seal"
+at = 2026-12-12T18:17:11Z
+why = "there when subprocess was given one way"
+where = "linux/crates/drift-gtk/src/main.rs:549"
+
+[[accepted]]
+fingerprint = "d7d0db0343ff96db"
+requirement = "one way to run another program"
+by = "Claude Code, for an owner to seal"
+at = 2026-12-12T18:17:11Z
+why = "there when subprocess was given one way"
+where = "linux/crates/drift-gtk/src/updates.rs:368"

@@ -41,6 +41,16 @@
 //!   is Ruby's own (a default or a bundled gem: `json`, `net-http`). A gem is
 //!   placed at its line of the `Gemfile`, else of the lock.
 //!
+//! What a manifest names beside that is not listed, and is a new
+//! package only where a commit adds it ([`Named`], [`added_packages`];
+//! docs/flow.md, "What a commit adds"): what stood when a folder was
+//! adopted is not held against it. These are a development
+//! requirements file, optional dependencies and groups, what builds a
+//! Python project, `setup.py`, `setup.cfg`, a `Pipfile`, a Python
+//! manifest up to three folders in, `devDependencies` and
+//! `peerDependencies`, `[dev-dependencies]`, and a gem of a
+//! development, test or optional group.
+//!
 //! A manifest under what the folder leaves out ([`Left`]), under a
 //! folder whose name says it holds tests, fixtures, examples or what
 //! a build made, or under a hidden one, is not the folder's.
@@ -192,7 +202,15 @@ fn requirements_file(path: &str) -> bool {
 pub fn is_manifest(path: &str) -> bool {
     matches!(
         file_name(path),
-        "package.json" | "go.mod" | "Cargo.toml" | "Gemfile" | "Gemfile.lock" | "pyproject.toml"
+        "package.json"
+            | "go.mod"
+            | "Cargo.toml"
+            | "Gemfile"
+            | "Gemfile.lock"
+            | "pyproject.toml"
+            | "setup.py"
+            | "setup.cfg"
+            | "Pipfile"
     ) || requirements_file(path)
 }
 
@@ -245,6 +263,32 @@ fn find_from(text: &str, needle: &str, from: usize) -> Option<(usize, usize, usi
         })
 }
 
+/// What a folder's manifests name: what they list, and what they name
+/// beside it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Named {
+    /// What the program needs to build and run, as [`dependencies`]
+    /// gives it: each breaks "New packages are recorded" for as long
+    /// as the lock does not record it.
+    pub listed: Vec<Dependency>,
+    /// What the manifests name that is not listed: what only
+    /// development needs, what is optional, and what a manifest drift
+    /// did not always read says. It is a new package only where a
+    /// commit adds it ([`added_packages`]).
+    pub also: Vec<Dependency>,
+}
+
+impl Named {
+    /// What the folder at `folder` names in its manifests, found on
+    /// disk as [`dependencies_on_disk`] finds them.
+    #[must_use]
+    pub fn on_disk(folder: &std::path::Path, left: &Left) -> Self {
+        named(manifests_on_disk(folder).as_slice(), left, &|path| {
+            std::fs::read_to_string(folder.join(path)).ok()
+        })
+    }
+}
+
 /// What the folder whose files are at `paths` (from its top, with
 /// `/`) lists in its manifests, each read by `read`, in the order of
 /// the manifests' paths and lines. What `left` leaves out is not the
@@ -255,6 +299,13 @@ pub fn dependencies(
     left: &Left,
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<Dependency> {
+    named(paths, left, read).listed
+}
+
+/// What the folder whose files are at `paths` names in its manifests:
+/// what it lists ([`dependencies`]), and what it names beside that.
+#[must_use]
+pub fn named(paths: &[String], left: &Left, read: &dyn Fn(&str) -> Option<String>) -> Named {
     let held = |path: &str| {
         !left.out(path)
             && folders(path)
@@ -262,6 +313,7 @@ pub fn dependencies(
                 .all(|folder| !folder.starts_with('.') && !NOT_THE_PROGRAMS.contains(folder))
     };
     let mut found: Vec<Dependency> = Vec::new();
+    let mut also: Vec<Dependency> = Vec::new();
     let have: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
     // The modules the folder's own `go.mod` files are.
     let mut go_mods: Vec<(&str, String)> = Vec::new();
@@ -271,7 +323,9 @@ pub fn dependencies(
         match file_name(path) {
             "package.json" if depth <= 3 && held(path) => {
                 if let Some(text) = read(path) {
-                    found.extend(package_json(path, &text));
+                    let (listed, beside) = package_json(path, &text);
+                    found.extend(listed);
+                    also.extend(beside);
                 }
             }
             "go.mod"
@@ -288,16 +342,42 @@ pub fn dependencies(
             }
             "pyproject.toml" if depth == 0 => {
                 if let Some(text) = read(path) {
-                    found.extend(pyproject(path, &text));
+                    let (listed, beside) = pyproject(path, &text);
+                    found.extend(listed);
+                    also.extend(beside);
                 }
             }
-            name if requirements_file(path)
-                && (depth == 0 || (depth == 1 && folders(path) == ["requirements"]))
-                && !for_development(name)
-                && held(path) =>
-            {
+            // Below the top, a Python manifest is some part's: named.
+            "pyproject.toml" if depth <= 3 && held(path) => {
                 if let Some(text) = read(path) {
-                    found.extend(requirements(path, &text));
+                    let (listed, beside) = pyproject(path, &text);
+                    also.extend(listed);
+                    also.extend(beside);
+                }
+            }
+            "setup.py" if depth <= 3 && held(path) => {
+                if let Some(text) = read(path) {
+                    also.extend(setup_py(path, &text));
+                }
+            }
+            "setup.cfg" if depth <= 3 && held(path) => {
+                if let Some(text) = read(path) {
+                    also.extend(setup_cfg(path, &text));
+                }
+            }
+            "Pipfile" if depth <= 3 && held(path) => {
+                if let Some(text) = read(path) {
+                    also.extend(pipfile(path, &text));
+                }
+            }
+            name if requirements_file(path) && depth <= 3 && held(path) => {
+                let top = depth == 0 || (depth == 1 && folders(path) == ["requirements"]);
+                if let Some(text) = read(path) {
+                    if top && !for_development(name) {
+                        found.extend(requirements(path, &text));
+                    } else {
+                        also.extend(requirements(path, &text));
+                    }
                 }
             }
             _ => {}
@@ -315,20 +395,29 @@ pub fn dependencies(
         );
     }
     if have.contains("Cargo.toml") {
-        found.extend(cargo(&have, left, read));
+        let (listed, beside) = cargo(&have, left, read);
+        found.extend(listed);
+        also.extend(beside);
     }
     if have.contains("Gemfile") || have.contains("Gemfile.lock") {
-        found.extend(gems(
+        let (listed, beside) = gems(
             have.contains("Gemfile").then(|| read("Gemfile")).flatten(),
             have.contains("Gemfile.lock")
                 .then(|| read("Gemfile.lock"))
                 .flatten(),
-        ));
+        );
+        found.extend(listed);
+        also.extend(beside);
     }
-    found.sort_by(|a, b| {
+    let in_order = |a: &Dependency, b: &Dependency| {
         (&a.file, a.at.line, a.at.column, &a.name).cmp(&(&b.file, b.at.line, b.at.column, &b.name))
-    });
-    found
+    };
+    found.sort_by(in_order);
+    also.sort_by(in_order);
+    Named {
+        listed: found,
+        also,
+    }
 }
 
 /// What the folder at `folder` lists in its manifests, found on disk
@@ -336,6 +425,13 @@ pub fn dependencies(
 /// and not under what holds someone else's code or a hidden folder.
 #[must_use]
 pub fn dependencies_on_disk(folder: &std::path::Path, left: &Left) -> Vec<Dependency> {
+    Named::on_disk(folder, left).listed
+}
+
+/// The manifests of the folder at `folder`, from its top, as far in
+/// as one is read, and not under what holds someone else's code or a
+/// hidden folder.
+fn manifests_on_disk(folder: &std::path::Path) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     let mut level: Vec<(std::path::PathBuf, String)> = vec![(folder.to_path_buf(), String::new())];
     // The deepest a manifest is read (a `Cargo.toml` of a member may
@@ -376,9 +472,7 @@ pub fn dependencies_on_disk(folder: &std::path::Path, left: &Left) -> Vec<Depend
         level = next;
     }
     paths.sort();
-    dependencies(paths.as_slice(), left, &|path| {
-        std::fs::read_to_string(folder.join(path)).ok()
-    })
+    paths
 }
 
 /// Those of `found` that `lock` does not record, as read, as declared,
@@ -397,8 +491,45 @@ pub fn unrecorded_dependencies(found: &[Dependency], lock: Option<&Lock>) -> Vec
 /// name and not by where it is.
 #[must_use]
 pub fn new_package_breaks(found: &[Dependency], lock: Option<&Lock>) -> Vec<Broken> {
-    unrecorded_dependencies(found, lock)
-        .into_iter()
+    breaks_of(unrecorded_dependencies(found, lock))
+}
+
+/// What a commit adds that breaks "New packages are recorded" though
+/// no manifest lists it: each package the folder's manifests name
+/// beside what they list (`now.also`) that no manifest named at the
+/// commit before (`before`, listed or not, by its language and its
+/// name, wherever it stood) and `lock` does not record. A name said
+/// twice is one break, at the first place; one that is listed too is
+/// left to [`new_package_breaks`]. Each is known by its manifest and
+/// its name.
+///
+/// What stood at the commit before is not held against the folder: a
+/// development group as it was adopted breaks nothing, and a name
+/// moved from one manifest to another is not added.
+#[must_use]
+pub fn added_packages(now: &Named, before: &Named, lock: Option<&Lock>) -> Vec<Broken> {
+    let same = |a: &Dependency, b: &Dependency| a.language == b.language && a.named(&b.name);
+    let mut added: Vec<Dependency> = Vec::new();
+    for one in &now.also {
+        if lock.is_some_and(|lock| lock.records(&one.language, &one.name))
+            || now.listed.iter().any(|listed| same(listed, one))
+            || before
+                .listed
+                .iter()
+                .chain(&before.also)
+                .any(|stood| same(stood, one))
+            || added.iter().any(|said| same(said, one))
+        {
+            continue;
+        }
+        added.push(one.clone());
+    }
+    breaks_of(added)
+}
+
+/// Each of `new` as a break of "New packages are recorded".
+fn breaks_of(new: Vec<Dependency>) -> Vec<Broken> {
+    new.into_iter()
         .map(|one| {
             let said = format!(
                 "{NEW_PACKAGES}\npackage\n{}\n{}\n{}",
@@ -506,22 +637,33 @@ fn json_keys(text: &str, wanted: &[&str]) -> Vec<(String, String, usize, usize, 
     found
 }
 
-fn package_json(path: &str, text: &str) -> Vec<Dependency> {
+/// What a `package.json` lists, and what it names beside that: what
+/// only its development needs and what it expects beside it.
+fn package_json(path: &str, text: &str) -> (Vec<Dependency>, Vec<Dependency>) {
     let parsed: Option<serde_json::Value> = serde_json::from_str(text).ok();
-    let wanted = ["dependencies", "optionalDependencies"];
-    json_keys(text, &wanted)
-        .into_iter()
-        .filter(|(top, name, ..)| {
-            let spec = parsed
-                .as_ref()
-                .and_then(|json| json[top.as_str()][name.as_str()].as_str())
-                .unwrap_or("");
-            !names_a_folder(spec)
-        })
-        .map(|(_, name, line, start, end)| {
-            listed("javascript", &name, path, text, line, (start, end))
-        })
-        .collect()
+    let wanted = [
+        "dependencies",
+        "optionalDependencies",
+        "devDependencies",
+        "peerDependencies",
+    ];
+    let (mut found, mut also) = (Vec::new(), Vec::new());
+    for (top, name, line, start, end) in json_keys(text, &wanted) {
+        let spec = parsed
+            .as_ref()
+            .and_then(|json| json[top.as_str()][name.as_str()].as_str())
+            .unwrap_or("");
+        if names_a_folder(spec) {
+            continue;
+        }
+        let one = listed("javascript", &name, path, text, line, (start, end));
+        if matches!(top.as_str(), "dependencies" | "optionalDependencies") {
+            found.push(one);
+        } else {
+            also.push(one);
+        }
+    }
+    (found, also)
 }
 
 // ---- Python ----
@@ -601,64 +743,367 @@ fn requirements(path: &str, text: &str) -> Vec<Dependency> {
     found
 }
 
-fn pyproject(path: &str, text: &str) -> Vec<Dependency> {
+/// The requirements `value` holds: a string, the strings of an
+/// array, and those of each array of a table (a group's, an extra's).
+/// A table in an array (a group that takes in another) is none.
+fn specs_in(value: &toml::Value, into: &mut Vec<String>) {
+    match value {
+        toml::Value::String(spec) => into.push(spec.clone()),
+        toml::Value::Array(items) => {
+            into.extend(
+                items
+                    .iter()
+                    .filter_map(toml::Value::as_str)
+                    .map(str::to_string),
+            );
+        }
+        toml::Value::Table(table) => {
+            for inner in table.values() {
+                specs_in(inner, into);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What `table` says at `names`, one inside the other.
+fn toml_at<'a>(table: &'a toml::Table, names: &[&str]) -> Option<&'a toml::Value> {
+    let mut at = table.get(*names.first()?)?;
+    for name in &names[1..] {
+        at = at.get(name)?;
+    }
+    Some(at)
+}
+
+/// The tables of a `pyproject.toml` that hold requirements beside the
+/// project's own: what builds it, what is optional, and the groups of
+/// its development.
+const PYPROJECT_BESIDE: &[&[&str]] = &[
+    &["build-system", "requires"],
+    &["project", "optional-dependencies"],
+    &["dependency-groups"],
+    &["tool", "uv", "dev-dependencies"],
+    &["tool", "pdm", "dev-dependencies"],
+];
+
+/// What a `pyproject.toml` lists (`[project] dependencies`,
+/// `[tool.poetry.dependencies]`), and what it names beside that.
+fn pyproject(path: &str, text: &str) -> (Vec<Dependency>, Vec<Dependency>) {
+    let Ok(table) = toml::from_str::<toml::Table>(text) else {
+        return (Vec::new(), Vec::new());
+    };
+    // The project itself, which an extra may name for its others
+    // (`shop[http]`): no package.
+    let own: Vec<String> = [&["project", "name"][..], &["tool", "poetry", "name"]]
+        .iter()
+        .filter_map(|names| toml_at(&table, names)?.as_str())
+        .map(crate::lock::python_normal)
+        .collect();
+    // The line the table `names` starts at, or the one it is in.
+    let starts = |names: &[&str]| -> usize {
+        (1..=names.len())
+            .rev()
+            .find_map(|upto| {
+                let header = format!("[{}", names[..upto].join("."));
+                text.lines().position(|line| {
+                    line.trim()
+                        .strip_prefix(header.as_str())
+                        .is_some_and(|rest| rest.starts_with([']', '.']))
+                })
+            })
+            .unwrap_or(0)
+    };
+    let placed = |names: &[&str], into: &mut Vec<Dependency>| {
+        let mut specs = Vec::new();
+        if let Some(value) = toml_at(&table, names) {
+            specs_in(value, &mut specs);
+        }
+        let from = starts(names);
+        for spec in specs {
+            let Some((name, offset)) = requirement_name(&spec) else {
+                continue;
+            };
+            if own.contains(&crate::lock::python_normal(&name)) {
+                continue;
+            }
+            let at = find_from(text, &format!("\"{spec}\""), from)
+                .or_else(|| find_from(text, &format!("'{spec}'"), from));
+            let (line, start) = at.map_or((from, 0), |(line, start, _)| (line, start + 1));
+            into.push(listed(
+                "python",
+                &name,
+                path,
+                text,
+                line,
+                (start + offset, start + offset + name.len()),
+            ));
+        }
+    };
+    let (mut found, mut also) = (Vec::new(), Vec::new());
+    placed(&["project", "dependencies"], &mut found);
+    for names in PYPROJECT_BESIDE {
+        placed(names, &mut also);
+    }
+    // Poetry's: tables of names, but Python itself and a folder.
+    for key in toml_keys(text) {
+        let names: Vec<&str> = key.table.iter().map(String::as_str).collect();
+        let into = match names.as_slice() {
+            ["tool", "poetry", "dependencies"] => &mut found,
+            ["tool", "poetry", "dev-dependencies"]
+            | ["tool", "poetry", "group", _, "dependencies"] => &mut also,
+            _ => continue,
+        };
+        if key.key == "python" {
+            continue;
+        }
+        let Some(value) = toml_at(&table, &names).and_then(|table| table.get(&key.key)) else {
+            continue;
+        };
+        if value.get("path").is_some() {
+            continue;
+        }
+        into.push(listed(
+            "python",
+            &key.key,
+            path,
+            text,
+            key.line,
+            (key.start, key.end),
+        ));
+    }
+    (found, also)
+}
+
+/// What a `Pipfile` asks for, `[packages]` and `[dev-packages]`, but
+/// a folder.
+fn pipfile(path: &str, text: &str) -> Vec<Dependency> {
     let Ok(table) = toml::from_str::<toml::Table>(text) else {
         return Vec::new();
     };
     let mut found = Vec::new();
-    let project_line = text
-        .lines()
-        .position(|line| line.trim() == "[project]")
-        .unwrap_or(0);
-    let specs: Vec<String> = table
-        .get("project")
-        .and_then(|project| project.get("dependencies"))
-        .and_then(toml::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(toml::Value::as_str)
-        .map(str::to_string)
-        .collect();
-    for spec in specs {
-        let Some((name, offset)) = requirement_name(&spec) else {
+    for key in toml_keys(text) {
+        let [section] = key.table.as_slice() else {
             continue;
         };
-        let at = find_from(text, &format!("\"{spec}\""), project_line)
-            .or_else(|| find_from(text, &format!("'{spec}'"), project_line));
-        let (line, start) = at.map_or((project_line, 0), |(line, start, _)| (line, start + 1));
+        if !matches!(section.as_str(), "packages" | "dev-packages") {
+            continue;
+        }
+        let Some(value) = table.get(section).and_then(|table| table.get(&key.key)) else {
+            continue;
+        };
+        if value.get("path").is_some() {
+            continue;
+        }
         found.push(listed(
             "python",
-            &name,
+            &key.key,
             path,
             text,
-            line,
-            (start + offset, start + offset + name.len()),
+            key.line,
+            (key.start, key.end),
         ));
     }
-    // Poetry's: a table of names, but Python itself and a folder.
-    let poetry = table
-        .get("tool")
-        .and_then(|tool| tool.get("poetry"))
-        .and_then(|poetry| poetry.get("dependencies"))
-        .and_then(toml::Value::as_table);
-    if let Some(poetry) = poetry {
-        for key in toml_keys(text) {
-            if key.table != ["tool", "poetry", "dependencies"] || key.key == "python" {
-                continue;
+    found
+}
+
+/// The arguments of `setup()` that say what a package requires.
+const SETUP_REQUIRES: &[&str] = &[
+    "install_requires",
+    "extras_require",
+    "setup_requires",
+    "tests_require",
+];
+
+/// A part of a `setup.py`, read as text.
+enum Written {
+    /// A string: what it holds, its line, and its byte on the line.
+    Text(String, usize, usize),
+    /// A name or a number.
+    Word(String),
+    /// Anything else, a character at a time.
+    Mark(char),
+}
+
+/// The parts of `text`, Python: its strings, words and marks, without
+/// its comments. Nothing of it is run.
+fn written(text: &str) -> Vec<Written> {
+    let bytes = text.as_bytes();
+    let mut parts = Vec::new();
+    let (mut line, mut line_start) = (0usize, 0usize);
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        match byte {
+            b'\n' => {
+                line += 1;
+                line_start = at + 1;
+                at += 1;
             }
-            let Some(value) = poetry.get(&key.key) else {
-                continue;
-            };
-            if value.get("path").is_some() {
-                continue;
+            b'#' => {
+                while at < bytes.len() && bytes[at] != b'\n' {
+                    at += 1;
+                }
             }
+            b'"' | b'\'' => {
+                let long = bytes.get(at + 1) == Some(&byte) && bytes.get(at + 2) == Some(&byte);
+                let start = at + if long { 3 } else { 1 };
+                let (from_line, from_start) = (line, line_start);
+                let mut end = start;
+                loop {
+                    match bytes.get(end) {
+                        None => break,
+                        Some(b'\\') => end += 2,
+                        Some(b'\n') if !long => break,
+                        Some(b'\n') => {
+                            line += 1;
+                            line_start = end + 1;
+                            end += 1;
+                        }
+                        Some(close)
+                            if *close == byte
+                                && (!long
+                                    || (bytes.get(end + 1) == Some(&byte)
+                                        && bytes.get(end + 2) == Some(&byte))) =>
+                        {
+                            break;
+                        }
+                        Some(_) => end += 1,
+                    }
+                }
+                let end = end.min(bytes.len());
+                parts.push(Written::Text(
+                    text.get(start..end).unwrap_or("").to_string(),
+                    from_line,
+                    start - from_start,
+                ));
+                at = end + if long { 3 } else { 1 };
+            }
+            _ if byte.is_ascii_alphanumeric() || byte == b'_' => {
+                let start = at;
+                while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_') {
+                    at += 1;
+                }
+                parts.push(Written::Word(text[start..at].to_string()));
+            }
+            _ if byte.is_ascii() => {
+                if !byte.is_ascii_whitespace() {
+                    parts.push(Written::Mark(byte as char));
+                }
+                at += 1;
+            }
+            _ => at += 1,
+        }
+    }
+    parts
+}
+
+/// What a `setup.py` says it requires, where it writes it out: the
+/// strings of `install_requires=`, `extras_require=`,
+/// `setup_requires=` and `tests_require=`, but a table's keys. What
+/// it works out (a name, a file it reads) is not read: nothing is run.
+fn setup_py(path: &str, text: &str) -> Vec<Dependency> {
+    let parts = written(text);
+    let mut found = Vec::new();
+    let mut take = |said: &str, line: usize, start: usize| {
+        if let Some((name, offset)) = requirement_name(said) {
             found.push(listed(
                 "python",
-                &key.key,
+                &name,
                 path,
                 text,
-                key.line,
-                (key.start, key.end),
+                line,
+                (start + offset, start + offset + name.len()),
+            ));
+        }
+    };
+    let mut at = 0;
+    while at < parts.len() {
+        let is_argument = matches!(&parts[at], Written::Word(word) if SETUP_REQUIRES.contains(&word.as_str()))
+            && matches!(parts.get(at + 1), Some(Written::Mark('=')))
+            && !matches!(parts.get(at + 2), Some(Written::Mark('=')));
+        if !is_argument {
+            at += 1;
+            continue;
+        }
+        at += 2;
+        let mut depth = 0usize;
+        while at < parts.len() {
+            match &parts[at] {
+                Written::Mark('[' | '(' | '{') => depth += 1,
+                Written::Mark(']' | ')' | '}') => {
+                    if depth <= 1 {
+                        break;
+                    }
+                    depth -= 1;
+                }
+                Written::Text(said, line, start) => {
+                    if !matches!(parts.get(at + 1), Some(Written::Mark(':'))) {
+                        take(said, *line, *start);
+                    }
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                // Not written out: a name, a call.
+                _ if depth == 0 => break,
+                _ => {}
+            }
+            at += 1;
+        }
+        at += 1;
+    }
+    found
+}
+
+/// What a `setup.cfg` says it requires: `install_requires`,
+/// `setup_requires` and `tests_require` of `[options]`, and each extra
+/// of `[options.extras_require]`, a requirement a line.
+fn setup_cfg(path: &str, text: &str) -> Vec<Dependency> {
+    let mut found = Vec::new();
+    let mut section = String::new();
+    let mut taking = false;
+    for (line, raw) in text.lines().enumerate() {
+        let first = raw.trim_start();
+        if first.is_empty() || first.starts_with(['#', ';']) {
+            continue;
+        }
+        let code = uncommented(raw).trim_end();
+        let mut value = code;
+        if !raw.starts_with([' ', '\t']) {
+            if let Some(header) = first.strip_prefix('[') {
+                section = header
+                    .split(']')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                taking = false;
+                continue;
+            }
+            let Some(split) = code.find(['=', ':']) else {
+                taking = false;
+                continue;
+            };
+            let key = code[..split].trim().to_ascii_lowercase();
+            taking = match section.as_str() {
+                "options" => SETUP_REQUIRES.contains(&key.as_str()) && key != "extras_require",
+                "options.extras_require" => true,
+                _ => false,
+            };
+            value = &code[split + 1..];
+        }
+        if !taking {
+            continue;
+        }
+        let before = value.as_ptr() as usize - raw.as_ptr() as usize;
+        if let Some((name, offset)) = requirement_name(value) {
+            found.push(listed(
+                "python",
+                &name,
+                path,
+                text,
+                line,
+                (before + offset, before + offset + name.len()),
             ));
         }
     }
@@ -924,15 +1369,19 @@ fn globbed(pattern: &str, path: &str) -> bool {
         })
 }
 
-/// The tables of a `Cargo.toml` that list what the crate depends on to
-/// build and run, by their dotted names.
-fn dependency_table(table: &[String]) -> bool {
-    match table {
-        [one] => matches!(one.as_str(), "dependencies" | "build-dependencies"),
-        [target, _, kind] => {
-            target == "target" && matches!(kind.as_str(), "dependencies" | "build-dependencies")
-        }
-        _ => false,
+/// Whether `table`, of a `Cargo.toml` by its dotted names, lists what
+/// the crate depends on: to build and run (false), or only for its
+/// tests (true). None for any other table.
+fn dependency_table(table: &[String]) -> Option<bool> {
+    let kind = match table {
+        [one] => one,
+        [target, _, kind] if target == "target" => kind,
+        _ => return None,
+    };
+    match kind.as_str() {
+        "dependencies" | "build-dependencies" => Some(false),
+        "dev-dependencies" => Some(true),
+        _ => None,
     }
 }
 
@@ -940,9 +1389,9 @@ fn cargo(
     have: &BTreeSet<&str>,
     left: &Left,
     read: &dyn Fn(&str) -> Option<String>,
-) -> Vec<Dependency> {
+) -> (Vec<Dependency>, Vec<Dependency>) {
     let Some(root_text) = read("Cargo.toml") else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let root: toml::Table = toml::from_str(&root_text).unwrap_or_default();
     let workspace_deps = root
@@ -961,6 +1410,7 @@ fn cargo(
         .filter_map(inside)
         .collect();
     let mut found = Vec::new();
+    let mut also = Vec::new();
     let mut queue: VecDeque<String> = VecDeque::from(["Cargo.toml".to_string()]);
     let mut seen: BTreeSet<String> = BTreeSet::new();
     // A path dependency's crate, from the folder's top, if it is one
@@ -1015,9 +1465,9 @@ fn cargo(
             at.get(key).cloned()
         };
         for key in toml_keys(&text) {
-            if !dependency_table(&key.table) {
+            let Some(for_tests) = dependency_table(&key.table) else {
                 continue;
-            }
+            };
             let value = value_of(&key.table, &key.key);
             let mut crate_path = value.as_ref().and_then(|value| path_of(&folder, value));
             if value
@@ -1031,6 +1481,17 @@ fn cargo(
                     .and_then(|value| path_of("", value));
             }
             match crate_path {
+                // A crate of the folder's that only tests use: what it
+                // depends on is not the program's.
+                Some(Some(_)) if for_tests => {}
+                Some(None) | None if for_tests => also.push(listed(
+                    "rust",
+                    &key.key.replace('-', "_"),
+                    &manifest,
+                    &text,
+                    key.line,
+                    (key.start, key.end),
+                )),
                 // A crate of the folder's: its own dependencies count.
                 Some(Some(inner)) => {
                     let manifest = if inner.is_empty() {
@@ -1054,7 +1515,7 @@ fn cargo(
             }
         }
     }
-    found
+    (found, also)
 }
 
 // ---- Ruby ----
@@ -1243,7 +1704,12 @@ fn gemfile_lock(text: &str) -> (BTreeSet<String>, Vec<Listed>) {
     (from_folders, in_dependencies)
 }
 
-fn gems(gemfile_text: Option<String>, lock_text: Option<String>) -> Vec<Dependency> {
+/// The gems a folder lists, and beside them those only of its
+/// development or tests, or of an optional group.
+fn gems(
+    gemfile_text: Option<String>,
+    lock_text: Option<String>,
+) -> (Vec<Dependency>, Vec<Dependency>) {
     let said: Vec<GemLine> = gemfile_text.as_deref().map(gemfile).unwrap_or_default();
     let by_name: BTreeMap<&str, &GemLine> = said
         .iter()
@@ -1252,6 +1718,7 @@ fn gems(gemfile_text: Option<String>, lock_text: Option<String>) -> Vec<Dependen
         .collect();
     let (from_folders, locked) = lock_text.as_deref().map(gemfile_lock).unwrap_or_default();
     let mut found = Vec::new();
+    let mut also = Vec::new();
     // Ruby's own, a default or a bundled gem: what it defines is the
     // runtime's whatever the lock says, so it is no new package.
     let mut placed: BTreeSet<String> = crate::packages::RUBY_RUNTIME_GEMS
@@ -1273,7 +1740,8 @@ fn gems(gemfile_text: Option<String>, lock_text: Option<String>) -> Vec<Dependen
             continue;
         }
         match by_name.get(name.as_str()) {
-            Some(gem) if gem.left_out || gem.local => {}
+            Some(gem) if gem.local => {}
+            Some(gem) if gem.left_out => also.push(at_gemfile(gem)),
             Some(gem) => found.push(at_gemfile(gem)),
             None => found.push(listed(
                 "ruby",
@@ -1287,12 +1755,16 @@ fn gems(gemfile_text: Option<String>, lock_text: Option<String>) -> Vec<Dependen
     }
     // What the Gemfile asks for that the lock does not list yet.
     for gem in &said {
-        if gem.left_out || gem.local || from_folders.contains(&gem.name) {
+        if gem.local || from_folders.contains(&gem.name) {
             continue;
         }
         if placed.insert(gem.name.clone()) {
-            found.push(at_gemfile(gem));
+            if gem.left_out {
+                also.push(at_gemfile(gem));
+            } else {
+                found.push(at_gemfile(gem));
+            }
         }
     }
-    found
+    (found, also)
 }

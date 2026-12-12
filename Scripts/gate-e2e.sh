@@ -28,9 +28,17 @@ if [ -z "$check" ] || [ ! -x "$check" ]; then
     exit 1
 fi
 case $check in /*) ;; *) check=$(pwd)/$check ;; esac
-DRIFT_PACKS=${DRIFT_PACKS:-$here/packs}
-DRIFT_GRAMMARS=${DRIFT_GRAMMARS:-$here/build/grammars}
-export DRIFT_PACKS DRIFT_GRAMMARS
+# The packs: for what is run by hand here, the environment may say; the
+# gate's hooks read none of it, so they are told at `gate install`
+# (written into .git/drift/gate.json, and said by `gate status`).
+packs=${DRIFT_PACKS:-$here/packs}
+grammars=${DRIFT_GRAMMARS:-$here/build/grammars}
+if [ -n "${DRIFT_PACKS:-}" ] || [ -n "${DRIFT_GRAMMARS:-}" ]; then
+    DRIFT_PACKS=$packs
+    DRIFT_GRAMMARS=$grammars
+    export DRIFT_PACKS DRIFT_GRAMMARS
+fi
+unset DRIFT_RESOURCES DRIFT_FLOW_STORE
 for tool in git ssh-keygen; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "gate-e2e: $tool is not installed: not run" >&2
@@ -152,7 +160,7 @@ try "$check" gate init --choose cipher=app/security/crypto.py::seal || bad "gate
 gate_said 'One way|accepted|waits|break' 4
 try "$check" gate seal --key "$work/owner_key" --yes || bad "gate seal"
 gate_said 'added|accepted|[Ss]ealed' 4
-try "$check" gate install || bad "gate install"
+try "$check" gate install --packs "$packs" --grammars "$grammars" || bad "gate install"
 gate_said 'gate|hook' 2
 git add -A
 if try git commit -q -m "adopt drift: one way to encrypt"; then
@@ -602,24 +610,23 @@ import loose
 def wire(cable, host):
     return loose.fetch(cable, host)
 PY
+# loose is in no lock: what it does is a guess, which is said and
+# blocks nothing; that the folder's code imports it is a lookup, and
+# is refused whatever it does ([packages] imports = "recorded", which
+# gate init wrote).
 if try "$check" .; then
-    if grep -q 'Not sure' "$out" && grep -q 'loose' "$out"; then
-        say "   said, not refused: loose is in no lock, and drift is not sure of it"
-        gate_said 'Not sure|loose' 2
-    else
-        bad "the call of loose was not said as not sure"
-    fi
+    bad "the import of a package the lock does not record was let through"
+elif grep -q 'Not sure' "$out" \
+    && grep -q 'package not recorded: app/billing/wire.py:1 imports loose' "$out"; then
+    say "   refused at the import: loose is in no lock; what it does is said as not sure"
+    gate_said 'package not recorded|Not sure' 2
 else
-    bad "the call of an unrecorded package blocked"
+    bad "the import of loose was not said as not recorded, with its call not sure"
 fi
 git add -A
-before=$(head_of)
-if try git commit -q -m "a wire"; then
-    say "   committed: $(git log --oneline -1) (no_unrecorded is off)"
-else
-    bad "the call of an unrecorded package was refused"
-fi
-git reset -q --hard "$before"; git clean -fdq
+expect='package not recorded: app/billing/wire.py:1 imports loose'
+refused "git commit (loose, in no lock)" git commit -q -m "a wire"
+git reset -q --hard; git clean -fdq
 
 step "7c. The agent calls out the sanctioned way"
 cat > app/billing/notify.py <<'PY'

@@ -171,6 +171,13 @@ pub struct RequirementEntry {
     /// effects lock does not name breaks it too. Left out, false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_unrecorded: Option<bool>,
+    /// Of one about a capability: the places held as they were when an
+    /// owner sealed them, each with its fingerprint once one is taken
+    /// (`crate::sealed`). Left out, as the file says already: a window
+    /// that does not know of it does not take it away. Empty takes the
+    /// line out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed: Option<Vec<String>>,
 }
 
 /// Which of a folder's tables of rules an edit is about.
@@ -365,6 +372,41 @@ pub enum Edit {
         /// Whether it blocks.
         block: bool,
     },
+    /// Writes the fingerprint of a place a requirement seals
+    /// (`crate::sealed`): the entry of `sealed` for the place says it,
+    /// where it is; a place not sealed yet is added after the last.
+    SealWay {
+        /// The requirement's name.
+        requirement: String,
+        /// The place, as `sealed` writes it.
+        place: String,
+        /// The fingerprint of what is there (`crate::way_fingerprint`).
+        fingerprint: String,
+    },
+    /// What the folder holds a check itself to: `key = "block"` in
+    /// `[check]` (`unread`, `unsupported`, `truncated`), or the line
+    /// taken out (and the table, if that leaves it empty).
+    Check {
+        /// Which: `unread`, `unsupported`, or `truncated`.
+        key: String,
+        /// Whether it blocks.
+        block: bool,
+    },
+    /// What the folder holds of where its own code imports a package:
+    /// `imports = "places"` or `"recorded"` in `[packages]`
+    /// (`crate::imports`); `allow` takes the line out (and the table,
+    /// if that leaves it empty).
+    Imports {
+        /// `places`, `recorded`, or `allow`.
+        hold: String,
+    },
+    /// Says a path is not the folder's own code: adds it to `ignore`,
+    /// after the last entry there. Nothing if it is there already.
+    Ignore {
+        /// The path, a glob from the folder (`vendor/**`); with `!`
+        /// before it, one the folder says is its own.
+        path: String,
+    },
 }
 
 /// `text`, a `.drift/flow.toml`, with `edits` made to it in order.
@@ -418,6 +460,91 @@ fn apply(document: &mut DocumentMut, change: &Edit) -> Result<(), String> {
         Edit::Servers { on } => look_value(document, "servers", on.then(|| Value::from(true)))?,
         Edit::Unrecorded { block } => {
             packages_value(document, "unrecorded", block.then(|| Value::from("block")))?
+        }
+        Edit::SealWay {
+            requirement,
+            place,
+            fingerprint,
+        } => {
+            let place = place.trim();
+            let entry = format!("{place} {}", fingerprint.trim());
+            if crate::sealed::sealed_entry(&entry) != (place, Some(fingerprint.trim())) {
+                return Err(format!(
+                    "\"{fingerprint}\" is no fingerprint of a sealed place: it is what drift \
+                     takes of one"
+                ));
+            }
+            let table = tables(document, "require")?
+                .and_then(|tables| find(tables, requirement))
+                .ok_or_else(|| {
+                    format!(
+                        "there is no requirement called \"{requirement}\" to seal a place of: it \
+                         was changed or taken out meanwhile"
+                    )
+                })?;
+            if table.get("sealed").is_none() {
+                table.insert("sealed", Item::Value(Value::Array(Array::new())));
+            }
+            let sealed = table
+                .get_mut("sealed")
+                .and_then(Item::as_array_mut)
+                .ok_or_else(|| {
+                    format!(
+                        "sealed of the requirement \"{requirement}\" is not a list of places: it \
+                         is left as it is written"
+                    )
+                })?;
+            let had = sealed.iter().position(|value| {
+                value
+                    .as_str()
+                    .is_some_and(|had| crate::sealed::sealed_entry(had).0 == place)
+            });
+            match had {
+                Some(at) => {
+                    if sealed.get(at).and_then(Value::as_str) != Some(entry.as_str()) {
+                        sealed.replace(at, entry.as_str());
+                    }
+                }
+                None => sealed.push(entry.as_str()),
+            }
+        }
+        Edit::Check { key, block } => {
+            if !["unread", "unsupported", "truncated"].contains(&key.as_str()) {
+                return Err(format!(
+                    "[check] has no {key}: it holds unread, unsupported, and truncated"
+                ));
+            }
+            table_value(document, "check", key, block.then(|| Value::from("block")))?;
+        }
+        Edit::Imports { hold } => {
+            let hold = crate::imports::Imports::of(hold)
+                .ok_or_else(|| format!("imports is \"{hold}\": it is places, recorded or allow"))?;
+            packages_value(
+                document,
+                "imports",
+                (hold != crate::imports::Imports::Allow).then(|| Value::from(hold.word())),
+            )?;
+        }
+        Edit::Ignore { path } => {
+            let path = path.trim();
+            if path.trim_start_matches('!').trim().is_empty() {
+                return Err("ignore takes a path: it names nothing".to_string());
+            }
+            if document.get("ignore").is_none() {
+                document.insert("ignore", Item::Value(Value::Array(Array::new())));
+            }
+            let paths = document
+                .get_mut("ignore")
+                .and_then(Item::as_array_mut)
+                .ok_or_else(|| {
+                    "ignore is not a list of paths: it is left as it is written".to_string()
+                })?;
+            if !paths
+                .iter()
+                .any(|value| value.as_str().map(str::trim) == Some(path))
+            {
+                paths.push(path);
+            }
         }
         Edit::Put { what, rule, was } => put(document, *what, rule, was.as_deref())?,
         Edit::Remove { what, name } => {
@@ -715,15 +842,26 @@ fn require(
             "no_unrecorded",
             (requirement.no_unrecorded == Some(true)).then(|| Value::from(true)),
         );
+        if let Some(sealed) = &requirement.sealed {
+            set_or_remove(table, "sealed", (!sealed.is_empty()).then(|| words(sealed)));
+        }
     } else if requirement.calls.is_some() {
         // About where calls are: not about paths.
-        for key in ["from", "to", "through", "by", "capability", "no_unrecorded"] {
+        for key in [
+            "from",
+            "to",
+            "through",
+            "by",
+            "capability",
+            "no_unrecorded",
+            "sealed",
+        ] {
             table.remove(key);
         }
         set_or_remove(table, "calls", text(requirement.calls.as_ref()));
         set(table, "only_in", words(&requirement.only_in));
     } else {
-        for key in ["calls", "only_in", "capability", "no_unrecorded"] {
+        for key in ["calls", "only_in", "capability", "no_unrecorded", "sealed"] {
             table.remove(key);
         }
         set_or_remove(
@@ -796,21 +934,30 @@ fn packages_value(
     key: &str,
     value: Option<Value>,
 ) -> Result<(), String> {
-    if document.get("packages").is_none() {
+    table_value(document, "packages", key, value)
+}
+
+/// Sets `key` of the table `name` to `value`, or takes it out; and
+/// the table, if that leaves it empty.
+fn table_value(
+    document: &mut DocumentMut,
+    name: &str,
+    key: &str,
+    value: Option<Value>,
+) -> Result<(), String> {
+    if document.get(name).is_none() {
         if value.is_none() {
             return Ok(());
         }
-        document.insert("packages", Item::Table(Table::new()));
+        document.insert(name, Item::Table(Table::new()));
     }
     let table = document
-        .get_mut("packages")
+        .get_mut(name)
         .and_then(Item::as_table_mut)
-        .ok_or_else(|| {
-            "packages is not a [packages] table: it is left as it is written".to_string()
-        })?;
+        .ok_or_else(|| format!("{name} is not a [{name}] table: it is left as it is written"))?;
     set_or_remove(table, key, value);
     if table.is_empty() {
-        document.remove("packages");
+        document.remove(name);
     }
     Ok(())
 }

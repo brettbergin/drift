@@ -274,6 +274,19 @@ app/billing/sync.py:41  httpx.post(url, json=rows)
   use:    app.net.client.request, defined at app/net/client.py:18
 ```
 
+**Where it holds.** In the folder's own code. A file is left out
+only by a rule (docs/gate.md, What a check leaves out): what the
+sealed `.drift/flow.toml` lists in `ignore`, which is an owner's
+word; and a file under a directory called `vendor`, `node_modules`,
+`third_party`, `thirdparty`, `.github`, `benches` or `benchsuite`, or
+a test, only while nothing of the folder's own code imports it or
+calls into it. A door put under `app/vendor/` or `tests/` and
+imported from the application is the folder's code, and is refused as
+it would be anywhere. A package kept where its language keeps
+packages (Go's `vendor/`, a vendored crate, `node_modules` by name)
+stays a package, and is held by the lock. Every pass says how many
+files the change touches were left out, and by which rule.
+
 **What blocks, exactly.** Only a lookup blocks a commit. A call
 blocks where it breaks a requirement and drift found what it does in
 one of two places:
@@ -298,6 +311,90 @@ does not name, whatever the package does, outside its places:
 "unrecorded package loose: run drift capabilities sync" (a call drift
 is not sure of is not sure there too).
 
+**Mentions of a door.** Under a requirement over a capability, a
+door of the runtime's table blocks outside the requirement's places
+where it is named and not called, as a call of it does. A call lost
+between an import and the place it is made is the commonest way round
+one way: `K = http.client.HTTPSConnection`, then `K(host)` somewhere
+drift cannot follow. So the naming is what is held, and it is a
+lookup like any other: the name resolves by the file's import to an
+entry of `packs/<language>/effects.toml`, or it is nothing.
+
+What blocks (each sure, each a lookup):
+
+| Kind | What is written | Said as |
+| --- | --- | --- |
+| `door` | The door as a value: put in a name, a field, a list or a table, handed to a call, returned, or taken out of its module by a key written out (`getattr(http.client, "HTTPSConnection")`, `https["get"]`, `const { get: g } = https`, `Net::HTTP.send(:get, uri)`, `.method(:get)`) | is named here |
+| `holder` | The module or class that holds the doors, handed on as a value: `c = h` after `import http.client as h`, `this.h = https`, `make(http.client, host)`, `K = Net::HTTP` | is handed on here |
+| `made` | Go: a type whose methods are doors, made: `&http.Client{}`, `http.Client{}`, `var c http.Client`, a field of that type by value, `new(http.Client)` | is made here |
+| `imported` | The door imported by its own name and written nowhere else in the file: a re-export (`from http.client import HTTPSConnection` and nothing more) | is imported here |
+| `loaded` | A loader of the table (`[[load]]`) called with a module that holds doors, written out or put together from strings written out: `importlib.import_module("http.client")`, `__import__("http.client")`, `require("node:" + "https")`, `await import("node:https")`, `Object.const_get("Net::HTTP")` | is taken in here |
+
+What is said and never blocks (counted in "N not sure in this
+change", with the reason):
+
+- A name looked up by a string worked out as the program runs:
+  `getattr(http.client, name)`, `https[name]`, `.send(name)`,
+  `require(name)`, `importlib.import_module(name)`, `const_get(name)`.
+- `exec`, `eval`, `new Function`, `vm.*` (`[[run]]` of the table;
+  kind `hidden`): they are said under every requirement over a
+  capability, since what they reach cannot be told. A door opened in
+  the text they run (`exec("import http.client\n...")`) is not
+  blocked: what a string does is no lookup. The gate says it was not
+  sure and lets the commit through, and the must-refuse suite holds it
+  to saying so (docs/gate.md, What gets round it).
+- A value of the module that holds a door's methods, handed on
+  (`member`): `http.DefaultClient`, `sys.stdout` as `file=`.
+- A door that is one of the language's own names (`print`, `fetch`,
+  `open`), one whose effect is told by what a call hands it (`args`,
+  `mode`), a name the file imports from two places, and a name the
+  file puts something of its own in too.
+- A door imported by its own name and written again only in a
+  string or a comment (`__all__ = ["HTTPSConnection"]`, a type in
+  quotes): it may be handed on to whatever imports the file.
+- Ruby: a class that holds doors handed to a call (`run(Net::HTTP)`);
+  it blocks only where it is put in a name.
+
+What is no mention, and says nothing:
+
+- A call. It is a site, as it always was, and blocks as one.
+- **A type only.** An annotation (`def f(c: HTTPSConnection)`, a
+  quoted one too), `isinstance`/`issubclass`, `cast(T, x)`, a
+  subscript (`Union[...]`), anything under `if TYPE_CHECKING:`;
+  TypeScript's `import type`, a type annotation, type arguments; a Go
+  type that is not made (a parameter `c *http.Client`, a field
+  `*http.Client`, a result); a Rust signature; Ruby's `is_a?`,
+  `rescue`, `when`. A type named makes no call, and a value of it
+  came from a place that is held.
+- A test: `is`, `==`, `in`, `hasattr`, `if x:`.
+- Another name of the same module that is no door:
+  `http.client.responses`, `from http import HTTPStatus`,
+  `http.StatusOK`, `https.globalAgent`.
+- A name a function is handed or declares for itself, and what is
+  put in a name (`time := ...`, `time: float = 0`).
+
+A type-only mention does not block and is not said, on purpose: types
+are named wherever a value passes, and saying each would bury what
+matters. The other side of that choice is the limit below: a value
+of a door's type that arrives typed and is then called
+(`def f(c: HTTPSConnection): c.request(...)`) is a call of a method of
+a value, which is not sure today as before.
+
+Mentions are breaks like calls: a mention there when a capability is
+given its one way is accepted as debt by `drift gate init` and
+`drift capabilities choose` (wherever a check holds it: in a test
+the folder's own code reaches too); against a base only a new one blocks;
+`drift check` says it with the sanctioned function to use, and so do
+the editor's hover and problem on Linux and the Mac, with what was
+done in place of "is called here" (docs/flow.md, "Capabilities"); its
+fingerprint is its own, so accepting a call does not accept a mention
+on the same line. The census counts them ("named, not called").
+
+To open one that is meant: put the place in the requirement's
+`only_in` (a file or a function), or accept it (`drift gate accept
+FINGERPRINT --why ...`). Both are changes to `.drift` and wait for a
+seal.
+
 **A new package.** One more lookup blocks, and it reads no code: with
 `[packages] unrecorded = "block"` in `.drift/flow.toml` (what `drift
 gate init` writes), each dependency a manifest lists (`package.json`,
@@ -318,6 +415,98 @@ new package again; what it reaches is then the lock's to say, as
 above. A folder without the setting is unaffected, and `no_unrecorded`
 keeps holding where it is said. What each manifest counts is in
 docs/flow.md, New packages.
+
+A commit is held to more than what is listed: a package it adds to a
+development requirements file, to optional dependencies or a group,
+to `setup.py`, `setup.cfg`, a `Pipfile`, or a manifest below the top
+breaks the same way, when no manifest named it at the commit before
+and the lock does not record it. What stood when the folder was
+adopted is not held against it (docs/flow.md, What a commit adds).
+
+**Imports of a package.** What a package does is drift's reading of
+it, and a reading blocks nothing until a person confirms it. Where a
+package is imported is not a reading: it is a fact of the folder's own
+files. With `[packages] imports` in `.drift/flow.toml` (`drift gate
+init` writes `imports = "recorded"`: the first two below; `"places"`,
+the third too, is an owner's to opt into under seal), lookups block at
+the import, each against something an owner sealed, and none reads a
+package, asks what one does, or goes by a name drift ships. Under
+`"recorded"` a package used in one file that is no one way's place
+(requests in `app/rates.py`, while the sanctioned client is made with
+something else) can spread to other files: nothing an owner chose
+singles it out. Write `imports = "places"` (`drift gate init --imports
+places`) to hold such a package to its one file:
+
+| | What a commit adds | Looked up in |
+| --- | --- | --- |
+| Not recorded | An import of a package `.drift/effects.lock` has no entry of (a transitive one, `urllib3` under `requests`; one in no manifest; one a development manifest lists) | the lock |
+| The one way's own | An import, outside a requirement's `only_in`, of a package the lock records as imported only in files among those places | the lock's `imported_in`, the requirement's `only_in` |
+| One place (`"places"` only) | An import of a package the lock records as imported in one file, in any other | the lock's `imported_in` |
+
+```
+package not recorded: app/billing/ping.py:1 imports urllib3, which .drift/effects.lock does not record: run drift capabilities sync, or drift capabilities record urllib3 --none
+one way to call out over HTTP: app/billing/charge.py:1 imports requests, which .drift/effects.lock records only in app/net/client.py, the places of this assertion: use app.net.client.request; or an owner accepts it (drift gate accept), or records where it is imported again (drift capabilities sync), and seals
+Packages are imported where they are recorded: app/billing/charge.py:1 imports requests, which .drift/effects.lock records only in app/rates.py: use what app/rates.py offers; or ...
+```
+
+`drift capabilities sync` writes where a package is imported into
+the lock (`imported_in = ["app/net/client.py"]`), for a folder that
+holds its imports and of each package that is held by the second or
+third lookup when it is written, and the owner seals it with the
+rest. So the
+allow-list is the owner's own choice read back: they chose the
+sanctioned place, the folder's files say which packages only that
+place imports, and the seal fixes it. `requests.post`,
+`requests.Session().post` and any other name of a held package are
+refused at the import, whether or not drift is sure what they reach.
+
+What is not held, on purpose, so that a sanctioned file's everyday
+imports forbid nothing:
+
+- The runtime and the standard library (`json`, `logging`, `node:fs`:
+  the language's own table of its modules), and the folder's own
+  modules, at its top or anywhere in it. They are no packages.
+- A package imported both inside a requirement's places and outside
+  them when the lock was written (a logger, a parser, a framework):
+  it is held to none, and the lock says nothing of where it is
+  imported, so that the lock does not change with every file that
+  comes to import it.
+- A package the runtime's table names as a door itself
+  (`cryptography`, `psycopg2`): the table speaks for it, and its doors
+  are held as doors.
+- An import only for types (`import type`, under `if TYPE_CHECKING:`),
+  what the folder leaves out (`ignore`, a test nothing of its own code
+  reaches), a module an import could not be a package of (`@/lib/x`,
+  `virtual:x`, `./x`), and Ruby, whose files do not say by an import
+  which gem a name is of.
+
+A module taken in by a call that names it with strings written out
+(`importlib.import_module("requests")`, `await import("axios")`,
+`require("ax" + "ios")`) is an import like any other: the mention
+machinery finds it (`loaded`).
+
+Only what a commit adds blocks. A package not recorded is one break a
+package, whichever file imports it, so a package the folder imported
+before the rule is the same break before and after, and never new;
+`drift gate init`, where it writes the rule, accepts each such package
+that is installed nowhere drift looks in `.drift/accepted.toml`, so
+that a check with nothing to compare with passes too once the lock is
+written (docs/gate.md, drift gate init). A package only a one way's
+place imports cannot stand broken at adoption: the lock is written
+from where it is imported then, and one imported outside those places
+is held to none;
+the other two are a break a file. To open one that is meant: `drift
+gate accept FINGERPRINT --why ...` (that file, that package), or
+`drift capabilities sync`, which writes the lock again (a package
+then imported in two files, or outside the requirement's places, is
+written with no places and held no longer; the seal's review says it
+as weaker), or `imports = "recorded"` or `"allow"`. Each is a
+change to `.drift` and waits for a seal. A folder that does not say
+`imports`, and a lock written before `imported_in`, hold nothing: an
+old sealed folder is as it was. `"recorded"` leaves out the third
+lookup, which is the one that goes by a count and not by a choice: a
+package used in one file that gains a second user is refused until an
+owner records it, whether or not the first file was anyone's one way.
 
 It is decided once (`EffectSite::holds`; docs/flow.md, "Whether a site
 holds"): a door of the table holds where it is sure and certain; a
@@ -377,6 +566,87 @@ Zero false blocks on drift's corpora (flask, juice-shop, sqlmap, a
 gitlab checkout) is the bar for each milestone before it blocks by
 default, as in docs/assertions-proof.md.
 
+**Sealing the way itself.** `only_in` names a place and holds what
+is outside it. What is at the place is not held by it: the function
+everything is funnelled through can be written again (plain HTTP in
+place of HTTPS), or defined a second time under the first, and no call
+is outside its place. A requirement over a capability that says
+`sealed` holds what is at a place as it was when an owner sealed it.
+It is off unless the folder says it: a requirement without `sealed` is
+held exactly as before.
+
+```toml
+[[require]]
+name = "one way to call out over HTTP"
+capability = "http"
+only_in = ["app/net/client.py::request"]
+sealed = ["app/net/client.py::request w1-1-5a0c41d2..."]
+```
+
+- Each entry of `sealed` is a place as `only_in` writes one, and after
+  it the fingerprint drift took of what is there. A person writes the
+  place; drift writes the fingerprint: `drift capabilities choose
+  http=app/net/client.py::request --sealed` seals the places chosen as
+  they are, and `drift capabilities fingerprint` takes every sealed
+  place again as it is now.
+- The fingerprint (`w1-`, how many definitions it is of, and 32
+  hexadecimal digits) is of the text as it is written, line ends
+  apart: of `file::function`, every definition of that function in
+  the files the place names, each from the lines written straight
+  over it (a decorator, an attribute, a comment with no empty line
+  between) to its last line; of a file or a glob, all of each file.
+  A string, a number, a comment inside it and how far a line is
+  indented all count. That is on purpose not the fingerprint of a
+  function's shape (docs/flow.md, "Fingerprints and look-alikes"),
+  which reads every string as `S` so that renamed copies look alike:
+  `"https://"` made `"http://"` is the change a seal is for.
+- Where what is there now has another fingerprint, the requirement is
+  broken there, and blocks: it is a comparison of two numbers, with
+  nothing worked out. What is said is what changed and how an owner
+  seals it, never the requirement's `message` (which is about calls
+  made elsewhere):
+
+  ```
+  1. Assertion "one way to call out over HTTP" is broken at app/net/client.py:10:5
+     one way to call out over HTTP: app/net/client.py::request is sealed, and is defined 2 times where it was defined once when an owner sealed it (app/net/client.py:4, app/net/client.py:10): an owner reads the change, runs drift capabilities fingerprint to take what is there now, and seals it: drift gate seal
+     Here: app/net/client.py:10:5: def request(host, path, method="GET", body=None):
+  ```
+
+  A change inside it says "is not as it was when an owner sealed it";
+  a function that is gone, "is no longer there"; an entry with no
+  fingerprint yet, "is to be sealed, and no fingerprint of it has been
+  taken" (so a place written by hand holds from the first check).
+- It stops when the entry says the fingerprint of what is there. That
+  is a change to `.drift/flow.toml`, which is under the seal: whoever
+  runs `drift capabilities fingerprint`, the commit is refused until
+  an owner has run `drift gate seal`, and what the seal shows the
+  owner to read is "the fingerprint of the sealed
+  app/net/client.py::request was taken again (it was ... and is ...)
+  (weaker)". A folder with no owners has nothing that waits: there the
+  fingerprint is a tripwire, and says so by being a change to
+  `.drift`.
+- The break is known by the requirement, the place, and what is there
+  now, so lines moving above the function leave it the same break,
+  and another change to the place is another. An owner may accept one
+  (`drift gate accept`) in place of taking the fingerprint again; the
+  next change blocks again.
+- What is beside the place is not held by it. Lines above the
+  function, and other functions of the file, may change.
+
+**A second door beside the sanctioned function.** Where `only_in`
+names the function (`app/net/client.py::request`), another function
+of the same file that opens its own connection is outside the place,
+and is refused as any call outside it is: no seal is needed. Where
+`only_in` names the file, or a glob, the owner said every door in it
+is allowed, and a second one there is not a break; the census counts
+it as another way of the capability (`ways_total` goes up) and no
+check says anything. To hold it, name the function in `only_in`, or
+seal the file: `sealed = ["app/net/client.py"]` holds all of it, and
+then any change to that file waits for an owner. A name bound again at
+the top of a file (`request = other`, a decorator applied by
+assignment) is neither a definition nor a door, and only a sealed
+file sees it.
+
 **Standing alone.** `drift check` and `drift gate` need no editor
 and no dependencies installed (the lock). `drift capabilities` is the
 census; `drift capabilities explain FILE:LINE` says what a line
@@ -388,19 +658,72 @@ read of a package; `drift capabilities choose CAP=PLACE` promotes
 are where a person looks at the census, points, promotes, and pays
 down debt.
 
+### What may carry another
+
+Two kinds of door are of another effect and can do the same work. A
+socket may speak HTTP, written by hand; and a program that is run may
+do anything, `curl` among it. By the table neither is `net.http`, so
+neither can block under "one way to call out over HTTP": that a
+socket is opened is a lookup, that HTTP is spoken over it is not, and
+what a program does is not read.
+
+So the table says which effects of other capabilities may be which
+capability (`may_be` in `packs/capabilities.toml`: `net.raw` and
+`proc` may be `http`, and `proc` may be `network`; each with the
+effects under it), and under a requirement over that capability a
+call of such a door outside the places it lists is **said as not
+sure**, at the call, with why. A socket whose door says its protocol
+(`smtplib.SMTP`, `net.smtp`) is that protocol by the table, and is
+not said:
+
+```
+Not sure (drift could not tell that these calls do what their capability is; these do not block):
+  app/billing/ping.py:5:9: one way to call out over HTTP: socket.create_connection may be http here, outside app/net/client.py::request: drift cannot tell
+    why: socket.create_connection reaches net.raw (a door of the runtime), which is Other network and may carry HTTP calls: what goes through it is not read, so drift cannot tell whether this is another way to call out over HTTP
+```
+
+It never blocks, and cannot be accepted or confirmed into blocking.
+Only a door of the runtime's own table that the call is sure to be of
+is said; a package's name that reaches a socket inside is weighed as
+before. A hook says the ones a change brings and counts none from
+before. A folder that wants them quiet writes `may_be = []` in its
+own `[[capability]]` of that name (`http`), under seal, and one with
+a capability of its own may give it a `may_be`; one that wants a socket or a subprocess held writes a
+requirement over `network` or `subprocess`, which blocks by lookup.
+
 ## What it will not do
 
 - **Block on what it read alone.** What drift works out by reading a
   package is a suggestion until a person confirms it, and a guess
-  never blocks, as above.
+  never blocks, as above. Where a package is imported is not such a
+  reading, and does block (Imports of a package, above).
 - **Name a capability drift cannot see.** With no effect and nobody
   pointing, there is nothing to hold. drift says which functions look
   alike; it does not invent "validation".
 - **Read compiled code.** `native` is said. The boundary table names
   the native doors for `crypto` and `db`; a person can declare any
   other package's effects in the lock.
-- **Follow a call it cannot resolve.** Reflection, `getattr`,
-  dependency injection by string: unsure.
+- **Follow a value.** drift does not trace where a door goes once it
+  is named; it blocks the naming (Mentions of a door, above).
+  Reflection by a string worked out as the program runs, `exec` and
+  `eval` are said as not sure and do not block. Still silent: a
+  method called on a value whose type was only annotated, a door
+  reached through a package (a package's own doors are the lock's to
+  say; importing the package is held where the folder holds its
+  imports), and a Rust `type T = TcpStream;` then `T::connect`.
+- **Hold a package nobody's choice or count singles out.** A package
+  imported in several files outside any one way's places (`requests`
+  used in three modules before adoption) is held to no place: a new
+  file may import it, and what it does there is the lock's to say,
+  confirmed or claimed (above). A client handed in as a value, and a
+  second function written inside the file that already imports the
+  package, are not imports.
+- **Hold the sanctioned function unless asked.** What is at an
+  `only_in` place can be rewritten by any commit unless the folder
+  seals the place (Sealing the way itself, above). Sealed, a function
+  is held by its own text: what it calls can still change under it (a
+  helper it calls, a constant it reads from another file, a name
+  bound again at the top of its file), unless those are sealed too.
 - **Integrate with any agent provider.** Out of scope, as in
   docs/assertions.md.
 
@@ -425,6 +748,7 @@ changes), released after it merges.
 | New packages | done in 0.1.66 (docs/releases/0.1.66.md): `[packages] unrecorded = "block"`, written by `drift gate init`; every dependency the manifests list that the lock does not record breaks at its line in the hook, `drift gate check` and `drift check`; `drift capabilities record PACKAGE --none` (`flow.capabilities_record`); `sync` records every listed package that is installed; `drift gate status` counts what is unrecorded; Not Recorded with Record as None in the Linux Flow Console's Packages. The Mac's list is owed |
 | Constants as evidence | done in 0.1.67 (docs/releases/0.1.67.md): `packs/constants.toml`, sets of the constants of algorithms and wire protocols (SHA-1, SHA-256, SHA-512, MD5, bcrypt, AES, Blowfish, ChaCha and Salsa20, the Mersenne Twister, Postgres, MySQL, MongoDB, SQLite, Redis), each evidence of a capability, never a library's name; the literals of each package's own files matched as its reader reads them (`[literals]` of each pack's `flow.toml`), kept with the scan; a package whose files carry a set is suggested for its capability though its names say no word, first, with where (`constants` of `flow.capabilities_unclaimed`, `flow.capabilities_review` and `flow.packages_poll`; `drift capabilities` and `review` say it; the Flow Console's Unclaimed Packages and Packages too, on Linux and the Mac). Evidence is never a way and never blocks. On ten real folders no way changed and four true suggestions moved to first (docs/flow.md, "Constants as evidence"). The Mac's rows are owed |
 | Proof of lookups | done (docs/capabilities-proof.md, "Only lookups block (0.1.63-0.1.65)"): ten applications adopted fresh with 0.1.65 (netbox, CTFd, mastodon, GitLab, juice-shop, immich's server, cli, gitea, ripgrep, lemmy); `drift check` exits 0 with nothing new on each, and none of the 1907 accepted sites is false (1767 true, 140 arguable). Of the 160 calls that wait for a confirmation 64 are true, 60 arguable and 36 misread; confirming what `drift capabilities review` got clearly right brought back 47 breaks (43 true, 4 arguable), and a new call of each confirmed package was refused. On all ten an agent's direct use is refused with and without `--no-verify`, the sanctioned way passes, and a new dependency is refused until it is recorded and sealed; a refusal takes 1.3 to 3.6 s on eight of them. An upgrade from 0.1.62 changes no break on five repositories, and Flow's paths are byte-identical to main's. Two fixes came of it: the package of a call of a Ruby constant another gem reopens is the gem that records the name (`Packages::of_site`), and `drift gate install` writes where git now runs hooks into an install record that names another folder |
+| Sealed way | done in the engine and the gate in 0.1.68 (docs/releases/0.1.68.md): `sealed` on a requirement over a capability, each place with the fingerprint of its text (`drift_flow::sealed_ways`, `way_fingerprint`), a break with `way` in `arch.poll` and `drift check`; `drift capabilities choose --sealed` and `drift capabilities fingerprint` (`seal_way` of `flow.config_edit`); the seal says a fingerprint taken again as weaker. Off unless a folder says it. The must-refuse suite adopts with it: `way-second-def`, `way-rewrite` and `way-agent-fingerprint` are refused. The editors do not show or set it yet |
 
 ## How it is built
 

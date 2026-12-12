@@ -41,6 +41,12 @@ pub const FLOW: &str = ".drift/flow.toml";
 pub const LOCK: &str = drift_flow::LOCK;
 /// The version of the seal's form this writes and reads.
 pub const VERSION: u64 = 1;
+/// The version of a seal that carries a pin ([`Pin`]). It is another
+/// version so that a drift from before the pin says so of it ("it is
+/// of version 2, and this drift reads version 1") and does not take it
+/// for a seal with a bad signature. A seal with no pin is written as
+/// [`VERSION`], word for word as before.
+pub const VERSION_PINNED: u64 = 2;
 /// The command that seals, as reports name it.
 pub const HOW: &str = "drift gate seal";
 /// How many commits that changed the seal are looked back through for
@@ -149,6 +155,77 @@ pub fn hash(bytes: Option<&[u8]>) -> String {
     format!("sha256:{}", sha256::hex(&plain))
 }
 
+/// The pin: the drift a seal was made with (docs/gate.md, The pin).
+///
+/// The effects tables in the language packs decide what blocks, they
+/// ship with the program, and they change between releases: the same
+/// commit and the same `.drift/` give the same answer only under the
+/// same packs. So a seal says which packs its owner read the
+/// assertions against, and a drift with others does not check
+/// ([`Pin::refusal`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pin {
+    /// The version of the drift that sealed, as `0.1.67`: what a person
+    /// is told to install, and what CI's action gets. Not what is held.
+    pub drift: String,
+    /// The digest of its language packs
+    /// ([`crate::resources::packs_digest`]), as `sha256:` and 64 hex
+    /// digits: what is held.
+    pub packs: String,
+}
+
+impl Pin {
+    /// The pin of the drift `version` reading the packs of `digest`
+    /// (64 hex digits).
+    #[must_use]
+    pub fn of(version: &str, digest: &str) -> Self {
+        Self {
+            drift: version.to_string(),
+            packs: format!("sha256:{digest}"),
+        }
+    }
+
+    /// This drift's pin: its version and the packs it would check
+    /// with, as `drift check` finds them. None where the packs cannot
+    /// be read.
+    #[must_use]
+    pub fn here() -> Option<Self> {
+        let (resources, _) = crate::resources::of(&crate::resources::Asked::default());
+        crate::resources::packs_digest(&resources.packs)
+            .map(|digest| Self::of(drift_kernel::version(), &digest))
+    }
+
+    /// Whether a drift whose packs have `digest` (64 hex digits) may
+    /// check what this pin was sealed with. Only the packs are held:
+    /// they are the input that blocks. The version is not: two
+    /// releases with the same packs read the same tables, and a
+    /// release that changes nothing a check reads should not stop
+    /// every folder until an owner seals again.
+    #[must_use]
+    pub fn holds(&self, digest: Option<&str>) -> bool {
+        digest.is_some_and(|digest| self.packs.strip_prefix("sha256:") == Some(digest))
+    }
+
+    /// Why a drift of `version`, reading the packs at `packs` whose
+    /// digest is `digest`, does not check a folder sealed with this
+    /// pin, and what to do; None where it may ([`Pin::holds`]).
+    #[must_use]
+    pub fn refusal(&self, version: &str, digest: Option<&str>, packs: &str) -> Option<String> {
+        if self.holds(digest) {
+            return None;
+        }
+        let ours = digest.map_or_else(
+            || "that cannot be read".to_string(),
+            |digest| format!("sha256:{digest}"),
+        );
+        Some(format!(
+            "the assertions here were sealed with drift {sealed} (language packs {theirs}), and              this is drift {version} with other language packs ({ours}, at {packs}). The packs'              effects tables decide what blocks, so the two can disagree about the same commit:              nothing was checked. Either install drift {sealed} and check with it              (https://github.com/brettbergin/drift/releases/tag/v{sealed}), or have an owner              read what this drift finds and seal again with it: {HOW} --pin",
+            sealed = self.drift,
+            theirs = self.packs,
+        ))
+    }
+}
+
 /// A seal, as `.drift/seal` holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Seal {
@@ -166,6 +243,10 @@ pub struct Seal {
     /// was sealed. A seal from before the lock was sealed has none, and
     /// says nothing of a lock: it stands while there is none.
     pub lock: Option<String>,
+    /// The drift it was sealed with, where it says. A seal from before
+    /// the pin, or one an owner made without, has none and holds no
+    /// drift to anything.
+    pub pin: Option<Pin>,
     /// Who sealed, as the owners' list named them.
     pub signer: String,
     /// When, RFC 3339, as the signer's clock had it.
@@ -189,9 +270,28 @@ impl Seal {
             accepted: hash(files.accepted.as_deref()),
             owners: hash(files.owners.as_deref()),
             lock: files.lock.as_deref().map(|lock| hash(Some(lock))),
+            pin: None,
             signer: signer.to_string(),
             at: at.to_string(),
             signature: String::new(),
+        }
+    }
+
+    /// This seal with `pin` as the drift it is made with (None: with
+    /// none). Before it is signed: the pin is part of what is signed.
+    #[must_use]
+    pub fn pinned(mut self, pin: Option<Pin>) -> Self {
+        self.pin = pin;
+        self
+    }
+
+    /// The version of the form this seal is written in.
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        if self.pin.is_some() {
+            VERSION_PINNED
+        } else {
+            VERSION
         }
     }
 
@@ -206,9 +306,22 @@ impl Seal {
             .as_ref()
             .map(|lock| format!("lock {lock}\n"))
             .unwrap_or_default();
+        // The pin's lines only where there is one, and then under
+        // another version: a seal without is signed as it always was.
+        let pin = self
+            .pin
+            .as_ref()
+            .map(|pin| format!("drift {}\npacks {}\n", pin.drift, pin.packs))
+            .unwrap_or_default();
         format!(
-            "drift-seal {VERSION}\nserial {}\nflow {}\naccepted {}\nowners {}\n{lock}signer {}\nat {}\n",
-            self.serial, self.flow, self.accepted, self.owners, self.signer, self.at
+            "drift-seal {}\nserial {}\nflow {}\naccepted {}\nowners {}\n{lock}{pin}signer {}\nat {}\n",
+            self.version(),
+            self.serial,
+            self.flow,
+            self.accepted,
+            self.owners,
+            self.signer,
+            self.at
         )
     }
 
@@ -223,9 +336,11 @@ impl Seal {
             .get("version")
             .and_then(toml::Value::as_integer)
             .ok_or("it has no version")?;
-        if u64::try_from(version) != Ok(VERSION) {
+        let version = u64::try_from(version).unwrap_or(0);
+        if version != VERSION && version != VERSION_PINNED {
             return Err(format!(
-                "it is of version {version}, and this drift reads version {VERSION}"
+                "it is of version {version}, and this drift reads versions {VERSION} and \
+                 {VERSION_PINNED}"
             ));
         }
         let word = |name: &str| -> Result<String, String> {
@@ -271,6 +386,16 @@ impl Seal {
             } else {
                 None
             },
+            // A seal of the pinned form says its pin; one of the form
+            // before says none, whatever else is written in it.
+            pin: if version == VERSION_PINNED {
+                Some(Pin {
+                    drift: word("drift")?,
+                    packs: digest("packs")?,
+                })
+            } else {
+                None
+            },
             signer: word("signer")?,
             at: word("at")?,
             signature,
@@ -285,14 +410,15 @@ impl Seal {
             "# drift's seal over this folder's assertions: {HOW} writes it, and\n\
              # nothing else should. A change to {FLOW}, {ACCEPTED},\n\
              # or {OWNERS} counts only once an owner has sealed it (docs/gate.md).\n\
-             version = {VERSION}\n\
+             version = {}\n\
              serial = {}\n\
              flow = \"{}\"\n\
              accepted = \"{}\"\n\
              owners = \"{}\"\n\
-             {}signer = {}\n\
+             {}{}signer = {}\n\
              at = {}\n\
              signature = \"\"\"\n{}\n\"\"\"\n",
+            self.version(),
             self.serial,
             self.flow,
             self.accepted,
@@ -300,6 +426,14 @@ impl Seal {
             self.lock
                 .as_ref()
                 .map(|lock| format!("lock = \"{lock}\"\n"))
+                .unwrap_or_default(),
+            self.pin
+                .as_ref()
+                .map(|pin| format!(
+                    "drift = {}\npacks = \"{}\"\n",
+                    quoted(&pin.drift),
+                    pin.packs
+                ))
                 .unwrap_or_default(),
             quoted(&self.signer),
             quoted(&self.at),
@@ -682,6 +816,9 @@ pub struct Verdict {
     pub stale: Vec<&'static str>,
     /// Why it is not sealed, on a line; empty when it is.
     pub why: String,
+    /// The drift the seal says it was made with, if it says. An
+    /// owner's word only where the state is [`State::Sealed`].
+    pub pin: Option<Pin>,
 }
 
 impl Verdict {
@@ -693,6 +830,7 @@ impl Verdict {
             serial: None,
             stale: Vec::new(),
             why: why.into(),
+            pin: None,
         }
     }
 }
@@ -727,6 +865,7 @@ pub fn judge(files: &Files, trust: &Trust, before: Option<&[u8]>) -> Result<Verd
         serial: Some(seal.serial),
         stale: seal.changed(files),
         why: String::new(),
+        pin: seal.pin.clone(),
     };
     if !verdict.stale.is_empty() {
         verdict.state = State::Stale;
@@ -830,6 +969,9 @@ pub struct Said {
     pub pinned: bool,
     /// Whether this blocks.
     pub blocks: bool,
+    /// The drift an owner sealed with ([`Pin`]): there only where the
+    /// seal stands and says one.
+    pub pin: Option<Pin>,
 }
 
 impl Default for Said {
@@ -846,12 +988,14 @@ impl Default for Said {
             first_use: false,
             pinned: false,
             blocks: false,
+            pin: None,
         }
     }
 }
 
 /// The owners file pinned from outside, if one is: `given`, or what
-/// `DRIFT_OWNERS` names.
+/// `DRIFT_OWNERS` names (for a check run by hand or in CI; the gate's
+/// hooks do not read it).
 ///
 /// # Errors
 ///
@@ -859,7 +1003,9 @@ impl Default for Said {
 /// not fall back to trusting the tree.
 pub fn pinned(given: Option<&Path>) -> Result<Option<Vec<u8>>, String> {
     let named = given.map(Path::to_path_buf).or_else(|| {
-        std::env::var_os("DRIFT_OWNERS")
+        // Not for the gate: a commit's environment does not say whose
+        // seal counts (crate::resources::as_gate).
+        crate::resources::environment("DRIFT_OWNERS")
             .filter(|named| !named.is_empty())
             .map(PathBuf::from)
     });
@@ -1101,6 +1247,9 @@ pub fn held(ask: &Ask<'_>) -> Result<Said, String> {
         stale: verdict.stale,
         pinned: matches!(ground.trust, Trust::Pinned(_)),
         first_use: matches!(ground.trust, Trust::FirstUse) && verdict.state != State::None,
+        // Only an owner's word pins: a seal that does not stand says
+        // nothing of which drift checks.
+        pin: verdict.pin.filter(|_| verdict.state == State::Sealed),
         ..Said::default()
     };
     if !matches!(said.state, State::Sealed | State::None) {
@@ -1215,6 +1364,7 @@ impl Said {
             "since": self.last.as_ref().map(|(who, at)| json!({"signer": who, "at": at})),
             "first_use": self.first_use,
             "pinned": self.pinned,
+            "pin": self.pin.as_ref().map(|pin| json!({"drift": pin.drift, "packs": pin.packs})),
             "how": if self.adopted() { HOW } else { "drift gate seal --init" },
         })
     }
@@ -1269,6 +1419,113 @@ mod tests {
         assert_eq!(seal.changed(&files()), [LOCK]);
         let wrong = written.replacen("lock = \"sha256:", "lock = \"md5:", 1);
         assert!(Seal::parse(&wrong).unwrap_err().contains("lock"));
+    }
+
+    #[test]
+    fn a_pin_is_written_signed_and_read_back_under_its_own_version() {
+        let digest = "ab".repeat(32);
+        let pin = Pin::of("0.1.67", &digest);
+        assert_eq!(pin.packs, format!("sha256:{digest}"));
+        let mut seal = Seal::over(&files(), 3, "ada@example.com", "2026-12-09T10:00:00Z")
+            .pinned(Some(pin.clone()));
+        seal.signature = "sig".into();
+        let written = seal.written();
+        assert!(written.contains("\nversion = 2\n"), "{written}");
+        assert!(
+            written.contains(&format!(
+                "owners = \"{}\"\ndrift = \"0.1.67\"\npacks = \"sha256:{digest}\"\nsigner",
+                seal.owners
+            )),
+            "{written}"
+        );
+        assert_eq!(Seal::parse(&written).unwrap(), seal);
+        // The pin is in what is signed, under the version that says so.
+        assert_eq!(
+            seal.message(),
+            format!(
+                "drift-seal 2\nserial 3\nflow {}\naccepted {}\nowners {}\n\
+                 drift 0.1.67\npacks sha256:{digest}\n\
+                 signer ada@example.com\nat 2026-12-09T10:00:00Z\n",
+                seal.flow, seal.accepted, seal.owners
+            )
+        );
+        // After the lock, where there is one.
+        let mut with = files();
+        with.lock = Some(b"version = 1\n".to_vec());
+        let locked = Seal::over(&with, 3, "ada", "2026-12-09T10:00:00Z").pinned(Some(pin));
+        assert!(
+            locked.message().contains(&format!(
+                "\nlock {}\ndrift 0.1.67\n",
+                hash(Some(b"version = 1\n"))
+            )),
+            "{}",
+            locked.message()
+        );
+        // A seal of the pinned form that leaves the pin out, or says
+        // one that is no digest, is not read.
+        let cut = written.replacen("drift = \"0.1.67\"\n", "", 1);
+        assert!(Seal::parse(&cut).unwrap_err().contains("drift"));
+        let wrong = written.replacen("packs = \"sha256:", "packs = \"md5:", 1);
+        assert!(Seal::parse(&wrong).unwrap_err().contains("packs"));
+        // And a form this drift does not know says which it does.
+        let later = written.replacen("version = 2", "version = 3", 1);
+        assert_eq!(
+            Seal::parse(&later).unwrap_err(),
+            "it is of version 3, and this drift reads versions 1 and 2"
+        );
+    }
+
+    #[test]
+    fn a_seal_with_no_pin_is_written_and_signed_as_before_the_pin() {
+        let mut seal = Seal::over(&files(), 2, "ada@example.com", "2026-12-09T10:00:00Z");
+        seal.signature = "sig".into();
+        assert_eq!(seal.pin, None);
+        let written = seal.written();
+        assert!(written.contains("\nversion = 1\n"), "{written}");
+        assert!(!written.contains("drift = "), "{written}");
+        assert!(!written.contains("packs = "), "{written}");
+        assert!(seal.message().starts_with("drift-seal 1\nserial 2\n"));
+        // What a seal of the form before says of a drift is not a pin:
+        // nobody signed it.
+        let with = written.replacen(
+            "signer = ",
+            &format!(
+                "drift = \"0.1.67\"\npacks = \"sha256:{}\"\nsigner = ",
+                "ab".repeat(32)
+            ),
+            1,
+        );
+        let read = Seal::parse(&with).unwrap();
+        assert_eq!(read.pin, None);
+        assert_eq!(read.message(), seal.message());
+    }
+
+    #[test]
+    fn only_other_packs_refuse_and_the_refusal_says_both_drifts_and_what_to_do() {
+        let (sealed, other) = ("ab".repeat(32), "cd".repeat(32));
+        let pin = Pin::of("0.1.67", &sealed);
+        // The same packs: checked, whatever the version of the drift.
+        assert_eq!(pin.refusal("0.1.67", Some(&sealed), "/packs"), None);
+        assert_eq!(pin.refusal("0.1.99", Some(&sealed), "/packs"), None);
+        // Other packs: not checked, the same version or not.
+        for version in ["0.1.67", "0.1.99"] {
+            let why = pin.refusal(version, Some(&other), "/opt/packs").unwrap();
+            for word in [
+                "sealed with drift 0.1.67".to_string(),
+                format!("sha256:{sealed}"),
+                format!("this is drift {version}"),
+                format!("sha256:{other}"),
+                "/opt/packs".to_string(),
+                "nothing was checked".to_string(),
+                "install drift 0.1.67".to_string(),
+                "releases/tag/v0.1.67".to_string(),
+                "drift gate seal --pin".to_string(),
+            ] {
+                assert!(why.contains(&word), "no {word:?} in {why}");
+            }
+        }
+        // Packs that cannot be read are not the ones sealed with.
+        assert!(pin.refusal("0.1.67", None, "/gone").is_some());
     }
 
     #[test]
@@ -1342,7 +1599,9 @@ mod tests {
         seal.signature = "sig".into();
         let written = seal.written();
         for (from, to, why) in [
-            ("version = 1", "version = 2", "version 2"),
+            // Version 2 is the pinned form now: the first this drift
+            // does not read is 3.
+            ("version = 1", "version = 3", "version 3"),
             ("serial = 1", "serial = \"x\"", "serial"),
             ("flow = \"sha256:", "flow = \"md5:", "flow"),
             ("signer = \"ada\"", "signer = \"a\\nb\"", "signer"),

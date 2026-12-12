@@ -1,0 +1,28 @@
+# What drift for Linux's crates are held to by drift's own gate
+# (docs/gate.md, drift's own repository). The other rules over what the
+# code does are in the repository's own .drift; this folder is here
+# because a folder's packages are read from the Cargo.toml at its top.
+#
+# A change to this file or to effects.lock counts only once an owner
+# has sealed it: drift gate seal linux
+
+# Dependencies (AGENTS.md; docs/PLAN.md, section 5): a crate that
+# effects.lock does not record is refused at its line of Cargo.toml.
+# After adding its line to the plan's table: drift capabilities sync linux
+[packages]
+unrecorded = "block"
+
+# ureq is the Linux updater's HTTPS client and does nothing else here
+# (docs/PLAN.md, section 5): a person's word, so its calls are held.
+[[capability]]
+name = "http"
+packages = ["ureq"]
+sanctioned = ["crates/drift-shell/src/updates.rs::fetch"]
+
+# The network is used for one thing: the self-update's download, which
+# never leaves https and is verified before it is used.
+[[require]]
+name = "one way to call out over HTTP"
+capability = "http"
+only_in = ["crates/drift-shell/src/updates.rs::fetch"]
+message = "Call out over HTTP only through drift_shell::updates::fetch: the network is the self-update's alone (docs/linux.md)"

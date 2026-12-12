@@ -33,6 +33,14 @@
 #   packages"). A word is said by a name's word that is it, or it with
 #   a number or an ending after it (`sha256`, `encrypted`).
 #
+# - `may_be` are the effects of other capabilities that may be this
+#   one though no table says so, each with those under it: a socket
+#   whose door names no protocol (`net.raw`) may speak HTTP, written
+#   by hand, and a program that is run (`proc`) may call out. A call
+#   of such a door is said as not sure under a requirement over this
+#   capability, and never blocks (docs/capabilities.md, "What may
+#   carry another").
+#
 # A folder changes one of these, or adds its own, in a [[capability]]
 # of its `.drift/flow.toml`: there too `sanctioned`, the ways the
 # folder has chosen, and `functions`, for a capability no effect tells.
@@ -45,6 +53,7 @@ title = "HTTP calls"
 does = "call out over HTTP"
 effects = ["net.http"]
 weight = 100
+may_be = ["net.raw", "proc"]
 words = ["http", "https", "fetch", "request", "header", "url"]
 
 # Every socket whose door does not say HTTP: TCP, TLS, mail, DNS. A
@@ -57,6 +66,7 @@ does = "open a connection that is not HTTP"
 effects = ["net"]
 except = ["net.http"]
 weight = 90
+may_be = ["proc"]
 
 [[capability]]
 name = "database"
