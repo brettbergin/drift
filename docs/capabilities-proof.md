@@ -1,5 +1,71 @@
 # Capabilities, held to real code
 
+## Ten applications, with the 0.1.68 rules (2026-12-12)
+
+No false block in any of ten applications, adopted the way a new
+adopter gets the rules from `drift gate init`: door mentions,
+left-out files reached from the folder's own code, `[packages]
+imports = "recorded"`, and `[check] unread = "block"`. This is a
+mechanical count, not the reading by eye of the sections below, and
+its limits are stated after the table.
+
+| Application | Files read | Breaks | Accepted | False blocks | Not sure |
+|---|---|---|---|---|---|
+| flask | 36 | 13 | 13 | 0 | 12 |
+| Django | 1017 | 203 | 203 | 0 | 210 |
+| Mastodon | 3001 | 502 | 502 | 0 | 20 |
+| GitLab (the subset below) | 8446 | 997 | 997 | 0 | 369 |
+| juice-shop | 418 | 115 | 115 | 0 | 27 |
+| NestJS | 1699 | 101 | 101 | 0 | 21 |
+| cli/cli | 751 | 268 | 268 | 0 | 66 |
+| Gitea | 2370 | 416 | 416 | 0 | 1475 |
+| ripgrep | 97 | 16 | 16 | 0 | 0 |
+| Lemmy | 560 | 14 | 14 | 0 | 0 |
+
+What was done to each, from a copy of its tracked files as one
+commit (flask, GitLab, juice-shop, cli and ripgrep at the commits
+this document names, Django at the one docs/assertions-proof.md
+names, the others at their default branch of 2026-12-11 or -12):
+the census; `drift gate seal --init` with a throwaway key; `drift
+gate init --capability CAP=PLACE` for the three widest capabilities
+at their first sure way, and for http and config where present;
+`drift capabilities sync`; `drift capabilities record --none` for
+each manifest package (nothing was installed); `drift gate seal`,
+`drift gate install`, and the adoption committed through the hooks.
+A false block is then any of: a blocking break in `drift check` of
+the whole folder with nothing to compare with; a refusal of a commit
+that puts a comment line first in every source file; a refusal of a
+commit that adds five files that import and call nothing; a refusal
+of the adoption commit itself.
+
+What the count found on the way, each fixed in 0.1.68:
+
+- The rule for left-out files reached from the folder's own code
+  held seven sites in Django's tests that `drift gate init` had not
+  accepted. Adoption now accepts every site a check holds.
+- `drift capabilities record` took a package named as a folder of
+  the current folder (juice-shop's `config`, `i18n`) for its PATH.
+- With `imports = "recorded"`, imports that stood at adoption of a
+  package installed nowhere were held and not accepted. `drift gate
+  init` now accepts them where it writes the rule.
+
+Limits:
+
+- Nothing of the applications was installed, built or run, so every
+  package is unknown to the lock and recorded as reaching nothing.
+  Sites held through a package, where all 23 false sites of the
+  first reading were, are not exercised here.
+- The count replays code that exists. A commit that adds a new
+  import, or a new call of a sanctioned way, is not in it; those are
+  what `make gate-refuse` and `make gate-e2e` hold, on fixtures.
+- The ways were chosen mechanically from the census, and some are
+  not ones a person would choose (flask's database way is in
+  `examples/tutorial`).
+- Files not checked are counted, not judged: between 57 (GitLab's
+  subset) and 4912 (Mastodon) files are text no pack knows, and are
+  said, not held (`[check] unsupported` is left out by `gate init`).
+
+
 ## Only lookups block (0.1.63-0.1.65)
 
 **No false block on ten real applications.** Adopted fresh with
