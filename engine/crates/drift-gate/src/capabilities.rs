@@ -23,6 +23,10 @@
 //!   what drift read of them, and no person confirmed
 //!   (`flow.capabilities_review`): said, and blocking nothing, until a
 //!   person confirms them.
+//! - `record PACKAGE... --none`: a person's word that packages the
+//!   folder's manifests list, installed nowhere drift looks, reach
+//!   nothing (`flow.capabilities_record`): recorded, they are no new
+//!   package (docs/flow.md, New packages).
 //! - `confirm PACKAGE [EFFECT...]` and `unconfirm`: a person's word on
 //!   what drift read of a package, in `.drift/effects.lock`
 //!   (`flow.capabilities_confirm`, `flow.capabilities_unconfirm`).
@@ -56,6 +60,7 @@ Usage: drift capabilities [PATH] [options]
        drift capabilities point FILE:LINE [PATH] [options]
        drift capabilities sync [PATH] [--check] [--live] [options]
        drift capabilities review [PATH] [options]
+       drift capabilities record PACKAGE... --none [PATH] [options]
        drift capabilities confirm PACKAGE [EFFECT...] [PATH] [options]
        drift capabilities unconfirm PACKAGE [EFFECT...] [PATH] [options]
        drift capabilities choose CAP=PLACE[,PLACE] [PATH] [options]
@@ -82,7 +87,10 @@ suggestions too.
                       effects fit and their ways, and the functions
                       shaped like it
   sync                write .drift/effects.lock from what the folder's
-                      packages are read to do, and say what changed
+                      packages are read to do, and say what changed:
+                      each package its manifests list that is installed
+                      is recorded, called or not; one installed nowhere
+                      drift looks is said, with how to record it
     --check           write nothing; exit 1 if the lock would change
     --live            read every installed package again, not only what
                       the lock lacks
@@ -94,6 +102,12 @@ suggestions too.
                       said, never blocking, until one does; each with how
                       far it is called, what drift read to the door, and
                       what to run
+  record PACKAGE... --none
+                      record in .drift/effects.lock that each PACKAGE (as
+                      a manifest lists it) reaches nothing: for one drift
+                      cannot read, installed nowhere it looks. Recorded,
+                      it is no new package where new packages block
+    --language NAME   its language, where no manifest lists it
   confirm PACKAGE [EFFECT...]
                       vouch in .drift/effects.lock that PACKAGE does EFFECT
                       (by its exact name: net does not confirm net.http;
@@ -132,9 +146,11 @@ suggestions too.
   -h, --help          this
 
 Only a lookup blocks: a door of the runtime's table, or what a person
-said (a declared entry of the lock, a claim, a confirmation). What drift
-works out by reading a package is said, and blocks nothing until a
-person confirms it.
+said (a declared entry of the lock, a claim, a confirmation), and, where
+the folder says [packages] unrecorded = \"block\" (drift gate init
+writes it), a dependency a manifest lists that the lock does not record.
+What drift works out by reading a package is said, and blocks nothing
+until a person confirms it.
 
 Exit status: 0 done; 1 sync --check found the lock would change; 2 the
 folder or what was asked cannot be read, a choice names a place where
@@ -152,6 +168,12 @@ const PAGE: u64 = 200;
 pub enum Doing {
     /// `review`.
     Review,
+    /// `record PACKAGE... --none`.
+    Record {
+        /// The packages, by the names the folder's manifests list them
+        /// by.
+        packages: Vec<String>,
+    },
     /// `confirm PACKAGE [EFFECT...]`.
     Confirm {
         /// The package, by the name it is imported by.
@@ -234,8 +256,11 @@ pub struct Options {
     /// `--dry-run`, for choose.
     pub dry_run: bool,
     /// `--language`, for confirm and unconfirm: where two languages
-    /// have a package of the name.
+    /// have a package of the name; for record, where no manifest lists
+    /// it.
     pub language: Option<String>,
+    /// `--none`, for record: each package reaches nothing.
+    pub none: bool,
     /// `--packs` and `--grammars`.
     pub resources: Asked,
     /// `--help`.
@@ -279,6 +304,23 @@ impl Options {
             Some("review") => {
                 args.next();
                 options.doing = Doing::Review;
+            }
+            Some("record") => {
+                args.next();
+                // Each word up to an option is a package, but a folder
+                // that is there: that is the folder.
+                let mut packages = Vec::new();
+                while let Some(package) = args.next_if(|word| {
+                    !word.starts_with('-') && !std::path::Path::new(word.as_str()).is_dir()
+                }) {
+                    packages.push(package.clone());
+                }
+                if packages.is_empty() {
+                    return Err(
+                        "record takes PACKAGE... --none, as: record left-pad --none".to_string()
+                    );
+                }
+                options.doing = Doing::Record { packages };
             }
             Some(asked @ ("confirm" | "unconfirm")) => {
                 let asked = asked.to_string();
@@ -362,6 +404,7 @@ impl Options {
                 "--check" => options.check = true,
                 "--live" => options.live = true,
                 "--accept" => options.accept = true,
+                "--none" => options.none = true,
                 "--no-accept" => options.no_accept = true,
                 "--no-unrecorded" => options.no_unrecorded = true,
                 "--dry-run" | "-n" => options.dry_run = true,
@@ -400,11 +443,13 @@ impl Options {
             options.accept && !options.check,
             options.doing == Doing::Sync || confirming,
         )?;
+        let recording = matches!(options.doing, Doing::Record { .. });
         only(
             "--language",
             options.language.is_some(),
-            confirming || matches!(options.doing, Doing::Unconfirm { .. }),
+            confirming || recording || matches!(options.doing, Doing::Unconfirm { .. }),
         )?;
+        only("--none", options.none, recording)?;
         if options.accept && options.check {
             return Err("--accept writes, and --check writes nothing: ask for one".into());
         }
@@ -1541,7 +1586,7 @@ fn sync_main(options: &Options) -> Result<(String, i32), String> {
     let read = run(
         &mut opened.engine,
         "flow.packages_start",
-        json!({"workspace": opened.workspace, "live": options.live}),
+        json!({"workspace": opened.workspace, "live": options.live, "recording": true}),
     )?["packages"]
         .as_u64()
         .ok_or("flow.packages_start gave no read")?;
@@ -1642,6 +1687,7 @@ fn sync_main(options: &Options) -> Result<(String, i32), String> {
             unknown.join(", ")
         );
     }
+    not_recorded_said(&mut out, &wrote["not_recorded"]);
     through_the_lock_said(&mut out, &found, &accepted);
     if differs && !options.check {
         let sealing = opened.folder.join(crate::owners::OWNERS).is_file();
@@ -1979,6 +2025,76 @@ fn confirmation_main(
     Ok((out, EXIT_CLEAN))
 }
 
+/// `record PACKAGE... --none`: each package recorded in the lock as a
+/// person's, reaching nothing.
+fn record_main(options: &Options, packages: &[String]) -> Result<(String, i32), String> {
+    let mut opened = open(options)?;
+    let mut args = json!({
+        "workspace": opened.workspace,
+        "packages": packages,
+        "none": options.none,
+    });
+    if let Some(language) = &options.language {
+        args["language"] = json!(language);
+    }
+    let answer = run(&mut opened.engine, "flow.capabilities_record", args)
+        .map_err(|why| format!("record {}: {why}", packages.join(" ")))?;
+    if options.json {
+        return Ok((pretty(&answer), EXIT_CLEAN));
+    }
+    let lock = drift_flow::LOCK;
+    let mut out = String::new();
+    let recorded: Vec<String> = each(&answer["recorded"])
+        .iter()
+        .map(|one| format!("{} ({})", word(&one["name"]), word(&one["language"])))
+        .collect();
+    let _ = writeln!(
+        out,
+        "drift capabilities record: {} in {lock}, as reaching nothing:",
+        recorded.join(", ")
+    );
+    for line in each(&answer["lines"]) {
+        let _ = writeln!(out, "  {}", word(line));
+    }
+    not_recorded_said(&mut out, &answer["not_recorded"]);
+    seal_said(&mut out, &answer);
+    Ok((out, EXIT_CLEAN))
+}
+
+/// What the folder's manifests list that the lock still does not
+/// record, a line each at its line, and what records them.
+fn not_recorded_said(out: &mut String, not_recorded: &Value) {
+    let left = each(not_recorded);
+    if left.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "Listed in a manifest and not recorded in {} (installed nowhere drift looks; where new \
+         packages block, a commit that adds one is refused):",
+        drift_flow::LOCK
+    );
+    let mut names: Vec<&str> = Vec::new();
+    for one in left {
+        let _ = writeln!(
+            out,
+            "  {}:{} {}",
+            word(&one["file"]),
+            number(&one["at"]["line"]) + 1,
+            word(&one["name"])
+        );
+        if !names.contains(&word(&one["name"])) {
+            names.push(word(&one["name"]));
+        }
+    }
+    let _ = writeln!(
+        out,
+        "Install them and run drift capabilities sync, or record them as reaching nothing: \
+         drift capabilities record {} --none",
+        names.join(" ")
+    );
+}
+
 fn claim_main(options: &Options, package: &str, capability: &str) -> Result<(String, i32), String> {
     let mut opened = open(options)?;
     let id = census(&mut opened, None)?;
@@ -2169,6 +2285,7 @@ pub fn main(args: &[String]) -> i32 {
         Doing::Point { file, line } => point_main(&options, file, *line),
         Doing::Sync => sync_main(&options),
         Doing::Review => review_main(&options),
+        Doing::Record { packages } => record_main(&options, packages),
         Doing::Confirm { package, effects } => confirmation_main(&options, package, effects, true),
         Doing::Unconfirm { package, effects } => {
             confirmation_main(&options, package, effects, false)

@@ -268,6 +268,26 @@ impl CapabilityBreak {
     }
 }
 
+/// A dependency a manifest lists that `.drift/effects.lock` does not
+/// record, where the folder holds new packages (docs/flow.md, New
+/// packages).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PackageBreak {
+    /// Its language, as the lock names it: `javascript`.
+    pub language: String,
+    /// Its name, as the lock names it: `left-pad`.
+    pub name: String,
+}
+
+impl PackageBreak {
+    fn read(said: &Value) -> Option<Self> {
+        Some(Self {
+            language: said["language"].as_str()?.to_string(),
+            name: said["name"].as_str()?.to_string(),
+        })
+    }
+}
+
 /// What breaks a requirement.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Break {
@@ -293,6 +313,10 @@ pub struct Break {
     /// capability, why, and the ways to use. None otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capability: Option<CapabilityBreak>,
+    /// For a dependency the lock does not record: which. None
+    /// otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package: Option<PackageBreak>,
     /// Where it breaks: a path's sink, or the place itself.
     pub file: String,
     /// The line, from 1.
@@ -501,6 +525,7 @@ impl Break {
             by: broken["by"].as_str().unwrap_or("call").to_string(),
             only_here,
             capability: CapabilityBreak::read(&broken["capability"]),
+            package: PackageBreak::read(&broken["package"]),
             file: word(&broken["file"]).to_string(),
             line: at(place, "line") + 1,
             column: at(place, "column") + 1,

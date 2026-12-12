@@ -104,6 +104,23 @@ pub fn check(resources: &Resources, root: &Path) -> Result<Found, String> {
 ///
 /// As [`check`].
 pub fn check_with(resources: &Resources, root: &Path, kept: bool) -> Result<Found, String> {
+    check_reading(resources, root, kept, true)
+}
+
+/// Checks the requirements of the folder at `root` as [`check_with`]
+/// does, reading what its packages reach only if `packages`: a folder
+/// held to nothing but its new packages (docs/flow.md, New packages)
+/// has them told by its manifests and its lock, with no package read.
+///
+/// # Errors
+///
+/// As [`check`].
+pub fn check_reading(
+    resources: &Resources,
+    root: &Path,
+    kept: bool,
+    packages_too: bool,
+) -> Result<Found, String> {
     let mut engine = Engine::new();
     run(
         &mut engine,
@@ -135,11 +152,15 @@ pub fn check_with(resources: &Resources, root: &Path, kept: bool) -> Result<Foun
     let config = run(&mut engine, "flow.config", json!({"workspace": workspace}))?;
     // Only a folder that has a lock: without one what a package
     // reaches is this machine's answer, and a check is the commit's.
-    let locked = run(
-        &mut engine,
-        "flow.lock_read",
-        json!({"workspace": workspace}),
-    )?;
+    let locked = if packages_too {
+        run(
+            &mut engine,
+            "flow.lock_read",
+            json!({"workspace": workspace}),
+        )?
+    } else {
+        Value::Null
+    };
     let packages = if locked["exists"] == json!(true) {
         packages(&mut engine, workspace)?
     } else {

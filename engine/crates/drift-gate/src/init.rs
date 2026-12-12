@@ -13,7 +13,10 @@
 //! there into `.drift/flow.toml` (by `flow.config_edit`, so what the
 //! file says stays as it is written), and writes each call that breaks
 //! it today into `.drift/accepted.toml`, so that the gate blocks only
-//! what is new. Nothing is written without a choice.
+//! what is new. Nothing else is written without a choice but that new
+//! packages block (`[packages] unrecorded = "block"`, docs/flow.md, New
+//! packages), which it writes unless the folder says otherwise or
+//! `--unrecorded allow` is given.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -53,7 +56,13 @@ function that does it, the most called first. Choosing one writes the
 assertion that the family is called only there into .drift/flow.toml
 (calls = KIND, held as its capability), and accepts the calls that
 break it today in .drift/accepted.toml, so that only a new one
-blocks. At a terminal it asks; nothing is written without a choice.
+blocks. At a terminal it asks; no assertion is written without a choice.
+
+It also writes [packages] unrecorded = \"block\" to .drift/flow.toml,
+unless the folder says otherwise: a commit that adds a dependency
+.drift/effects.lock does not record is refused at its line of the
+manifest. Record what the manifests list with drift capabilities sync
+(and drift capabilities record NAME --none for one installed nowhere).
 
   --choose KIND=PLACE   the sanctioned way of a family: a function as
                         listed (cipher=app/security/crypto.py::seal),
@@ -65,6 +74,10 @@ blocks. At a terminal it asks; nothing is written without a choice.
                         the one way of a capability (http=app/net/client.py::request),
                         as drift capabilities choose makes it; may be
                         given more than once
+  --unrecorded block|allow
+                        whether a dependency the lock does not record
+                        blocks a commit (default: block, unless the
+                        folder says)
   --dry-run             write nothing; show what would be written
   --all                 list every way (the first 10 of a family are)
   --json                the census, and what was chosen, as JSON
@@ -88,6 +101,9 @@ pub struct Options {
     pub choose: Vec<(String, Vec<String>)>,
     /// `--capability`: a capability, and its one way.
     pub capabilities: Vec<(String, Vec<String>)>,
+    /// `--unrecorded`: whether a dependency the lock does not record
+    /// blocks (true), or not; None, as the folder says, else it does.
+    pub unrecorded: Option<bool>,
     /// `--dry-run`.
     pub dry_run: bool,
     /// `--all`.
@@ -118,6 +134,15 @@ impl Options {
             match arg.as_str() {
                 "-h" | "--help" => options.help = true,
                 "--dry-run" | "-n" => options.dry_run = true,
+                "--unrecorded" => {
+                    options.unrecorded = match value("--unrecorded")?.as_str() {
+                        "block" => Some(true),
+                        "allow" => Some(false),
+                        other => {
+                            return Err(format!("--unrecorded is block or allow, not {other:?}"));
+                        }
+                    };
+                }
                 "--all" => options.all = true,
                 "--json" => options.json = true,
                 "--packs" => options.resources.packs = Some(value("--packs")?.into()),
@@ -658,6 +683,15 @@ pub fn run_init(
         eprintln!("drift gate init: warning: {problem}");
     }
     let folder_said = folder.to_string_lossy().into_owned();
+    // Whether new packages block: as asked, else as the folder says,
+    // else they do. Written where that is not what the folder says.
+    let said_unrecorded = fs::read_to_string(folder.join(ASSERTIONS))
+        .ok()
+        .and_then(|text| drift_flow::Project::parse(&text).ok())
+        .and_then(|project| project.unrecorded());
+    let unrecorded = options.unrecorded.or(said_unrecorded).unwrap_or(true);
+    let switch = (said_unrecorded != Some(unrecorded) && (unrecorded || said_unrecorded.is_some()))
+        .then_some(unrecorded);
     // The capabilities, beside the families.
     let capable = run(
         &mut engine,
@@ -799,23 +833,30 @@ pub fn run_init(
         .collect();
     let accepted_after =
         accepted::append(&accepted_before, &debt).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+    let switch_written = switch.is_some() && !options.dry_run;
+    let mut edits: Vec<Value> = Vec::new();
     if write_it {
-        let edits: Vec<Value> = proposals
-            .iter()
-            .flat_map(|proposal| each(&proposal["edits"]).iter().cloned())
-            .collect();
+        edits.extend(
+            proposals
+                .iter()
+                .flat_map(|proposal| each(&proposal["edits"]).iter().cloned()),
+        );
+    }
+    if let (Some(block), true) = (switch, switch_written) {
+        edits.push(json!({"op": "unrecorded", "block": block}));
+    }
+    if !edits.is_empty() {
         run(
             &mut engine,
             "flow.config_edit",
             json!({"workspace": workspace, "edits": edits}),
         )?;
-        if accepted_after != accepted_before {
-            if let Some(parent) = accepted_path.parent() {
-                fs::create_dir_all(parent).map_err(|why| format!("{ACCEPTED}: {why}"))?;
-            }
-            fs::write(&accepted_path, &accepted_after)
-                .map_err(|why| format!("{ACCEPTED}: {why}"))?;
+    }
+    if write_it && accepted_after != accepted_before {
+        if let Some(parent) = accepted_path.parent() {
+            fs::create_dir_all(parent).map_err(|why| format!("{ACCEPTED}: {why}"))?;
         }
+        fs::write(&accepted_path, &accepted_after).map_err(|why| format!("{ACCEPTED}: {why}"))?;
     }
 
     // Whether the folder's assertions are sealed: what was written
@@ -845,7 +886,9 @@ pub fn run_init(
             "accepted": debt,
             "dry_run": options.dry_run,
             "written": write_it,
-            "waits_for_seal": write_it && !proposals.is_empty() && sealing,
+            "new_packages": if unrecorded { "block" } else { "allow" },
+            "new_packages_written": switch_written,
+            "waits_for_seal": ((write_it && !proposals.is_empty()) || switch_written) && sealing,
         });
         let text = serde_json::to_string_pretty(&report).unwrap_or_default();
         writeln!(out, "{text}").map_err(said)?;
@@ -866,6 +909,11 @@ pub fn run_init(
             )
         }
     } else if proposals.is_empty() {
+        let nothing = if switch_written {
+            "No sanctioned way was chosen."
+        } else {
+            "Nothing was written."
+        };
         let example = each(&census["families"])
             .iter()
             .find(|family| each(&family["ways"]).len() > 1)
@@ -878,10 +926,9 @@ pub fn run_init(
                 )
             });
         match example {
-            None => "Nothing was written.".to_string(),
+            None => nothing.to_string(),
             Some(example) => format!(
-                "Nothing was written. To make one the sanctioned way: drift gate init \
-                 --choose {example}"
+                "{nothing} To make one the sanctioned way: drift gate init --choose {example}"
             ),
         }
     } else if write_it {
@@ -896,8 +943,35 @@ pub fn run_init(
     } else {
         "Nothing was written.".to_string()
     };
+    if let Some(block) = switch {
+        let setting = if block { "block" } else { "allow" };
+        if switch_written && block {
+            writeln!(
+                out,
+                "\ndrift gate init: wrote [packages] unrecorded = \"block\" to {ASSERTIONS}: a \
+                 commit that adds a dependency {} does not record is refused at its line. \
+                 Record what the manifests list now: drift capabilities sync (and drift \
+                 capabilities record NAME --none for one installed nowhere).",
+                drift_flow::LOCK
+            )
+            .map_err(said)?;
+        } else if switch_written {
+            writeln!(
+                out,
+                "\ndrift gate init: wrote [packages] unrecorded = \"allow\" to {ASSERTIONS}: a \
+                 dependency the lock does not record blocks nothing."
+            )
+            .map_err(said)?;
+        } else {
+            writeln!(
+                out,
+                "\nWould be written to {ASSERTIONS}: [packages] unrecorded = \"{setting}\""
+            )
+            .map_err(said)?;
+        }
+    }
     writeln!(out, "\n{last}").map_err(said)?;
-    if write_it && !proposals.is_empty() {
+    if (write_it && !proposals.is_empty()) || switch_written {
         // What is next: the change counts once sealed, where the
         // folder's assertions are; and it is held where the gate is in.
         if sealing {
