@@ -14,7 +14,7 @@ use crate::breaks::{Break, Sanctioned, Status, Texts};
 use crate::cache::{self, Base};
 use crate::drive::{self, Found};
 use crate::git::{Repo, Scratch};
-use crate::output::{BaseSaid, Format, Report};
+use crate::output::{BaseSaid, Format, LeftOut, Report};
 use crate::resources::{self, Asked, Resources};
 use crate::{EXIT_BAD, EXIT_BLOCKED, EXIT_CLEAN, EXIT_TRUNCATED};
 
@@ -720,6 +720,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             truncated: false,
             problems: Vec::new(),
             notes,
+            left_out: None,
             exit: if seal.blocks {
                 EXIT_BLOCKED
             } else {
@@ -903,6 +904,33 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         breaks.retain(|broken| broken.touches(&files));
         elsewhere = found - breaks.iter().filter(|broken| sure(broken)).count();
     }
+    // What was left out: of the files the change touches, where the
+    // check is of a change; else of the whole folder.
+    let changed: Option<Vec<String>> = match (&repo, &tree_checked, &base_said) {
+        (Some(repo), Some(tree), Some(base)) => base
+            .commit
+            .as_deref()
+            .and_then(|commit| repo.tree_of(commit).ok())
+            .and_then(|before| repo.changed(&before, tree).ok())
+            .map(|paths| {
+                let lead = sub.to_string_lossy();
+                let lead = lead.trim_matches('/');
+                paths
+                    .into_iter()
+                    .filter_map(|path| {
+                        if lead.is_empty() {
+                            Some(path)
+                        } else {
+                            path.strip_prefix(lead)
+                                .and_then(|rest| rest.strip_prefix('/'))
+                                .map(str::to_string)
+                        }
+                    })
+                    .collect()
+            }),
+        _ => None,
+    };
+    let left_out = LeftOut::read(&found.left_out, changed.as_deref());
     let (not_sure, breaks): (Vec<Break>, Vec<Break>) = breaks
         .into_iter()
         .partition(|broken| broken.status == Status::NotSure);
@@ -1019,6 +1047,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         truncated,
         problems: found.problems,
         notes,
+        left_out: Some(left_out),
         exit,
         seal,
     };

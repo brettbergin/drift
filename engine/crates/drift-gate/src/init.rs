@@ -612,6 +612,100 @@ fn proposal_text(proposal: &Value, dry_run: bool) -> String {
     out
 }
 
+/// How deep a directory kept for someone else's code is looked for.
+const DEEPEST_KEPT: usize = 6;
+
+/// The directories of the folder that are called what someone else's
+/// code is kept in (`drift_flow::KEPT_FOR_OTHERS`: `vendor`,
+/// `node_modules`, `third_party`, `thirdparty`) and hold a file git
+/// tracks, or would (not ignored); in a folder git does not have,
+/// any file. Each as `ignore` lists one (`app/vendor/**`), the
+/// outermost only, less those the folder's rules already list or say
+/// are its own.
+fn kept_for_others(folder: &Path) -> Vec<String> {
+    let project = fs::read_to_string(folder.join(ASSERTIONS))
+        .ok()
+        .and_then(|text| drift_flow::Project::parse(&text).ok());
+    let left = drift_flow::Left::of(project.as_ref());
+    let mut found: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut take = |path: &str| {
+        let parts: Vec<&str> = path.split('/').collect();
+        let Some(at) = parts[..parts.len().saturating_sub(1)]
+            .iter()
+            .position(|part| drift_flow::KEPT_FOR_OTHERS.contains(part))
+        else {
+            return;
+        };
+        if at >= DEEPEST_KEPT || left.listed(path) || left.says_own(path) {
+            return;
+        }
+        found.insert(format!("{}/**", parts[..=at].join("/")));
+    };
+    let tracked = crate::git::Repo::discover(folder).and_then(|repo| {
+        let top = fs::canonicalize(repo.root()).ok()?;
+        let sub = folder.strip_prefix(&top).ok()?.to_string_lossy().into_owned();
+        let printed = repo
+            .git_raw(&[
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--full-name",
+                "--",
+                if sub.is_empty() { "." } else { sub.as_str() },
+            ])
+            .ok()?;
+        Some((sub, printed))
+    });
+    match tracked {
+        Some((sub, printed)) => {
+            for path in printed.split('\0').filter(|path| !path.is_empty()) {
+                let inside = if sub.is_empty() {
+                    Some(path)
+                } else {
+                    path.strip_prefix(sub.as_str())
+                        .and_then(|rest| rest.strip_prefix('/'))
+                };
+                if let Some(inside) = inside {
+                    take(inside);
+                }
+            }
+        }
+        None => {
+            fn walk(top: &Path, dir: &Path, depth: usize, take: &mut dyn FnMut(&str)) {
+                let Ok(entries) = fs::read_dir(dir) else {
+                    return;
+                };
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let name = entry.file_name();
+                    if name == ".git" {
+                        continue;
+                    }
+                    let Ok(inside) = path.strip_prefix(top) else {
+                        continue;
+                    };
+                    let inside = inside.to_string_lossy().replace('\\', "/");
+                    if path.is_dir() {
+                        let kept = name
+                            .to_str()
+                            .is_some_and(|name| drift_flow::KEPT_FOR_OTHERS.contains(&name));
+                        if kept {
+                            // Any file under it will do.
+                            take(&format!("{inside}/_"));
+                        } else if depth < DEEPEST_KEPT {
+                            walk(top, &path, depth + 1, take);
+                        }
+                    }
+                }
+            }
+            walk(folder, folder, 0, &mut take);
+        }
+    }
+    found.into_iter().collect()
+}
+
 /// `drift gate init` as `options` ask: what it prints, and its exit
 /// status. At a terminal (`interactive`) a family done several ways is
 /// asked about on `input`, and what was chosen is confirmed before it
@@ -692,6 +786,11 @@ pub fn run_init(
     let unrecorded = options.unrecorded.or(said_unrecorded).unwrap_or(true);
     let switch = (said_unrecorded != Some(unrecorded) && (unrecorded || said_unrecorded.is_some()))
         .then_some(unrecorded);
+    // The directories kept for someone else's code that the folder
+    // has today, each listed in `ignore` so that the exemption is one
+    // an owner seals: after this, only what is listed stays out of a
+    // requirement over a capability whatever calls it.
+    let kept = kept_for_others(&folder);
     // The capabilities, beside the families.
     let capable = run(
         &mut engine,
@@ -845,6 +944,10 @@ pub fn run_init(
     if let (Some(block), true) = (switch, switch_written) {
         edits.push(json!({"op": "unrecorded", "block": block}));
     }
+    let kept_written = !kept.is_empty() && !options.dry_run;
+    if kept_written {
+        edits.extend(kept.iter().map(|path| json!({"op": "ignore", "path": path})));
+    }
     if !edits.is_empty() {
         run(
             &mut engine,
@@ -888,7 +991,10 @@ pub fn run_init(
             "written": write_it,
             "new_packages": if unrecorded { "block" } else { "allow" },
             "new_packages_written": switch_written,
-            "waits_for_seal": ((write_it && !proposals.is_empty()) || switch_written) && sealing,
+            "ignore": kept,
+            "ignore_written": kept_written,
+            "waits_for_seal": ((write_it && !proposals.is_empty()) || switch_written || kept_written)
+                && sealing,
         });
         let text = serde_json::to_string_pretty(&report).unwrap_or_default();
         writeln!(out, "{text}").map_err(said)?;
@@ -970,8 +1076,27 @@ pub fn run_init(
             .map_err(said)?;
         }
     }
+    if !kept.is_empty() {
+        writeln!(
+            out,
+            "\n{} ignore = [{}]: someone else's code kept in the folder today. What is listed \
+             stays out of every requirement over a capability whatever calls it; a directory \
+             of such a name that is not listed is held wherever the folder's own code reaches \
+             it (docs/gate.md, What a check leaves out).",
+            if kept_written {
+                format!("drift gate init: wrote to {ASSERTIONS}:")
+            } else {
+                format!("Would be written to {ASSERTIONS}:")
+            },
+            kept.iter()
+                .map(|path| format!("\"{path}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+        .map_err(said)?;
+    }
     writeln!(out, "\n{last}").map_err(said)?;
-    if (write_it && !proposals.is_empty()) || switch_written {
+    if (write_it && !proposals.is_empty()) || switch_written || kept_written {
         // What is next: the change counts once sealed, where the
         // folder's assertions are; and it is held where the gate is in.
         if sealing {

@@ -31,7 +31,7 @@ use std::thread;
 
 use drift_flow::accepted::{ACCEPTED, AcceptedFile};
 use drift_flow::{
-    Bounds, Breaks, By, Holding, Path as FlowPath, Project, Readers, Requirement, check,
+    Bounds, Breaks, By, File, Holding, Path as FlowPath, Project, Readers, Requirement, check,
     check_capabilities, shown,
 };
 use drift_lsp::read::{Diagnostic, Severity, Span};
@@ -42,7 +42,7 @@ use serde_json::{Value, json};
 use crate::commands::parse;
 use crate::document::Document;
 use crate::flow::{
-    KeptFiles, Look, PROJECT, Shared, catalogs_for, look_wanted, read_folder, tests_wanted,
+    KeptFiles, Look, PROJECT, Shared, catalogs_for, look_wanted, read_folder_with, tests_wanted,
 };
 use crate::{CommandError, CommandSpec, Engine};
 
@@ -127,10 +127,21 @@ fn check_folder(
     }
     let mut readers = Readers::new(catalogs.clone());
     let tests = tests_wanted(root);
-    let Some(mut read) = read_folder(
+    // Where a capability is done, and the calls of a family retired
+    // into one (`drift_flow::families`): by the folder's packages too,
+    // read as a summary reads them (by the lock, or where installed),
+    // and made sites of its files.
+    let over_capabilities = requirements
+        .iter()
+        .any(|requirement| requirement.capability.is_some());
+    let of_families = drift_flow::families::wanted(&requirements);
+    // Under a requirement over a capability the tests are read too:
+    // one the folder's own code reaches is held with it.
+    let Some((all, left_tests)) = read_folder_with(
         root,
         files,
         tests,
+        over_capabilities,
         &mut languages,
         &mut readers,
         unsaved,
@@ -141,25 +152,67 @@ fn check_folder(
         return;
     };
     let bounds = look_wanted(root).over(Bounds::default());
-    // Where a capability is done, and the calls of a family retired
-    // into one (`drift_flow::families`): by the folder's packages too,
-    // read as a summary reads them (by the lock, or where installed),
-    // and made sites of its files.
-    let over_capabilities = requirements
-        .iter()
-        .any(|requirement| requirement.capability.is_some());
-    let of_families = drift_flow::families::wanted(&requirements);
+    // What is left out of a requirement over a capability: what the
+    // folder's sealed rules list, and what a name alone leaves out
+    // (a directory called `vendor`, a test) while nothing of the
+    // folder's own code reaches it (`drift_flow::left_reach`). Of any
+    // other requirement, only the tests.
+    let mut left = crate::flow::left_wanted(root);
+    let mut left_out: Vec<(String, &'static str)> = Vec::new();
+    let mut read: Vec<File>;
+    // How many of `read` are the folder's own whatever reaches them:
+    // the rest are tests its own code reaches.
+    let own: usize;
+    if over_capabilities {
+        let reach = drift_flow::left_reach(&all, &left, &left_tests, &bounds);
+        left = left.judging(left_tests.clone(), reach);
+        let (reached, rest): (Vec<File>, Vec<File>) = all
+            .into_iter()
+            .partition(|file| left_tests.contains(&file.path));
+        read = rest;
+        own = read.len();
+        for file in &read {
+            if let Some(by) = left.by(&file.path) {
+                left_out.push((file.path.clone(), by.word()));
+            }
+        }
+        for file in reached {
+            if left.judged(&file.path).is_some() {
+                read.push(file);
+            } else {
+                let by = if left.listed(&file.path) {
+                    drift_flow::LeftBy::Ignore
+                } else {
+                    drift_flow::LeftBy::Tests
+                };
+                left_out.push((file.path, by.word()));
+            }
+        }
+    } else {
+        read = all;
+        own = read.len();
+        left_out.extend(
+            left_tests
+                .iter()
+                .map(|path| (path.clone(), drift_flow::LeftBy::Tests.word())),
+        );
+    }
+    left_out.sort();
+    let judged: Vec<(String, String)> = left
+        .all_judged()
+        .map(|(path, by)| (path.to_string(), by.to_string()))
+        .collect();
     let mut checked: drift_flow::Checked;
     if !over_capabilities && !of_families {
-        checked = check(&read, &requirements, &bounds, &[]);
+        checked = check(&read[..own], &requirements, &bounds, &[]);
     } else {
         let reading = std::sync::Mutex::new(crate::flow_packages::Reading::default());
-        let mut packages = crate::flow_packages::packages_of(
+        let mut packages = crate::flow_packages::packages_of_with(
             root,
             &read,
             &mut languages,
             lasting,
-            false,
+            &left,
             shared,
             &reading,
         );
@@ -178,8 +231,7 @@ fn check_folder(
         if of_families {
             drift_flow::families::apply(&mut read, &capabilities);
         }
-        checked = check(&read, &requirements, &bounds, &[]);
-        let left = crate::flow::left_wanted(root);
+        checked = check(&read[..own], &requirements, &bounds, &[]);
         let held = check_capabilities(
             &read,
             &requirements,
@@ -278,6 +330,8 @@ fn check_folder(
         progress.checked = checked;
         progress.requirements = summary;
         progress.problems = problems;
+        progress.left_out = left_out;
+        progress.judged = judged;
     });
 }
 
@@ -299,6 +353,14 @@ struct StartArgs {
 #[derive(Deserialize)]
 struct CheckArgs {
     check: u64,
+}
+
+#[derive(Deserialize)]
+struct PollArgs {
+    check: u64,
+    /// Whether each file left out is listed, and not only counted.
+    #[serde(default)]
+    left_out: bool,
 }
 
 fn no_such_check(id: u64) -> CommandError {
@@ -532,11 +594,49 @@ fn found(
     (broken, marked, requirements)
 }
 
+/// What a check left out, summed up: how many files, by the rule
+/// that left each out (`ignore`: the folder's sealed rules list it;
+/// `name`: under a directory of a usual name, and nothing of the
+/// folder's own code reaches it; `tests`: a test, the same), and each
+/// file held though a name alone would leave it out, with the file
+/// that reaches it. With `listed`, each file left out too.
+fn left_out_said(progress: &crate::flow::Progress, listed: bool) -> Value {
+    let count = |rule: &str| {
+        progress
+            .left_out
+            .iter()
+            .filter(|(_, by)| *by == rule)
+            .count()
+    };
+    let mut said = json!({
+        "files": progress.left_out.len(),
+        "ignore": count("ignore"),
+        "name": count("name"),
+        "tests": count("tests"),
+        "judged": progress
+            .judged
+            .iter()
+            .map(|(file, by)| json!({"file": file, "by": by}))
+            .collect::<Vec<Value>>(),
+    });
+    if listed {
+        said["listed"] = progress
+            .left_out
+            .iter()
+            .map(|(file, rule)| json!({"file": file, "rule": rule}))
+            .collect();
+    }
+    said
+}
+
 /// How a check is getting on; and, once it is done, what breaks each
 /// requirement. The first time it is found done, what breaks them is
 /// marked in what is open.
 fn arch_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let CheckArgs { check: id } = parse(args)?;
+    let PollArgs {
+        check: id,
+        left_out: listed,
+    } = parse(args)?;
     let check = engine.checks.get(&id).ok_or_else(|| no_such_check(id))?;
     let (answer, broken) = {
         let progress = check
@@ -560,6 +660,7 @@ fn arch_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             "broken": broken,
             "truncated": progress.checked.truncated,
             "problems": problems,
+            "left_out": left_out_said(&progress, listed),
         });
         let take = progress.done && !progress.cancelled && !check.taken;
         (answer, take.then_some(marked))

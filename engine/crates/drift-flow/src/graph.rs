@@ -945,6 +945,15 @@ impl<'a> Map<'a> {
         )
     }
 
+    /// The files of the folder's that file `file` imports, where an
+    /// import names exactly one.
+    pub(crate) fn imported_files(&self, file: usize) -> impl Iterator<Item = usize> + '_ {
+        self.bound[file]
+            .values()
+            .filter(|bound| bound.files.len() == 1)
+            .map(|bound| bound.files[0])
+    }
+
     /// Whether `local`, a name file `file` imports, is worked out to
     /// be from a file of the folder's.
     pub(crate) fn imported_from_folder(&self, file: usize, local: &str) -> bool {

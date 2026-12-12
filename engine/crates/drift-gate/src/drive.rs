@@ -36,6 +36,10 @@ pub struct Found {
     /// it: null for a folder with no effects lock, whose packages
     /// are not read by a check. Nothing breaks by it.
     pub packages: Value,
+    /// What the check left out, as `arch.poll` says it: how many
+    /// files by each rule, each of them, and each held though a name
+    /// alone would leave it out.
+    pub left_out: Value,
     /// How many files the folder has, and how many were read.
     pub files: u64,
     /// How long listing the folder took, and checking it.
@@ -147,7 +151,11 @@ pub fn check_reading(
         .as_u64()
         .ok_or("arch.start gave no check")?;
     run(&mut engine, "arch.wait", json!({"check": check}))?;
-    let mut polled = run(&mut engine, "arch.poll", json!({"check": check}))?;
+    let mut polled = run(
+        &mut engine,
+        "arch.poll",
+        json!({"check": check, "left_out": true}),
+    )?;
     let checking = started.elapsed();
     let config = run(&mut engine, "flow.config", json!({"workspace": workspace}))?;
     // Only a folder that has a lock: without one what a package
@@ -189,6 +197,7 @@ pub fn check_reading(
         problems: strings(&polled["problems"]),
         config,
         packages,
+        left_out: polled["left_out"].take(),
         files: polled["files"].as_u64().unwrap_or(0),
         listing,
         checking,

@@ -365,6 +365,13 @@ pub enum Edit {
         /// Whether it blocks.
         block: bool,
     },
+    /// Says a path is not the folder's own code: adds it to `ignore`,
+    /// after the last entry there. Nothing if it is there already.
+    Ignore {
+        /// The path, a glob from the folder (`vendor/**`); with `!`
+        /// before it, one the folder says is its own.
+        path: String,
+    },
 }
 
 /// `text`, a `.drift/flow.toml`, with `edits` made to it in order.
@@ -418,6 +425,27 @@ fn apply(document: &mut DocumentMut, change: &Edit) -> Result<(), String> {
         Edit::Servers { on } => look_value(document, "servers", on.then(|| Value::from(true)))?,
         Edit::Unrecorded { block } => {
             packages_value(document, "unrecorded", block.then(|| Value::from("block")))?
+        }
+        Edit::Ignore { path } => {
+            let path = path.trim();
+            if path.trim_start_matches('!').trim().is_empty() {
+                return Err("ignore takes a path: it names nothing".to_string());
+            }
+            if document.get("ignore").is_none() {
+                document.insert("ignore", Item::Value(Value::Array(Array::new())));
+            }
+            let paths = document
+                .get_mut("ignore")
+                .and_then(Item::as_array_mut)
+                .ok_or_else(|| {
+                    "ignore is not a list of paths: it is left as it is written".to_string()
+                })?;
+            if !paths
+                .iter()
+                .any(|value| value.as_str().map(str::trim) == Some(path))
+            {
+                paths.push(path);
+            }
         }
         Edit::Put { what, rule, was } => put(document, *what, rule, was.as_deref())?,
         Edit::Remove { what, name } => {

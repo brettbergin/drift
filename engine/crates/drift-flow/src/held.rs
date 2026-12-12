@@ -13,7 +13,9 @@
 //! code kept for others: [`Left`]) is not its own code crossing its
 //! edge, and is left out here too, as the census leaves it out
 //! ([`Left::in_file`]: a file, or what a Rust file writes for its
-//! tests).
+//! tests). A file left out by a name alone (a directory called
+//! `vendor`, a test) that the folder's own code reaches is not left
+//! out: [`Left::judging`], `crate::reach`.
 //!
 //! **What blocks** is what holds ([`crate::EffectSite::holds`]): only
 //! a lookup. The call is sure to be of the door, and the door is in
@@ -620,7 +622,24 @@ pub fn check_capabilities(
             // Two such calls in one function are two breaks, each known
             // by its turn.
             let mut seen: Vec<String> = Vec::new();
+            // Of a file held though a name alone would leave it out:
+            // why it is held, and how an owner opens it.
+            let reached = holding.left.judged(&file.path).map(|by| {
+                let what = match holding.left.named(&file.path) {
+                    Some(named) if !holding.left.is_test(&file.path) => format!("under {named}"),
+                    _ => "a test file".to_string(),
+                };
+                format!(
+                    "; {} is {what}, which drift leaves out unless the folder's own code reaches \
+                     it, and {by} does: do it the sanctioned way, or an owner lists the file under \
+                     ignore in .drift/flow.toml and seals it",
+                    file.path
+                )
+            });
             for (_, mut one) in found {
+                if let (Some(reached), Breaks::Capability(carrying)) = (&reached, &mut one.breaks) {
+                    carrying.why.push_str(reached);
+                }
                 let said = one.fingerprint.clone();
                 let turn = seen.iter().filter(|had| **had == said).count();
                 seen.push(said.clone());

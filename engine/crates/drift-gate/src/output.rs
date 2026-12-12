@@ -58,6 +58,125 @@ pub struct BaseSaid {
     pub kept: bool,
 }
 
+/// What a check did not hold, by the rule that left each file out
+/// (docs/gate.md, What a check leaves out): so that a pass says what
+/// it passed over.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    /// Whether these are the files the change touches (`changed`:
+    /// against a base), or all of the folder's (`folder`).
+    pub of: &'static str,
+    /// Each file left out, with its rule: `ignore` (the sealed rules
+    /// list it), `name` (under a directory of a usual name, and
+    /// nothing of the folder's own code reaches it), `tests` (a test,
+    /// the same).
+    pub files: Vec<(String, String)>,
+    /// Each file held though a name alone would leave it out, with the
+    /// file of the folder's own code that reaches it.
+    pub judged: Vec<(String, String)>,
+}
+
+/// How many of the files left out are listed in words.
+const MOST_LEFT_OUT: usize = 10;
+
+impl LeftOut {
+    /// What the engine said a check left out (`arch.poll`'s
+    /// `left_out`, with each file listed), of the files `changed` if
+    /// the check is of a change, else of the whole folder.
+    #[must_use]
+    pub fn read(said: &Value, changed: Option<&[String]>) -> Self {
+        let pairs = |all: &Value, first: &str, second: &str| -> Vec<(String, String)> {
+            all.as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|one| {
+                    Some((
+                        one[first].as_str()?.to_string(),
+                        one[second].as_str()?.to_string(),
+                    ))
+                })
+                .filter(|(file, _)| changed.is_none_or(|changed| changed.contains(file)))
+                .collect()
+        };
+        Self {
+            of: if changed.is_some() { "changed" } else { "folder" },
+            files: pairs(&said["listed"], "file", "rule"),
+            judged: pairs(&said["judged"], "file", "by"),
+        }
+    }
+
+    fn count(&self, rule: &str) -> usize {
+        self.files.iter().filter(|(_, by)| by == rule).count()
+    }
+
+    /// As JSON: `{of, files, by_rule: {ignore, name, tests}, listed:
+    /// [{file, rule}], judged: [{file, by}]}`.
+    #[must_use]
+    pub fn json(&self) -> Value {
+        json!({
+            "of": self.of,
+            "files": self.files.len(),
+            "by_rule": {
+                "ignore": self.count("ignore"),
+                "name": self.count("name"),
+                "tests": self.count("tests"),
+            },
+            "listed": self.files.iter().map(|(file, rule)| json!({"file": file, "rule": rule})).collect::<Vec<Value>>(),
+            "judged": self.judged.iter().map(|(file, by)| json!({"file": file, "by": by})).collect::<Vec<Value>>(),
+        })
+    }
+
+    /// In words, or nothing where nothing was left out: one line of
+    /// counts, and of a change each file, the first few.
+    #[must_use]
+    pub fn text(&self) -> String {
+        if self.files.is_empty() {
+            return String::new();
+        }
+        let mut rules = Vec::new();
+        for (rule, said) in [
+            ("ignore", "listed in ignore in .drift/flow.toml"),
+            (
+                "name",
+                "under a directory drift takes to be someone else's code or tooling, which nothing of the folder's own code reaches",
+            ),
+            (
+                "tests",
+                "test files, which nothing of the folder's own code reaches",
+            ),
+        ] {
+            let count = self.count(rule);
+            if count > 0 {
+                rules.push(format!("{count} {said}"));
+            }
+        }
+        let of = if self.of == "changed" {
+            "this change touches"
+        } else {
+            "of the folder"
+        };
+        let mut text = format!(
+            "Left out of this check: {} {} {of} ({}).\n",
+            self.files.len(),
+            if self.files.len() == 1 { "file" } else { "files" },
+            rules.join("; ")
+        );
+        if self.of == "changed" {
+            for (file, rule) in self.files.iter().take(MOST_LEFT_OUT) {
+                let _ = writeln!(text, "  {file} ({rule})");
+            }
+            if self.files.len() > MOST_LEFT_OUT {
+                let _ = writeln!(
+                    text,
+                    "  and {} more (--json lists them)",
+                    self.files.len() - MOST_LEFT_OUT
+                );
+            }
+        }
+        text
+    }
+}
+
 /// What a check found, ready to be said.
 #[derive(Clone, Debug)]
 pub struct Report {
@@ -91,6 +210,8 @@ pub struct Report {
     pub problems: Vec<String>,
     /// What else is worth saying.
     pub notes: Vec<String>,
+    /// What the check left out, where it read anything.
+    pub left_out: Option<LeftOut>,
     /// The exit status.
     pub exit: i32,
     /// How the seal over the assertions stands (docs/gate.md, The
@@ -507,6 +628,9 @@ impl Report {
         if !unsealed {
             text.push_str(&self.seal.text());
         }
+        if let Some(left_out) = &self.left_out {
+            text.push_str(&left_out.text());
+        }
         let _ = writeln!(text, "{}", self.summary());
         if self.seal.blocks {
             let _ = writeln!(
@@ -547,6 +671,7 @@ impl Report {
             "breaks": self.breaks,
             "not_sure": self.not_sure,
             "truncated": self.truncated,
+            "left_out": self.left_out.as_ref().map(LeftOut::json),
             "seal": self.seal.json(),
             "problems": self.problems,
             "notes": self.notes,
