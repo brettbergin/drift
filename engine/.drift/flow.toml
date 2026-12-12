@@ -1,0 +1,43 @@
+# What the engine is held to by drift's own gate (docs/gate.md, drift's
+# own repository). Each rule is one AGENTS.md or docs/PLAN.md already
+# states; here a commit that breaks one is refused.
+#
+# A change to this file, to accepted.toml, or to effects.lock counts
+# only once an owner has sealed it: drift gate seal engine
+
+# The apps Flow's tests read are written to be wrong, and are read,
+# never run (AGENTS.md): they are not the engine's own code.
+ignore = [
+    "crates/drift-flow/tests/apps/**",
+    "crates/drift-gate/tests/fixtures/**",
+]
+
+# Dependencies (AGENTS.md; docs/PLAN.md, section 5): a crate that
+# effects.lock does not record is refused at its line of Cargo.toml.
+# After adding its line to the plan's table: drift capabilities sync engine
+[packages]
+unrecorded = "block"
+
+[[capability]]
+name = "subprocess"
+sanctioned = ["crates/drift-git/src/run.rs", "crates/drift-lsp/src/client.rs", "crates/drift-gate/src/seal.rs::ssh_keygen_with", "crates/drift-syntax/src/bin/drift-grammars.rs"]
+
+[[capability]]
+name = "database"
+sanctioned = ["crates/drift-kernel/src/flow_store.rs", "crates/drift-kernel/src/config_store.rs"]
+
+# The engine starts another program in four places: the installed git
+# (drift-git), a pack's language server (drift-lsp), ssh-keygen for the
+# seal, and the tool that builds the grammars.
+[[require]]
+name = "one way to run another program"
+capability = "subprocess"
+only_in = ["crates/drift-git/src/run.rs", "crates/drift-lsp/src/client.rs", "crates/drift-gate/src/seal.rs::ssh_keygen_with", "crates/drift-syntax/src/bin/drift-grammars.rs"]
+message = "The engine runs git through drift-git (Git.command), a language server through drift-lsp (Client.spawn), and ssh-keygen through drift_gate::seal::ssh_keygen_with; nothing else starts a program (AGENTS.md)"
+
+# SQLite is opened by the kernel's two stores and nowhere else.
+[[require]]
+name = "one way to reach the database"
+capability = "database"
+only_in = ["crates/drift-kernel/src/flow_store.rs", "crates/drift-kernel/src/config_store.rs"]
+message = "Open SQLite only in drift-kernel's stores (flow_store.rs, config_store.rs)"
