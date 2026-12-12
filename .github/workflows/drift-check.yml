@@ -1,0 +1,90 @@
+# drift held by its own gate (docs/gate.md, drift's own repository).
+#
+# Two jobs, on every pull request and on main:
+#
+#   - drift-check: the folders of this repository that have assertions
+#     (.drift, engine/.drift, linux/.drift) held at the pull request's head
+#     against the branch it merges into: a new break, an unsealed
+#     change to .drift, or a new package the lock does not record fails
+#     it. The drift-check that runs is the release each folder's seal
+#     records (docs/gate.md, The pin), not one built from the pull
+#     request: a pull request does not get to check itself with its own
+#     drift.
+#   - gate-suites: the gate built from this tree, held to what it must
+#     refuse (make gate-refuse) and to its end-to-end run (make
+#     gate-e2e), on Linux.
+#
+# Make `drift-check` and `gate-suites` required checks of main
+# (Settings > Rules > Rulesets): until then this reports, and nothing
+# is held. The action is this repository's own copy (./), so a pull
+# request runs the copy it carries: have changes under .github/ and
+# .drift/ need an owner's review (docs/gate.md, What still gets round
+# it).
+#
+# This is beside berg-runner (.berg-runner/ci.yaml), which runs the
+# same steps with the engine's tests; GitHub's is the one a ruleset can
+# require.
+
+name: drift check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drift-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drift-check:
+    name: drift-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: The repository
+        uses: ./.github/actions/drift-check
+      - name: The engine's crates
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/drift-check
+        with:
+          path: engine
+      - name: drift for Linux's crates
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/drift-check
+        with:
+          path: linux
+
+  gate-suites:
+    name: gate-suites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Toolchain
+        # rust-toolchain.toml pins the compiler; rustup gets it on the
+        # first cargo that runs.
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: The crates and the build, kept between runs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            engine/target
+            build/grammars
+          key: gate-suites-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'engine/Cargo.lock') }}
+      - name: The must-refuse suite
+        run: make gate-refuse
+      - name: The gate, end to end
+        run: make gate-e2e
+      - name: The action's choice of release
+        run: make action-check

@@ -154,9 +154,10 @@ assertions, as a required check that nothing local can skip
 
 ```yaml
 - uses: brettbergin/drift/.github/actions/drift-check@v0.1.51
-  with:
-    version: 0.1.51
 ```
+
+It runs the release the folder's seal records, so CI checks with the
+drift the owners sealed with.
 
 ## Coming
 

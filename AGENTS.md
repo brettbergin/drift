@@ -36,6 +36,7 @@ decisions, the architecture, and the milestone you are in.
 | `make feature NAME=x` | Start a feature in `features/x`, or under `DIR=`: a program outside drift that adds commands and panels to a drift that is running (`docs/extending.md`) |
 | `make linux-check` | drift for Linux (`linux/`, docs/linux.md): fmt, clippy, tests, the gate as it is installed (`make linux-gate-check`: `drift check` and `drift gate` from a scratch prefix, a breaking commit refused in a scratch repository), and a smoke run that types into the GTK app under a virtual display and saves. Not part of `make check`; `make linux-run FILE=x` runs it |
 | `make cask-check` | Holds the Homebrew cask (`Casks/drift.rb`) and the script that writes each release into it (`Scripts/cask.sh`) to what they say; runs anywhere, without `brew` (docs/releasing.md, Homebrew) |
+| `make action-check` | Holds the CI action (`.github/actions/drift-check`) to the release it says it runs: the one the checked folder's seal records (docs/gate.md, The pin), read from a real seal made with a throwaway key; runs anywhere |
 | `make linux-update-check` | Real self-updates of a Linux tarball install against a local feed signed with a throwaway key: installs and each refusal |
 | `make linux-bench` | drift for Linux measured against its limits under a virtual display: a release build's editor scrolls, jumps and types, unwrapped then wrapped, then the Markdown preview of a megabyte, the file finder, the search of a folder, the index of names and a look for flows (the first run writes about 1.4 GB under `build/bench`; needs `make grammars`); `NO_LIMITS=1` to only see the numbers |
 
@@ -159,6 +160,16 @@ staged last and does not notice Rust changes. Rust comes from rustup
   a language's files get theirs through the pack that detects them.
   Pictures from anywhere else need a license a public repository may
   carry and a credit in `icons/NOTICE.md`.
+
+- **drift is held by its own gate.** `.drift` says where a program
+  may be started, where SQLite is opened, and where a socket and HTTP
+  are used; `engine/.drift` and `linux/.drift` that a new crate is
+  recorded, and where `ureq` is called (docs/gate.md, drift's own
+  repository). A commit that breaks one is refused by the hooks and
+  in CI: use the sanctioned place the message names. Do not edit `.drift/flow.toml`, `.drift/accepted.toml`,
+  `.drift/effects.lock`, `.drift/owners` or `.drift/seal` to get past
+  it: a change there counts only once an owner has sealed it, and
+  sealing is the owner's alone.
 
 ## Workflow
 

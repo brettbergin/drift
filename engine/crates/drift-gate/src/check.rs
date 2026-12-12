@@ -814,6 +814,19 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             hold: options.staged || options.strict,
         })?,
     };
+    // The pin: an owner sealed these assertions against one drift's
+    // packs. With others nothing is checked: an answer by other tables
+    // is not the one that was sealed, pass or block (docs/gate.md, The
+    // pin).
+    if let Some(refused) = seal.pin.as_ref().and_then(|pin| {
+        pin.refusal(
+            drift_kernel::version(),
+            packs.digest.as_deref(),
+            &packs.path,
+        )
+    }) {
+        return Err(refused.into());
+    }
     if seal.pinned {
         notes.push(
             "the owners whose seal counts were pinned from outside (--owners or DRIFT_OWNERS), not read from the commit before; the gate's hooks do not read a pin"
