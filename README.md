@@ -47,7 +47,10 @@ How:
   blocks only on a lookup: a door in the language's table, or what a
   person declared or confirmed. What drift read of a package is said
   until a person confirms it (`drift capabilities confirm`), and a
-  guess is never enforced.
+  guess is never enforced. A dependency a manifest adds that
+  `.drift/effects.lock` does not record is refused at its line, once
+  `drift gate init` turns that on: record it with `drift capabilities
+  sync`, or `drift capabilities record NAME --none`.
 - **Sealed by its owners.** The rules and the accepted debt in `.drift/`
   count only once an owner signs them with their SSH key, so an agent
   cannot loosen what holds it.

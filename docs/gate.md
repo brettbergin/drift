@@ -182,6 +182,22 @@ as the engine finds them (docs/flow.md, Architecture rules):
   breaks it too: "unrecorded package NAME: run drift capabilities
   sync". The base is checked with the lock as it is now, so recording
   a package does not make what already called it new.
+- **A new package** (where the folder says `[packages] unrecorded =
+  "block"`, which `drift gate init` writes; docs/flow.md, New
+  packages): a dependency a manifest lists that `.drift/effects.lock`
+  does not record, whatever drift could read of it. It is one place,
+  the manifest's line, and every format says what records it:
+
+  ```
+  1. Assertion "New packages are recorded" is broken at package.json:23:5
+     new package not recorded: package.json:23 adds left-pad: run drift capabilities sync, or drift capabilities record left-pad --none
+     Here: package.json:23:5: "left-pad": "^1.3.0",
+  ```
+
+  It is a lookup of the manifests' text, with nothing read, and with
+  no other requirement it is all a check does. The lock that records
+  it is sealed like the rest of `.drift`: an agent that records its
+  own new package waits for an owner's seal.
 
 **What drift could not tell of never blocks.** Where the engine says
 `uncertain` (a write handed a field of an object, a name from another
@@ -528,12 +544,17 @@ below, has the whole step.
 
 `drift gate init` shows how a folder does each thing today, and
 writes the assertion for the way a person chooses, with what breaks it
-today accepted, so that the gate blocks only what is new. Nothing is
-written without a choice.
+today accepted, so that the gate blocks only what is new. No assertion
+is written without a choice. It holds new packages by default: it
+writes `[packages] unrecorded = "block"` to `.drift/flow.toml` unless
+the folder says otherwise or `--unrecorded allow` is given, and says
+to run `drift capabilities sync` to record what the manifests list
+(docs/flow.md, New packages). It does not accept what is unrecorded
+today: sync records it.
 
 ```
-drift gate init [PATH] [--choose KIND=PLACE]... [--dry-run]
-                      [--all] [--json] [--packs DIR] [--grammars DIR]
+drift gate init [PATH] [--choose KIND=PLACE]... [--unrecorded block|allow]
+                      [--dry-run] [--all] [--json] [--packs DIR] [--grammars DIR]
 ```
 
 It leads with the capabilities the folder does (calling out over HTTP,
@@ -589,7 +610,9 @@ Encryption (cipher): 4 ways, 10 uses
   accepted. **`--json`** gives the census (`families`, as
   `flow.census_poll` gives them), each choice's proposal (`proposals`,
   as `flow.census_propose` gives it), the entries accepted
-  (`accepted`), `dry_run`, and whether anything was `written`.
+  (`accepted`), `dry_run`, whether an assertion was `written`, whether
+  new packages block (`new_packages`: `block` or `allow`), and whether
+  that was written now (`new_packages_written`).
 - A choice that names a place where no call of the family is made, a
   family nothing calls, or rules or an accepted file that cannot be
   read, is exit 2, and nothing is written: one bad choice among
@@ -620,6 +643,7 @@ drift capabilities explain FILE:LINE [PATH] [--json]
 drift capabilities point FILE:LINE [PATH] [--all] [--json]
 drift capabilities sync [PATH] [--check] [--live] [--accept] [--json]
 drift capabilities review [PATH] [--json]
+drift capabilities record PACKAGE... --none [PATH] [--language NAME] [--json]
 drift capabilities confirm PACKAGE [EFFECT...] [PATH] [--accept] [--language NAME] [--json]
 drift capabilities unconfirm PACKAGE [EFFECT...] [PATH] [--language NAME] [--json]
 drift capabilities choose CAP=PLACE[,PLACE] [PATH] [--package NAME]...
@@ -669,7 +693,12 @@ drift capabilities dismiss PACKAGE [CAPABILITY] [PATH] [--json]
   sure), with the ways to use.
 - `sync` writes `.drift/effects.lock` from a read of the folder's
   packages (`flow.lock_write`): what the lock lacks is added, and with
-  `--live` every installed package is read again. It says each change.
+  `--live` every installed package is read again. Each package the
+  folder's manifests list that is installed is read and recorded,
+  called or not, so that it is no new package (docs/flow.md, New
+  packages); one installed nowhere drift looks is said at its line,
+  with `drift capabilities record NAME --none` (`not_recorded` with
+  `--json`). It says each change.
   `--check` writes nothing and exits 1 if the lock would change, for
   CI; a folder with no lock and no package to record is as its
   packages are (exit 0), and `sync` writes no lock for it. What it
@@ -696,6 +725,17 @@ drift capabilities dismiss PACKAGE [CAPABILITY] [PATH] [--json]
   the names called and how far, where it is first called, and what to
   run. A package read where it is installed and not recorded is said
   so: `sync` records it first.
+- `record left-pad --none` records each package named as a person's
+  in `.drift/effects.lock`, declared to reach nothing
+  (`flow.capabilities_record`): for a dependency the manifests list
+  that drift cannot read because it is installed nowhere it looks.
+  Recorded, it is no new package, and its calls reach nothing. Its
+  language is that of the manifest that lists it (`--language` where
+  none does; where two languages list the name, the one the lock does
+  not record it in). It refuses a package the lock records already, and
+  records nothing then (exit 2); `--none` is to be said: what an
+  installed package reaches is read, by `sync`. It waits for a seal
+  where the folder is sealed.
 - `confirm octokit net.http` writes the effect among the package's
   `confirmed` in `.drift/effects.lock` (`flow.capabilities_confirm`):
   a person vouches that it does it, and calls of it that reach it
@@ -863,6 +903,11 @@ from 1; columns are UTF-16 units, as the engine's are.
   octokit net.http`). A requirement over a capability has
   `capability`, `only_in`, and `no_unrecorded` where it says it.
   Added to `schema` 1.
+- `package` is there only for a new package (docs/flow.md, New
+  packages): `{language, name}`, the dependency a manifest lists that
+  `.drift/effects.lock` does not record. Its `requirement` is `New
+  packages are recorded`, its place the manifest's line, and its
+  `steps` that one place, of kind `site`. Added to `schema` 1.
 - A break's `status` is `blocking`, `existing` (broken at the base
   too), or `accepted` (then `accepted` is its entry: `fingerprint`,
   `requirement`, `by`, `at`, `why`, `where`, each null if not said).
@@ -903,7 +948,8 @@ suppressed (`external`, `accepted`, its `why` as the justification).
 A result's `properties` have its `status`, `uncertain`, and `by`, and
 for a call made where it may not be `calls`, `callee`, and `only_in`,
 and for one that carries a capability `capability`, `door`, `why`, and
-`use` too; its message says where the call may be made (and for a
+`use` too, and for a new package `package` (`language`, `name`); its
+message says where the call may be made (and for a
 capability its `breaks`, `why`, and `use`), and its code flow is the
 one place.
 A seal that does not stand is a result of its own, of the rule
@@ -948,6 +994,16 @@ a way there:
    Allowed only in: app/security/crypto.py, app/legacy.py::seal
    Here: app/billing/export.py:5:12: return Fernet(key).encrypt(rows)
    Fingerprint: 8c2bf41dfc0672b1
+```
+
+A new package (docs/flow.md, New packages) says what to run, at the
+manifest's line:
+
+```
+3. Assertion "New packages are recorded" is broken at package.json:23:5
+   new package not recorded: package.json:23 adds left-pad: run drift capabilities sync, or drift capabilities record left-pad --none
+   Here: package.json:23:5: "left-pad": "^1.3.0",
+   Fingerprint: 0d6b2f8e41c3a977
 ```
 
 A break by value says so, and a write with no source starts at where
@@ -1162,7 +1218,11 @@ push, and CI does not read it.
   reach an effect that carries a capability that is not quiet, and no
   person confirmed it: their calls do not block until a person does
   (`drift capabilities review` lists them). It is said only where the
-  packs are found, and does not change the exit status.
+  packs are found, and does not change the exit status;
+- whether a new package blocks (`[packages] unrecorded`, docs/flow.md,
+  New packages), and how many dependencies the folder's manifests list
+  that `.drift/effects.lock` does not record: each would be a new
+  package. It does not change the exit status.
 
 ```
 drift gate: in place, and gone round in /home/ada/shop.
@@ -1190,7 +1250,8 @@ The JSON is `schema` 1: `ok`, `in_place`, `installed` (`at`, `drift`,
 and `said`, what that check reported, only where it did not pass),
 `checked_now`, `ledger` (how many lines), `unconfirmed_packages`
 (how many, or null where the lock or the packs cannot be read),
-`exit`. Where there is no
+`new_packages` (`block` or `allow`), `unrecorded_dependencies` (how
+many, or null where the lock cannot be read), `exit`. Where there is no
 checkout, `--json` still writes an object, with `repository` null and
 `problem` saying why, and exits 2: a program can tell a folder that
 is in no repository from a gate that could not be read.
