@@ -367,6 +367,120 @@ struct CapabilitiesConsoleTests {
         #expect(same.heading == "The lock records the packages as they are: nothing to change")
     }
 
+    @Test("A package the lock records waits for a person to confirm it")
+    func aRecordedPackageWaitsForAConfirmation() throws {
+        let packages: CapabilitiesConsole.Packages = try Self.decode("""
+        {"done": true, "phase": "done", "locked": true,
+         "packages": [
+          {"language": "javascript", "name": "pg", "direct": true, "version": "8.11.0", "how": "lock",
+           "reaches": ["db", "env", "net"], "confirmed": ["env"],
+           "names": [
+            {"name": "pg.Client", "calls": 3, "recorded": true, "effects": [
+              {"effect": "net", "certain": true, "inside": false},
+              {"effect": "db", "certain": true, "inside": false},
+              {"effect": "env", "certain": true, "inside": false}]},
+            {"name": "pg.Pool", "calls": 1, "recorded": true, "effects": [
+              {"effect": "net", "certain": true, "inside": false},
+              {"effect": "fs.read", "certain": true, "inside": true},
+              {"effect": "proc", "certain": false, "inside": false}]}]},
+          {"language": "javascript", "name": "octokit", "direct": true, "how": "read",
+           "names": [{"name": "octokit.request", "calls": 1, "effects": [{"effect": "net.http", "certain": true}]}]},
+          {"language": "javascript", "name": "left", "direct": true, "how": "lock", "confirmed": ["net"],
+           "names": [{"name": "left.go", "calls": 1, "effects": [{"effect": "net", "certain": true}]}]}
+         ],
+         "unrecorded": ["octokit"]}
+        """)
+        let pg = packages.packages[0]
+        // What it reaches certainly, and not only inside, that nobody
+        // confirmed: a guess and what is used inside wait for nothing.
+        #expect(pg.unconfirmed == ["db", "net"])
+        #expect(pg.canConfirm)
+        #expect(pg.canUnconfirm)
+        #expect(pg.detail.hasSuffix("confirmed: env  \u{b7}  not confirmed: db, net"))
+        // What is read where installed is not the lock's to confirm.
+        #expect(packages.packages[1].unconfirmed.isEmpty)
+        #expect(!packages.packages[1].canConfirm)
+        #expect(!packages.packages[1].canUnconfirm)
+        let left = packages.packages[2]
+        #expect(!left.canConfirm)
+        #expect(left.canUnconfirm)
+        #expect(packages.lists.map(\.title) == ["Unrecorded", "Not confirmed"])
+        #expect(packages.lists[0].meaning.contains("until it is recorded and a person confirms it"))
+        #expect(packages.lists[1].items == ["pg: db, net"])
+        #expect(packages.lists[1].meaning.hasPrefix("Recorded in the lock as drift read them, and confirmed by no person"))
+        // What Confirm and Unconfirm ask.
+        let asked = try JSONEncoder().encode(CapabilitiesConsole.ConfirmArguments(workspace: 4, package: pg))
+        #expect(try JSONDecoder().decode(JSONValue.self, from: asked) == .object([
+            "workspace": .number(4), "package": .string("pg"), "language": .string("javascript"),
+        ]))
+        let one = try JSONEncoder().encode(CapabilitiesConsole.ConfirmArguments(workspace: 4, package: pg, effects: ["db"]))
+        #expect(try JSONDecoder().decode(JSONValue.self, from: one)["effects"] == .array([.string("db")]))
+        // And what came of it.
+        #expect(try CapabilitiesConsole.confirmationSaid(Self.value("""
+        {"package": "pg", "added": ["db", "net"], "confirmed": ["db", "env", "net"], "written": true, "waits_for_seal": true}
+        """), confirm: true)
+            == "pg: confirmed db, net. Its calls that reach them block from now on where they break a requirement. It waits for a seal, as any change to .drift does")
+        #expect(try CapabilitiesConsole.confirmationSaid(Self.value("""
+        {"package": "pg", "removed": ["env"], "confirmed": [], "written": true, "waits_for_seal": false}
+        """), confirm: false)
+            == "pg: took back env. Its calls that reach it are said from now on, and do not block")
+        #expect(try CapabilitiesConsole.confirmationSaid(Self.value(#"{"package": "pg", "added": []}"#), confirm: true)
+            == "pg: nothing more to confirm")
+        #expect(try CapabilitiesConsole.confirmationSaid(Self.value(#"{"package": "pg", "removed": []}"#), confirm: false)
+            == "pg: nothing confirmed to take back")
+    }
+
+    @Test("Packages waiting for a confirmation are reviewed apart, with what to confirm")
+    func packagesWaitingAreReviewed() throws {
+        let found: CapabilitiesConsole.Census = try Self.decode("""
+        {"done": true, "phase": "done", "files": 9, "read": 9, "capabilities": [],
+         "unconfirmed": [
+          {"language": "javascript", "package": "pg", "version": "8.11.0", "how": "lock", "recorded": true,
+           "effects": [
+            {"effect": "db", "capabilities": ["database"], "via": "net.Socket", "chain": [], "names": ["pg.Client"], "files": 3, "calls": 5},
+            {"effect": "net", "capabilities": ["database", "network"], "via": "net.Socket", "chain": [], "names": ["pg.Pool"], "files": 1, "calls": 1}],
+           "confirmed": ["env"], "files": 3, "calls": 6,
+           "first": {"file": "store.js", "at": {"line": 4, "column": 2}},
+           "command": "drift capabilities confirm pg db net"},
+          {"language": "javascript", "package": "octokit", "how": "read", "recorded": false,
+           "effects": [{"effect": "net.http", "capabilities": ["http"], "names": ["octokit.request"], "files": 1, "calls": 2}],
+           "files": 1, "calls": 2, "command": "drift capabilities sync && drift capabilities confirm octokit net.http"},
+          {"version": 3}],
+         "unconfirmed_more": 4}
+        """)
+        // One that cannot be read is left out.
+        #expect(found.unconfirmed.count == 2)
+        #expect(found.unconfirmedMore == 4)
+        let pg = found.unconfirmed[0]
+        #expect(pg.title == "pg 8.11.0")
+        #expect(pg.detail == "as the lock records it  \u{b7}  3 files, 6 calls  \u{b7}  first at store.js:5  \u{b7}  confirmed: env")
+        #expect(pg.effects.map(\.said) == [
+            "db, for database: pg.Client, 3 files, 5 calls",
+            "net, for database, network: pg.Pool, 1 file, 1 call",
+        ])
+        #expect(pg.canConfirm)
+        // What is not recorded is synced first: drift cannot confirm it.
+        let octokit = found.unconfirmed[1]
+        #expect(!octokit.canConfirm)
+        #expect(octokit.detail.hasPrefix("read where it is installed, not in the lock"))
+        #expect(CapabilitiesConsole.reviewHeading(found.unconfirmed.count, more: found.unconfirmedMore)
+            == "Not confirmed: 2 packages and 4 more")
+        #expect(CapabilitiesConsole.reviewHeading(1, more: 0) == "Not confirmed: 1 package")
+        #expect(CapabilitiesConsole.reviewNote.contains("never block until a person confirms"))
+        // A census that says nothing of them has none.
+        let old: CapabilitiesConsole.Census = try Self.decode(#"{"done": true, "capabilities": []}"#)
+        #expect(old.unconfirmed.isEmpty)
+        #expect(old.unconfirmedMore == 0)
+        // A further page, as flow.capabilities_review answers it.
+        let page: CapabilitiesConsole.Review = try Self.decode("""
+        {"offset": 2, "unconfirmed": [{"language": "python", "package": "requests", "how": "lock", "recorded": true,
+          "effects": [{"effect": "net.http", "capabilities": ["http"], "names": ["requests.get"], "files": 2, "calls": 2}],
+          "files": 2, "calls": 2, "command": "drift capabilities confirm requests net.http"}], "more": 3}
+        """)
+        #expect(page.unconfirmed.map(\.package) == ["requests"])
+        #expect(page.more == 3)
+    }
+
     // MARK: Why a line is what it is
 
     @Test("A line says which capability it carries, and why")
@@ -461,6 +575,53 @@ struct CapabilitiesConsoleTests {
             "why:    urllib.request.urlopen reaches net.http (a door of the runtime)",
             "use:    run drift capabilities sync, and seal what it writes",
         ])
+    }
+
+    @Test("A call waiting for a confirmation is said as not confirmed, with what to run")
+    func aCallWaitingForAConfirmationIsSaid() throws {
+        let end = #"{"rule": "http", "kind": "capability", "file": "shop/sync.js", "function": null, "at": {"line": 3, "column": 4, "end_line": 3, "end_column": 9}, "text": ""}"#
+        let progress: ArchRules.Progress = try Self.decode("""
+        {"done": true, "cancelled": false, "files": 1, "read": 1, "truncated": false, "problems": [],
+         "requirements": [],
+         "broken": [{
+          "requirement": "one way to call out over HTTP", "uncertain": true,
+          "said": "one way to call out over HTTP: Call out over HTTP with shop.net.request",
+          "file": "shop/sync.js",
+          "at": {"line": 3, "column": 4, "end_line": 3, "end_column": 9},
+          "only_in": ["shop/net.js::request"],
+          "path": {"source": \(end), "hops": [], "sink": \(end), "confidence": 1.0},
+          "capability": {"capability": "http", "title": "HTTP calls", "shown": "octokit.request",
+                         "only_in": ["shop/net.js::request"], "door": "octokit.request",
+                         "sure": true, "certain": true, "holds": false,
+                         "why": "octokit.request reaches net.http (read of its package); not confirmed: drift read it",
+                         "use": [{"place": "shop/net.js::request", "said": "shop.net.request"}],
+                         "unconfirmed": {"package": "octokit", "effects": ["net.http"], "recorded": true,
+                                         "command": "drift capabilities confirm octokit net.http"}}
+         }, {
+          "requirement": "one way to call out over HTTP", "uncertain": true, "said": "not sure of this one",
+          "file": "shop/other.js", "at": {"line": 1, "column": 0, "end_line": 1, "end_column": 3},
+          "path": {"source": \(end), "hops": [], "sink": \(end), "confidence": 0.5}
+         }]}
+        """)
+        let waiting = try #require(progress.broken[0].capability?.unconfirmed)
+        #expect(waiting.command == "drift capabilities confirm octokit net.http")
+        #expect(progress.broken[0].waitsForConfirmation)
+        #expect(!progress.broken[1].waitsForConfirmation)
+        #expect(!progress.broken[0].blocks)
+        #expect(ArchRules.capabilityLines(progress, file: "shop/sync.js", line: 3, column: 4) == [
+            "not confirmed: octokit.request would break 'http' if octokit net.http were confirmed",
+            "why:    octokit.request reaches net.http (read of its package); not confirmed: drift read it",
+            "run:    drift capabilities confirm octokit net.http",
+        ])
+        let rows = ArchRules.rows(of: progress)
+        #expect(rows[0].detail.hasSuffix("(not confirmed)"))
+        #expect(rows[1].detail.hasSuffix("(not sure)"))
+        // What the lock does not record yet is synced first.
+        var unsynced = try #require(progress.broken[0].capability)
+        unsynced.unconfirmed?.effects = []
+        unsynced.unconfirmed?.recorded = false
+        #expect(unsynced.lines[0]
+            == "not confirmed: octokit.request would break 'http' once .drift/effects.lock records what it calls of octokit")
     }
 
     @Test("A family the packs once listed reads as its capability, in the console too")
