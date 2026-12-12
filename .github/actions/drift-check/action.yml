@@ -135,8 +135,9 @@ runs:
             "https://api.github.com/repos/$DRIFT_REPO/releases?per_page=30" |
             jq -r --arg arch "$arch" '
               [.[] | select(.draft or .prerelease | not)
-                   | select(any(.assets[]; .name == "drift-check-\(.tag_name | ltrimstr("v"))-linux-\($arch).tar.gz"))
-                   | .tag_name | ltrimstr("v")] | first // ""')
+                   | (.tag_name | ltrimstr("v")) as $v
+                   | select(any(.assets[]; .name == "drift-check-\($v)-linux-\($arch).tar.gz"))
+                   | $v] | first // ""')
           if [[ -z $version ]]; then
             echo "::error::drift check: no release of $DRIFT_REPO has a drift-check for linux-$arch"
             exit 2
