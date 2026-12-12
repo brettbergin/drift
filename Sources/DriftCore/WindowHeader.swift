@@ -94,9 +94,23 @@ public enum WindowHeader {
             var how: String?
         }
 
+        /// What the check did not read. A drift from before it was
+        /// said has none, and one from before `blocking` has no list.
+        struct LeftOut: Decodable {
+            struct Blocking: Decodable {
+                var file: String?
+                /// Why it was not read: `encoding`, `size`, `language`
+                /// or `unknown`.
+                var rule: String?
+            }
+
+            var blocking: [Blocking]?
+        }
+
         var requirements: [Requirement]
         var breaks: [Break]
         var seal: Seal?
+        var leftOut: LeftOut?
         var exit: Int
     }
 
@@ -104,7 +118,9 @@ public enum WindowHeader {
     public static func gate(_ ran: Assertions.Ran) -> Gate {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard ran.exit == 0 || ran.exit == 1,
+        // 3: the check stopped at a bound, where the folder's sealed
+        // rules say that refuses a commit.
+        guard ran.exit == 0 || ran.exit == 1 || ran.exit == 3,
               let report = try? decoder.decode(Report.self, from: Data(ran.out.utf8))
         else {
             return .cannotCheck(ran.why.split(separator: "\n").first.map(String.init) ?? ran.why)
@@ -119,6 +135,21 @@ public enum WindowHeader {
             if let why = seal.why, !why.isEmpty { said += ": \(why)" }
             if let how = seal.how, !how.isEmpty { said += " (\(how))" }
             reasons.append(Reason(said: said, file: seal.files?.first ?? ".drift/seal", line: nil, column: nil))
+        }
+        // A file the change adds or changes that was not checked, where
+        // the folder's sealed rules say that blocks (docs/gate.md, What
+        // a check does not read).
+        for each in report.leftOut?.blocking ?? [] {
+            reasons.append(Reason(
+                said: "Not checked (\(each.rule ?? "")): [check] in .drift/flow.toml says a file drift did not read blocks",
+                file: each.file, line: nil, column: nil
+            ))
+        }
+        if ran.exit == 3 {
+            reasons.append(Reason(
+                said: "The check stopped at a bound before it could say ([look] in .drift/flow.toml), and [check] truncated there says that blocks",
+                file: ".drift/flow.toml", line: nil, column: nil
+            ))
         }
         if !reasons.isEmpty { return .refused(reasons) }
         if report.requirements.isEmpty { return .nothingAsserted }

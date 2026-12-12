@@ -80,6 +80,69 @@ struct WindowHeaderTests {
         #expect(WindowHeader.gate(Self.ran(0, Self.report(exit: 0, seal: none))) == .passes)
     }
 
+    /// The report with `leftOut` as its `left_out`.
+    private static func report(exit: Int, leftOut: String) -> String {
+        report(exit: exit).replacingOccurrences(of: #""truncated": false,"#, with: #""truncated": false, "left_out": \#(leftOut),"#)
+    }
+
+    @Test("A file not checked that the sealed rules hold refuses a commit too, with no break")
+    func notChecked() {
+        let leftOut = """
+        {"of": "folder", "files": 2, "not_checked": 2,
+         "by_rule": {"encoding": 1, "size": 1, "language": 0, "unknown": 0},
+         "blocking": [{"file": "app/billing/ping.py", "rule": "encoding"}, {"file": "app/big.py", "rule": "size"}],
+         "listed": [], "judged": []}
+        """
+        let gate = WindowHeader.gate(Self.ran(1, Self.report(exit: 1, leftOut: leftOut)))
+        #expect(gate == .refused([
+            WindowHeader.Reason(
+                said: "Not checked (encoding): [check] in .drift/flow.toml says a file drift did not read blocks",
+                file: "app/billing/ping.py", line: nil, column: nil
+            ),
+            WindowHeader.Reason(
+                said: "Not checked (size): [check] in .drift/flow.toml says a file drift did not read blocks",
+                file: "app/big.py", line: nil, column: nil
+            ),
+        ]))
+        #expect(gate.light.tone == .bad)
+        #expect(gate.light.label == "2 refused")
+        #expect(gate.reasons[0].place == "app/billing/ping.py")
+    }
+
+    @Test("What was left out and blocks nothing, and a report from before either was said, pass as they did")
+    func leftOutThatBlocksNothing() {
+        // Files left out, none of them blocking.
+        let none = #"{"of": "folder", "files": 3, "not_checked": 3, "by_rule": {"language": 3}, "blocking": [], "listed": [], "judged": []}"#
+        #expect(WindowHeader.gate(Self.ran(0, Self.report(exit: 0, leftOut: none))) == .passes)
+        // A drift that says `left_out` and no `blocking` in it.
+        let before = #"{"of": "folder", "files": 3, "by_rule": {"generated": 3}, "listed": [], "judged": []}"#
+        #expect(WindowHeader.gate(Self.ran(0, Self.report(exit: 0, leftOut: before))) == .passes)
+        #expect(WindowHeader.gate(Self.ran(0, Self.report(exit: 0, leftOut: "null"))) == .passes)
+        // One that says no `left_out` at all.
+        #expect(WindowHeader.gate(Self.ran(0, Self.report(exit: 0))) == .passes)
+        // What this drift does not know of a report is not held against it.
+        let later = Self.report(exit: 0).replacingOccurrences(of: #""truncated": false,"#, with: #""truncated": false, "check": {"truncated": "block", "unread": "say"},"#)
+        #expect(WindowHeader.gate(Self.ran(0, later)) == .passes)
+    }
+
+    @Test("A check cut short that the sealed rules hold refuses a commit too")
+    func cutShort() {
+        let gate = WindowHeader.gate(Self.ran(3, Self.report(exit: 3)))
+        #expect(gate == .refused([WindowHeader.Reason(
+            said: "The check stopped at a bound before it could say ([look] in .drift/flow.toml), and [check] truncated there says that blocks",
+            file: ".drift/flow.toml", line: nil, column: nil
+        )]))
+        #expect(gate.light.tone == .bad)
+        #expect(gate.light.label == "1 refused")
+        // With what else refuses it, after them, as drift for Linux lists it.
+        let both = WindowHeader.gate(Self.ran(3, Self.report(exit: 3, breaks: "[\(Self.broken("blocking"))]")))
+        #expect(both.reasons.count == 2)
+        #expect(both.reasons[0].place == "app/billing/export.py:5")
+        #expect(both.reasons[1].said.hasPrefix("The check stopped at a bound"))
+        // A 3 with nothing of a report is still a check that was not made.
+        #expect(WindowHeader.gate(Self.ran(3, "", err: "drift check: no\n")) == .cannotCheck("drift check: no"))
+    }
+
     @Test("A folder that asserts nothing has nothing for the gate to hold")
     func nothingAsserted() {
         let gate = WindowHeader.gate(Self.ran(0, Self.report(exit: 0, requirements: "")))
