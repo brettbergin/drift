@@ -40,6 +40,18 @@ fn adopted() -> Repo {
             "site-packages/yaml/__init__.py",
             "def load(text):\n    return text\n",
         ),
+        // setup.py imports setuptools: installed as it is wherever pip
+        // is, so that the lock records it and the import is held
+        // against nothing (`[packages] imports`, which `gate init`
+        // writes; docs/capabilities.md, Imports of a package).
+        (
+            "site-packages/setuptools-69.0.0.dist-info/METADATA",
+            "Metadata-Version: 2.1\nName: setuptools\nVersion: 69.0.0\n\n",
+        ),
+        (
+            "site-packages/setuptools/__init__.py",
+            "def setup(**said):\n    return said\n",
+        ),
         ("requirements.txt", "PyYAML==6.0.1\n"),
         ("requirements-dev.txt", DEV_BEFORE),
         (
@@ -131,9 +143,31 @@ fn a_package_added_to_a_development_file_is_refused_until_it_is_recorded() {
     assert!(!ran.err.contains("adds click"), "{ran:?}");
     assert_eq!(repo.git(&["rev-parse", "HEAD"]), before);
     // A check with no commit to compare with cannot say what was
-    // added, and says nothing of it.
-    let ran = repo.check(&["check"]);
-    assert_eq!(ran.code, 0, "{ran:?}");
+    // added, and says nothing of it. What it does say is the import in
+    // main.py, which is there whatever is compared with: `gate init`
+    // holds the folder's imports to the lock (`[packages] imports`;
+    // docs/capabilities.md, Imports of a package), and that is all
+    // that breaks.
+    let ran = repo.check(&["check", "--json"]);
+    let report = ran.json();
+    let breaks = report["breaks"].as_array().expect("breaks");
+    assert!(
+        !breaks
+            .iter()
+            .any(|one| one["requirement"] == "New packages are recorded"),
+        "{report}"
+    );
+    assert_eq!(breaks.len(), 1, "{report}");
+    assert_eq!(
+        breaks[0]["requirement"],
+        json!("Packages are imported where they are recorded"),
+        "{report}"
+    );
+    assert_eq!(breaks[0]["file"], json!("main.py"), "{report}");
+    assert!(
+        !format!("{}{}", ran.out, ran.err).contains("adds httpx"),
+        "{ran:?}"
+    );
     // Recorded by a person, it passes.
     let ran = repo.check(&["capabilities", "record", "httpx", "--none"]);
     assert_eq!(ran.code, 0, "{ran:?}");
