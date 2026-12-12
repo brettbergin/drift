@@ -411,14 +411,115 @@ sure, the file is not held); a file run as a program of its own
 method of a value whose class is in a file nothing takes in. Those
 pass, counted as left out.
 
+## What a check does not read
+
+A pass says how many files the change touches were not checked at all,
+which, and why; and the folder's sealed rules say whether that blocks.
+A file that is not read holds no assertion, so a door in it is not
+seen: before this was said, such a commit passed without a word.
+
+Four more rules beside the three above, in the same `left_out` block,
+each told by a lookup and never by a list of names drift keeps:
+
+| Rule | The file | The lookup |
+|---|---|---|
+| `encoding` | Is of a language drift reads, and is not UTF-8: one Latin-1 byte in a comment is enough. | A pack detects it (`[detect]` in its `language.toml`: its name, or for a name with no extension its `#!` line), the pack has a catalog (`flow.toml`), and its bytes are not UTF-8. |
+| `size` | Is of a language drift reads, and is over 2 MB: taken to be made by a program, not written. | The same, and its length. |
+| `language` | Is of a language drift has no table of effects for: Shell, C and Swift today. Under a requirement over a capability nothing can be held there. | A pack detects it, the pack says which of its files are tests (`[tests]`: its files are a program, where a pack of data or markup says no such thing), and it has no `effects.toml` (or no catalog at all). |
+| `unknown` | Is text of no language a pack knows: Java, PHP, Kotlin, C#, a `.vue` component, a script with no extension and no `#!` line. | No pack detects it, and there is no NUL in its first 8000 bytes, which is how git tells text from a binary. |
+
+What is none of these is not counted, by the same lookups: a file a
+pack of data or markup detects (JSON, YAML, TOML, Markdown, CSS, HTML,
+a Makefile, a Dockerfile: packs with no `[tests]`), a binary (an
+image, an archive, a font: a NUL in its start), an empty file, a
+manifest drift reads the packages of, what is under `.drift`, and a
+file the sealed rules list in `ignore`.
+
+`unknown` is wider than "source": a `.txt`, a `.csv`, a template and a
+`.gitignore` are text no pack knows, and drift has no table that says
+which of those a program is written in. It does not guess: it says the
+file was not checked, on one line for all of them.
+
+```
+Not checked: 3 files this change touches (1 not UTF-8, so not read; 1 of a language drift has no table of effects for; 1 text of no language drift knows).
+  app/billing/ping.py (encoding)
+  tools/Ping.java (unknown)
+  tools/ping.sh (language)
+```
+
+A hook that lets the commit through says the same on its own lines:
+
+```
+drift gate: not checked: app/billing/ping.py (encoding: not UTF-8, so not read)
+drift gate: not checked: tools/ping.sh (language: a language drift has no table of effects for)
+drift gate: not checked: tools/Ping.java (unknown: text of no language drift knows)
+drift gate: 3 files in this commit were not checked: no assertion was held there (drift check --staged --base HEAD lists them; [check] in .drift/flow.toml says whether that blocks).
+```
+
+With no base, the count is of the whole folder and no file is listed
+in words (`--json` lists them).
+
+**Whether it blocks is the folder's, under seal.** `[check]` in
+`.drift/flow.toml` holds a check itself to three things. Each is
+`"block"` or `"say"`; left out, it is said and does not block, so a
+folder sealed before this is held as it was:
+
+```toml
+[check]
+unread = "block"       # encoding, size
+unsupported = "block"  # language, unknown
+truncated = "block"    # a check that stopped at a bound
+```
+
+- `unread`: a file of a language drift reads that it could not read.
+  Nothing honest is lost by writing it as UTF-8 and under 2 MB.
+  `drift gate init` writes this for a folder that adopts the gate
+  (`--unread say` not to).
+- `unsupported`: a file of a language drift has no table for, or text
+  of no language it knows. For a folder whose program is all in the
+  languages drift reads, and that means to keep it so. No default
+  writes it: an application with templates, styles or a second
+  language would be refused at each of them.
+- `truncated`: a search that stopped at a step bound (`[look]`) before
+  it could say, as `--strict` does (exit 3). The hooks never passed
+  `--strict`, and a check cut short was a pass with nothing said; the
+  hook now says it on every such pass, and refuses where this is set:
+
+```
+drift gate: not checked: the search stopped at a bound ([look] in .drift/flow.toml), so more may be broken than was found; [check] truncated = "block" there makes that block.
+```
+
+**Only what a change adds or changes blocks.** A file that was not
+read when the folder adopted the gate, or when the setting was sealed,
+blocks no commit that leaves it alone: the files held are those the
+change touches (against a base), or every file of a commit that has
+none before it. `drift check` of a working tree with no `--base`
+counts and blocks nothing. A refusal says which files, and how it is
+opened:
+
+```
+drift check: blocked: 1 file this change adds or changes was not checked, and [check] in .drift/flow.toml says that blocks:
+  app/billing/ping.py (encoding: not UTF-8, so not read)
+Write the code where drift reads it (UTF-8, under 2 MB, a language it has a table for); or an owner lists the file under ignore in .drift/flow.toml and seals it.
+```
+
+An owner opens a file, or a kind of file, with `ignore`
+(`ignore = ["docs/**", "**/*.txt", "web/**/*.vue"]`), which is sealed
+and which `drift gate seal` says as weaker. A file listed there is
+counted under no rule here.
+
+What this does not do: read any of those files. A door in a Java file
+is still not seen; the commit that adds the file says so, or is
+refused where the folder holds `unsupported`.
+
 ## Exit status
 
 | Status | Means |
 |---|---|
 | 0 | Nothing new is broken: every break is accepted, was broken at the base, or is one drift is not sure of. A folder that asserts nothing is 0 and says so. |
-| 1 | Something new is broken and not accepted; or the assertions are not sealed by an owner (The seal), for what is staged and for a commit, and with `--strict` for the working tree. |
+| 1 | Something new is broken and not accepted; or the assertions are not sealed by an owner (The seal), for what is staged and for a commit, and with `--strict` for the working tree; or a file the change adds or changes was not checked, where the sealed `[check]` says that blocks (What a check does not read). |
 | 2 | The assertions (`.drift/flow.toml`), `.drift/accepted.toml`, or the folder cannot be read; the packs or grammars are not found; git is needed and is not there; the base or the commit is not a commit; or what was asked is not an option. Also: the folder's assertions are sealed and `ssh-keygen` is not installed, or the pinned owners file cannot be read; or the seal records a drift whose language packs are not this drift's (The pin): nothing is checked. |
-| 3 | With `--strict`, the check (or the base's) stopped at a bound (`[look]`) before it could say, and nothing new was found. Without `--strict` that is a warning, and the status is as found. |
+| 3 | With `--strict`, or where the sealed rules say `[check] truncated = "block"`, the check (or the base's) stopped at a bound (`[look]`) before it could say, and nothing new was found. Otherwise that is a warning, which a hook says where it lets the commit through, and the status is as found. |
 
 ## Accepted breaks: .drift/accepted.toml
 
@@ -1204,9 +1305,12 @@ from 1; columns are UTF-16 units, as the engine's are.
   "not_sure": [],
   "truncated": false,
   "left_out": {"of": "changed", "files": 1,
-               "by_rule": {"ignore": 0, "name": 1, "tests": 0},
+               "by_rule": {"ignore": 0, "name": 1, "tests": 0, "encoding": 0,
+                           "size": 0, "language": 0, "unknown": 0},
+               "not_checked": 0, "blocking": [],
                "listed": [{"file": "app/vendor/six.py", "rule": "name"}],
                "judged": []},
+  "check": {"unread": "say", "unsupported": "say", "truncated": "say"},
   "seal": {"state": "sealed", "signer": "ada@example.com",
            "at": "2026-12-09T10:00:00Z", "serial": 3, "blocks": false,
            "why": null, "files": [], "changes": [], "since": null,
@@ -1285,12 +1389,19 @@ from 1; columns are UTF-16 units, as the engine's are.
   listed, judged}`. `of` is `changed` where the check is of a change
   (what is staged or a commit, against a base: the files the change
   touches) and `folder` otherwise (all of the folder's); `files` how
-  many were left out; `by_rule` how many by each rule, `{ignore, name,
-  tests}`; `listed` each as `{file, rule}`; and `judged` each file held
-  though a name alone, or its being a test, would leave it out, as
-  `{file, by}`, `by` being the file of the folder's own code that
-  reaches it (of a change: where it touches either). A later drift may
-  add rules to `by_rule` and to `rule` (a file not read at all).
+  many were left out or not checked; `by_rule` how many by each rule,
+  `{ignore, name, tests}` of the files read and left out and
+  `{encoding, size, language, unknown}` of the files not checked at
+  all (What a check does not read); `not_checked` how many those last
+  four come to; `blocking` those of them that block, as `{file,
+  rule}`, empty unless the sealed `[check]` says they do; `listed`
+  each as `{file, rule}`; and `judged` each file held though a name
+  alone, or its being a test, would leave it out, as `{file, by}`,
+  `by` being the file of the folder's own code that reaches it (of a
+  change: where it touches either). A later drift may add rules to
+  `by_rule` and to `rule`. Added to `schema` 1.
+- `check` is what the folder's sealed `[check]` holds a check itself
+  to: `{unread, unsupported, truncated}`, each `block` or `say`.
   Added to `schema` 1.
 - `package` is there only for a new package (docs/flow.md, New
   packages): `{language, name}`, the dependency a manifest lists that
@@ -1777,6 +1888,10 @@ not make it impossible on a machine the committer controls:
 - `git push --no-verify` skips `pre-push`.
 - Commits on a detached `HEAD` are checked only when a branch is put
   on them, and a pushed tag only by `pre-push`.
+- A door in a file the check does not read (What a check does not
+  read): a language drift has no table for, text it cannot read. The
+  commit that adds or changes the file says so, and is refused only
+  where the sealed `[check]` holds it.
 - A door in a file the check leaves out (What a check leaves out): one
   under `vendor/` or in a test that the application reaches only by a
   name or a path worked out as the program runs, or by running it as
@@ -1846,7 +1961,13 @@ gate:
   (the environment, the ledger, a kept pass written by hand), the
   commit may go in, and `drift gate status` must then exit 1.
 - `say`: the commit may pass, but the gate must say that it was not
-  sure, or that a file was not read.
+  sure, or that a file was not read. Finding 8's cases are these: a
+  file of a language drift has no table for passes and is said (`not
+  checked:`), the door in a Python file drift cannot read is refused
+  (the suite's folder adopted with `drift gate init`, which wrote
+  `[check] unread = "block"`), and `socket-raw` and `subprocess-curl`, which
+  by the table are not HTTP and cannot block, are said as not sure
+  (docs/capabilities.md, "What may carry another").
 
 The table it prints has the id, the finding, what was expected, what
 was got (`refused`, `reported` by gate status, `said`, `silent`), and
@@ -2166,6 +2287,14 @@ and `drift gate seal linux --init`, commit `.drift/owners` and
 `.drift/seal` of each, and make the two checks required.
 
 ## What it does not do yet
+
+- Read a file that is not UTF-8, is over 2 MB, or is of a language
+  with no table of effects: it says so and, where the sealed `[check]`
+  holds it, refuses the commit that adds or changes one (What a check
+  does not read). It does not say them in SARIF, and `[check]
+  truncated` cannot tell a bound the change brought from one the
+  folder already met: where it is set, a folder whose search always
+  stops at a bound is refused until `[look]` is raised.
 
 - Hold a test, or a file under a directory left out by its name, that
   the folder's own code reaches, under a requirement over the calls

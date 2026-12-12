@@ -198,3 +198,28 @@ fn the_gate_is_asked_of_the_working_tree_against_head_as_json() {
         ["check", "/r", "--base", "HEAD", "--format", "json"]
     );
 }
+
+#[test]
+fn a_file_not_checked_that_the_sealed_rules_hold_refuses_a_commit_too() {
+    let said = report(1, REQUIREMENT, "[]", "null").replacen(
+        r#""truncated": false,"#,
+        r#""truncated": false, "left_out": {"of": "folder", "files": 1, "not_checked": 1,
+ "blocking": [{"file": "app/billing/ping.py", "rule": "encoding"}], "listed": [], "judged": []},"#,
+        1,
+    );
+    let Gate::Refused(reasons) = gate(1, &said, "") else {
+        panic!("not refused");
+    };
+    assert_eq!(reasons.len(), 1);
+    assert_eq!(reasons[0].file.as_deref(), Some("app/billing/ping.py"));
+    assert!(reasons[0].said.starts_with("Not checked (encoding)"));
+}
+
+#[test]
+fn a_check_cut_short_that_the_sealed_rules_hold_refuses_a_commit_too() {
+    let Gate::Refused(reasons) = gate(3, &report(3, REQUIREMENT, "[]", "null"), "") else {
+        panic!("not refused");
+    };
+    assert_eq!(reasons.len(), 1);
+    assert!(reasons[0].said.starts_with("The check stopped at a bound"));
+}

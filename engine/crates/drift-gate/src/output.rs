@@ -75,6 +75,46 @@ pub struct LeftOut {
     /// file of the folder's own code that reaches it: of a change,
     /// where it touches either.
     pub judged: Vec<(String, String)>,
+    /// Of the files not checked (the rules [`NOT_CHECKED`]), those
+    /// that block: a change adds or changes them, and the folder's
+    /// sealed `[check]` says such a file blocks.
+    pub blocking: Vec<(String, String)>,
+}
+
+/// The rules of a file that was not checked at all, each with what is
+/// said of one file and of how many (docs/gate.md, What a check does
+/// not read): the rest of the rules are of files read and left out.
+pub const NOT_CHECKED: [(&str, &str, &str); 4] = [
+    (
+        "encoding",
+        "not UTF-8, so not read",
+        "not UTF-8, so not read",
+    ),
+    ("size", "over 2 MB, so not read", "over 2 MB, so not read"),
+    (
+        "language",
+        "a language drift has no table of effects for",
+        "of a language drift has no table of effects for",
+    ),
+    (
+        "unknown",
+        "text of no language drift knows",
+        "text of no language drift knows",
+    ),
+];
+
+/// Whether `rule` is one of a file that was not checked at all.
+#[must_use]
+pub fn not_checked_rule(rule: &str) -> bool {
+    NOT_CHECKED.iter().any(|(word, _, _)| *word == rule)
+}
+
+/// "1 file" or "n files".
+fn files_said(count: usize) -> String {
+    match count {
+        1 => "1 file".to_string(),
+        n => format!("{n} files"),
+    }
 }
 
 /// How many of the files left out are listed in words.
@@ -113,7 +153,80 @@ impl LeftOut {
             },
             files,
             judged,
+            blocking: Vec::new(),
         }
+    }
+
+    /// The files read and left out of what was held: by `ignore`, by
+    /// a name, as tests.
+    fn left(&self) -> Vec<&(String, String)> {
+        self.files
+            .iter()
+            .filter(|(_, rule)| !not_checked_rule(rule))
+            .collect()
+    }
+
+    /// The files that were not checked at all, with why.
+    #[must_use]
+    pub fn not_checked(&self) -> Vec<&(String, String)> {
+        self.files
+            .iter()
+            .filter(|(_, rule)| not_checked_rule(rule))
+            .collect()
+    }
+
+    /// Marks what blocks of the files not checked: those unreadable
+    /// (`encoding`, `size`) where `unread`, and those drift has no
+    /// table for (`language`, `unknown`) where `unsupported`; of
+    /// `only`, where it is given: the files of the change, where the
+    /// list is of more. Asked only of a check of a change: what was
+    /// there before is not the change's.
+    pub fn hold(&mut self, unread: bool, unsupported: bool, only: Option<&[String]>) {
+        self.blocking = self
+            .files
+            .iter()
+            .filter(|(file, _)| only.is_none_or(|only| only.contains(file)))
+            .filter(|(_, rule)| match rule.as_str() {
+                "encoding" | "size" => unread,
+                "language" | "unknown" => unsupported,
+                _ => false,
+            })
+            .cloned()
+            .collect();
+    }
+
+    /// What says the files not checked block, or nothing where none
+    /// does.
+    #[must_use]
+    pub fn blocked_said(&self) -> String {
+        if self.blocking.is_empty() {
+            return String::new();
+        }
+        let mut text = format!(
+            "drift check: blocked: {} this change adds or changes {} not checked, and [check] \
+             in .drift/flow.toml says that blocks:\n",
+            files_said(self.blocking.len()),
+            if self.blocking.len() == 1 {
+                "was"
+            } else {
+                "were"
+            },
+        );
+        for (file, rule) in self.blocking.iter().take(MOST_LEFT_OUT) {
+            let _ = writeln!(text, "  {file} ({rule}: {})", rule_said(rule));
+        }
+        if self.blocking.len() > MOST_LEFT_OUT {
+            let _ = writeln!(
+                text,
+                "  and {} more (--json lists them)",
+                self.blocking.len() - MOST_LEFT_OUT
+            );
+        }
+        text.push_str(
+            "Write the code where drift reads it (UTF-8, under 2 MB, a language it has a table \
+             for); or an owner lists the file under ignore in .drift/flow.toml and seals it.\n",
+        );
+        text
     }
 
     fn count(&self, rule: &str) -> usize {
@@ -131,7 +244,13 @@ impl LeftOut {
                 "ignore": self.count("ignore"),
                 "name": self.count("name"),
                 "tests": self.count("tests"),
+                "encoding": self.count("encoding"),
+                "size": self.count("size"),
+                "language": self.count("language"),
+                "unknown": self.count("unknown"),
             },
+            "not_checked": self.not_checked().len(),
+            "blocking": self.blocking.iter().map(|(file, rule)| json!({"file": file, "rule": rule})).collect::<Vec<Value>>(),
             "listed": self.files.iter().map(|(file, rule)| json!({"file": file, "rule": rule})).collect::<Vec<Value>>(),
             "judged": self.judged.iter().map(|(file, by)| json!({"file": file, "by": by})).collect::<Vec<Value>>(),
         })
@@ -141,7 +260,53 @@ impl LeftOut {
     /// counts, and of a change each file, the first few.
     #[must_use]
     pub fn text(&self) -> String {
-        if self.files.is_empty() {
+        let mut text = self.left_text();
+        text.push_str(&self.not_checked_text());
+        text
+    }
+
+    /// The files not checked at all, in words: one line of counts,
+    /// and of a change each file, the first few.
+    fn not_checked_text(&self) -> String {
+        let files = self.not_checked();
+        if files.is_empty() {
+            return String::new();
+        }
+        let mut rules = Vec::new();
+        for (rule, _, many) in NOT_CHECKED {
+            let count = self.count(rule);
+            if count > 0 {
+                rules.push(format!("{count} {many}"));
+            }
+        }
+        let of = if self.of == "changed" {
+            "this change touches"
+        } else {
+            "of the folder"
+        };
+        let mut text = format!(
+            "Not checked: {} {of} ({}).\n",
+            files_said(files.len()),
+            rules.join("; ")
+        );
+        if self.of == "changed" {
+            for (file, rule) in files.iter().take(MOST_LEFT_OUT) {
+                let _ = writeln!(text, "  {file} ({rule})");
+            }
+            if files.len() > MOST_LEFT_OUT {
+                let _ = writeln!(
+                    text,
+                    "  and {} more (--json lists them)",
+                    files.len() - MOST_LEFT_OUT
+                );
+            }
+        }
+        text
+    }
+
+    fn left_text(&self) -> String {
+        let files = self.left();
+        if files.is_empty() {
             return String::new();
         }
         let mut rules = Vec::new();
@@ -168,28 +333,94 @@ impl LeftOut {
         };
         let mut text = format!(
             "Left out of this check: {} {} {of} ({}).\n",
-            self.files.len(),
-            if self.files.len() == 1 {
-                "file"
-            } else {
-                "files"
-            },
+            files.len(),
+            if files.len() == 1 { "file" } else { "files" },
             rules.join("; ")
         );
         if self.of == "changed" {
-            for (file, rule) in self.files.iter().take(MOST_LEFT_OUT) {
+            for (file, rule) in files.iter().take(MOST_LEFT_OUT) {
                 let _ = writeln!(text, "  {file} ({rule})");
             }
-            if self.files.len() > MOST_LEFT_OUT {
+            if files.len() > MOST_LEFT_OUT {
                 let _ = writeln!(
                     text,
                     "  and {} more (--json lists them)",
-                    self.files.len() - MOST_LEFT_OUT
+                    files.len() - MOST_LEFT_OUT
                 );
             }
         }
         text
     }
+
+    /// What a hook says of the files not checked, of a change it
+    /// lets through: a line for each that drift would have read or
+    /// has no table for, one line for the text of no language it
+    /// knows, and one that counts them.
+    fn passed(&self) -> String {
+        let files = self.not_checked();
+        if self.of != "changed" || files.is_empty() {
+            return String::new();
+        }
+        let mut text = String::new();
+        type Files<'a> = Vec<&'a (String, String)>;
+        let (unknown, told): (Files<'_>, Files<'_>) =
+            files.into_iter().partition(|(_, rule)| rule == "unknown");
+        let count = unknown.len() + told.len();
+        for (file, rule) in told.iter().take(MOST_LEFT_OUT) {
+            let _ = writeln!(
+                text,
+                "drift gate: not checked: {file} ({rule}: {})",
+                rule_said(rule)
+            );
+        }
+        if told.len() > MOST_LEFT_OUT {
+            let _ = writeln!(
+                text,
+                "drift gate: not checked: and {} more",
+                told.len() - MOST_LEFT_OUT
+            );
+        }
+        if !unknown.is_empty() {
+            let names: Vec<&str> = unknown
+                .iter()
+                .take(MOST_LEFT_OUT)
+                .map(|(file, _)| file.as_str())
+                .collect();
+            let _ = writeln!(
+                text,
+                "drift gate: not checked: {} (unknown: {}){}",
+                names.join(", "),
+                rule_said("unknown"),
+                if unknown.len() > MOST_LEFT_OUT {
+                    format!(", and {} more", unknown.len() - MOST_LEFT_OUT)
+                } else {
+                    String::new()
+                }
+            );
+        }
+        let _ = writeln!(
+            text,
+            "drift gate: {} in this commit {} not checked: no assertion was held there \
+             (drift check --staged --base HEAD lists them; [check] in .drift/flow.toml says \
+             whether that blocks).",
+            files_said(count),
+            if count == 1 { "was" } else { "were" },
+        );
+        text
+    }
+}
+
+/// What is said of one file not checked by `rule`.
+fn rule_said(rule: &str) -> &'static str {
+    NOT_CHECKED
+        .iter()
+        .find(|(word, _, _)| *word == rule)
+        .map_or("not checked", |(_, one, _)| one)
+}
+
+/// `block` or `say`, as `[check]` writes it.
+fn held_word(held: Option<bool>) -> &'static str {
+    if held == Some(true) { "block" } else { "say" }
 }
 
 /// What a check found, ready to be said.
@@ -227,6 +458,8 @@ pub struct Report {
     pub notes: Vec<String>,
     /// What the check left out, where it read anything.
     pub left_out: Option<LeftOut>,
+    /// What the folder's sealed `[check]` holds a check itself to.
+    pub holds: drift_flow::Holds,
     /// The exit status.
     pub exit: i32,
     /// How the seal over the assertions stands (docs/gate.md, The
@@ -348,25 +581,29 @@ impl Report {
         // What the change touches that was not held: a pass says
         // what it passed over.
         if let Some(left_out) = self.left_out.as_ref().filter(|left| left.of == "changed") {
-            for (file, rule) in left_out.files.iter().take(MOST_LEFT_OUT) {
+            let files = left_out.left();
+            for (file, rule) in files.iter().take(MOST_LEFT_OUT) {
                 let _ = writeln!(text, "drift gate: left out: {file} ({rule})");
             }
-            if !left_out.files.is_empty() {
+            if !files.is_empty() {
                 let _ = writeln!(
                     text,
                     "drift gate: {} this change touches {} left out of the check \
                      (drift check --staged --base HEAD says by which rule).",
-                    match left_out.files.len() {
-                        1 => "1 file".to_string(),
-                        n => format!("{n} files"),
-                    },
-                    if left_out.files.len() == 1 {
-                        "was"
-                    } else {
-                        "were"
-                    },
+                    files_said(files.len()),
+                    if files.len() == 1 { "was" } else { "were" },
                 );
             }
+            // What was not checked at all.
+            text.push_str(&left_out.passed());
+        }
+        if self.truncated {
+            let _ = writeln!(
+                text,
+                "drift gate: not checked: the search stopped at a bound ([look] in \
+                 .drift/flow.toml), so more may be broken than was found; [check] truncated = \
+                 \"block\" there makes that block."
+            );
         }
         let counted = match (new.len(), waiting.len()) {
             (unsure, 0) => format!("{unsure} not sure"),
@@ -712,6 +949,21 @@ impl Report {
                 "drift check: blocked: the assertions are not sealed by an owner (above)."
             );
         }
+        if let Some(left_out) = &self.left_out {
+            text.push_str(&left_out.blocked_said());
+        }
+        if self.exit == crate::EXIT_TRUNCATED {
+            let _ = writeln!(
+                text,
+                "drift check: blocked: the check stopped at a bound before it could say \
+                 ([look] in .drift/flow.toml), and {} says that blocks.",
+                if self.holds.truncated == Some(true) {
+                    "[check] truncated = \"block\" there"
+                } else {
+                    "--strict"
+                }
+            );
+        }
         if !blocking.is_empty() {
             let _ = writeln!(text, "{INSTRUCTION}");
         }
@@ -746,6 +998,11 @@ impl Report {
             "not_sure": self.not_sure,
             "truncated": self.truncated,
             "left_out": self.left_out.as_ref().map(LeftOut::json),
+            "check": {
+                "unread": held_word(self.holds.unread),
+                "unsupported": held_word(self.holds.unsupported),
+                "truncated": held_word(self.holds.truncated),
+            },
             "seal": self.seal.json(),
             "packs": self.packs.json(),
             "problems": self.problems,

@@ -54,6 +54,7 @@
 pub mod accepted;
 mod ask;
 mod capability;
+mod carry;
 mod catalog;
 mod catalogs;
 mod census;
@@ -86,6 +87,7 @@ mod shape;
 mod summary;
 mod unclaimed;
 mod unconfirmed;
+mod unread;
 mod value;
 mod ways;
 
@@ -93,7 +95,8 @@ pub use ask::{Asked, AskedOf, ask, function_at, function_named};
 pub use capability::{
     CAPABILITIES_FILE, Capabilities, Capability, CapabilityEntry, CarriedBy, USUAL_WEIGHT,
 };
-pub use catalog::{By, Catalog, Defined, Project, Requirement, Rule, names, names_rule};
+pub use carry::may_carry;
+pub use catalog::{By, Catalog, Defined, Holds, Project, Requirement, Rule, names, names_rule};
 pub use catalogs::Catalogs;
 pub use census::{
     Callee, Caller, Census, Direct, Family, Proposal, SANCTIONED, Way, WayKind, census,
@@ -154,6 +157,7 @@ pub use unclaimed::{Claimable, FirstCall, Reaches, Unclaimed, unclaimed_packages
 pub use unconfirmed::{
     ToConfirm, ToConfirmEffect, confirm_command, unconfirmed_in_lock, unconfirmed_packages,
 };
+pub use unread::{Looked, NotRead, SNIFFED, not_read};
 pub use ways::{
     CapabilityCensus, CapabilityWay, CapabilityWays, MentionSeen, ViaFrom, ViaGroup, WayPackage,
     WaySite, WaysPage, capability_census, capability_census_of,

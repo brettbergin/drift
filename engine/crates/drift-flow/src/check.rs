@@ -152,6 +152,19 @@ impl Broken {
                 self.requirement
             );
         }
+        // Before the requirement's own message, which says what to
+        // do about a call that is the capability: this one may be.
+        if let Breaks::Capability(carrying) = &self.breaks
+            && carrying.may()
+        {
+            return format!(
+                "{}: {} may be {} here, outside {}: drift cannot tell",
+                self.requirement,
+                carrying.shown,
+                carrying.capability,
+                carrying.only_in.join(" and ")
+            );
+        }
         if let Some(message) = &self.message {
             return format!("{}: {message}", self.requirement);
         }

@@ -236,6 +236,13 @@ On the Mac and Linux both (what each part does is in docs/flow.md,
 
 ## What it will not do
 
+- **Pass over a file without saying so.** A file a change touches
+  that no assertion was held in (not UTF-8, too large, of a language
+  drift has no table for, text of no language it knows) is counted
+  and named by the check and by the hook, and blocks where the
+  folder's sealed `[check]` says so (docs/gate.md, What a check does
+  not read). It is still not read.
+
 - **Block on a guess.** A gate that blocks on a false path is turned
   off. Only Here is exact: a call of a name is there or it is not. A
   path assertion blocks only on paths drift would show at full trust;

@@ -68,6 +68,11 @@ unless the folder says otherwise: a commit that adds a dependency
 manifest. Record what the manifests list with drift capabilities sync
 (and drift capabilities record NAME --none for one installed nowhere).
 
+And [check] unread = \"block\", unless the folder says otherwise: a
+commit that adds or changes a file of a language drift reads that it
+cannot read (not UTF-8, over 2 MB) is refused; what is there today is
+left alone (docs/gate.md, What a check does not read).
+
 And it lists in ignore each directory called node_modules, vendor,
 third_party or thirdparty the folder has today (\"vendor/**\"), so that
 what is left out as someone else's code is what an owner sealed: a
@@ -88,6 +93,9 @@ code reaches it (docs/gate.md, What a check leaves out).
                         whether a dependency the lock does not record
                         blocks a commit (default: block, unless the
                         folder says)
+  --unread block|say    whether a file drift cannot read, added or
+                        changed by a commit, blocks it (default: block,
+                        unless the folder says)
   --dry-run             write nothing; show what would be written
   --all                 list every way (the first 10 of a family are)
   --json                the census, and what was chosen, as JSON
@@ -114,6 +122,10 @@ pub struct Options {
     /// `--unrecorded`: whether a dependency the lock does not record
     /// blocks (true), or not; None, as the folder says, else it does.
     pub unrecorded: Option<bool>,
+    /// `--unread`: whether a file drift cannot read that a commit adds
+    /// or changes blocks (true), or is only said; None, as the folder
+    /// says, else it blocks.
+    pub unread: Option<bool>,
     /// `--dry-run`.
     pub dry_run: bool,
     /// `--all`.
@@ -150,6 +162,15 @@ impl Options {
                         "allow" => Some(false),
                         other => {
                             return Err(format!("--unrecorded is block or allow, not {other:?}"));
+                        }
+                    };
+                }
+                "--unread" => {
+                    options.unread = match value("--unread")?.as_str() {
+                        "block" => Some(true),
+                        "say" => Some(false),
+                        other => {
+                            return Err(format!("--unread is block or say, not {other:?}"));
                         }
                     };
                 }
@@ -800,6 +821,26 @@ pub fn run_init(
     let unrecorded = options.unrecorded.or(said_unrecorded).unwrap_or(true);
     let switch = (said_unrecorded != Some(unrecorded) && (unrecorded || said_unrecorded.is_some()))
         .then_some(unrecorded);
+    // Whether a file drift cannot read blocks the commit that adds or
+    // changes it: as asked, else as the folder says, else it does.
+    // Written where the folder says nothing and it is to block, or
+    // where what was asked is not what the folder says.
+    let said_now = fs::read_to_string(folder.join(ASSERTIONS))
+        .ok()
+        .and_then(|text| drift_flow::Project::parse(&text).ok());
+    let said_unread = said_now.as_ref().and_then(|project| project.holds().unread);
+    let unread = options.unread.or(said_unread).unwrap_or(true);
+    // Only where the folder is held to something: a check of a folder
+    // that asserts nothing reads nothing, and holds nothing by this.
+    let held_to_something = unrecorded
+        || !options.choose.is_empty()
+        || !options.capabilities.is_empty()
+        || said_now
+            .as_ref()
+            .is_some_and(|project| !project.requirements().is_empty());
+    let unread_switch =
+        (held_to_something && said_unread != Some(unread) && (unread || said_unread.is_some()))
+            .then_some(unread);
     // The directories kept for someone else's code that the folder
     // has today, each listed in `ignore` so that the exemption is one
     // an owner seals: after this, only what is listed stays out of a
@@ -958,6 +999,10 @@ pub fn run_init(
     if let (Some(block), true) = (switch, switch_written) {
         edits.push(json!({"op": "unrecorded", "block": block}));
     }
+    let unread_written = unread_switch.is_some() && !options.dry_run;
+    if let (Some(block), true) = (unread_switch, unread_written) {
+        edits.push(json!({"op": "check", "key": "unread", "block": block}));
+    }
     let kept_written = !kept.is_empty() && !options.dry_run;
     if kept_written {
         edits.extend(
@@ -1008,9 +1053,11 @@ pub fn run_init(
             "written": write_it,
             "new_packages": if unrecorded { "block" } else { "allow" },
             "new_packages_written": switch_written,
+            "unread": if unread { "block" } else { "say" },
+            "unread_written": unread_written,
             "ignore": kept,
             "ignore_written": kept_written,
-            "waits_for_seal": ((write_it && !proposals.is_empty()) || switch_written || kept_written)
+            "waits_for_seal": ((write_it && !proposals.is_empty()) || switch_written || unread_written || kept_written)
                 && sealing,
         });
         let text = serde_json::to_string_pretty(&report).unwrap_or_default();
@@ -1093,6 +1140,32 @@ pub fn run_init(
             .map_err(said)?;
         }
     }
+    if let Some(block) = unread_switch {
+        if unread_written && block {
+            writeln!(
+                out,
+                "\ndrift gate init: wrote [check] unread = \"block\" to {ASSERTIONS}: a commit \
+                 that adds or changes a file of a language drift reads, and that it cannot read \
+                 (not UTF-8, over 2 MB), is refused. What is there today is left alone; an owner \
+                 lists a file that need not be read under ignore."
+            )
+            .map_err(said)?;
+        } else if unread_written {
+            writeln!(
+                out,
+                "\ndrift gate init: took [check] unread out of {ASSERTIONS}: a file drift cannot \
+                 read is said, and blocks nothing."
+            )
+            .map_err(said)?;
+        } else {
+            writeln!(
+                out,
+                "\nWould be written to {ASSERTIONS}: [check] unread = \"{}\"",
+                if block { "block" } else { "say" }
+            )
+            .map_err(said)?;
+        }
+    }
     if !kept.is_empty() {
         writeln!(
             out,
@@ -1113,7 +1186,7 @@ pub fn run_init(
         .map_err(said)?;
     }
     writeln!(out, "\n{last}").map_err(said)?;
-    if (write_it && !proposals.is_empty()) || switch_written || kept_written {
+    if (write_it && !proposals.is_empty()) || switch_written || unread_written || kept_written {
         // What is next: the change counts once sealed, where the
         // folder's assertions are; and it is held where the gate is in.
         if sealing {

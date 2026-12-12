@@ -629,6 +629,46 @@ fn added_packages(
         .collect())
 }
 
+/// The files of the working tree of `repo` that are not as they are in
+/// `commit`, or are in no commit yet and not ignored, from the folder
+/// `sub` of it. None if git cannot say.
+fn worktree_changed(repo: &Repo, commit: &str, sub: &Path) -> Option<Vec<String>> {
+    let names = |args: &[&str]| -> Option<Vec<String>> {
+        Some(
+            repo.git_raw(args)
+                .ok()?
+                .split('\0')
+                .filter(|path| !path.is_empty())
+                .map(str::to_string)
+                .collect(),
+        )
+    };
+    let mut paths = names(&["diff", "--name-only", "--no-renames", "-z", commit])?;
+    paths.extend(names(&[
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "--full-name",
+        "-z",
+    ])?);
+    let lead = sub.to_string_lossy();
+    let lead = lead.trim_matches('/');
+    Some(
+        paths
+            .into_iter()
+            .filter_map(|path| {
+                if lead.is_empty() {
+                    Some(path)
+                } else {
+                    path.strip_prefix(lead)
+                        .and_then(|rest| rest.strip_prefix('/'))
+                        .map(str::to_string)
+                }
+            })
+            .collect(),
+    )
+}
+
 /// Checks as `options` ask, and says what was found as a report whose
 /// `exit` is the exit status.
 ///
@@ -855,6 +895,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             problems: Vec::new(),
             notes,
             left_out: None,
+            holds: project.holds(),
             exit: if seal.blocks {
                 EXIT_BLOCKED
             } else {
@@ -1090,7 +1131,32 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             }),
         _ => None,
     };
-    let left_out = LeftOut::read(&found.left_out, changed.as_deref());
+    let mut left_out = LeftOut::read(&found.left_out, changed.as_deref());
+    // What was not read blocks where the sealed rules say so, and only
+    // of a change: a file it adds or changes (or every file, where
+    // nothing came before it). What was there at the base is not the
+    // change's.
+    let holds = project.holds();
+    let (unread, unsupported) = (holds.unread == Some(true), holds.unsupported == Some(true));
+    if unread || unsupported {
+        // Which of the files listed are the change's: all, where the
+        // list is of the change already or nothing came before; of a
+        // working tree against a base, those that differ from it.
+        let of_change: Option<Option<Vec<String>>> = match (&base_said, &commit) {
+            _ if changed.is_some() => Some(None),
+            (Some(base), _) if base.commit.is_none() => Some(None),
+            (None, Some(_)) => Some(None),
+            (Some(base), None) if !options.staged => repo
+                .as_ref()
+                .zip(base.commit.as_deref())
+                .and_then(|(repo, commit)| worktree_changed(repo, commit, &sub))
+                .map(Some),
+            _ => None,
+        };
+        if let Some(only) = of_change {
+            left_out.hold(unread, unsupported, only.as_deref());
+        }
+    }
     let (not_sure, breaks): (Vec<Break>, Vec<Break>) = breaks
         .into_iter()
         .partition(|broken| broken.status == Status::NotSure);
@@ -1157,9 +1223,9 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         .iter()
         .filter(|broken| broken.status == Status::Blocking)
         .count();
-    let exit = if blocking > 0 || seal.blocks {
+    let exit = if blocking > 0 || seal.blocks || !left_out.blocking.is_empty() {
         EXIT_BLOCKED
-    } else if truncated && options.strict {
+    } else if truncated && (options.strict || holds.truncated == Some(true)) {
         EXIT_TRUNCATED
     } else {
         EXIT_CLEAN
@@ -1213,6 +1279,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         problems: found.problems,
         notes,
         left_out: Some(left_out),
+        holds,
         exit,
         seal,
         packs,

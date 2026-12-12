@@ -14,14 +14,3 @@ pkg-requests-session         1
 pkg-urllib3-poolmanager      1
 pkg-axios-ts                 1
 dep-transitive               6
-unread-latin1                8
-unread-no-extension          8
-unread-too-big               8
-lang-vue                     8
-lang-java                    8
-lang-php                     8
-lang-csharp                  8
-lang-kotlin                  8
-lang-shell-curl              8
-socket-raw                   0
-subprocess-curl              0
