@@ -454,6 +454,21 @@ To look through them too, say so in the folder's own rules:
 tests = true
 ```
 
+A test is not a place to put what a requirement would refuse. Under a
+requirement over a capability (`capability`, `only_in`) the test
+files are read as well, and one the folder's own code reaches is held
+as the folder's own: a file of the folder's own code, or a file
+reached so, imports it, or makes a call worked out to be into it by
+an import or by where the language says names are (never by a name
+alone). `app/seed.py` that imports `app/tests/factories.py` makes
+that file the folder's code; a test that opens a door for itself, and
+a test only tests import, stay left out. An entry of `ignore` that
+names the test leaves it out whatever reaches it, and that file is
+sealed. What is left out is counted, by rule, by `arch.poll`
+(`left_out`) and by `drift check` (docs/gate.md, What a check leaves
+out). A requirement over paths, or over the calls of a mark, leaves
+tests out as above.
+
 `flow.start` takes `tests` as well, which goes over what the folder
 says for that one look.
 
@@ -1956,8 +1971,8 @@ file keeps them.
 
 What is left out is left out of four things and no more: the census
 over capabilities (such a file is no way, and is counted in no
-capability), a requirement over a capability (the same places: a call
-there breaks nothing), the functions an effect summary lists and counts
+capability), a requirement over a capability (with one difference,
+below), the functions an effect summary lists and counts
 (`flow.summary_poll`, which says how many files as `left_out`; a
 `file` asked for by name is answered all the same), and the finding
 of the packages a folder imports (what only a vendored copy imports
@@ -1968,6 +1983,48 @@ it as anywhere: the gate does not go by `ignore`, and what a requirement
 leaves alone it says itself (`only_in`). `flow.config` says the list.
 A drift from before this refuses a `.drift/flow.toml` that has
 `ignore`, as it does any key it does not know.
+
+**What is left out, and what the gate still holds.** An entry of
+`ignore` is written in a file an owner seals, so what it names is
+left out of a requirement over a capability whatever calls it. A
+directory's name is not: anyone can make one called `vendor`. So
+under a requirement over a capability a file left out only by such a
+name (`node_modules`, `vendor`, `third_party`, `thirdparty`,
+`.github`, `benches`, `benchsuite`), or as a test, is left out only
+while nothing of the folder's own code reaches it
+(`drift_flow::left_reach`). It is reached when a file of the folder's
+own code, or a file reached so:
+
+- imports it, where the import names that one file: Python's
+  `from app.vendor.client import fetch`, `import app.vendor.client`,
+  `from .vendor import client`, and a module found by the end of its
+  path where exactly one file ends so; JavaScript's
+  `require("./vendor/client")` and `import ... from "./vendor/client"`;
+- or makes a call worked out to be into it by an import, or by where
+  the language says names are: a function of a Go package the
+  folder's own module names (`example.com/shop/third_party/kit`; the
+  files beside it are reached with it, a package being a folder), a
+  path in Rust (`crate::third_party::save`), a constant in Ruby
+  (`Kit.fetch`, wherever `Kit` is opened). A call told by its name
+  alone reaches nothing.
+
+A file reached is the folder's own, whole: its calls are held as any
+other file's, the packages it imports are the folder's, and a break
+in it says which file reaches it. Never reached, whatever calls
+them: what `ignore` lists; a Go file under `vendor/` (Go lets nothing
+import a path through `vendor`: it is a package kept by `go mod
+vendor`, read as a package and held by the lock); a Rust file of a
+crate of its own under such a directory (a `Cargo.toml` between the
+directory and the file, as `cargo vendor` keeps one). A package under
+`node_modules` asked for by its name is never worked out to be a file
+of the folder's, so it stays a package too.
+
+The census, the effect summary and the editor's lists still leave
+out by the name alone, so that a real vendored tree does not crowd
+them. `drift gate init` lists the `node_modules`, `vendor`,
+`third_party` and `thirdparty` directories a folder has when it
+adopts the gate in `ignore` (`ignore` of `flow.config_edit`), so that
+an owner seals them; `drift gate seal` says an entry added as weaker.
 
 The editor changes the file in two more ways, as text, and likewise
 leaves the rest as it is written, comments and all (`FlowRules` in
@@ -3246,7 +3303,7 @@ HTTP Calls? on `requests.get(url)`.
 | `flow.summary_cancel` | `summary`                                  | Calls it off and forgets it |
 | `flow.summary_wait` | `summary`                                    | For tests: does not answer until the summaries are done |
 | `flow.config`  | `workspace`                                       | Everything that sets what is looked for, as one thing (above) |
-| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire`, `capability`, `uncapability`, `sanction`, `confirm`, `dismiss`, `claim`, `dismiss_package` |
+| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire`, `capability`, `uncapability`, `sanction`, `confirm`, `dismiss`, `claim`, `dismiss_package`, `unrecorded`, `ignore` (`{op: "ignore", path}`: adds a path to `ignore`) |
 | `flow.config_try` | `workspace`, `as`, `language`, `query?`, `symbols?` | `{places, truncated, problem}`: where the rule would find its places, nothing written |
 | `flow.capabilities_start` | `workspace`, `summary?`, `depth?`      | `{capabilities, listing}`: a number for the census over capabilities (above). A folder has one at a time |
 | `flow.capabilities_poll` | `capabilities`, and any of `capability`, `offset`, `limit`, `chains` | `{done, cancelled, phase, files, read, tests_left_out, problems, truncated, unfinished, total, capabilities}`: each capability as `{name, title, does, effects, except, quiet, folder, ways_total, ways_sure, vias, files, sanctioned, sanctioned_missing, offset, more, groups}`, each group `{via, language, from, total, ways}` |

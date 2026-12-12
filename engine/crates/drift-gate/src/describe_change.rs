@@ -533,6 +533,48 @@ fn flow_changed(before: Option<&str>, after: Option<&str>, changes: &mut Changes
             );
         }
     }
+    // What is left out of every requirement over a capability,
+    // whatever reaches it; and what is held whatever it is called.
+    for (entries, others, added) in [
+        (is.ignore(), was.ignore(), true),
+        (was.ignore(), is.ignore(), false),
+    ] {
+        for entry in entries {
+            let entry = entry.trim();
+            if others.iter().any(|other| other.trim() == entry) {
+                continue;
+            }
+            let own = entry.strip_prefix('!').map(str::trim);
+            let (effect, said) = match (own, added) {
+                (None, true) => (
+                    Effect::Weaker,
+                    format!(
+                        "\"{entry}\" added to ignore: what is there is left out of every \
+                         requirement over a capability, whatever calls it"
+                    ),
+                ),
+                (None, false) => (
+                    Effect::Stronger,
+                    format!(
+                        "\"{entry}\" taken out of ignore: what is there is held where the \
+                         folder's own code reaches it"
+                    ),
+                ),
+                (Some(own), true) => (
+                    Effect::Stronger,
+                    format!("\"{own}\" said to be the folder's own (ignore): it is held"),
+                ),
+                (Some(own), false) => (
+                    Effect::Weaker,
+                    format!(
+                        "\"{own}\" no longer said to be the folder's own (ignore): it is left \
+                         out where a name leaves it out"
+                    ),
+                ),
+            };
+            changes.say(FLOW, effect, said);
+        }
+    }
     match (was.tests(), is.tests()) {
         (true, false) => changes.say(
             FLOW,
@@ -1181,6 +1223,23 @@ only_in = ["app/security/crypto.py"]
             one(RULES, &source),
             "source \"Queue\" (python) added (other)"
         );
+    }
+
+    #[test]
+    fn what_ignore_lists_is_said_weaker_when_added_and_stronger_when_taken_out() {
+        let ignored = format!("ignore = [\"vendor/**\"]\n{RULES}");
+        assert_eq!(
+            one(RULES, &ignored),
+            "\"vendor/**\" added to ignore: what is there is left out of every requirement \
+             over a capability, whatever calls it (weaker)"
+        );
+        assert!(one(&ignored, RULES).ends_with("(stronger)"));
+        let own = format!("ignore = [\"!app/vendor/**\"]\n{RULES}");
+        assert_eq!(
+            one(RULES, &own),
+            "\"app/vendor/**\" said to be the folder's own (ignore): it is held (stronger)"
+        );
+        assert!(one(&own, RULES).ends_with("(weaker)"));
     }
 
     #[test]

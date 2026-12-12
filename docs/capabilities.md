@@ -274,6 +274,19 @@ app/billing/sync.py:41  httpx.post(url, json=rows)
   use:    app.net.client.request, defined at app/net/client.py:18
 ```
 
+**Where it holds.** In the folder's own code. A file is left out
+only by a rule (docs/gate.md, What a check leaves out): what the
+sealed `.drift/flow.toml` lists in `ignore`, which is an owner's
+word; and a file under a directory called `vendor`, `node_modules`,
+`third_party`, `thirdparty`, `.github`, `benches` or `benchsuite`, or
+a test, only while nothing of the folder's own code imports it or
+calls into it. A door put under `app/vendor/` or `tests/` and
+imported from the application is the folder's code, and is refused as
+it would be anywhere. A package kept where its language keeps
+packages (Go's `vendor/`, a vendored crate, `node_modules` by name)
+stays a package, and is held by the lock. Every pass says how many
+files the change touches were left out, and by which rule.
+
 **What blocks, exactly.** Only a lookup blocks a commit. A call
 blocks where it breaks a requirement and drift found what it does in
 one of two places:

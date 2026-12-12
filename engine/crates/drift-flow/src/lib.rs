@@ -76,6 +76,7 @@ mod manifests;
 mod only;
 mod own;
 mod packages;
+mod reach;
 mod readers;
 mod resolve;
 mod review;
@@ -111,7 +112,7 @@ pub use graph::{
 pub use held::{Carrying, Holding, SanctionedWay, Unconfirmed, check_capabilities};
 pub use lasting::Lasting;
 pub use layout::{Layout, Said, Space, SpaceKind};
-pub use left::{KEPT_FOR_OTHERS, LISTED_LAST, Left, LeftIn};
+pub use left::{KEPT_FOR_OTHERS, LISTED_LAST, Left, LeftBy, LeftIn, TOOLING};
 pub use lock::{
     LOCK, LOCK_LAYOUT, LOCK_LAYOUT_BEFORE_CONFIRMED, Lock, LockChanges, Locked, LockedEffect,
     LockedHow, LockedName,
@@ -131,6 +132,7 @@ pub use packages::{
     PlaceRead, Source, Sources, Stale, Step, StepHow, Typed, UnrecordedCall, Used, UsedName,
     ValueOutline, locators, read as read_packages, read_recording as read_packages_recording,
 };
+pub use reach::left_reach;
 pub use readers::{Kept, Read, Readers};
 pub use review::{Review, Reviews, Verdict, shape};
 pub use shape::{

@@ -1279,12 +1279,18 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
         .cloned()
         .ok_or_else(|| bad_choice("the requirement was not written"))?;
     let taken = &found.taken;
+    let bounds = Bounds::default();
+    // As a check holds it: a file a name alone leaves out that the
+    // folder's own code reaches is the folder's (docs/flow.md, What
+    // is left out, and what the gate still holds).
+    let none = std::collections::BTreeSet::new();
+    let reach = drift_flow::left_reach(&taken.files, &taken.left, &none, &bounds);
+    let left = taken.left.clone().judging(none, reach);
     let holding = Holding {
         capabilities: &capabilities,
         packages: &taken.packages,
-        left: &taken.left,
+        left: &left,
     };
-    let bounds = Bounds::default();
     let checked = check_capabilities(
         &taken.files,
         std::slice::from_ref(&held),
