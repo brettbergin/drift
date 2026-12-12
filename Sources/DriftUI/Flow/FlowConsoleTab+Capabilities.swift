@@ -10,7 +10,9 @@ import DriftCore
 // Confirm or Dismiss; the packages waiting for a person to confirm what
 // drift read of them (only what a person confirmed blocks); and the
 // packages the folder uses, with Confirm, Unconfirm and Record in the
-// Lock; and what the manifests list that the lock does not record (Not
+// Lock (a package whose own files carry the constants of an algorithm or
+// a wire protocol says them under it, as evidence that never blocks);
+// and what the manifests list that the lock does not record (Not
 // Recorded), each with Record as None (docs/flow.md, New packages). What it says is `CapabilitiesConsole`, in DriftCore, in the
 // words drift for Linux uses; here it is drawn.
 
@@ -594,6 +596,8 @@ extension FlowConsoleTab {
             let detail = smallWrapping(Assertions.soft(one.detail), width: width)
             register(detail, "\(key).detail")
             let could = smallWrapping(one.couldSaid, width: width)
+            // The constants its files carry: evidence, never a block.
+            let evidence = one.evidence.map { smallWrapping($0, width: width) }
             let pick = NSPopUpButton(frame: .zero, pullsDown: false)
             pick.addItems(withTitles: one.could.map(\.said))
             pick.controlSize = .small
@@ -607,7 +611,7 @@ extension FlowConsoleTab {
             claim.isEnabled = !one.could.isEmpty
             let dismiss = button("Dismiss", "\(key).dismiss") { [weak self] in self?.decidePackage(one, capability: nil) }
             dismiss.toolTip = "Not any of these capabilities': never suggested for them again"
-            views.append(row([column([go, detail, could]), pick, claim, dismiss]))
+            views.append(row([column([go, detail, could] + evidence), pick, claim, dismiss]))
         }
         return views
     }
@@ -633,7 +637,7 @@ extension FlowConsoleTab {
             register(go, key)
             let detail = smallWrapping(Assertions.soft(one.detail), width: width)
             register(detail, "\(key).detail")
-            var lines: [NSView] = [go, detail]
+            var lines: [NSView] = [go, detail] + one.evidence.map { smallWrapping($0, width: width) }
             if !one.canConfirm {
                 lines.append(smallWrapping("Not in the lock as it is yet: run \(one.command)", width: width))
             }
@@ -779,7 +783,9 @@ extension FlowConsoleTab {
             register(title, "caps.package.\(index)")
             let detail = smallWrapping(one.detail)
             register(detail, "caps.package.\(index).detail")
-            var parts: [NSView] = [column([title, detail])]
+            // Next to what drift read: the constants its files carry, for
+            // the person who confirms it. Evidence never blocks.
+            var parts: [NSView] = [column([title, detail] + one.evidence.map { smallWrapping($0) })]
             if one.canConfirm {
                 let confirm = button("Confirm", "caps.package.\(index).confirm") { [weak self] in
                     self?.confirmPackage(one.name, language: one.language, confirm: true)

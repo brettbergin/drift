@@ -46,6 +46,15 @@ uses = '''
 (import_declaration) @skip
 '''
 
+# The kinds of node the grammar gives the language's literals: its
+# integers, and its strings with their quotes. A package's files are
+# looked through for the constants of algorithms and wire protocols
+# among these (packs/constants.toml; docs/flow.md, "Constants as
+# evidence").
+[literals]
+integers = ["int_literal"]
+strings = ["interpreted_string_literal", "raw_string_literal"]
+
 # Where data comes in.
 
 [[source]]

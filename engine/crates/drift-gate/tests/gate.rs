@@ -790,6 +790,50 @@ fn status_says_when_git_is_pointed_at_other_hooks() {
     );
 }
 
+/// What status tells you to run mends what it said. Found on a copy
+/// of a gated repository: its record named the hooks folder of the one
+/// it was copied from, `drift gate install` wrote the hooks and kept
+/// that record, and status still said the gate was not in place and to
+/// run `drift gate install`. The same comes of a `core.hooksPath` set
+/// after the gate was installed, as here. When it was installed, and
+/// what was there before it, stay as they were.
+#[test]
+fn installing_again_where_git_now_runs_hooks_puts_the_gate_back_in_place() {
+    let repo = gated(APP_CHECKED);
+    let record = || -> Value {
+        serde_json::from_str(&fs::read_to_string(repo.root().join(".git/drift/gate.json")).unwrap())
+            .unwrap()
+    };
+    let first = record();
+    let elsewhere = repo.top().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    repo.git(&["config", "core.hooksPath", &elsewhere.to_string_lossy()]);
+    let ran = repo.check(&["gate", "status"]);
+    assert_eq!(ran.code, 1, "{ran:?}");
+    assert!(ran.out.contains("drift gate install"), "{ran:?}");
+    // As it says.
+    let ran = repo.check(&["gate", "install"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(elsewhere.join("pre-commit").exists());
+    let ran = repo.check(&["gate", "status", "--json"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let status = ran.json();
+    assert_eq!(status["hooks_path"]["away"], json!(false), "{status}");
+    assert_eq!(status["ok"], json!(true), "{status}");
+    assert_eq!(
+        status["installed"]["hooks"],
+        json!(elsewhere.to_string_lossy())
+    );
+    let now = record();
+    for kept in ["at", "commit", "heads", "drift"] {
+        assert_eq!(now[kept], first[kept], "{kept}: {now}");
+    }
+    // And it holds there: a commit that breaks is refused.
+    repo.write("app.py", APP);
+    repo.git(&["add", "-A"]);
+    refused(&repo.try_git(&["commit", "-q", "-m", "skip the login"]));
+}
+
 #[test]
 fn a_gate_whose_program_is_gone_blocks_and_says_how_to_mend_it() {
     let repo = committed(APP_CHECKED);

@@ -220,11 +220,6 @@ fn waiting(root: &Path) -> Option<Vec<(String, Vec<String>)>> {
     Some(drift_flow::unconfirmed_in_lock(&lock, &capabilities))
 }
 
-fn same(one: &Path, other: &Path) -> bool {
-    let whole = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    whole(one) == whole(other)
-}
-
 /// The commits of the branch checked out, made since the gate was
 /// installed, that the ledger does not speak for: oldest first.
 fn unchecked(repo: &Repo, git_dir: &Path, installed: &Installed) -> Vec<Unchecked> {
@@ -267,7 +262,7 @@ fn look(repo: &Repo) -> Result<Status, String> {
         .filter(|set| !set.is_empty());
     let away = installed
         .as_ref()
-        .is_some_and(|installed| !same(Path::new(&installed.hooks), &hooks_dir));
+        .is_some_and(|installed| !install::same_folder(Path::new(&installed.hooks), &hooks_dir));
     let (unrecorded, unrecorded_blocks) = new_packages(repo.root());
     Ok(Status {
         root: repo.root().to_path_buf(),

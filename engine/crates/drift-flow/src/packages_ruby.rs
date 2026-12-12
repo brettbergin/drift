@@ -1193,6 +1193,10 @@ struct GemRead {
     bytes: u64,
     cut: Option<String>,
     dropped: usize,
+    /// What its files write of the constants of algorithms and wire
+    /// protocols, enough to count.
+    #[serde(default)]
+    constants: Vec<crate::constants::Evidence>,
 }
 
 impl GemRead {
@@ -2704,6 +2708,7 @@ fn read_gem(
         return None;
     }
     let mut read = build(&sources, &read_all.files, &asked.bounds);
+    read.constants = super::evidence_of(readers, &read_all.files);
     // What its C extension defines, which the cheap pass read.
     if let Held::Folder(dir) = &located.held {
         read.in_c = opened(dir, &asked.bounds, asked.lasting.as_ref()).in_c;
@@ -3642,6 +3647,11 @@ fn read(
                 cut: None,
                 dropped: 0,
                 confirmed: locked.confirmed.clone(),
+                // Of what was read now, where a name the lock does not
+                // have had it read.
+                constants: installed
+                    .map(|live| live.read.constants.clone())
+                    .unwrap_or_default(),
             });
             continue;
         }
@@ -3713,6 +3723,7 @@ fn read(
             cut: None,
             dropped: 0,
             confirmed: Vec::new(),
+            constants: Vec::new(),
         });
     }
 }
@@ -3746,6 +3757,7 @@ fn used_live(
         cut: found.read.cut.clone(),
         dropped: found.read.dropped,
         confirmed: Vec::new(),
+        constants: found.read.constants.clone(),
     }
 }
 

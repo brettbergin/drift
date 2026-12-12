@@ -708,7 +708,21 @@ fn unclaimed_said(one: &Value) -> String {
         })
         .collect();
     let _ = write!(said, "\n    could be: {}", could.join(", "));
+    evidence_said(&mut said, one);
     said
+}
+
+/// The constants of an algorithm or a wire protocol a package's own
+/// files carry, a line each: evidence for a person, never a block.
+fn evidence_said(said: &mut String, one: &Value) {
+    for evidence in each(&one["constants"]) {
+        let _ = write!(
+            said,
+            "\n    evidence for {}: {}",
+            word(&evidence["capability"]),
+            word(&evidence["said"])
+        );
+    }
 }
 
 /// The packages the census suggests claiming, where there are some.
@@ -1852,6 +1866,7 @@ fn unconfirmed_said(one: &Value) -> String {
     if !confirmed.is_empty() {
         let _ = write!(said, "\n    confirmed already: {}", confirmed.join(", "));
     }
+    evidence_said(&mut said, one);
     if one["first"].is_object() {
         let _ = write!(
             said,
@@ -2475,6 +2490,60 @@ mod tests {
         assert!(
             text.contains("drift capabilities claim pg database"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn the_constants_a_package_carries_are_said_as_evidence() {
+        let evidence = json!([{
+            "set": "SHA-256 round constants", "capability": "hashing",
+            "found": 64, "needed": 16, "of": 64, "file": "tinysha/index.js", "line": 3,
+            "said": "contains 64 of 64 SHA-256 round constants (tinysha/index.js:4)",
+        }]);
+        let found = json!({
+            "files": 3,
+            "capabilities": [],
+            "unclaimed": [{
+                "package": "tinysha", "version": "1.0.0",
+                "known": "reaches no door: code of its own", "files": 1, "calls": 1,
+                "could": [{"capability": "hashing", "words": [],
+                           "constants": ["SHA-256 round constants"]}],
+                "constants": evidence,
+            }],
+        });
+        let text = census_text("/app", &found, false);
+        assert!(
+            text.contains(
+                "  tinysha 1.0.0: reaches no door: code of its own; 1 file, 1 call\n    \
+                 could be: hashing\n    \
+                 evidence for hashing: contains 64 of 64 SHA-256 round constants \
+                 (tinysha/index.js:4)\n"
+            ),
+            "{text}"
+        );
+        // In the review, next to what drift read: it never blocks.
+        let waiting = json!({
+            "package": "wire", "version": "2.0.0", "how": "read", "files": 1, "calls": 1,
+            "effects": [{"effect": "net.raw", "capabilities": ["network"], "via": "net.connect",
+                         "chain": ["wire/index.js:7  attach reaches net.connect: net.raw"],
+                         "names": ["wire.attach"], "files": 1, "calls": 1}],
+            "confirmed": [],
+            "first": {"file": "mix.js", "at": {"line": 7}},
+            "command": "drift capabilities confirm wire net.raw",
+            "constants": [{
+                "set": "Postgres startup codes", "capability": "database",
+                "found": 2, "needed": 2, "of": 4, "file": "wire/index.js", "line": 2,
+                "said": "contains 2 of 4 Postgres startup codes (wire/index.js:3)",
+            }],
+        });
+        assert_eq!(
+            unconfirmed_said(&waiting),
+            "wire 2.0.0 (read where it is installed, not recorded): 1 file, 1 call\n    \
+             net.raw (network): 1 file, 1 call; wire.attach reaches it through net.connect\n      \
+             wire/index.js:7  attach reaches net.connect: net.raw\n    \
+             evidence for database: contains 2 of 4 Postgres startup codes (wire/index.js:3)\n    \
+             first called at mix.js:8\n    \
+             to confirm: drift capabilities confirm wire net.raw"
         );
     }
 

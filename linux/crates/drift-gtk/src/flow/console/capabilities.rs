@@ -11,7 +11,10 @@
 //! Packages), as suggestions with Claim (a capability picked) and
 //! Dismiss; and under it all the packages the folder uses, each the
 //! lock records as drift read it with Confirm and Unconfirm (only what
-//! a person confirmed blocks), with Record in the Lock; and what the
+//! a person confirmed blocks), with Record in the Lock. A package whose
+//! own files carry the constants of an algorithm or a wire protocol
+//! (`packs/constants.toml`) says them under it in both, as evidence
+//! that never blocks; and what the
 //! manifests list that the lock does not record (Not Recorded), each
 //! with Record as None (docs/flow.md, New packages).
 //!
@@ -696,12 +699,12 @@ impl Console {
         one: &Unclaimed,
         root: Option<&std::path::Path>,
     ) -> adw::PreferencesRow {
-        let row = lines_row(
-            &format!("{}  (unclaimed)", one.title()),
-            &[&one.detail(), &one.could_said()],
-            None,
-            None,
-        );
+        let detail = one.detail();
+        let could = one.could_said();
+        let evidence = one.evidence();
+        let mut lines: Vec<&str> = vec![&detail, &could];
+        lines.extend(evidence.iter().map(String::as_str));
+        let row = lines_row(&format!("{}  (unclaimed)", one.title()), &lines, None, None);
         row.set_tooltip_text(Some("A suggestion: not a way, never counted"));
         if let Some(column) = row
             .child()
@@ -1513,9 +1516,15 @@ impl Console {
         );
         for package in used.iter().take(paged.shown) {
             let actions = self.confirm_buttons(package);
+            // Next to what drift read: the constants its files carry,
+            // for the person who confirms it. Evidence never blocks.
+            let detail = package.detail();
+            let evidence = package.evidence();
+            let mut lines: Vec<&str> = vec![&detail];
+            lines.extend(evidence.iter().map(String::as_str));
             group.add(&lines_row(
                 &package.title(),
-                &[&package.detail()],
+                &lines,
                 None,
                 actions.as_ref().map(|actions| actions.upcast_ref()),
             ));

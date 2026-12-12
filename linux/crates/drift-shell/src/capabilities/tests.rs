@@ -687,3 +687,34 @@ fn what_the_manifests_list_unrecorded_is_listed_and_recorded_as_reaching_nothing
     // Nothing listed unrecorded: no list.
     assert!(Packages::default().not_recorded.is_empty());
 }
+
+#[test]
+fn the_constants_a_package_carries_are_said_under_it() {
+    let packages: Packages = serde_json::from_value(json!({
+        "done": true, "phase": "done", "locked": true,
+        "packages": [
+            {"language": "javascript", "name": "wire", "direct": true, "version": "2.0.0",
+             "how": "lock", "reaches": ["net.raw"],
+             "names": [{"name": "wire.attach", "calls": 1, "recorded": true, "effects": [
+                 {"effect": "net.raw", "certain": true, "via": "net.connect"},
+             ]}],
+             "constants": [{"set": "Postgres startup codes", "capability": "database",
+                            "found": 2, "needed": 2, "of": 4, "file": "wire/index.js",
+                            "line": 2,
+                            "said": "contains 2 of 4 Postgres startup codes (wire/index.js:3)"}]},
+            {"language": "javascript", "name": "left-pad", "direct": true, "how": "lock",
+             "reaches": [], "names": []},
+        ],
+    }))
+    .unwrap();
+    let [wire, pad] = &packages.packages[..] else {
+        panic!("two packages");
+    };
+    assert_eq!(
+        wire.evidence(),
+        ["Evidence for database: contains 2 of 4 Postgres startup codes (wire/index.js:3)"]
+    );
+    // Evidence is for a person: it confirms nothing, and blocks nothing.
+    assert_eq!(wire.unconfirmed(), ["net.raw"]);
+    assert!(pad.evidence().is_empty());
+}

@@ -446,11 +446,7 @@ fn way_site(site: &EffectSite, sure: bool, holds: bool, packages: &Packages) -> 
         holds: of_package.then_some(holds),
         confirmed: site.confirmed,
         package: of_package
-            .then(|| {
-                packages
-                    .owner(&site.module)
-                    .or_else(|| packages.package(package(&site.module)))
-            })
+            .then(|| packages.of_site(&site.module, &site.name))
             .flatten()
             .map(|used| WayPackage {
                 name: used.name.clone(),
@@ -533,14 +529,12 @@ pub fn capability_census_of(
             if by.is_empty() {
                 continue;
             }
-            // Of a package read, its name, which may be a path (Go's)
-            // or not what the call writes (Ruby's `Webby` of `webby`).
+            // Of a package read, the name of the one whose entry has
+            // the call's name, which may be a path (Go's) or not what
+            // the call writes (Ruby's `Webby` of `webby`, or a constant
+            // another gem reopens).
             let of_package = (site.origin != Origin::Table)
-                .then(|| {
-                    packages
-                        .owner(&site.module)
-                        .or_else(|| packages.package(package(&site.module)))
-                })
+                .then(|| packages.of_site(&site.module, &site.name))
                 .flatten();
             let via = match of_package {
                 Some(used) => used.name.as_str(),

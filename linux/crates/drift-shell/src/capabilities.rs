@@ -1195,6 +1195,11 @@ pub struct Package {
     /// "Confirmed"). Only those block.
     #[serde(default)]
     pub confirmed: Vec<String>,
+    /// The constants of an algorithm or a wire protocol its own files
+    /// carry (`packs/constants.toml`): evidence for a person, which
+    /// confirms nothing and never blocks.
+    #[serde(default)]
+    pub constants: Vec<crate::unclaimed::Evidence>,
 }
 
 /// How a package is known, in words.
@@ -1269,6 +1274,13 @@ impl Package {
         waiting.sort();
         waiting.dedup();
         waiting
+    }
+
+    /// The constants its own files carry, a line each, to say next to
+    /// what drift read of it.
+    #[must_use]
+    pub fn evidence(&self) -> Vec<String> {
+        crate::unclaimed::evidence_lines(&self.constants)
     }
 
     /// Whether Confirm has something to confirm.

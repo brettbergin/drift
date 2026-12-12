@@ -172,6 +172,11 @@ pub struct Facts {
     /// the file is read.
     #[serde(skip)]
     pub text: Arc<str>,
+    /// What its literals write of the constants of algorithms and wire
+    /// protocols: what a package's evidence is made of
+    /// (`crate::Constants::evidence`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub constants: Vec<crate::Hit>,
 }
 
 /// The most of what is called that is kept, in bytes, and the most of
@@ -272,6 +277,10 @@ pub struct Scanned {
     /// its names and what its calls are sent to (`crate::Layout`).
     #[serde(default)]
     pub layout: Layout,
+    /// What its literals write of the constants of algorithms and wire
+    /// protocols (`crate::Constants::matched`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub constants: Vec<crate::Hit>,
 }
 
 /// A file's text as it is judged: all of it, and as a rope, made only
@@ -308,6 +317,32 @@ pub struct Reader {
     sources: Vec<Finder>,
     sinks: Vec<Finder>,
     marks: Vec<Finder>,
+    /// The kinds of node, by number, of the language's integers and of
+    /// its strings: where constants are looked for. Empty: nowhere.
+    literals: (Vec<u16>, Vec<u16>),
+    /// The constants of algorithms and wire protocols looked for among
+    /// them (`packs/constants.toml`).
+    constants: Arc<crate::Constants>,
+}
+
+/// The numbers of the named kinds of node of `language` called by one
+/// of `names`, and what was wrong: a name the grammar has no node of.
+fn kinds(language: &Language, names: &[String], problems: &mut Vec<String>) -> Vec<u16> {
+    let grammar = language.grammar();
+    let mut found = Vec::new();
+    for name in names {
+        let ids: Vec<u16> = (0..grammar.node_kind_count())
+            .filter_map(|id| u16::try_from(id).ok())
+            .filter(|id| {
+                grammar.node_kind_is_named(*id) && grammar.node_kind_for_id(*id) == Some(name)
+            })
+            .collect();
+        if ids.is_empty() {
+            problems.push(format!("literals: the grammar has no node called {name}"));
+        }
+        found.extend(ids);
+    }
+    found
 }
 
 /// Whether `written`, the start of a call's callee, is a value written
@@ -538,6 +573,15 @@ impl Reader {
         let sources = finders(language, "source", &catalog.sources, &mut problems);
         let sinks = finders(language, "sink", &catalog.sinks, &mut problems);
         let marks = finders(language, "mark", &catalog.marks, &mut problems);
+        let literals = catalog.literals.as_ref().map_or_else(
+            || (Vec::new(), Vec::new()),
+            |literals| {
+                (
+                    kinds(language, &literals.integers, &mut problems),
+                    kinds(language, &literals.strings, &mut problems),
+                )
+            },
+        );
         (
             Self {
                 functions,
@@ -552,16 +596,80 @@ impl Reader {
                 sources,
                 sinks,
                 marks,
+                literals,
+                constants: Arc::default(),
             },
             problems,
         )
+    }
+
+    /// This, looking for `constants` among the literals of what it
+    /// reads.
+    #[must_use]
+    pub fn with_constants(mut self, constants: Arc<crate::Constants>) -> Self {
+        self.constants = constants;
+        self
+    }
+
+    /// The literals of the tree `syntax` has, in the order of the text:
+    /// each integer and string its catalog's `[literals]` names, and
+    /// nothing inside one.
+    fn literals(&self, syntax: &Syntax) -> Vec<crate::Literal> {
+        let (integers, strings) = &self.literals;
+        let Some(tree) = syntax.tree() else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        let mut cursor = tree.walk();
+        'walk: loop {
+            let node = cursor.node();
+            let kind = node.kind_id();
+            let integer = integers.contains(&kind);
+            if integer || strings.contains(&kind) {
+                found.push(crate::Literal {
+                    integer,
+                    bytes: node.byte_range(),
+                    line: u32::try_from(node.start_position().row).unwrap_or(u32::MAX),
+                });
+            } else if cursor.goto_first_child() {
+                continue;
+            }
+            loop {
+                if cursor.goto_next_sibling() {
+                    continue 'walk;
+                }
+                if !cursor.goto_parent() {
+                    break 'walk;
+                }
+            }
+        }
+        found
+    }
+
+    /// What the literals of `text`, which `syntax` has parsed, write of
+    /// the constants this looks for (`crate::Constants::matched`).
+    /// `whole` is all of the text, where the caller has it.
+    fn constants_in(&self, syntax: &Syntax, text: &Rope, whole: Option<&str>) -> Vec<crate::Hit> {
+        if self.constants.is_empty() || (self.literals.0.is_empty() && self.literals.1.is_empty()) {
+            return Vec::new();
+        }
+        let literals = self.literals(syntax);
+        if literals.is_empty() {
+            return Vec::new();
+        }
+        match whole {
+            Some(whole) => self.constants.matched(&literals, whole),
+            None => self
+                .constants
+                .matched(&literals, &text.slice_to_string(0..text.len_bytes())),
+        }
     }
 
     /// What the catalog finds in `text`, which `syntax` has parsed.
     #[must_use]
     pub fn read(&self, syntax: &Syntax, text: &Rope) -> Facts {
         let whole = text.slice_to_string(0..text.len_bytes());
-        self.judge_parsed(&self.scan(syntax, text), &whole, text)
+        self.judge_parsed(&self.scan_whole(syntax, text, Some(&whole)), &whole, text)
     }
 
     /// The keys of the queries of this catalog's rules, as
@@ -585,6 +693,13 @@ impl Reader {
     /// rules' names are judged.
     #[must_use]
     pub fn scan(&self, syntax: &Syntax, text: &Rope) -> Scanned {
+        self.scan_whole(syntax, text, None)
+    }
+
+    /// [`Reader::scan`], with `whole` all of the text where the caller
+    /// has it as a string already.
+    #[must_use]
+    pub fn scan_whole(&self, syntax: &Syntax, text: &Rope, whole: Option<&str>) -> Scanned {
         let mut matched = std::collections::BTreeMap::new();
         for finder in self.sources.iter().chain(&self.sinks).chain(&self.marks) {
             let (Some((pattern, capture)), Some(key)) = (&finder.query, &finder.key) else {
@@ -611,6 +726,7 @@ impl Reader {
             matched,
             macros,
             layout,
+            constants: self.constants_in(syntax, text, whole),
         }
     }
 
@@ -650,6 +766,7 @@ impl Reader {
             uses,
             macros,
             layout,
+            constants,
         } = scanned;
         let (functions, calls, imports) = (functions.clone(), calls.clone(), imports.clone());
         let kept = !functions.is_empty() || !calls.is_empty();
@@ -787,6 +904,7 @@ impl Reader {
             effects,
             layout: Arc::new(layout.clone()),
             text: if kept { written.into() } else { Arc::from("") },
+            constants: constants.clone(),
         }
     }
 

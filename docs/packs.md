@@ -122,6 +122,20 @@ over the pack's grammar, each a key:
 | `spaces` | What functions are written in, each all of it as `@space`: by its `@name` and as `@module` (Rust's `mod name { }`, Ruby's `class` and `module`), as `@type` (Rust's `impl` and trait, a Go method), or as `@own` (Ruby's `class << self` and `def self.name`); and the package a file says it is of, as `@package` (Go). Optional. Calls between files in Go, Rust and Ruby are worked out from it: without it they are found by name alone |
 | `uses` | What may be a mention of a door whose mention is its effect (effects.toml, below) |
 
+Its `[literals]` table names the kinds of node its grammar writes a
+number and a string as, for the constants of algorithms and protocols
+a package's files carry (constants.toml, below):
+
+```toml
+[literals]
+integers = ["integer"]           # Python; Go's int_literal, Rust's integer_literal
+strings = ["string"]             # and template_string, raw_string_literal, simple_symbol
+```
+
+A kind the grammar does not have is said as a problem. A pack without
+the table finds no constants; one that inherits another's catalog
+(TypeScript, of JavaScript) inherits it too.
+
 Its marks are what places are for, to be passed or to be held to one
 place: a pack ships few. The lists of libraries it once shipped as
 families (`cipher`, `http-client`, and the rest) are retired into
@@ -381,6 +395,80 @@ effect of it (docs/flow.md, "Families, read as capabilities"):
 `random`, `sql-connect` is `database`, `http-client` is `http`, and
 `subprocess` is `subprocess`. A name of these that a family's mapping
 uses is not to be changed.
+
+## The constants of algorithms: constants.toml
+
+One file for every language, `packs/constants.toml`, beside
+capabilities.toml: the numbers and strings a package's own code cannot
+help writing when it does a kind of work itself (SHA-256's round
+constants, the AES S-box, Postgres's startup codes), each set evidence
+of a capability (docs/flow.md, "Constants as evidence"). Evidence is
+said with a suggestion and in a review, and nothing more: no call
+carries a capability by it, and nothing blocks on it. A folder of
+packs without the file has no sets and nothing wrong.
+
+```toml
+[[set]]
+name = "SHA-256 round constants"   # what evidence calls it
+capability = "hashing"             # what it is evidence of
+integers = [0x428a2f98, 0x71374491, ...]   # 64 of them
+at_least = 16                      # how many must be written
+
+[[set]]
+name = "SHA-512 round constants"
+capability = "hashing"
+integers = ["0x428a2f98d728ae22", ...]     # wider than TOML's integers
+halves = true                      # or both 32-bit halves in one file
+at_least = 16
+
+[[set]]
+name = "AES S-box values"
+capability = "encryption"
+table = [0x63, 0x7c, 0x77, 0x7b, ...]      # matched as a run
+at_least = 16                      # this long a run
+
+[[set]]
+name = "MySQL handshake values"
+capability = "database"
+strings = ["mysql_native_password", "caching_sha2_password", "sha256_password"]
+with = { integers = [0x200, 0x8000, 0x80000, ...], at_least = 3 }
+at_least = 1
+```
+
+- `name`, `capability` and `at_least` are required, and one of
+  `integers`, `strings` or `table`; a set may have `integers` and
+  `strings` both (each value counts), not a `table` with either.
+- `integers` are numbers in any base TOML writes, or strings of them
+  (`"0x..."`, `"0o..."`, `"0b..."`, decimal) for those wider than
+  TOML's integers. A file's integer is matched however its language
+  writes it: in any base, with `_` or `'` between digits, with a type
+  or a suffix after it (`u32`, `usize`, `n`, `L`, `U`), as a string of
+  hex, or with a minus before it as its 32- and 64-bit two's
+  complement.
+- `strings` are the text inside a string's quotes, matched whole
+  (a symbol's name too, Ruby's `:name`); blanks around it are not
+  counted.
+- `table` is numbers in an order, matched only as a run of them one
+  after another in one array literal, with nothing but commas and
+  blanks between; `at_least` is then how long a run must be.
+- `halves = true`: a 64-bit integer counts too where its two 32-bit
+  halves are both written in one file.
+- `at_least` is how many of the values must be written in one
+  package's files, each counted once, so that one common number never
+  counts. A value no other code writes may stand alone (`at_least =
+  1`).
+- `with` is values of the other kind (`integers` or `strings`, with
+  their own `at_least`) that must be written in the same package too:
+  numbers too common to count alone that count beside a name.
+- A set that is wrong is left out and said (no values, an `at_least`
+  it could never meet, a value that is not an integer, an empty
+  string, a table with values beside it, `halves` with no integers, a
+  `with` that is wrong, a second set of one name); the rest stand. A
+  key that is not one of these refuses the whole file, said as a
+  problem.
+
+Never a library's name: a set is what an algorithm or a protocol is,
+written by every library that does it.
 
 ## What macOS calls its files
 

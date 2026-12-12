@@ -255,6 +255,7 @@ impl Readers {
             && let Some(language) = languages.get(pack)
         {
             let (reader, problems) = Reader::new(&language, catalog);
+            let reader = reader.with_constants(self.catalogs.constants().clone());
             self.problems.extend(
                 problems
                     .into_iter()
@@ -311,9 +312,16 @@ impl Readers {
                             .iter()
                             .filter(|door| door.uses)
                             .collect::<Vec<_>>(),
+                        // And of its literals, what these constants
+                        // made of them.
+                        &catalog.literals,
                     )
                 });
-                let with = format!("{}\0{pack}\0{grammar:?}\0{reads:?}", crate::lasting::BUILD);
+                let with = format!(
+                    "{}\0{pack}\0{grammar:?}\0{reads:?}\0{}",
+                    crate::lasting::BUILD,
+                    self.catalogs.constants().digest()
+                );
                 let scanned = format!("{:016x}", crate::lasting::stable(&with).0);
                 let rules = number_of(&format!(
                     "{scanned}\0{catalog:?}\0{:?}",
@@ -601,12 +609,19 @@ impl Readers {
     /// it (`crate::packages`).
     pub(crate) fn tag(&self, pack: &str) -> String {
         let with = format!(
-            "{}\0{pack}\0{:?}\0{:?}",
+            "{}\0{pack}\0{:?}\0{:?}\0{}",
             crate::lasting::BUILD,
             self.catalogs.get(pack),
-            self.catalogs.family(pack)
+            self.catalogs.family(pack),
+            self.catalogs.constants().digest()
         );
         format!("{:016x}", crate::lasting::stable(&with).0)
+    }
+
+    /// The constants of algorithms and wire protocols looked for in
+    /// what these read (`packs/constants.toml`).
+    pub(crate) fn constants(&self) -> &crate::Constants {
+        self.catalogs.constants()
     }
 
     /// What has been wrong with the catalogs' queries since this was
@@ -625,7 +640,7 @@ fn scanned_of(language: &Arc<Language>, reader: &Reader, text: &str) -> Option<(
     if !syntax.parse(&rope) {
         return None;
     }
-    Some((reader.scan(&syntax, &rope), rope))
+    Some((reader.scan_whole(&syntax, &rope, Some(text)), rope))
 }
 
 /// What `reader`, a pack's catalog made ready, finds in

@@ -2,16 +2,20 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::sync::Arc;
 
 use drift_syntax::Packs;
 
-use crate::{Catalog, Effects, Project, Rule};
+use crate::{Catalog, Constants, Effects, Project, Rule};
 
 /// Every pack's catalog, each made whole: what it inherits is in it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Catalogs {
     /// For each pack that has one, its catalog and its family.
     whole: BTreeMap<String, (Catalog, String)>,
+    /// The constants of algorithms and wire protocols, the same for
+    /// every language (`packs/constants.toml`).
+    constants: Arc<Constants>,
 }
 
 /// `base`, which is whole, with `own` over it: `own`'s word for what a
@@ -49,6 +53,7 @@ fn over(base: &Catalog, own: &Catalog) -> Catalog {
         } else {
             own.globals.clone()
         },
+        literals: own.literals.clone().or_else(|| base.literals.clone()),
         effects: {
             let mut doors = base.effects.clone();
             doors.extend(
@@ -96,8 +101,11 @@ impl Catalogs {
                 Err(why) => problems.push(format!("{name}/flow.toml: {}", why.trim())),
             }
         }
-        let (catalogs, unresolved) = Self::resolve(raw);
+        let (mut catalogs, unresolved) = Self::resolve(raw);
         problems.extend(unresolved);
+        let (constants, wrong) = Constants::load(packs);
+        problems.extend(wrong);
+        catalogs.constants = Arc::new(constants);
         problems.sort();
         (catalogs, problems)
     }
@@ -148,7 +156,27 @@ impl Catalogs {
                 format!("{pack}/flow.toml: {why}")
             })
             .collect();
-        (Self { whole }, problems)
+        (
+            Self {
+                whole,
+                constants: Arc::default(),
+            },
+            problems,
+        )
+    }
+
+    /// These with `constants` to look for in packages' files.
+    #[must_use]
+    pub fn with_constants(mut self, constants: Constants) -> Self {
+        self.constants = Arc::new(constants);
+        self
+    }
+
+    /// The constants of algorithms and wire protocols looked for in
+    /// packages' files.
+    #[must_use]
+    pub fn constants(&self) -> &Arc<Constants> {
+        &self.constants
     }
 
     /// The packs that have a catalog, in order.
@@ -197,6 +225,9 @@ impl Catalogs {
                 )
             })
             .collect();
-        Self { whole }
+        Self {
+            whole,
+            constants: self.constants.clone(),
+        }
     }
 }
