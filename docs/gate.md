@@ -883,6 +883,19 @@ drift capabilities dismiss PACKAGE [CAPABILITY] [PATH] [--json]
   records nothing then (exit 2); `--none` is to be said: what an
   installed package reaches is read, by `sync`. It waits for a seal
   where the folder is sealed.
+  A package may be named as a folder is (`config`, `i18n`, with
+  folders of those names beside the manifest), so which words are
+  packages is said by where they stand: a folder after the options
+  (`record config i18n --none .`) is the folder, and every word before
+  them is a package. With none after them, only the last word before
+  them can be the folder (`record left-pad app --none`), and it is
+  only if it is a folder and no manifest of the folder the command
+  would work in without it (the top of the repository, else the
+  current folder) lists a package of the name: listed, it is the
+  package, so `record config --none` run in that folder records
+  `config`. To record in a folder named as a package is, give it
+  after the options (`record left-pad --none config`). A folder alone
+  names no package and is refused (exit 2), saying both.
 - `confirm octokit net.http` writes the effect among the package's
   `confirmed` in `.drift/effects.lock` (`flow.capabilities_confirm`):
   a person vouches that it does it, and calls of it that reach it

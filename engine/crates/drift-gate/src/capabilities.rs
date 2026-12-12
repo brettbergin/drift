@@ -27,6 +27,9 @@
 //!   folder's manifests list, installed nowhere drift looks, reach
 //!   nothing (`flow.capabilities_record`): recorded, they are no new
 //!   package (docs/flow.md, New packages).
+//!   A package may be named as a folder is: a word before the options
+//!   is the folder only when it is the last, a folder, and no manifest
+//!   lists it (`record_folder`; docs/gate.md).
 //! - `confirm PACKAGE [EFFECT...]` and `unconfirm`: a person's word on
 //!   what drift read of a package, in `.drift/effects.lock`
 //!   (`flow.capabilities_confirm`, `flow.capabilities_unconfirm`).
@@ -107,6 +110,12 @@ suggestions too.
                       a manifest lists it) reaches nothing: for one drift
                       cannot read, installed nowhere it looks. Recorded,
                       it is no new package where new packages block
+                      PATH after the options is the folder, and every
+                      word before them a package. With none after, the
+                      last word before them is the folder only if it is
+                      one and no manifest here lists a package of the
+                      name (config, with a folder config beside it, is
+                      the package; record config --none . says so too)
     --language NAME   its language, where no manifest lists it
   confirm PACKAGE [EFFECT...]
                       vouch in .drift/effects.lock that PACKAGE does EFFECT
@@ -307,12 +316,11 @@ impl Options {
             }
             Some("record") => {
                 args.next();
-                // Each word up to an option is a package, but a folder
-                // that is there: that is the folder.
+                // Each word up to an option is a package; whether the
+                // last of them is the folder is settled once the
+                // options are read (`record_folder`).
                 let mut packages = Vec::new();
-                while let Some(package) = args.next_if(|word| {
-                    !word.starts_with('-') && !std::path::Path::new(word.as_str()).is_dir()
-                }) {
+                while let Some(package) = args.next_if(|word| !word.starts_with('-')) {
                     packages.push(package.clone());
                 }
                 if packages.is_empty() {
@@ -457,6 +465,15 @@ impl Options {
         only("--no-accept", options.no_accept, choosing)?;
         only("--no-unrecorded", options.no_unrecorded, choosing)?;
         only("--dry-run", options.dry_run, choosing)?;
+        if options.path.is_none()
+            && let Doing::Record { packages } = &mut options.doing
+        {
+            options.path = record_folder(
+                packages,
+                |word| std::path::Path::new(word).is_dir(),
+                listed_here,
+            )?;
+        }
         Ok(options)
     }
 
@@ -483,6 +500,51 @@ impl Options {
         }
         Ok(())
     }
+}
+
+/// The folder of `record`, where none was given after its options: the
+/// last of the words before them, taken out of `packages`, when it is
+/// a folder (`is_dir`) and no manifest of the folder the command would
+/// otherwise work in lists a package of the name (`listed`). A package
+/// may be named as a folder beside it is (`config`, `i18n`): listed, the
+/// word is the package. Only the last word is asked about, so every
+/// word before it is a package, and with a folder after the options
+/// every word is.
+fn record_folder(
+    packages: &mut Vec<String>,
+    is_dir: impl Fn(&str) -> bool,
+    listed: impl FnOnce(&str) -> bool,
+) -> Result<Option<PathBuf>, String> {
+    let Some(last) = packages.last() else {
+        return Ok(None);
+    };
+    if !is_dir(last) || listed(last) {
+        return Ok(None);
+    }
+    if packages.len() == 1 {
+        return Err(format!(
+            "{last} is a folder here, and no manifest lists a package {last}: record takes \
+             PACKAGE... --none [PATH]; for a package of the name, give the folder after the \
+             options, as: record {last} --none ."
+        ));
+    }
+    Ok(packages.pop().map(PathBuf::from))
+}
+
+/// Whether a manifest of the folder a command with no folder given
+/// works in (the top of the repository the current folder is in, else
+/// the current folder) lists a package `name`.
+fn listed_here(name: &str) -> bool {
+    let Ok(folder) = check::folder_of(&check::Options::default()) else {
+        return false;
+    };
+    let project = std::fs::read_to_string(folder.join(ASSERTIONS))
+        .ok()
+        .and_then(|text| drift_flow::Project::parse(&text).ok());
+    let left = drift_flow::Left::of(project.as_ref());
+    drift_flow::dependencies_on_disk(&folder, &left)
+        .iter()
+        .any(|one| one.named(name))
 }
 
 fn run(engine: &mut Engine, name: &str, args: Value) -> Result<Value, String> {
@@ -2343,6 +2405,76 @@ mod tests {
 
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_string()).collect()
+    }
+
+    #[test]
+    fn the_folder_of_record_is_its_last_word_only_when_no_manifest_lists_it() {
+        let settle = |words: &[&str], dirs: &[&str], listed: &[&str]| {
+            let mut packages = args(words);
+            let folder = record_folder(
+                &mut packages,
+                |word| dirs.contains(&word),
+                |word| listed.contains(&word),
+            );
+            (packages, folder)
+        };
+        // No folder among them: all packages.
+        assert_eq!(
+            settle(&["left-pad", "is-even"], &[], &[]),
+            (args(&["left-pad", "is-even"]), Ok(None))
+        );
+        // A folder last, which no manifest lists: the folder.
+        assert_eq!(
+            settle(&["left-pad", "app"], &["app"], &[]),
+            (args(&["left-pad"]), Ok(Some(PathBuf::from("app"))))
+        );
+        // A folder last that a manifest lists: the package.
+        assert_eq!(
+            settle(&["config"], &["config"], &["config"]),
+            (args(&["config"]), Ok(None))
+        );
+        assert_eq!(
+            settle(
+                &["config", "i18n"],
+                &["config", "i18n"],
+                &["config", "i18n"]
+            ),
+            (args(&["config", "i18n"]), Ok(None))
+        );
+        // Only the last is asked about: a folder before it is a package.
+        assert_eq!(
+            settle(&["config", "app"], &["config", "app"], &[]),
+            (args(&["config"]), Ok(Some(PathBuf::from("app"))))
+        );
+        assert_eq!(
+            settle(&["app", "left-pad"], &["app"], &[]),
+            (args(&["app", "left-pad"]), Ok(None))
+        );
+        // A folder alone names no package.
+        let (_, alone) = settle(&["app"], &["app"], &[]);
+        assert!(alone.unwrap_err().contains("record app --none ."));
+    }
+
+    #[test]
+    fn a_folder_after_the_options_of_record_leaves_every_word_a_package() {
+        // `/` is a folder wherever the tests run: after the options it
+        // is the folder, and before them, as it was.
+        let options = Options::parse(&args(&["record", "/", "left-pad", "--none", "/"])).unwrap();
+        assert_eq!(
+            options.doing,
+            Doing::Record {
+                packages: args(&["/", "left-pad"])
+            }
+        );
+        assert_eq!(options.path, Some(PathBuf::from("/")));
+        let options = Options::parse(&args(&["record", "left-pad", "/", "--none"])).unwrap();
+        assert_eq!(
+            options.doing,
+            Doing::Record {
+                packages: args(&["left-pad"])
+            }
+        );
+        assert_eq!(options.path, Some(PathBuf::from("/")));
     }
 
     #[test]
