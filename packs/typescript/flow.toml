@@ -21,3 +21,32 @@ uses = '''
 (import_statement "type") @typed
 (import_specifier "type") @typed
 '''
+
+# What a file imports, as JavaScript's, and TypeScript's own way of
+# writing a require: `import w = require("./m")`.
+imports = '''
+(import_statement
+  (import_clause (named_imports (import_specifier name: (_) @name alias: (identifier)? @local)))
+  source: (string (string_fragment) @module))
+(import_statement
+  (import_clause [(identifier) @local (namespace_import (identifier) @local)])
+  source: (string (string_fragment) @module))
+(variable_declarator
+  name: (identifier) @local
+  value: (call_expression
+    function: (identifier) @require
+    arguments: (arguments . (string (string_fragment) @module)))
+  (#eq? @require "require"))
+(variable_declarator
+  name: (object_pattern
+    [(shorthand_property_identifier_pattern) @name
+     (pair_pattern key: (property_identifier) @name value: (identifier) @local)])
+  value: (call_expression
+    function: (identifier) @require
+    arguments: (arguments . (string (string_fragment) @module)))
+  (#eq? @require "require"))
+(import_statement source: (string (string_fragment) @loaded))
+(export_statement source: (string (string_fragment) @loaded))
+(import_statement
+  (import_require_clause (identifier) @local source: (string (string_fragment) @module)))
+'''

@@ -68,6 +68,24 @@ builtins = [
     "filter_map", "enumerate", "zip", "rev", "take", "skip",
 ]
 
+# What a file takes in. Rust's names are told by its paths and its
+# `use`s, not from here; this says only which files a file makes part
+# of its crate: a module it declares (`mod wire;`, the file beside it
+# or under it), one it declares at a path (`#[path = "../x/wire.rs"]`),
+# and a file it includes. Read to tell what the folder's own code
+# reaches (docs/flow.md, "What is left out, and what the gate still
+# holds").
+imports = '''
+(mod_item name: (identifier) @loaded !body)
+(attribute_item
+  (attribute (identifier) @_path value: (string_literal) @loaded.path)
+  (#eq? @_path "path"))
+(macro_invocation
+  macro: (identifier) @_include
+  (token_tree . (string_literal) @loaded.path .)
+  (#eq? @_include "include"))
+'''
+
 # Where data comes in.
 
 [[source]]

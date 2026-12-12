@@ -39,8 +39,9 @@
 //! file out by nothing an owner signed: anyone can make a directory
 //! called `vendor`. So a check asks which of those files the folder's
 //! own code reaches ([`crate::left_reach`]: an import that names the
-//! file, or a call worked out surely to be into it, from the folder's
-//! own code or from a file reached so), and holds those as the
+//! file, a load of it by a name or a path written out, or a call
+//! worked out surely to be into it, from the folder's own code or
+//! from a file reached so), and holds those as the
 //! folder's own ([`Left::judging`]). What stays out is what nothing
 //! of the folder's reaches, a copy of a package kept where its
 //! language keeps packages, and what `ignore` lists (2): that file is
@@ -240,36 +241,7 @@ impl Left {
         if !self.usual || !path.ends_with(".rs") || self.says_own(path) {
             return Vec::new();
         }
-        let mut found: Vec<std::ops::Range<usize>> = Vec::new();
-        let mut from = 0;
-        while from < text.len() {
-            let marked = text[from..].find("#[cfg(test)]").map(|at| from + at);
-            let module = ["mod tests", "mod test "]
-                .iter()
-                .filter_map(|lead| {
-                    let mut at = from;
-                    while let Some(found) = text[at..].find(lead) {
-                        let start = at + found;
-                        let before = text[..start].chars().next_back();
-                        let after = text[start + lead.len()..].trim_start();
-                        if before.is_none_or(|c| !c.is_alphanumeric() && c != '_')
-                            && after.starts_with('{')
-                        {
-                            return Some(start);
-                        }
-                        at = start + lead.len();
-                    }
-                    None
-                })
-                .min();
-            let Some(start) = [marked, module].into_iter().flatten().min() else {
-                break;
-            };
-            let end = item_end(text, start);
-            found.push(start..end);
-            from = end.max(start + 1);
-        }
-        found
+        written_for_tests(text)
     }
 
     /// Whether `path`, from the folder, is under one of the tooling
@@ -309,6 +281,42 @@ impl Left {
             tests: self.tests_in(path, text),
         }
     }
+}
+
+/// The bytes of `text`, a Rust file's, that are written for its
+/// tests: an item marked `#[cfg(test)]` and a `mod tests` (or `mod
+/// test`), whole ([`Left::tests_in`]).
+pub(crate) fn written_for_tests(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut found: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut from = 0;
+    while from < text.len() {
+        let marked = text[from..].find("#[cfg(test)]").map(|at| from + at);
+        let module = ["mod tests", "mod test "]
+            .iter()
+            .filter_map(|lead| {
+                let mut at = from;
+                while let Some(found) = text[at..].find(lead) {
+                    let start = at + found;
+                    let before = text[..start].chars().next_back();
+                    let after = text[start + lead.len()..].trim_start();
+                    if before.is_none_or(|c| !c.is_alphanumeric() && c != '_')
+                        && after.starts_with('{')
+                    {
+                        return Some(start);
+                    }
+                    at = start + lead.len();
+                }
+                None
+            })
+            .min();
+        let Some(start) = [marked, module].into_iter().flatten().min() else {
+            break;
+        };
+        let end = item_end(text, start);
+        found.push(start..end);
+        from = end.max(start + 1);
+    }
+    found
 }
 
 /// What of one file is left out ([`Left::in_file`]).

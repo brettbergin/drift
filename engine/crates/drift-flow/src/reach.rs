@@ -5,7 +5,11 @@
 //! `.github`, `benches`, ...), or one its pack calls a test, is left
 //! out by nothing a person signed. It is **reached** when a file of
 //! the folder's own code, or a file reached so, imports it (the import
-//! names that one file) or makes a call worked out surely to be into
+//! names that one file), takes it in some other way that is written
+//! out (`Map::taken_in_files`: an import that gives it no name, a call
+//! the runtime's table says takes a module in by its name or a file
+//! in by its path, a Go package imported for what it does, a Rust
+//! module declared), or makes a call worked out surely to be into
 //! it (by an import, or by where its language says names are: Go's
 //! packages, Rust's paths, a constant in Ruby; what
 //! `crate::census::sure` says of such a call, and never a call told
@@ -27,6 +31,10 @@
 //! worked out to be a file of the folder's at all, so it stays a
 //! package too; one asked for by a path (`./node_modules/x/index.js`)
 //! is a file like any other.
+//!
+//! A name or a path worked out as the program runs, text that is run
+//! (`exec`), and a path that is only written (`open("vendor/x.py")`)
+//! reach nothing: none is a lookup.
 //!
 //! This is a lookup of who imports what, and nothing is inferred of
 //! what the file does: what blocks in a file reached is what blocks in
@@ -111,6 +119,11 @@ pub fn left_reach(
     let mut to: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); files.len()];
     for (index, into) in to.iter_mut().enumerate() {
         into.extend(map.imported_files(index).filter(|file| could[*file]));
+        into.extend(
+            map.taken_in_files(index)
+                .into_iter()
+                .filter(|file| could[*file]),
+        );
     }
     for (target, callers) in &map.callers {
         if !could[target.file] {

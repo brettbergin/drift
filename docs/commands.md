@@ -3271,7 +3271,7 @@ Find a File: The files that what was typed fits best, best first; of several fol
 
 ### `workspace.open`
 
-Open Folder: Opens a folder. The same folder opened again is the same workspace.
+Open Folder: Opens a folder. The same folder opened again is the same workspace, listed as it was first opened.
 
 - Access: `files`
 - Changes: everything
@@ -3280,6 +3280,7 @@ Open Folder: Opens a folder. The same folder opened again is the same workspace.
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `path` | string | yes | The folder to open, by its path. |
+| `whole` | boolean |  | Whether to list every file in it, also those an ignore file names (`.gitignore`, `.ignore`, git's own excludes). For a tree written out of git, where each file is one git holds: `drift check --staged` and `--commit` open what they check so, since git ignores nothing it holds. Without it, what git would leave out is not listed. |
 
 ### `workspace.profile`
 

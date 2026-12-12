@@ -68,6 +68,9 @@ impl Shared {
 /// An open folder.
 pub struct Workspace {
     root: PathBuf,
+    /// Whether every file is listed, also those an ignore file names
+    /// ([`Workspace::open_whole`]).
+    whole: bool,
     shared: Arc<Shared>,
 }
 
@@ -87,16 +90,17 @@ fn by_name(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then(a.cmp(b))
 }
 
-/// Every file under `root` that git would not leave out, and whether
-/// there were more than are listed.
-fn gather(root: &Path, closed: &AtomicBool) -> (Vec<String>, bool) {
+/// Every file under `root` that git would not leave out, or with
+/// `whole` every file there is, and whether there were more than are
+/// listed.
+fn gather(root: &Path, whole: bool, closed: &AtomicBool) -> (Vec<String>, bool) {
     let mut walk = WalkBuilder::new(root);
     walk.hidden(false)
-        .parents(true)
-        .ignore(true)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true)
+        .parents(!whole)
+        .ignore(!whole)
+        .git_ignore(!whole)
+        .git_global(!whole)
+        .git_exclude(!whole)
         .require_git(false)
         .follow_links(false)
         .filter_entry(|entry| entry.file_name() != ".git");
@@ -136,6 +140,23 @@ impl Workspace {
     ///
     /// If `root` is not a folder that can be read.
     pub fn open(root: &Path) -> io::Result<Self> {
+        Self::open_as(root, false)
+    }
+
+    /// Opens the folder at `root` as [`Workspace::open`] does, and
+    /// lists every file in it, also those an ignore file names
+    /// (`.gitignore`, `.ignore`, git's own excludes): for a tree
+    /// written out of git, where each file is one git holds, and git
+    /// ignores nothing it holds (`git add -f`).
+    ///
+    /// # Errors
+    ///
+    /// If `root` is not a folder that can be read.
+    pub fn open_whole(root: &Path) -> io::Result<Self> {
+        Self::open_as(root, true)
+    }
+
+    fn open_as(root: &Path, whole: bool) -> io::Result<Self> {
         let root = fs::canonicalize(root)?;
         if !fs::metadata(&root)?.is_dir() {
             return Err(io::Error::new(
@@ -145,6 +166,7 @@ impl Workspace {
         }
         let workspace = Self {
             root,
+            whole,
             shared: Arc::new(Shared {
                 listing: Mutex::new(Listing {
                     files: Arc::new(Vec::new()),
@@ -323,9 +345,9 @@ impl Workspace {
             listing.gathering = true;
             listing.round
         };
-        let (root, shared) = (self.root.clone(), self.shared.clone());
+        let (root, whole, shared) = (self.root.clone(), self.whole, self.shared.clone());
         let work = move || {
-            let (files, truncated) = gather(&root, &shared.closed);
+            let (files, truncated) = gather(&root, whole, &shared.closed);
             let mut listing = shared.listing();
             // Unless another look was asked for meanwhile, whose
             // answer is the one wanted.

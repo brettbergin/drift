@@ -2102,6 +2102,24 @@ own code, or a file reached so:
   `from .vendor import client`, and a module found by the end of its
   path where exactly one file ends so; JavaScript's
   `require("./vendor/client")` and `import ... from "./vendor/client"`;
+- takes it in with no name of its own (`@loaded` of a pack's
+  `imports`): `from app.vendor.client import *`, `import
+  "./vendor/x.js"`, `export ... from "./vendor/x.js"`; in Rust a
+  module it declares (`mod vendor;`), one at a path (`#[path =
+  "..."]`) and `include!("...")`, what it writes for its tests apart;
+  in Go a package of the folder's own module it imports, whatever it
+  calls it (`import _ ".../third_party/wire"`);
+- calls what the runtime's table says takes a module in by its name
+  or a file in by its path (`[[load]]`, and `path = true`;
+  docs/packs.md), handed strings written out:
+  `importlib.import_module("app.vendor.client")`,
+  `require("./vendor/client").fetch`, `await import("./x.js")`,
+  `importlib.util.spec_from_file_location("wire",
+  ".github/scripts/wire.py")`, `runpy.run_path(...)`, Ruby's
+  `require_relative "../vendor/wire"`, `load`, and `require` of a
+  path. A path is from the file's own folder or from the top of the
+  folder. A name or a path worked out as the program runs, text that
+  is run, and a path only written (`open(...)`) reach nothing;
 - or makes a call worked out to be into it by an import, or by where
   the language says names are: a function of a Go package the
   folder's own module names (`example.com/shop/third_party/kit`; the

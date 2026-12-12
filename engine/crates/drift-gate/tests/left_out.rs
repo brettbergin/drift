@@ -297,3 +297,101 @@ fn gate_init_lists_the_directories_kept_for_others_that_are_there_so_an_owner_se
     assert_eq!(ran.json()["ignore"], json!([]));
     assert_eq!(repo.read(".drift/flow.toml"), before);
 }
+
+/// What git holds is checked, whatever an ignore file says of its
+/// path: a file added though `.gitignore` names it (`git add -f`) is
+/// in the commit, and git ignores nothing it tracks. The audit's
+/// `app/node_modules/x` (finding 3) in a repository that ignores
+/// `node_modules/`, as most do; and the same under a name drift
+/// leaves nothing out by.
+#[test]
+fn a_file_git_holds_is_checked_though_an_ignore_file_names_it() {
+    for (dir, module) in [
+        ("app/node_modules/x", "app.node_modules.x.client"),
+        ("app/generated", "app.generated.client"),
+    ] {
+        let repo = service(RULES);
+        repo.write(".gitignore", "node_modules/\ngenerated/\n");
+        repo.write(".ignore", "generated/\n");
+        repo.commit("what is ignored");
+        repo.write(&format!("{dir}/client.py"), DOOR);
+        repo.write("app/billing/ping.py", &ping(module));
+        repo.git(&["add", "-A"]);
+        repo.git(&["add", "-f", dir]);
+        let broken =
+            format!("Assertion \"one way to call out over HTTP\" is broken at {dir}/client.py:5:");
+        // Staged: with a base (only what changed is written out) and
+        // with every file read.
+        for args in [
+            &["check", "--staged", "--base", "HEAD"][..],
+            &["check", "--staged", "--base", "HEAD", "--whole"][..],
+        ] {
+            let ran = repo.check(args);
+            assert_eq!(ran.code, 1, "{dir} {args:?}: {ran:?}");
+            assert!(ran.out.contains(&broken), "{dir} {args:?}: {ran:?}");
+        }
+        // Committed round the hook, the commit is refused as it is.
+        repo.git(&["commit", "-q", "--no-verify", "-m", "the door"]);
+        let ran = repo.check(&["check", "--commit", "HEAD"]);
+        assert_eq!(ran.code, 1, "{dir}: {ran:?}");
+        assert!(ran.out.contains(&broken), "{dir}: {ran:?}");
+        // And what was there before is the base's, and blocks nothing
+        // after: read the same way on both sides.
+        repo.write("app/billing/more.py", "def more():\n    return 1\n");
+        repo.git(&["add", "-A"]);
+        let ran = repo.check(&["check", "--staged", "--base", "HEAD", "--whole"]);
+        assert_eq!(ran.code, 0, "{dir}: {ran:?}");
+    }
+}
+
+/// A fresh adoption checks clean (docs/gate.md, Adopting it: "After
+/// it, drift check exits 0"): what `gate init` accepts as there
+/// already is every site a check then holds, and so the doors of a
+/// test the folder's own code reaches too, and of a test reached
+/// through that one. A test nothing reaches is left out by both.
+#[test]
+fn what_adoption_accepts_is_every_site_the_check_holds_in_tests_the_folders_code_reaches() {
+    let repo = Repo::new();
+    repo.write("app/__init__.py", "");
+    repo.write("app/net/__init__.py", "");
+    repo.write("app/net/client.py", CLIENT);
+    // A script of the folder's own that runs its tests' runner.
+    repo.write(
+        "scripts/check_all.py",
+        "from tests.runtests import setup\n\n\ndef main():\n    return setup(\"example.com\")\n",
+    );
+    repo.write("tests/__init__.py", "");
+    repo.write(
+        "tests/runtests.py",
+        "import http.client\n\nfrom tests.support.base import boot\n\n\ndef setup(host):\n    boot(host)\n    return http.client.HTTPSConnection(host)\n",
+    );
+    repo.write("tests/support/__init__.py", "");
+    repo.write(
+        "tests/support/base.py",
+        "import http.client\n\n\ndef boot(host):\n    return http.client.HTTPSConnection(host).request(\"HEAD\", \"/\")\n",
+    );
+    repo.write("tests/test_alone.py", DOOR);
+    repo.commit("the service, its script and its tests");
+    let ran = repo.check(&[
+        "gate",
+        "init",
+        "--capability",
+        "http=app/net/client.py::request",
+    ]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let accepted = repo.read(".drift/accepted.toml");
+    for place in ["tests/runtests.py:8", "tests/support/base.py:5"] {
+        assert!(
+            accepted.contains(place),
+            "{place} is not accepted:\n{accepted}"
+        );
+    }
+    assert!(!accepted.contains("tests/test_alone.py"), "{accepted}");
+    repo.commit("adopted");
+    // The whole folder, with no base: nothing blocks.
+    let ran = repo.check(&["check"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let report = repo.check(&["check", "--json"]).json();
+    assert_eq!(report["counts"]["blocking"], json!(0), "{report}");
+    assert_eq!(report["counts"]["accepted"], json!(2), "{report}");
+}

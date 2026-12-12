@@ -1309,21 +1309,28 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
     // As a check holds it: a file a name alone leaves out that the
     // folder's own code reaches is the folder's (docs/flow.md, What
     // is left out, and what the gate still holds).
-    let none = std::collections::BTreeSet::new();
-    let reach = drift_flow::left_reach(&taken.files, &taken.left, &none, &bounds);
-    let left = taken.left.clone().judging(none, reach);
+    // And so is a test it reaches: those are held with the folder's
+    // own files, so that what this accepts is all a check holds.
+    let with_tests: Vec<drift_flow::File>;
+    let files: &[drift_flow::File] = if taken.tests_reached.is_empty() {
+        &taken.files
+    } else {
+        with_tests = taken
+            .files
+            .iter()
+            .chain(&taken.tests_reached)
+            .cloned()
+            .collect();
+        &with_tests
+    };
+    let reach = drift_flow::left_reach(files, &taken.left, &taken.tests, &bounds);
+    let left = taken.left.clone().judging(taken.tests.clone(), reach);
     let holding = Holding {
         capabilities: &capabilities,
         packages: &taken.packages,
         left: &left,
     };
-    let checked = check_capabilities(
-        &taken.files,
-        std::slice::from_ref(&held),
-        &holding,
-        &bounds,
-        &[],
-    );
+    let checked = check_capabilities(files, std::slice::from_ref(&held), &holding, &bounds, &[]);
     // Every call that carries it, wherever it is: what is inside the
     // places is what the choice lets be.
     let everywhere = Requirement {
@@ -1332,7 +1339,7 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
         ..held.clone()
     };
     let all = check_capabilities(
-        &taken.files,
+        files,
         std::slice::from_ref(&everywhere),
         &holding,
         &bounds,
@@ -1350,15 +1357,10 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
         no_unrecorded: false,
         ..held.clone()
     };
-    let outside_chosen = check_capabilities(
-        &taken.files,
-        std::slice::from_ref(&chosen),
-        &holding,
-        &bounds,
-        &[],
-    )
-    .broken
-    .len();
+    let outside_chosen =
+        check_capabilities(files, std::slice::from_ref(&chosen), &holding, &bounds, &[])
+            .broken
+            .len();
     if allowed == 0 || outside_chosen >= all.broken.len() {
         return Err(bad_choice(format!(
             "nothing that carries {name} is done in {}: every call of it would break the \

@@ -479,6 +479,10 @@ pub(crate) struct Map<'a> {
     bound: Vec<HashMap<&'a str, Bound<'a>>>,
     /// The files laid out by where Go, Rust and Ruby say names are.
     folder: Option<Folder<'a>>,
+    /// The files by their paths; and the Python files by the name a
+    /// module would know each by.
+    paths: HashMap<&'a str, usize>,
+    tails: HashMap<&'a str, Vec<(&'a str, usize)>>,
     /// For each node, the calls written in it and in no function
     /// inside it; and its sinks, the same.
     calls: HashMap<Node, Vec<usize>>,
@@ -553,6 +557,8 @@ impl<'a> Map<'a> {
             named: HashMap::new(),
             bound: Vec::new(),
             folder: None,
+            paths: HashMap::new(),
+            tails: HashMap::new(),
             calls: HashMap::new(),
             sinks: HashMap::new(),
             marks: HashMap::new(),
@@ -651,6 +657,8 @@ impl<'a> Map<'a> {
             }
             map.bound.push(bound);
         }
+        map.paths = paths;
+        map.tails = tails;
         // What a server said, on the calls and the functions it is
         // about. A call it answered for reaches what it said and no
         // more: none, if that is in no file looked through.
@@ -952,6 +960,72 @@ impl<'a> Map<'a> {
             .values()
             .filter(|bound| bound.files.len() == 1)
             .map(|bound| bound.files[0])
+    }
+
+    /// The files of the folder's that file `file` takes in beside
+    /// what its imports name: by a call the runtime's table says
+    /// takes a module in by its name or a file in by its path, by an
+    /// import that gives what it takes in no name, by a module it
+    /// declares (`crate::Loaded`), and in Go by a package it imports,
+    /// whatever it calls it. Each where what is written names files
+    /// that are there: a name or a path that leads to none says
+    /// nothing.
+    pub(crate) fn taken_in_files(&self, file: usize) -> Vec<usize> {
+        let read = &self.files[file];
+        let mut found: Vec<usize> = self
+            .folder
+            .as_ref()
+            .map(|folder| folder.imported_files(file))
+            .unwrap_or_default();
+        let here = folder(&read.path);
+        let at = |path: &str| self.paths.get(path).copied();
+        for loaded in &read.facts.loads {
+            let handed = loaded.handed.as_str();
+            let mut named: Vec<usize> = Vec::new();
+            if loaded.path {
+                // From the file's own folder, or from the top of the
+                // folder, where a program is started; as it is
+                // written, or with what its language's files end in.
+                let ends: &[&str] = match read.family.as_str() {
+                    "ruby" => &["", ".rb"],
+                    _ => &[""],
+                };
+                for base in [here, ""] {
+                    let Some(path) = joined(base, handed) else {
+                        continue;
+                    };
+                    named.extend(ends.iter().filter_map(|end| at(&format!("{path}{end}"))));
+                }
+            } else if read.family == "rust" {
+                // `mod wire;`: beside a file that is its folder's own
+                // module, under the file's name otherwise.
+                let stem = read
+                    .path
+                    .rsplit('/')
+                    .next()
+                    .and_then(|name| name.strip_suffix(".rs"))
+                    .unwrap_or_default();
+                let base = if matches!(stem, "mod" | "lib" | "main") {
+                    here.to_string()
+                } else {
+                    joined(here, stem).unwrap_or_default()
+                };
+                for end in [".rs", "/mod.rs"] {
+                    named
+                        .extend(joined(&base, handed).and_then(|path| at(&format!("{path}{end}"))));
+                }
+            } else if let Some(files) =
+                modules(&read.family, &read.path, handed, &self.paths, &self.tails)
+            {
+                named = files;
+            }
+            for one in named {
+                if one != file && !found.contains(&one) {
+                    found.push(one);
+                }
+            }
+        }
+        found
     }
 
     /// Whether `local`, a name file `file` imports, is worked out to

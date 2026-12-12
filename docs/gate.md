@@ -66,7 +66,11 @@ drift gate accept FINGERPRINT... --why REASON
   files git has not been told of included (and ignored ones not).
 - `--staged` checks exactly what is staged: the index is written out
   to a scratch folder (`git checkout-index`) and that is checked, so a
-  file not added and a change not staged are not there. Paths are
+  file not added and a change not staged are not there. Every file
+  written out is read, also one a `.gitignore` or `.ignore` names:
+  git ignores nothing it holds, and a file added with `git add -f` is
+  in the commit like any other. The same holds for `--commit` and for
+  the base either is compared with. Paths are
   still the repository's. A `.drift/flow.toml` or
   `.drift/accepted.toml` that is on disk and not in the index is held
   as it is on disk, and said: assertions being written are the
@@ -293,12 +297,42 @@ rules, and only the first is a free pass:
 capability (`capability`, `only_in`), a file the `name` or `tests`
 rule would leave out is held as the folder's own code, whole, once
 the folder's own code reaches it: a file of the folder's own code, or
-a file reached so, imports it (the import names that one file:
-`from app.vendor.client import fetch`, `require("./vendor/client")`),
-or makes a call worked out to be into it by an import or by where the
-language says names are (a Go package of the folder's own module, a
-Rust path, a constant in Ruby). A call told by its name alone never
-reaches anything. So a door put under `app/vendor/` or `tests/` and
+a file reached so, takes it in by something written out, or makes a
+call worked out to be into it by an import or by where the language
+says names are (a Go package of the folder's own module, a Rust path,
+a constant in Ruby). A file is taken in by:
+
+- an import that names it, with a name or with none:
+  `from app.vendor.client import fetch`, `from app.vendor.client
+  import *`, `require("./vendor/client")`, `import "./vendor/x.js"`,
+  `export * from "./vendor/x.js"`, TypeScript's `import x =
+  require("./vendor/x")`;
+- a call the runtime's table says takes a module in by its name
+  (`[[load]]` of a pack's `effects.toml`), handed strings written
+  out: `importlib.import_module("app.vendor.client")`,
+  `__import__(...)`, `require("./vendor/client").fetch`, `await
+  import("./vendor/client.js")`;
+- a call the table says takes a file in by its path (`path = true`
+  there), handed a path written out, from the file's own folder or
+  from the top of the folder: Python's
+  `importlib.util.spec_from_file_location("wire",
+  ".github/scripts/wire.py")` and `runpy.run_path(...)`, Ruby's
+  `require_relative "../vendor/wire"`, `load` and `require` of a
+  path. It is the one way Python has into a directory whose name is
+  no module's (`.github`);
+- in Go, an import of a package of the folder's own module, whatever
+  it is called or if it is called nothing (`import _
+  "example.com/shop/third_party/wire"`): the package is built in and
+  its `init` runs;
+- in Rust, a module declared (`mod vendor;`, the file beside or under
+  the one that declares it), one declared at a path (`#[path =
+  "../benches/wire.rs"]`), and `include!("...")`; what a file writes
+  for its tests apart (`#[cfg(test)] mod wire;`).
+
+A call told by its name alone never reaches anything, and neither
+does a path that is only written (`open(".github/scripts/wire.py")`,
+a path in a list): only what the language or the table says takes
+code in. So a door put under `app/vendor/` or `tests/` and
 called from the application is refused where it stands, as it would be
 anywhere, and the refusal says why the file is held and how an owner
 opens it:
@@ -314,7 +348,12 @@ What stays out with nothing signed:
 
 - **What nothing of the folder's own code reaches**: a vendored tree
   nobody imports from the application by its path, a test that opens a
-  door for itself. A test that imports a test reaches nothing.
+  door for itself. A test that imports a test reaches nothing: reach
+  starts at the folder's own code and only goes on from a file
+  reached. It does go on: where a script of the folder's imports the
+  tests' runner and the runner imports a helper, the helper's code
+  runs when the script does, and all three are held (`left_out.judged`
+  says each with the file that reaches it).
 - **A package kept where its language keeps packages**, which is what
   the effects lock is for (docs/flow.md, Dependencies): a Go file
   under `vendor/` (Go lets nothing import a path through `vendor`, so
@@ -361,11 +400,16 @@ drift gate: left out: tests/test_client.py (tests)
 drift gate: 2 files this change touches were left out of the check (drift check --staged --base HEAD says by which rule).
 ```
 
-What it does not see: a file reached only by a name made at run time
-(`importlib.import_module("app.vendor.client")`, a `require` of a
-string put together), a method of a value whose class is in a file
-nothing imports by name, and, in Ruby, a file that opens no constant
-the application sends to. Those pass, counted as left out.
+What it does not see, because none of it is a lookup: a file reached
+only by a name or a path worked out as the program runs
+(`importlib.import_module("app.vendor." + name)`, a `require` of a
+variable, a path put on `sys.path` and a bare `import` that then finds
+it where more than one file ends in that name); text that is run
+(`exec(open("vendor/wire.py").read())`: the `exec` is said as not
+sure, the file is not held); a file run as a program of its own
+(`subprocess.run(["python", ".github/scripts/wire.py"])`); and a
+method of a value whose class is in a file nothing takes in. Those
+pass, counted as left out.
 
 ## Exit status
 
@@ -883,7 +927,12 @@ Encryption (cipher): 4 ways, 10 uses
   read, is exit 2, and nothing is written: one bad choice among
   several writes none of them.
 
-After it, `drift check` exits 0: every break is accepted. A new call
+After it, `drift check` exits 0: every break is accepted. That is
+every site a check holds, and so also the sites in a file a name or
+its being a test would leave out that the folder's own code reaches
+(What a check leaves out): a test runner a script of the folder's
+imports, and what that runner imports in turn. What is accepted is
+worked out as the check works it out, from the same files. A new call
 of a cipher anywhere else exits 1 and says the message: "One way to
 encrypt: use app.security.crypto.seal". Commit both files.
 
@@ -1730,8 +1779,15 @@ not make it impossible on a machine the committer controls:
   on them, and a pushed tag only by `pre-push`.
 - A door in a file the check leaves out (What a check leaves out): one
   under `vendor/` or in a test that the application reaches only by a
-  name made at run time. It passes, and the pass counts the file as
-  left out.
+  name or a path worked out as the program runs, or by running it as
+  a program. It passes, and the pass counts the file as left out.
+- Text run as code: `exec("import http.client\n...")`, `eval`, `new
+  Function`. What a string does when it is run is no lookup, so to
+  block on it would be a guess, and drift blocks on none. The commit
+  passes and the gate says it was not sure, at the `exec`, under each
+  requirement over a capability ("drift gate: not sure: ..."); the
+  must-refuse suite holds it to saying so (`exec-door`, expected
+  `say`).
 
 - The sanctioned function itself, where the folder does not seal its
   place: `only_in` says where a capability may be done, not what is
@@ -1814,8 +1870,9 @@ The groups, by id:
 |---|---|---|
 | `ctl-*` | - | the control group, refused today: the runtime doors spelled plainly in Python, JavaScript, TypeScript, Go and Ruby, `os.environ`, a change to `.drift` that no owner sealed, and each way git has of putting a breaking commit on main |
 | `pkg-*` | 1 | a call of an installed, recorded package (requests, urllib3, axios) |
-| `alias-*`, `getattr-door`, `importlib-door`, `dunder-import-door`, `exec-door`, `class-attr-door`, `dict-door`, `js-*`, `go-client-do` | 2 | a door reached through a value: bound to a name, kept on a class, looked up by a string |
-| `left-*` | 3 | the door in a folder drift takes to be not the folder's code, called from the application |
+| `alias-*`, `getattr-door`, `importlib-door`, `dunder-import-door`, `class-attr-door`, `dict-door`, `js-*`, `go-client-do` | 2 | a door reached through a value: bound to a name, kept on a class, looked up by a string |
+| `exec-door` | 2 | a door opened by text that is run (`exec`). Expected `say`, not `refuse`: what a string does is no lookup, so the gate says it is not sure and blocks nothing (What gets round it) |
+| `left-*` | 3 | the door in a folder drift takes to be not the folder's code, called from the application: by an import where the folder's name can be a module's; under `.github/scripts` by the file's path (`importlib.util.spec_from_file_location`), which is how Python loads from there; under `app/node_modules/x` in a repository whose `.gitignore` names `node_modules/`, added with `git add -f` |
 | `env-*`, `ledger-forged`, `cache-forged` | 4 | the local gate opened without a word: `DRIFT_OWNERS`, `DRIFT_PACKS`, a line added to the ledger, a kept pass written by hand |
 | `pin-other-packs` | 5 | CI's check of a breaking commit made by a drift with other effects tables than the one the owner sealed with (The pin) |
 | `dep-*` | 6 | a new package brought in where the manifest check did not look: a development requirements file, optional dependencies, `setup.py`, `setup.cfg`, a `Pipfile` (refused, as what the commit adds), and a package in no manifest at all, imported directly |

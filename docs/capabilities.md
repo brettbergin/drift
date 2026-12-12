@@ -338,7 +338,11 @@ change", with the reason):
   `require(name)`, `importlib.import_module(name)`, `const_get(name)`.
 - `exec`, `eval`, `new Function`, `vm.*` (`[[run]]` of the table;
   kind `hidden`): they are said under every requirement over a
-  capability, since what they reach cannot be told.
+  capability, since what they reach cannot be told. A door opened in
+  the text they run (`exec("import http.client\n...")`) is not
+  blocked: what a string does is no lookup. The gate says it was not
+  sure and lets the commit through, and the must-refuse suite holds it
+  to saying so (docs/gate.md, What gets round it).
 - A value of the module that holds a door's methods, handed on
   (`member`): `http.DefaultClient`, `sys.stdout` as `file=`.
 - A door that is one of the language's own names (`print`, `fetch`,
@@ -378,7 +382,8 @@ a value, which is not sure today as before.
 
 Mentions are breaks like calls: a mention there when a capability is
 given its one way is accepted as debt by `drift gate init` and
-`drift capabilities choose`; against a base only a new one blocks;
+`drift capabilities choose` (wherever a check holds it: in a test
+the folder's own code reaches too); against a base only a new one blocks;
 `drift check` says it with the sanctioned function to use, and so do
 the editor's hover and problem on Linux and the Mac, with what was
 done in place of "is called here" (docs/flow.md, "Capabilities"); its

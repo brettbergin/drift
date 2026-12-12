@@ -85,6 +85,30 @@ pub struct Loader {
     /// Whether it runs text as code (`exec`), and takes in no module
     /// by its name.
     pub runs: bool,
+    /// Whether what it is handed is a file's path and no module's
+    /// name (`runpy.run_path`, Ruby's `require_relative`): it holds
+    /// no door of the table, so it is no mention of one, and says
+    /// only which file of the folder's is taken in ([`Loaded`]).
+    pub path: bool,
+    /// Which thing it is handed says what is taken in, from 0.
+    pub arg: usize,
+}
+
+/// A file or a module taken in by a call the runtime's table says
+/// takes one in (`[[load]]`), where what it is handed is strings
+/// written out: `importlib.import_module("app.vendor.wire")`,
+/// `require("./vendor/wire")`, `runpy.run_path("tools/wire.py")`; or by
+/// an import that gives it no name (`from m import *`, `import "./m"`,
+/// `export * from "./m"`). What the folder's own code reaches is
+/// worked out from these beside its imports (`crate::left_reach`);
+/// nothing else reads them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Loaded {
+    /// What is handed, as one string.
+    pub handed: String,
+    /// Whether it is a file's path, and no module's name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub path: bool,
 }
 
 /// Where a chain of names is written: what is done with what it
@@ -951,13 +975,13 @@ impl Doors {
         }
     }
 
-    /// What the call `call` is a mention of, if it takes a module in
-    /// or runs text as code.
-    fn loaded(&self, call: &Call, written: &Written<'_>) -> Option<Found> {
+    /// The entry of the table's `[[load]]` and `[[run]]` that the call
+    /// `call` is of, by the file's imports, and what it is said as.
+    fn loader(&self, call: &Call, written: &Written<'_>) -> Option<(&Loader, String)> {
         let named = &self.named;
         let at = call.bytes.start;
-        let (loader, said): (&Loader, String) = match self.told {
-            Told::Paths => return None,
+        match self.told {
+            Told::Paths => None,
             Told::Receivers => {
                 let loader = named.global_loaders.get(call.callee.as_str())?;
                 if written
@@ -967,7 +991,7 @@ impl Doors {
                 {
                     return None;
                 }
-                (loader, call.callee.clone())
+                Some((loader, call.callee.clone()))
             }
             Told::Imports => {
                 let base = chain(&call.callee)?;
@@ -990,9 +1014,63 @@ impl Doors {
                         (!written.made_here(head, at)).then(|| (loader, base.clone()))
                     }
                     _ => None,
-                })?
+                })
             }
-        };
+        }
+    }
+
+    /// The files and modules `calls` take in by a name or a path
+    /// written out ([`Loaded`]), in the order of the file.
+    pub(crate) fn taken_in(&self, calls: &[Call], written: &Written<'_>) -> Vec<Loaded> {
+        let mut found: Vec<Loaded> = Vec::new();
+        if self.named.loaders.is_empty() && self.named.global_loaders.is_empty() {
+            return found;
+        }
+        for call in calls {
+            let Some((loader, _)) = self.loader(call, written) else {
+                continue;
+            };
+            if loader.runs {
+                continue;
+            }
+            let Some(text) = written.text.get(call.arguments.clone()) else {
+                continue;
+            };
+            // Ruby writes a call with no brackets: `require "x"`.
+            let bracketed;
+            let text = if self.told == Told::Receivers && !text.trim_start().starts_with('(') {
+                bracketed = format!("({})", text.trim());
+                bracketed.as_str()
+            } else {
+                text
+            };
+            let Some(pieces) = handed_apart(text) else {
+                continue;
+            };
+            let Some(handed) = pieces.get(loader.arg).and_then(|piece| folded(piece)) else {
+                continue;
+            };
+            let loaded = Loaded {
+                handed,
+                path: loader.path,
+            };
+            if !found.contains(&loaded) {
+                found.push(loaded);
+            }
+        }
+        found
+    }
+
+    /// What the call `call` is a mention of, if it takes a module in
+    /// or runs text as code.
+    fn loaded(&self, call: &Call, written: &Written<'_>) -> Option<Found> {
+        let named = &self.named;
+        let at = call.bytes.start;
+        let (loader, said) = self.loader(call, written)?;
+        // A file taken in by its path holds no door of the table.
+        if loader.path {
+            return None;
+        }
         let hidden = || Found {
             kind: MentionKind::Hidden,
             effects: Vec::new(),
@@ -1013,7 +1091,7 @@ impl Doors {
             .text
             .get(call.arguments.clone())
             .and_then(handed_apart)?;
-        let first = handed.first()?;
+        let first = handed.get(loader.arg)?;
         let Some(module) = folded(first) else {
             return (!folders_own(first)).then(hidden);
         };

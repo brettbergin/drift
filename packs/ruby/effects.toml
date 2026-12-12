@@ -702,6 +702,23 @@ native = true
 module = ""
 names = ["const_get"]
 
+# What takes a file in by its path (`path = true`): no mention of a
+# door, only which file of the folder's is taken in, so that a file
+# under a directory drift leaves out by its name is the folder's own
+# once the folder's code requires it (docs/flow.md, "What is left
+# out, and what the gate still holds"). `require "net/http"` names no
+# file of the folder's, and says nothing.
+[[load]]
+module = ""
+names = ["require_relative", "require", "load"]
+path = true
+
+[[load]]
+module = ""
+names = ["autoload"]
+path = true
+arg = 1
+
 [[run]]
 module = ""
 names = ["eval"]

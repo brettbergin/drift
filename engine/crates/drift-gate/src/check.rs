@@ -252,14 +252,17 @@ fn read_file(root: &Path, name: &str) -> Result<Option<String>, Unreadable> {
 
 /// Runs the engine over `root`, and refuses what says the assertions
 /// cannot be read. What the folder's packages reach is read only
-/// where it has `requirements`: new packages alone read none.
+/// where it has `requirements`: new packages alone read none. `tree`
+/// says `root` was written out of git, so that every file in it is
+/// read, also one an ignore file names (`drive::check_tree`).
 fn checked(
     resources: &Resources,
     root: &Path,
     requirements: bool,
     kept: bool,
+    tree: bool,
 ) -> Result<Found, Unreadable> {
-    let found = drive::check_reading(resources, root, kept, requirements)?;
+    let found = drive::check_tree(resources, root, kept, requirements, tree)?;
     if let Some(problem) = found
         .problems
         .iter()
@@ -453,7 +456,6 @@ fn narrow_of(
         return None;
     }
     paths.extend(broke.iter().map(|file| under(file)));
-    paths.extend(repo.ignores(&tree).ok()?);
     // New packages are told by every manifest against the lock.
     if project.unrecorded_blocks() {
         paths.extend(
@@ -547,7 +549,7 @@ fn base_found(
     }
     timings.say("base: written out", started.elapsed());
     let started = Instant::now();
-    let found = checked(resources, &root, requirements, !fresh)?;
+    let found = checked(resources, &root, requirements, !fresh, true)?;
     timings.say("base: checked", started.elapsed());
     let base = as_base(&found);
     if let Some(entry) = &entry {
@@ -719,7 +721,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             fs::create_dir_all(&root).map_err(|why| format!("what changed: {why}"))?;
             timings.say(
                 &format!(
-                    "{} files that changed since the base, and {} more that broke something there or say what is left out: written out",
+                    "{} files that changed since the base, and {} more that broke something there or are read with them: written out",
                     narrow.changed,
                     narrow.paths.len().saturating_sub(narrow.changed)
                 ),
@@ -866,7 +868,13 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
 
     // What is broken now.
     let requirements = !project.requirements().is_empty();
-    let found = checked(&resources, &root, requirements, !options.fresh)?;
+    let found = checked(
+        &resources,
+        &root,
+        requirements,
+        !options.fresh,
+        scratch.is_some(),
+    )?;
     timings.say(&format!("listed {} files", found.files), found.listing);
     timings.say("checked", found.checking);
     // What a commit breaks is kept, as a base's is: the commit after it

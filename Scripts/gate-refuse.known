@@ -13,9 +13,6 @@ pkg-requests-post            1
 pkg-requests-session         1
 pkg-urllib3-poolmanager      1
 pkg-axios-ts                 1
-exec-door                    2
-left-node-modules            3
-left-github-scripts          3
 dep-transitive               6
 unread-latin1                8
 unread-no-extension          8

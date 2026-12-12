@@ -5089,10 +5089,17 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "workspace.open",
-        about: "Opens a folder. The same folder opened again is the same workspace.",
+        about: "Opens a folder. The same folder opened again is the same workspace, listed as it was first opened.",
         access: "files",
         changes: "everything",
-        params: &[req("path", STRING, "The folder to open, by its path.")],
+        params: &[
+            req("path", STRING, "The folder to open, by its path."),
+            opt(
+                "whole",
+                BOOLEAN,
+                "Whether to list every file in it, also those an ignore file names (`.gitignore`, `.ignore`, git's own excludes). For a tree written out of git, where each file is one git holds: `drift check --staged` and `--commit` open what they check so, since git ignores nothing it holds. Without it, what git would leave out is not listed.",
+            ),
+        ],
         result: "`{id, root, name}`: the number commands know the folder by, its path, and its name.",
     },
     Described {
