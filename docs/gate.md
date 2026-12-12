@@ -2018,7 +2018,9 @@ was got (`refused`, `reported` by gate status, `said`, `silent`), and
 the line that says why, so that a refusal for a reason the case is not
 about is seen: such a refusal is shown as `refused*` and fails the
 run. The last line is the number: `77 cases: 33 refused, 44 let
-through (44 known)` for drift 0.1.66.
+through (44 known)` for drift 0.1.66, and `84 cases: 84 refused, 0 let
+through (0 known)` now, with seven cases more and each of those gaps
+closed.
 
 `Scripts/gate-refuse.known` lists the cases known to be let through,
 one id a line with its finding. The run exits 0 when every case meets

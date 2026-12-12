@@ -318,10 +318,14 @@ For drift 0.1.66: 77 cases, 33 refused, 44 let through.
 | 8. files that are not read | 9 | 0 | 9 (none said) |
 | 0. a raw socket, curl in a subprocess | 2 | 0 | 2 |
 
-The 44 are listed by id in `Scripts/gate-refuse.known`, and the suite
+The 44 were listed by id in `Scripts/gate-refuse.known`, and the suite
 fails when one that is not listed is let through, or when one that is
 listed is refused and its line is still there. So the number goes
 down with each gap closed, and cannot go up unseen.
+
+Now, with those gaps closed and seven cases more: 84 cases, 84 refused
+(10 of them pass and say what they did not check, which is what their
+case asks), 0 let through. The list holds no id.
 
 The audit counted 68 attempts, 28 refused and 40 let through, and does
 not list all of them one by one. The suite has every attempt it names;
