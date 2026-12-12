@@ -268,7 +268,7 @@ pub(crate) fn written_in(text: &str, function: &Function) -> Vec<String> {
 }
 
 /// How far `line` is indented, a tab as four.
-fn width(line: &str) -> usize {
+pub(crate) fn width(line: &str) -> usize {
     line.chars()
         .take_while(|c| c.is_whitespace())
         .map(|c| if c == '\t' { 4 } else { 1 })

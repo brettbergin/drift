@@ -467,6 +467,87 @@ Zero false blocks on drift's corpora (flask, juice-shop, sqlmap, a
 gitlab checkout) is the bar for each milestone before it blocks by
 default, as in docs/assertions-proof.md.
 
+**Sealing the way itself.** `only_in` names a place and holds what
+is outside it. What is at the place is not held by it: the function
+everything is funnelled through can be written again (plain HTTP in
+place of HTTPS), or defined a second time under the first, and no call
+is outside its place. A requirement over a capability that says
+`sealed` holds what is at a place as it was when an owner sealed it.
+It is off unless the folder says it: a requirement without `sealed` is
+held exactly as before.
+
+```toml
+[[require]]
+name = "one way to call out over HTTP"
+capability = "http"
+only_in = ["app/net/client.py::request"]
+sealed = ["app/net/client.py::request w1-1-5a0c41d2..."]
+```
+
+- Each entry of `sealed` is a place as `only_in` writes one, and after
+  it the fingerprint drift took of what is there. A person writes the
+  place; drift writes the fingerprint: `drift capabilities choose
+  http=app/net/client.py::request --sealed` seals the places chosen as
+  they are, and `drift capabilities fingerprint` takes every sealed
+  place again as it is now.
+- The fingerprint (`w1-`, how many definitions it is of, and 32
+  hexadecimal digits) is of the text as it is written, line ends
+  apart: of `file::function`, every definition of that function in
+  the files the place names, each from the lines written straight
+  over it (a decorator, an attribute, a comment with no empty line
+  between) to its last line; of a file or a glob, all of each file.
+  A string, a number, a comment inside it and how far a line is
+  indented all count. That is on purpose not the fingerprint of a
+  function's shape (docs/flow.md, "Fingerprints and look-alikes"),
+  which reads every string as `S` so that renamed copies look alike:
+  `"https://"` made `"http://"` is the change a seal is for.
+- Where what is there now has another fingerprint, the requirement is
+  broken there, and blocks: it is a comparison of two numbers, with
+  nothing worked out. What is said is what changed and how an owner
+  seals it, never the requirement's `message` (which is about calls
+  made elsewhere):
+
+  ```
+  1. Assertion "one way to call out over HTTP" is broken at app/net/client.py:10:5
+     one way to call out over HTTP: app/net/client.py::request is sealed, and is defined 2 times where it was defined once when an owner sealed it (app/net/client.py:4, app/net/client.py:10): an owner reads the change, runs drift capabilities fingerprint to take what is there now, and seals it: drift gate seal
+     Here: app/net/client.py:10:5: def request(host, path, method="GET", body=None):
+  ```
+
+  A change inside it says "is not as it was when an owner sealed it";
+  a function that is gone, "is no longer there"; an entry with no
+  fingerprint yet, "is to be sealed, and no fingerprint of it has been
+  taken" (so a place written by hand holds from the first check).
+- It stops when the entry says the fingerprint of what is there. That
+  is a change to `.drift/flow.toml`, which is under the seal: whoever
+  runs `drift capabilities fingerprint`, the commit is refused until
+  an owner has run `drift gate seal`, and what the seal shows the
+  owner to read is "the fingerprint of the sealed
+  app/net/client.py::request was taken again (it was ... and is ...)
+  (weaker)". A folder with no owners has nothing that waits: there the
+  fingerprint is a tripwire, and says so by being a change to
+  `.drift`.
+- The break is known by the requirement, the place, and what is there
+  now, so lines moving above the function leave it the same break,
+  and another change to the place is another. An owner may accept one
+  (`drift gate accept`) in place of taking the fingerprint again; the
+  next change blocks again.
+- What is beside the place is not held by it. Lines above the
+  function, and other functions of the file, may change.
+
+**A second door beside the sanctioned function.** Where `only_in`
+names the function (`app/net/client.py::request`), another function
+of the same file that opens its own connection is outside the place,
+and is refused as any call outside it is: no seal is needed. Where
+`only_in` names the file, or a glob, the owner said every door in it
+is allowed, and a second one there is not a break; the census counts
+it as another way of the capability (`ways_total` goes up) and no
+check says anything. To hold it, name the function in `only_in`, or
+seal the file: `sealed = ["app/net/client.py"]` holds all of it, and
+then any change to that file waits for an owner. A name bound again at
+the top of a file (`request = other`, a decorator applied by
+assignment) is neither a definition nor a door, and only a sealed
+file sees it.
+
 **Standing alone.** `drift check` and `drift gate` need no editor
 and no dependencies installed (the lock). `drift capabilities` is the
 census; `drift capabilities explain FILE:LINE` says what a line
@@ -496,6 +577,12 @@ down debt.
   method called on a value whose type was only annotated, a door
   reached through a package (a package's own doors are the lock's to
   say), and a Rust `type T = TcpStream;` then `T::connect`.
+- **Hold the sanctioned function unless asked.** What is at an
+  `only_in` place can be rewritten by any commit unless the folder
+  seals the place (Sealing the way itself, above). Sealed, a function
+  is held by its own text: what it calls can still change under it (a
+  helper it calls, a constant it reads from another file, a name
+  bound again at the top of its file), unless those are sealed too.
 - **Integrate with any agent provider.** Out of scope, as in
   docs/assertions.md.
 
@@ -518,6 +605,7 @@ changes), released after it merges.
 | C10 | The families retired into capabilities (the library lists out of the packs, `calls = "<family>"` read as its capability, debt accepted under them kept); README and docs say what drift is for | drift-flow, drift-kernel, drift-gate, packs, docs |
 | Lookups | done in 0.1.63 (docs/releases/0.1.63.md): only a lookup blocks, the table or a person's word; `confirmed` in `.drift/effects.lock` (layout 2, layout 1 read as confirmed), `drift capabilities review`, `confirm` and `unconfirm` (`flow.capabilities_review`, `flow.capabilities_confirm`, `flow.capabilities_unconfirm`), what waits said apart by `drift check`, the hook and `drift gate status`, Confirm and Unconfirm in the Flow Console's Packages on Linux and the Mac, and on the Mac a list of the packages waiting for a confirmation with Confirm for each effect. The three false blocks seen on gems (Rake's `ENV` kept as it is made, Prawn's and rubyzip's constructors that write under an `if`, js-routes hashing its defaults) are fixtures that no longer block until confirmed. |
 | New packages | done in 0.1.66 (docs/releases/0.1.66.md): `[packages] unrecorded = "block"`, written by `drift gate init`; every dependency the manifests list that the lock does not record breaks at its line in the hook, `drift gate check` and `drift check`; `drift capabilities record PACKAGE --none` (`flow.capabilities_record`); `sync` records every listed package that is installed; `drift gate status` counts what is unrecorded; Not Recorded with Record as None in the Flow Console's Packages on Linux and the Mac. |
+| Sealed way | done in the engine and the gate (not released yet): `sealed` on a requirement over a capability, each place with the fingerprint of its text (`drift_flow::sealed_ways`, `way_fingerprint`), a break with `way` in `arch.poll` and `drift check`; `drift capabilities choose --sealed` and `drift capabilities fingerprint` (`seal_way` of `flow.config_edit`); the seal says a fingerprint taken again as weaker. Off unless a folder says it. The must-refuse suite adopts with it: `way-second-def`, `way-rewrite` and `way-agent-fingerprint` are refused. The editors do not show or set it yet |
 
 ## How it is built
 

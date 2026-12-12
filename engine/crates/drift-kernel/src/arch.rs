@@ -246,6 +246,9 @@ fn check_folder(
         // In the order the requirements are written.
         let mut broken = std::mem::take(&mut checked.broken);
         broken.extend(held.broken);
+        // And the places a requirement seals that are not as an owner
+        // sealed them (docs/capabilities.md, "Sealing the way itself").
+        broken.extend(drift_flow::sealed_ways(&read, &requirements));
         let order = |name: &str| {
             requirements
                 .iter()
@@ -263,7 +266,9 @@ fn check_folder(
         .iter_mut()
         .filter_map(|broken| match &mut broken.breaks {
             Breaks::Path(path) => Some(&mut path.hops),
-            Breaks::Call { .. } | Breaks::Capability(_) | Breaks::Package(_) => None,
+            Breaks::Call { .. } | Breaks::Capability(_) | Breaks::Package(_) | Breaks::Way(_) => {
+                None
+            }
         })
         .flatten()
     {
@@ -306,6 +311,10 @@ fn check_folder(
             if let Some(capability) = &requirement.capability {
                 said["capability"] = json!(capability);
                 said["no_unrecorded"] = json!(requirement.no_unrecorded);
+                // Said only where it seals a place.
+                if !requirement.sealed.is_empty() {
+                    said["sealed"] = json!(requirement.sealed);
+                }
             }
             // Said only where they are not the usual.
             if requirement.by == By::Value {
@@ -559,6 +568,26 @@ fn found(
                     entry["shown"] = json!(carrying.shown);
                     entry["only_in"] = json!(carrying.only_in);
                     entry["capability"] = json!(carrying);
+                }
+                Breaks::Way(way) => {
+                    // One place, what is there now: alone at both
+                    // ends, for what reads only paths.
+                    let alone = FlowPath {
+                        source: way.site.clone(),
+                        hops: Vec::new(),
+                        sink: way.site.clone(),
+                        confidence: 1.0,
+                        fingerprint: broken.fingerprint.clone(),
+                        review: None,
+                        changed: None,
+                    };
+                    entry["path"] = json!(alone);
+                    entry["way"] = json!({
+                        "place": way.place,
+                        "stored": way.stored,
+                        "now": way.now,
+                        "definitions": way.definitions,
+                    });
                 }
                 Breaks::Package(package) => {
                     // A place, with no path: the manifest's line.

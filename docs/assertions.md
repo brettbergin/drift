@@ -59,6 +59,14 @@ capability `encryption`, and what was accepted under it still is
 still a mark the packs ship, and a folder can still write its own
 families as marks.
 
+**The place itself** is not held by `only_in`, which says where a
+thing may be done and not what is done there. A requirement over a
+capability can seal its places (`sealed`; docs/capabilities.md,
+"Sealing the way itself"): the function that is the one way is then
+held as it was when an owner sealed it, and a change to it, or a
+second definition of it, blocks until an owner seals again. It is off
+unless the folder says it.
+
 ## The gate
 
 The gate is drift's own. It rests on git and on drift, and on nothing

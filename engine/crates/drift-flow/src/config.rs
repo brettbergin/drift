@@ -171,6 +171,13 @@ pub struct RequirementEntry {
     /// effects lock does not name breaks it too. Left out, false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_unrecorded: Option<bool>,
+    /// Of one about a capability: the places held as they were when an
+    /// owner sealed them, each with its fingerprint once one is taken
+    /// (`crate::sealed`). Left out, as the file says already: a window
+    /// that does not know of it does not take it away. Empty takes the
+    /// line out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed: Option<Vec<String>>,
 }
 
 /// Which of a folder's tables of rules an edit is about.
@@ -365,6 +372,17 @@ pub enum Edit {
         /// Whether it blocks.
         block: bool,
     },
+    /// Writes the fingerprint of a place a requirement seals
+    /// (`crate::sealed`): the entry of `sealed` for the place says it,
+    /// where it is; a place not sealed yet is added after the last.
+    SealWay {
+        /// The requirement's name.
+        requirement: String,
+        /// The place, as `sealed` writes it.
+        place: String,
+        /// The fingerprint of what is there (`crate::way_fingerprint`).
+        fingerprint: String,
+    },
     /// Says a path is not the folder's own code: adds it to `ignore`,
     /// after the last entry there. Nothing if it is there already.
     Ignore {
@@ -425,6 +443,53 @@ fn apply(document: &mut DocumentMut, change: &Edit) -> Result<(), String> {
         Edit::Servers { on } => look_value(document, "servers", on.then(|| Value::from(true)))?,
         Edit::Unrecorded { block } => {
             packages_value(document, "unrecorded", block.then(|| Value::from("block")))?
+        }
+        Edit::SealWay {
+            requirement,
+            place,
+            fingerprint,
+        } => {
+            let place = place.trim();
+            let entry = format!("{place} {}", fingerprint.trim());
+            if crate::sealed::sealed_entry(&entry) != (place, Some(fingerprint.trim())) {
+                return Err(format!(
+                    "\"{fingerprint}\" is no fingerprint of a sealed place: it is what drift \
+                     takes of one"
+                ));
+            }
+            let table = tables(document, "require")?
+                .and_then(|tables| find(tables, requirement))
+                .ok_or_else(|| {
+                    format!(
+                        "there is no requirement called \"{requirement}\" to seal a place of: it \
+                         was changed or taken out meanwhile"
+                    )
+                })?;
+            if table.get("sealed").is_none() {
+                table.insert("sealed", Item::Value(Value::Array(Array::new())));
+            }
+            let sealed = table
+                .get_mut("sealed")
+                .and_then(Item::as_array_mut)
+                .ok_or_else(|| {
+                    format!(
+                        "sealed of the requirement \"{requirement}\" is not a list of places: it \
+                         is left as it is written"
+                    )
+                })?;
+            let had = sealed.iter().position(|value| {
+                value
+                    .as_str()
+                    .is_some_and(|had| crate::sealed::sealed_entry(had).0 == place)
+            });
+            match had {
+                Some(at) => {
+                    if sealed.get(at).and_then(Value::as_str) != Some(entry.as_str()) {
+                        sealed.replace(at, entry.as_str());
+                    }
+                }
+                None => sealed.push(entry.as_str()),
+            }
         }
         Edit::Ignore { path } => {
             let path = path.trim();
@@ -743,15 +808,26 @@ fn require(
             "no_unrecorded",
             (requirement.no_unrecorded == Some(true)).then(|| Value::from(true)),
         );
+        if let Some(sealed) = &requirement.sealed {
+            set_or_remove(table, "sealed", (!sealed.is_empty()).then(|| words(sealed)));
+        }
     } else if requirement.calls.is_some() {
         // About where calls are: not about paths.
-        for key in ["from", "to", "through", "by", "capability", "no_unrecorded"] {
+        for key in [
+            "from",
+            "to",
+            "through",
+            "by",
+            "capability",
+            "no_unrecorded",
+            "sealed",
+        ] {
             table.remove(key);
         }
         set_or_remove(table, "calls", text(requirement.calls.as_ref()));
         set(table, "only_in", words(&requirement.only_in));
     } else {
-        for key in ["calls", "only_in", "capability", "no_unrecorded"] {
+        for key in ["calls", "only_in", "capability", "no_unrecorded", "sealed"] {
             table.remove(key);
         }
         set_or_remove(

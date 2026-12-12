@@ -300,6 +300,45 @@ impl PackageBreak {
     }
 }
 
+/// A place a requirement seals that is not as it was when an owner
+/// sealed it (docs/capabilities.md, "Sealing the way itself").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WayBreak {
+    /// The place, as the requirement writes it.
+    pub place: String,
+    /// The fingerprint it is held to; none where none has been taken.
+    pub stored: Option<String>,
+    /// The fingerprint of what is there now.
+    pub now: String,
+    /// Each definition of it there is now, as `file:line` (a file
+    /// alone, for a place that is files).
+    pub definitions: Vec<String>,
+}
+
+impl WayBreak {
+    fn read(said: &Value) -> Option<Self> {
+        let place = said["place"].as_str()?.to_string();
+        let of_files = !place.contains("::");
+        Some(Self {
+            stored: optional(&said["stored"]),
+            now: said["now"].as_str()?.to_string(),
+            definitions: said["definitions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|one| {
+                    if of_files {
+                        word(&one["file"]).to_string()
+                    } else {
+                        format!("{}:{}", word(&one["file"]), at(&one["at"], "line") + 1)
+                    }
+                })
+                .collect(),
+            place,
+        })
+    }
+}
+
 /// What breaks a requirement.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Break {
@@ -329,6 +368,10 @@ pub struct Break {
     /// otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub package: Option<PackageBreak>,
+    /// For a sealed place that changed: which, and its fingerprints.
+    /// None otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub way: Option<WayBreak>,
     /// Where it breaks: a path's sink, or the place itself.
     pub file: String,
     /// The line, from 1.
@@ -501,6 +544,9 @@ impl Break {
             site.rule = None;
             site.to = Some(only_here.shown.clone());
             steps.push(site);
+        } else if broken["way"].is_object() {
+            // A sealed place that changed: one place, what is there.
+            steps.push(step("site", broken, texts));
         } else if path.is_object() {
             // With no source (every call of the sink), the path starts
             // where what the sink is handed is from.
@@ -538,6 +584,7 @@ impl Break {
             only_here,
             capability: CapabilityBreak::read(&broken["capability"]),
             package: PackageBreak::read(&broken["package"]),
+            way: WayBreak::read(&broken["way"]),
             file: word(&broken["file"]).to_string(),
             line: at(place, "line") + 1,
             column: at(place, "column") + 1,

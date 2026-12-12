@@ -493,10 +493,9 @@ impl Report {
                     ""
                 }
             );
-            if blocking
-                .iter()
-                .any(|broken| broken.only_here.is_none() && broken.package.is_none())
-            {
+            if blocking.iter().any(|broken| {
+                broken.only_here.is_none() && broken.package.is_none() && broken.way.is_none()
+            }) {
                 let _ = writeln!(
                     text,
                     "A path here is by calls: calls lead to the place named without passing what \
@@ -515,9 +514,11 @@ impl Report {
                 broken.line,
                 broken.column
             );
-            if broken.package.is_some() {
-                // A dependency the lock does not record: what to run is
-                // in what is said, and its line is the place.
+            if broken.package.is_some() || broken.way.is_some() {
+                // A dependency the lock does not record, or a sealed
+                // place that changed: what to run is in what is said
+                // (never the requirement's message, which is about
+                // calls made elsewhere), and its line is the place.
                 let _ = writeln!(text, "   {}", broken.said);
                 for step in &broken.steps {
                     let _ = writeln!(text, "   Here: {}: {}", place(step), step.code);
@@ -818,6 +819,9 @@ impl Report {
             }
             if let Some(package) = &broken.package {
                 result["properties"]["package"] = json!(package);
+            }
+            if let Some(way) = &broken.way {
+                result["properties"]["way"] = json!(way);
             }
             if let Some(only) = &broken.only_here {
                 result["properties"]["calls"] = json!(only.calls);

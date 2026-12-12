@@ -81,6 +81,7 @@ mod readers;
 mod resolve;
 mod review;
 mod rust_names;
+mod sealed;
 mod shape;
 mod summary;
 mod unclaimed;
@@ -138,6 +139,9 @@ pub use packages::{
 pub use reach::left_reach;
 pub use readers::{Kept, Read, Readers};
 pub use review::{Review, Reviews, Verdict, shape};
+pub use sealed::{
+    SEAL_THE_WAY, SealedAt, SealedWay, WAY_RECIPE, sealed_entry, sealed_ways, way_fingerprint,
+};
 pub use shape::{
     Callee as FingerprintCallee, Fingerprint, K, RECIPE, Shape, fingerprint, fingerprints, grams,
     words,

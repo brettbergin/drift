@@ -58,6 +58,9 @@ pub enum Breaks {
     /// does not record (`crate::manifests`): at its line in the
     /// manifest.
     Package(Box<crate::manifests::NewPackage>),
+    /// A place a requirement seals that is not as it was when an owner
+    /// sealed it (`crate::sealed`): at what is there now.
+    Way(Box<crate::sealed::SealedWay>),
 }
 
 /// What breaks a requirement, and where.
@@ -102,7 +105,9 @@ impl Broken {
     pub fn path(&self) -> Option<&Path> {
         match &self.breaks {
             Breaks::Path(path) => Some(path),
-            Breaks::Call { .. } | Breaks::Capability(_) | Breaks::Package(_) => None,
+            Breaks::Call { .. } | Breaks::Capability(_) | Breaks::Package(_) | Breaks::Way(_) => {
+                None
+            }
         }
     }
 
@@ -114,6 +119,7 @@ impl Broken {
             Breaks::Call { site, .. } => site,
             Breaks::Capability(carrying) => &carrying.site,
             Breaks::Package(package) => &package.site,
+            Breaks::Way(way) => &way.site,
         }
     }
 
@@ -131,6 +137,12 @@ impl Broken {
     pub fn said(&self) -> String {
         if let Breaks::Package(package) = &self.breaks {
             return package.said();
+        }
+        // What a requirement's message says is about calls made
+        // elsewhere: a sealed place says what changed, and how it is
+        // sealed again.
+        if let Breaks::Way(way) = &self.breaks {
+            return format!("{}: {}", self.requirement, way.said());
         }
         if let Breaks::Capability(carrying) = &self.breaks
             && let Some(package) = carrying.unrecorded()
@@ -153,6 +165,7 @@ impl Broken {
                 );
             }
             Breaks::Package(package) => return package.said(),
+            Breaks::Way(way) => return format!("{}: {}", self.requirement, way.said()),
             Breaks::Capability(carrying) => {
                 return format!(
                     "{}: {} is {} here, outside {}",

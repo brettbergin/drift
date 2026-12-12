@@ -89,13 +89,23 @@ impl Changes {
 #[must_use]
 pub fn sentence(requirement: &Requirement) -> String {
     if let Some(capability) = &requirement.capability {
+        let sealed: Vec<&str> = requirement
+            .sealed
+            .iter()
+            .map(|entry| drift_flow::sealed_entry(entry).0)
+            .collect();
         return format!(
-            "what carries the capability \"{capability}\" is done only in {}{}",
+            "what carries the capability \"{capability}\" is done only in {}{}{}",
             requirement.only_in.join(", "),
             if requirement.no_unrecorded {
                 ", and no package the lock does not record is called"
             } else {
                 ""
+            },
+            if sealed.is_empty() {
+                String::new()
+            } else {
+                format!(", and {} is held as it was sealed", sealed.join(", "))
             }
         );
     }
@@ -168,6 +178,54 @@ fn requirement_changed(before: &Requirement, after: &Requirement, changes: &mut 
                 .to_string(),
         ),
         _ => {}
+    }
+    // The places it seals (docs/capabilities.md, "Sealing the way
+    // itself"): one no longer sealed, and one whose fingerprint was
+    // taken again, are what to read first.
+    let entries = |requirement: &Requirement| -> Vec<(String, Option<String>)> {
+        requirement
+            .sealed
+            .iter()
+            .map(|entry| {
+                let (place, print) = drift_flow::sealed_entry(entry);
+                (place.to_string(), print.map(str::to_string))
+            })
+            .collect()
+    };
+    let (was, now) = (entries(before), entries(after));
+    for (place, print) in &now {
+        match was.iter().find(|(had, _)| had == place) {
+            None => say(
+                Effect::Stronger,
+                format!("sealed added: what is at {place} is held as it is"),
+            ),
+            Some((_, had)) if had == print => {}
+            Some((_, None)) => say(
+                Effect::Stronger,
+                format!("the fingerprint of the sealed {place} was taken: it is held as it is"),
+            ),
+            Some((_, Some(had))) => say(
+                Effect::Weaker,
+                match print {
+                    Some(print) => format!(
+                        "the fingerprint of the sealed {place} was taken again (it was {had} and \
+                         is {print}): what is there now is what is held, so read what changed \
+                         there"
+                    ),
+                    None => format!(
+                        "the fingerprint of the sealed {place} was taken out (it was {had})"
+                    ),
+                },
+            ),
+        }
+    }
+    for (place, _) in &was {
+        if !now.iter().any(|(has, _)| has == place) {
+            say(
+                Effect::Weaker,
+                format!("sealed taken out: what is at {place} is no longer held as it was"),
+            );
+        }
     }
     if before.calls != after.calls {
         say(
@@ -1552,5 +1610,45 @@ name = \"fakehttp.get\"\neffects = [\n    { effect = \"net.http\", certain = tru
             "{said:#?}"
         );
         assert!(said[0].ends_with("(weaker)"), "{said:#?}");
+    }
+
+    #[test]
+    fn what_a_requirement_seals_is_said_and_a_fingerprint_taken_again_is_read_first() {
+        let one = "[[require]]\nname = \"http\"\ncapability = \"http\"\n\
+                   only_in = [\"app/net/client.py::request\"]\n";
+        let a = "w1-1-000000000000000000000000000000aa";
+        let b = "w1-2-000000000000000000000000000000bb";
+        let to_seal = format!("{one}sealed = [\"app/net/client.py::request\"]\n");
+        let sealed = format!("{one}sealed = [\"app/net/client.py::request {a}\"]\n");
+        let again = format!("{one}sealed = [\"app/net/client.py::request {b}\"]\n");
+        assert_eq!(
+            flow(one, &sealed),
+            [
+                ".drift/flow.toml: requirement \"http\" sealed added: what is at \
+              app/net/client.py::request is held as it is (stronger)"
+            ]
+        );
+        assert!(flow(&to_seal, &sealed)[0].ends_with("was taken: it is held as it is (stronger)"));
+        assert_eq!(
+            flow(&sealed, &again),
+            [format!(
+                ".drift/flow.toml: requirement \"http\" the fingerprint of the sealed \
+                 app/net/client.py::request was taken again (it was {a} and is {b}): what is \
+                 there now is what is held, so read what changed there (weaker)"
+            )]
+        );
+        assert_eq!(
+            flow(&sealed, one),
+            [
+                ".drift/flow.toml: requirement \"http\" sealed taken out: what is at \
+              app/net/client.py::request is no longer held as it was (weaker)"
+            ]
+        );
+        assert!(flow(&sealed, &to_seal)[0].ends_with("(weaker)"));
+        // A new requirement says what it seals.
+        assert!(
+            flow("", &sealed)[0]
+                .contains("and app/net/client.py::request is held as it was sealed (stronger)")
+        );
     }
 }

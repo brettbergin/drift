@@ -20,7 +20,6 @@ dep-requirements-dev         6
 dep-optional                 6
 dep-setup-py                 6
 dep-transitive               6
-way-second-def               7
 unread-latin1                8
 unread-no-extension          8
 unread-too-big               8

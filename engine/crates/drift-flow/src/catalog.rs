@@ -154,6 +154,11 @@ pub struct Requirement {
     /// folder's effects lock does not name breaks it too, whatever
     /// the package does.
     pub no_unrecorded: bool,
+    /// Of one about a capability: the places held as they were when an
+    /// owner sealed them (`crate::sealed`), each a place as `only_in`
+    /// writes one, and after it, once it is taken, the fingerprint of
+    /// what is there. Empty, the usual: nothing is held so.
+    pub sealed: Vec<String>,
 }
 
 /// How a requirement's mark is to be passed.
@@ -309,6 +314,7 @@ struct RequirementFile {
     only_in: Option<Vec<String>>,
     capability: Option<String>,
     no_unrecorded: Option<bool>,
+    sealed: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -497,6 +503,35 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
              packages a capability's calls go through"
         ));
     }
+    if file.sealed.is_some() && file.capability.is_none() {
+        return Err(format!(
+            "the requirement \"{name}\" says sealed and no capability: it holds the places a \
+             capability is done in as they were when an owner sealed them"
+        ));
+    }
+    let sealed: Vec<String> = file
+        .sealed
+        .unwrap_or_default()
+        .into_iter()
+        .map(word)
+        .collect();
+    for (at, entry) in sealed.iter().enumerate() {
+        let (place, _) = crate::sealed::sealed_entry(entry);
+        if !place_is_right(place) {
+            return Err(format!(
+                "the requirement \"{name}\" has \"{entry}\" in sealed, which names no place: a \
+                 glob of files, or file::function, and after it the fingerprint drift took"
+            ));
+        }
+        if sealed[..at]
+            .iter()
+            .any(|had| crate::sealed::sealed_entry(had).0 == place)
+        {
+            return Err(format!(
+                "the requirement \"{name}\" seals \"{place}\" twice"
+            ));
+        }
+    }
     if let Some(capability) = file.capability.map(word) {
         if file.calls.is_some() {
             return Err(format!(
@@ -539,6 +574,7 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
             only_in,
             capability: Some(capability),
             no_unrecorded: file.no_unrecorded.unwrap_or(false),
+            sealed,
             ..Requirement::default()
         });
     }
