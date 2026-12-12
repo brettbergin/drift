@@ -1,7 +1,9 @@
 //! The Flow Console (Flow > Flow Console): everything that sets what Flow
 //! looks for in the window's folder, in a tab of its own, and changed
 //! there. Down its side: Overview, Sources & Sinks, Assertions
-//! (`console/assertions.rs`), Reviews, and Look. What it shows is the engine's `flow.config`; every
+//! (`console/assertions.rs`), Reviews, and Look. Overview and Assertions
+//! say first how the gate, the seal and the assertions stand. What it
+//! shows is the engine's `flow.config`; every
 //! change is a `flow.config_edit`, written to `.drift/flow.toml` as text
 //! with its comments and order kept, against the version last read, so a
 //! change made by hand meanwhile is never written over. After a change a
@@ -173,6 +175,12 @@ pub struct Console {
     settling: RefCell<Option<glib::SourceId>>,
     /// The Capabilities section's census, packages and lock.
     caps: RefCell<capabilities::Caps>,
+    /// Which part of Assertions is shown: it stays the one chosen
+    /// through every drawing and reading.
+    pane: Cell<assertions_model::Pane>,
+    /// The assertion forms the person has changed something in, by
+    /// their keys: only those are told what is wrong with them.
+    touched: RefCell<HashSet<String>>,
 }
 
 /// Escapes `text` for a row's title, which libadwaita reads as markup.
@@ -244,6 +252,8 @@ impl Console {
             reread: Cell::new(Reread::Nothing),
             settling: RefCell::new(None),
             caps: RefCell::new(capabilities::Caps::default()),
+            pane: Cell::new(assertions_model::Pane::Assertions),
+            touched: RefCell::new(HashSet::new()),
         })
     }
 
@@ -254,6 +264,13 @@ impl Console {
             self.capabilities_shown();
         }
         self.draw();
+        // Overview and Assertions say how the gate and the seal stand:
+        // asked now, if they never were.
+        if matches!(section, Section::Overview | Section::Requirements)
+            && self.stands_asked.get() == 0
+        {
+            self.read_stands();
+        }
     }
 
     /// Lets go of what it watches: its tab closed.
@@ -358,7 +375,7 @@ impl Console {
                 let open = self.open.borrow();
                 self.assert_changing
                     .borrow_mut()
-                    .retain(|key, _| open.contains(key));
+                    .retain(|key, _| open.contains(&assertions::form_key(key)));
                 drop(open);
                 self.config.replace(Some(config));
                 self.failure.replace(None);
@@ -576,6 +593,10 @@ impl Console {
         let views: Vec<Parts> = self.views.borrow().clone();
         for parts in views {
             self.draw_parts(&parts, Some(key));
+            if key == "census" {
+                // Its tab counts what it found.
+                self.draw_parts(&parts, Some("panes"));
+            }
         }
     }
 
@@ -592,7 +613,7 @@ impl Console {
                     plan.push(("problem", None));
                 }
                 if self.section.get() == Section::Requirements {
-                    plan.extend(self.assertion_parts(checked));
+                    plan.extend(self.assertion_parts(config, checked));
                 } else if self.section.get() == Section::Capabilities {
                     plan.extend(self.capability_parts(config, checked));
                 } else {
@@ -816,6 +837,8 @@ impl Console {
 
     fn overview(self: &Rc<Self>, page: &Page, config: &Config, checked: Option<&arch::Progress>) {
         let window = self.window.upgrade();
+        // First, how things stand: the gate, the seal, the assertions.
+        self.status(page, config, checked, false);
         let group = adw::PreferencesGroup::new();
         group.set_title("What Flow looks for here");
         group.set_description(Some(
@@ -855,20 +878,6 @@ impl Console {
         );
         self.goes_to(&rules, Section::Rules);
         group.add(&rules);
-        let broken: u64 = checked.map_or(0, |progress| {
-            progress.requirements.iter().map(|found| found.broken).sum()
-        });
-        let requirements = row(
-            "Assertions",
-            &match (config.requirements.len(), checked) {
-                (0, _) => "None: nothing is asserted of this folder yet".to_owned(),
-                (n, None) => format!("{n}, not checked yet"),
-                (n, Some(_)) if broken == 0 => format!("{n}, all holding"),
-                (n, Some(_)) => format!("{n}, broken in {broken} places"),
-            },
-        );
-        self.goes_to(&requirements, Section::Requirements);
-        group.add(&requirements);
         let reviews = row(
             "Reviews",
             &format!(
@@ -925,7 +934,7 @@ impl Console {
     }
 
     /// Makes `row` show `section` when it is chosen.
-    fn goes_to(self: &Rc<Self>, row: &adw::ActionRow, section: Section) {
+    pub(super) fn goes_to(self: &Rc<Self>, row: &adw::ActionRow, section: Section) {
         row.set_activatable(true);
         row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
         let weak = Rc::downgrade(self);

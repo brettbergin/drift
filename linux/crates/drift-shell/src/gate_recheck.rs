@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::assertions::{Gate, GateStrip};
+use crate::assertions::{Gate, GateStrip, Tone};
 
 /// Where the checkout was when a check was asked for, as far as the
 /// window knew without asking git.
@@ -238,6 +238,11 @@ pub fn strip(quick: &Gate, rechecks: &Rechecks) -> Strip {
         let mut gate = answer.gate.strip();
         gate.ok = gate.ok && !answer.refused;
         gate.lines.extend(answer.said.clone());
+        if answer.refused {
+            // It wants doing: said whether or not the details are.
+            gate.tone = Tone::Attention;
+            gate.notices.extend(answer.said.clone());
+        }
         return Strip {
             gate,
             waiting: false,
@@ -249,6 +254,10 @@ pub fn strip(quick: &Gate, rechecks: &Rechecks) -> Strip {
     if waiting {
         gate.ok = false;
         gate.lines.push(WAITING.to_owned());
+        // Neither mark is due yet: that it waits is what is said with
+        // the title, and the ledger's word is with the details.
+        gate.tone = Tone::Unknown;
+        gate.summary = Some(WAITING.to_owned());
     }
     Strip { gate, waiting }
 }
