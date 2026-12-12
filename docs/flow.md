@@ -3279,7 +3279,7 @@ it is doing and the last census stays shown.
   `dismissed_packages` of each capability it was suggested for
   (`dismiss_package` of `flow.config_edit`), and it is not suggested
   again. Either takes the census again. Choosing one goes to where it
-  is first called. On Linux; the Mac does not show them yet.
+  is first called.
 - **Packages.** Under it all, the packages the folder uses, each with
   how it is known and what it reaches, the constants its files carry
   as evidence for the person who confirms it (never blocking), and,
