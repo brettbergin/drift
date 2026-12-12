@@ -18,7 +18,7 @@
 #   - drift is held by its own gate (docs/gate.md, drift's own repository), in the engine
 #     job, after the tests: the must-refuse suite and the end-to-end run against the gate
 #     built from this tree (Scripts/gate-refuse.sh, Scripts/gate-e2e.sh; same as `make
-#     gate-refuse` and `make gate-e2e`), then engine/.drift and linux/.drift checked at HEAD
+#     gate-refuse` and `make gate-e2e`), then .drift, engine/.drift and linux/.drift checked at HEAD
 #     against origin/main (Scripts/drift-self-check.sh): by the release's drift-check that
 #     each folder's seal records, downloaded and held to its SHA-256, and by the one just
 #     built while a folder is not sealed with a pin.

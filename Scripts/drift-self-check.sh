@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # drift held by its own gate, where CI is not GitHub's (berg-runner):
 # what .github/actions/drift-check does, for the folders of this
-# repository that have assertions (engine/.drift, linux/.drift;
+# repository that have assertions (.drift, engine/.drift, linux/.drift;
 # docs/gate.md, drift's own repository).
 #
 #   Scripts/drift-self-check.sh [BUILT_DRIFT_CHECK]
@@ -24,7 +24,7 @@ cd "$here" || exit 2
 built=${1:-${DRIFT_CHECK:-}}
 case $built in '' | /*) ;; *) built="$PWD/$built" ;; esac
 repo=brettbergin/drift
-folders=(engine linux)
+folders=(. engine linux)
 
 # Nothing of whoever runs this has a say, and nothing is kept.
 unset DRIFT_OWNERS DRIFT_PACKS DRIFT_GRAMMARS DRIFT_RESOURCES

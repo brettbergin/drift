@@ -1974,40 +1974,45 @@ gpgv --keyring ./drift.gpg "$name.sig" "$name"
 
 ## drift's own repository
 
-drift is held by its own gate: `engine/.drift` and `linux/.drift` say
-what the engine and drift for Linux may do, and CI checks every pull
-request against them. They are two folders because a folder's
-packages are read from the `Cargo.toml` at its top, and this
-repository has none at its own.
+drift is held by its own gate. Three folders have assertions, and CI
+checks every pull request against each:
 
 | Folder | Rule | What it holds |
 |---|---|---|
-| `engine` | one way to run another program | A program is started only by drift-git (`run.rs`: the installed git), drift-lsp (`client.rs`: a pack's language server), `seal.rs::ssh_keygen_with`, and the tool that builds the grammars |
-| `engine` | one way to reach the database | SQLite is opened only by the kernel's two stores (`flow_store.rs`, `config_store.rs`) |
-| `engine`, `linux` | new packages are recorded | A crate a `Cargo.toml` adds that `.drift/effects.lock` does not record is refused at its line (AGENTS.md, Dependencies; docs/PLAN.md, section 5) |
-| `linux` | one way to run another program | Only `server_supply.rs` (a pack's language server) and `updates.rs` (gpgv, tar) |
-| `linux` | one way to open a connection that is not HTTP | Only the control socket: `drift-shell/src/ctl.rs` and `drift-gtk/src/control.rs` |
-| `linux` | one way to call out over HTTP | Only `updates.rs::fetch`, the self-update's download; `ureq` is claimed for HTTP, a person's word |
+| `.` | one way to run another program | A program is started only by drift-git (`run.rs`: the installed git), drift-lsp (`client.rs`: a pack's language server), `seal.rs::ssh_keygen_with`, and the tool that builds the grammars; on Linux by `server_supply.rs` (a pack's language server) and `updates.rs` (gpgv, tar) |
+| `.` | one way to open a connection that is not HTTP | Only the control socket: `drift-shell/src/ctl.rs`, `drift-gtk/src/control.rs`, and a feature's client (`Scripts/feature/feature.py`). The engine opens none |
+| `.` | one way to reach the database | SQLite is opened only by the kernel's two stores (`flow_store.rs`, `config_store.rs`) |
+| `.` | one way to call out over HTTP | By a runtime's own door, only `Scripts/icons.py` |
+| `engine`, `linux` | new packages are recorded | A crate a `Cargo.toml` adds that the folder's `.drift/effects.lock` does not record is refused at its line (AGENTS.md, Dependencies; docs/PLAN.md, section 5) |
+| `linux` | one way to call out over HTTP | `ureq` is claimed for HTTP, a person's word, and called only in `updates.rs::fetch`: the self-update's download |
+
+The rules over what the code does are at the top, where the hooks
+of `drift gate install` hold them at each commit. `engine` and `linux`
+are folders of their own because a folder's packages are read from
+the `Cargo.toml` at its top, and the repository has none there: the
+hooks do not reach them (they hold the top folder), CI does.
 
 What was there when the rules were written is accepted as debt in
-each folder's `accepted.toml` (three places in the engine and six in
-drift for Linux, two of them calls drift is not sure of; each a
-program started outside the sanctioned places), so only what a commit
-adds blocks. The apps Flow's tests
-read (`crates/drift-flow/tests/apps`, `crates/drift-gate/tests/fixtures`)
-are in the engine's `ignore`: they are written to be wrong.
+`.drift/accepted.toml`: seven places where a program is started
+outside the sanctioned ones (three in the engine, four in drift for
+Linux), so only what a commit adds blocks. The apps Flow's tests read
+(`engine/crates/drift-flow/tests/apps`,
+`engine/crates/drift-gate/tests/fixtures`) are in `ignore`: they are
+written to be wrong.
 
 Where it runs:
 
+- **The hooks** (`drift gate install`, once in a clone): the top
+  folder's rules, at each commit.
 - **GitHub** (`.github/workflows/drift-check.yml`): `drift-check`
-  runs the action on both folders, and `gate-suites` runs `make
+  runs the action on the three folders, and `gate-suites` runs `make
   gate-refuse`, `make gate-e2e` and `make action-check` on Linux.
   These are the checks to require of main.
 - **berg-runner** (`.berg-runner/ci.yaml`, the engine job): the same
   suites, then `Scripts/drift-self-check.sh`, which is the action for
   a CI that is not GitHub's.
 
-Both check a folder with the release's `drift-check` that its seal
+CI checks a folder with the release's `drift-check` that its seal
 records (The pin), not with one built from the pull request: a pull
 request that changes `packs/` is not the drift the owners sealed
 with. A folder with no pin is checked by the newest release on
@@ -2018,18 +2023,17 @@ What it does not hold:
 - **The Mac app.** Swift has no effects table, so nothing in
   `Sources/` is held: "report through `DriftLog`" stays a rule a
   person reviews.
-- **The scripts** (`Scripts/`, `features/`): outside both folders.
 - **`ureq::get(url)`**, the package's free function, called outside
   `fetch`: it is not a name the lock records, and what drift read of
   it is a guess, so it is said and does not block. `ureq::Agent`,
   which the lock records as declared, is refused.
-- **That the engine opens no socket.** It opens none today, and a
-  requirement needs a place to name: there is none to sanction.
+- **A crate added, at a commit.** The hooks hold the top folder; a new
+  crate is refused in CI.
 
 An owner turns it on (it is written and not sealed until then): with
-their key, `drift gate seal engine --init` and `drift gate seal linux
---init`, commit `.drift/owners` and `.drift/seal` of each, and make
-the two checks required.
+their key, `drift gate seal --init`, `drift gate seal engine --init`
+and `drift gate seal linux --init`, commit `.drift/owners` and
+`.drift/seal` of each, and make the two checks required.
 
 ## What it does not do yet
 

@@ -1,10 +1,10 @@
-# What drift for Linux is held to by drift's own gate (docs/gate.md,
-# drift's own repository). Each rule is one AGENTS.md, docs/PLAN.md or
-# docs/linux.md already states; here a commit that breaks one is
-# refused.
+# What drift for Linux's crates are held to by drift's own gate
+# (docs/gate.md, drift's own repository). The other rules over what the
+# code does are in the repository's own .drift; this folder is here
+# because a folder's packages are read from the Cargo.toml at its top.
 #
-# A change to this file, to accepted.toml, or to effects.lock counts
-# only once an owner has sealed it: drift gate seal linux
+# A change to this file or to effects.lock counts only once an owner
+# has sealed it: drift gate seal linux
 
 # Dependencies (AGENTS.md; docs/PLAN.md, section 5): a crate that
 # effects.lock does not record is refused at its line of Cargo.toml.
@@ -18,30 +18,6 @@ unrecorded = "block"
 name = "http"
 packages = ["ureq"]
 sanctioned = ["crates/drift-shell/src/updates.rs::fetch"]
-
-[[capability]]
-name = "subprocess"
-sanctioned = ["crates/drift-shell/src/server_supply.rs", "crates/drift-shell/src/updates.rs"]
-
-[[capability]]
-name = "network"
-sanctioned = ["crates/drift-shell/src/ctl.rs", "crates/drift-gtk/src/control.rs"]
-
-# The shell starts another program to get a language server a pack
-# names (ServerSupply) and to verify and unpack an update (gpgv, tar).
-[[require]]
-name = "one way to run another program"
-capability = "subprocess"
-only_in = ["crates/drift-shell/src/server_supply.rs", "crates/drift-shell/src/updates.rs"]
-message = "drift for Linux starts a program only to get a pack's language server (server_supply.rs) and to verify and unpack an update (updates.rs); git and language servers are the engine's to run (AGENTS.md)"
-
-# The only socket is the control socket, the user's alone: nothing may
-# listen anywhere wider (AGENTS.md, docs/extending.md).
-[[require]]
-name = "one way to open a connection that is not HTTP"
-capability = "network"
-only_in = ["crates/drift-shell/src/ctl.rs", "crates/drift-gtk/src/control.rs"]
-message = "The only socket is the control socket (drift-shell ctl.rs, drift-gtk control.rs); nothing may listen anywhere wider (docs/extending.md)"
 
 # The network is used for one thing: the self-update's download, which
 # never leaves https and is verified before it is used.

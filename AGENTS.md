@@ -161,12 +161,12 @@ staged last and does not notice Rust changes. Rust comes from rustup
   Pictures from anywhere else need a license a public repository may
   carry and a credit in `icons/NOTICE.md`.
 
-- **drift is held by its own gate.** `engine/.drift` and
-  `linux/.drift` say where a program may be started, where SQLite is
-  opened, where a socket and HTTP are used, and that a new crate is
-  recorded (docs/gate.md, drift's own repository). A commit that
-  breaks one is refused in CI: use the sanctioned place the message
-  names. Do not edit `.drift/flow.toml`, `.drift/accepted.toml`,
+- **drift is held by its own gate.** `.drift` says where a program
+  may be started, where SQLite is opened, and where a socket and HTTP
+  are used; `engine/.drift` and `linux/.drift` that a new crate is
+  recorded, and where `ureq` is called (docs/gate.md, drift's own
+  repository). A commit that breaks one is refused by the hooks and
+  in CI: use the sanctioned place the message names. Do not edit `.drift/flow.toml`, `.drift/accepted.toml`,
   `.drift/effects.lock`, `.drift/owners` or `.drift/seal` to get past
   it: a change there counts only once an owner has sealed it, and
   sealing is the owner's alone.

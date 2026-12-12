@@ -1,0 +1,70 @@
+# What this repository is held to by drift's own gate (docs/gate.md,
+# drift's own repository). Each rule is one AGENTS.md or docs/PLAN.md
+# already states; here a commit that breaks one is refused, by the
+# hooks (drift gate install) and in CI.
+#
+# engine/.drift and linux/.drift hold what needs a Cargo.toml at the
+# folder's top: that a new crate is recorded, and the one place ureq is
+# called.
+#
+# A change to this file or to accepted.toml counts only once an owner
+# has sealed it: drift gate seal
+
+# The apps Flow's tests read are written to be wrong, and are read,
+# never run (AGENTS.md): they are not drift's own code.
+ignore = [
+    "engine/crates/drift-flow/tests/apps/**",
+    "engine/crates/drift-gate/tests/fixtures/**",
+]
+
+[[capability]]
+name = "subprocess"
+sanctioned = ["engine/crates/drift-git/src/run.rs", "engine/crates/drift-lsp/src/client.rs", "engine/crates/drift-gate/src/seal.rs::ssh_keygen_with", "engine/crates/drift-syntax/src/bin/drift-grammars.rs", "linux/crates/drift-shell/src/server_supply.rs", "linux/crates/drift-shell/src/updates.rs"]
+
+[[capability]]
+name = "network"
+sanctioned = ["linux/crates/drift-shell/src/ctl.rs", "linux/crates/drift-gtk/src/control.rs", "Scripts/feature/feature.py"]
+
+[[capability]]
+name = "database"
+sanctioned = ["engine/crates/drift-kernel/src/flow_store.rs", "engine/crates/drift-kernel/src/config_store.rs"]
+
+[[capability]]
+name = "http"
+sanctioned = ["Scripts/icons.py"]
+
+# Another program is started in six places. The engine: the installed
+# git (drift-git), a pack's language server (drift-lsp), ssh-keygen for
+# the seal, and the tool that builds the grammars. drift for Linux: to
+# get a language server a pack names (ServerSupply), and to verify and
+# unpack an update (gpgv, tar).
+[[require]]
+name = "one way to run another program"
+capability = "subprocess"
+only_in = ["engine/crates/drift-git/src/run.rs", "engine/crates/drift-lsp/src/client.rs", "engine/crates/drift-gate/src/seal.rs::ssh_keygen_with", "engine/crates/drift-syntax/src/bin/drift-grammars.rs", "linux/crates/drift-shell/src/server_supply.rs", "linux/crates/drift-shell/src/updates.rs"]
+message = "Run git through drift-git (Git.command), a language server through drift-lsp (Client.spawn), ssh-keygen through drift_gate::seal::ssh_keygen_with; on Linux only ServerSupply and the updater start a program (AGENTS.md)"
+
+# The only socket is the control socket, the user's alone: nothing may
+# listen anywhere wider (AGENTS.md, docs/extending.md). The engine
+# opens none.
+[[require]]
+name = "one way to open a connection that is not HTTP"
+capability = "network"
+only_in = ["linux/crates/drift-shell/src/ctl.rs", "linux/crates/drift-gtk/src/control.rs", "Scripts/feature/feature.py"]
+message = "The only socket is the control socket (drift-shell ctl.rs, drift-gtk control.rs, and a feature's client): nothing may listen anywhere wider (docs/extending.md)"
+
+# SQLite is opened by the kernel's two stores and nowhere else.
+[[require]]
+name = "one way to reach the database"
+capability = "database"
+only_in = ["engine/crates/drift-kernel/src/flow_store.rs", "engine/crates/drift-kernel/src/config_store.rs"]
+message = "Open SQLite only in drift-kernel's stores (flow_store.rs, config_store.rs)"
+
+# Nothing calls out over HTTP by a runtime's own door but the script
+# that fetches the icon theme. The Linux updater's client is a crate
+# (ureq), held in linux/.drift.
+[[require]]
+name = "one way to call out over HTTP"
+capability = "http"
+only_in = ["Scripts/icons.py"]
+message = "Nothing in drift calls out over HTTP but Scripts/icons.py and the Linux updater's fetch (linux/.drift)"

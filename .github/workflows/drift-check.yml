@@ -3,7 +3,7 @@
 # Two jobs, on every pull request and on main:
 #
 #   - drift-check: the folders of this repository that have assertions
-#     (engine/.drift, linux/.drift) held at the pull request's head
+#     (.drift, engine/.drift, linux/.drift) held at the pull request's head
 #     against the branch it merges into: a new break, an unsealed
 #     change to .drift, or a new package the lock does not record fails
 #     it. The drift-check that runs is the release each folder's seal
@@ -48,11 +48,15 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - name: The engine
+      - name: The repository
+        uses: ./.github/actions/drift-check
+      - name: The engine's crates
+        if: ${{ !cancelled() }}
         uses: ./.github/actions/drift-check
         with:
           path: engine
-      - name: drift for Linux
+      - name: drift for Linux's crates
+        if: ${{ !cancelled() }}
         uses: ./.github/actions/drift-check
         with:
           path: linux
