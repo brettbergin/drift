@@ -60,6 +60,7 @@ mod catalogs;
 mod census;
 mod check;
 mod config;
+mod constants;
 mod effects;
 mod every;
 mod export;
@@ -97,7 +98,9 @@ pub use capability::{
     CAPABILITIES_FILE, Capabilities, Capability, CapabilityEntry, CarriedBy, USUAL_WEIGHT,
 };
 pub use carry::may_carry;
-pub use catalog::{By, Catalog, Defined, Holds, Project, Requirement, Rule, names, names_rule};
+pub use catalog::{
+    By, Catalog, Defined, Holds, Literals, Project, Requirement, Rule, names, names_rule,
+};
 pub use catalogs::Catalogs;
 pub use census::{
     Callee, Caller, Census, Direct, Family, Proposal, SANCTIONED, Way, WayKind, census,
@@ -105,6 +108,9 @@ pub use census::{
 };
 pub use check::{Breaks, Broken, Checked, check};
 pub use config::{As, Bound, Edit, Look, RequirementEntry, RuleEntry, edit};
+pub use constants::{
+    CONSTANTS_FILE, Constants, Evidence, Group, Hit, Literal, Set as ConstantSet, inner, integer_of,
+};
 pub use effects::{
     Door, EFFECTS, EffectHow, EffectSite, Effects, Loaded, Loader, Marked, Mention, MentionKind,
     Origin, Use, UseAs,

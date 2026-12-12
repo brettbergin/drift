@@ -35,6 +35,7 @@ use serde::Serialize;
 
 use crate::Place;
 use crate::capability::Capabilities;
+use crate::constants::Evidence;
 use crate::effects::{EffectHow, EffectSite, Origin};
 use crate::graph::File;
 use crate::packages::{Packages, Used};
@@ -77,6 +78,11 @@ pub struct Claimable {
     /// one that reaches nothing, whose claim stands for the
     /// capability's own effect (`crate::Packages::claim`).
     pub claims: Vec<String>,
+    /// The sets of constants the package's files write that are
+    /// evidence of it (`packs/constants.toml`), by their names: said
+    /// only where there are some.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub constants: Vec<String>,
 }
 
 /// Where a package is first called.
@@ -119,6 +125,11 @@ pub struct Unclaimed {
     pub first: Option<FirstCall>,
     /// What it could be claimed for, the best first.
     pub could: Vec<Claimable>,
+    /// The constants of algorithms and wire protocols its own files
+    /// write (`packs/constants.toml`): evidence, said only where there
+    /// is some.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub constants: Vec<Evidence>,
 }
 
 impl Unclaimed {
@@ -351,6 +362,14 @@ pub fn unclaimed_packages(
             }
             let mut said: Vec<(&str, usize)> = counts.into_iter().collect();
             said.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+            // The sets of constants its files write that are evidence of
+            // it.
+            let constants: Vec<String> = used
+                .constants
+                .iter()
+                .filter(|evidence| evidence.capability == capability.name)
+                .map(|evidence| evidence.set.clone())
+                .collect();
             could.push((
                 Claimable {
                     capability: capability.name.clone(),
@@ -366,21 +385,25 @@ pub fn unclaimed_packages(
                     } else {
                         Vec::new()
                     },
+                    constants,
                 },
                 capability.weight,
                 at,
             ));
         }
         // Code of its own is offered a capability only where more than
-        // one of its names says so: one word alone is too little.
+        // one of its names says so: one word alone is too little. The
+        // constants its files write are evidence enough by themselves.
         let least = match reaches {
             Reaches::Socket => 1,
             Reaches::Nothing => LEAST_NAMES,
         };
-        let any_said = could.iter().any(|(one, _, _)| one.names >= least);
+        let any_said = could
+            .iter()
+            .any(|(one, _, _)| one.names >= least || !one.constants.is_empty());
         could.retain(|(one, weight, _)| {
             if any_said {
-                one.names >= least
+                one.names >= least || !one.constants.is_empty()
             } else {
                 // Nothing in its names says: a socket may be any of
                 // the heavier kinds of work, and code of its own is
@@ -391,9 +414,13 @@ pub fn unclaimed_packages(
         if could.is_empty() {
             continue;
         }
+        // What constants are evidence of first, then what most of its
+        // names say, then the heaviest.
         could.sort_by(|a, b| {
-            b.0.names
-                .cmp(&a.0.names)
+            b.0.constants
+                .len()
+                .cmp(&a.0.constants.len())
+                .then(b.0.names.cmp(&a.0.names))
                 .then(b.1.cmp(&a.1))
                 .then(a.2.cmp(&b.2))
         });
@@ -441,12 +468,24 @@ pub fn unclaimed_packages(
                 .map(|(name, _)| name.to_string())
                 .collect(),
             first,
+            // The evidence of what it is offered for.
+            constants: used
+                .constants
+                .iter()
+                .filter(|evidence| {
+                    could
+                        .iter()
+                        .any(|(one, _, _)| one.capability == evidence.capability)
+                })
+                .cloned()
+                .collect(),
             could: could.into_iter().map(|(one, _, _)| one).collect(),
         });
     }
     found.sort_by(|a, b| {
         let tier = |one: &Unclaimed| {
             (
+                one.constants.is_empty(),
                 one.evidence() == 0,
                 one.reaches == Reaches::Nothing && one.files < 2,
             )

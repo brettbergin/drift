@@ -1629,7 +1629,10 @@ drift gate check-unchecked [PATH] [--json]
 - When and where it was installed is `.git/drift/gate.json`: the time,
   drift's version, the commit checked out, the hooks folder, and what
   every branch was at. Commits that were there before the gate are not
-  asked about.
+  asked about. Installing again where git now runs hooks from another
+  folder (a `core.hooksPath` set since, or a copy of the repository)
+  writes that folder into it and keeps the rest, so `gate status` says
+  the gate is in place again.
 - `--packs DIR` and `--grammars DIR` name the language packs the hooks
   read, where they are not to be the ones beside the program: each is
   written into `.git/drift/gate.json` by its whole path, and a folder

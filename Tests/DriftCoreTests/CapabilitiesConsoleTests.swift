@@ -907,6 +907,42 @@ struct CapabilitiesConsoleTests {
         #expect(old.unclaimedMore == 0)
     }
 
+    @Test("The constants a package carries are said as evidence, in Unclaimed, Packages and Review")
+    func theConstantsAPackageCarriesAreEvidence() throws {
+        let sha = #"{"set": "SHA-256 round constants", "capability": "hashing", "found": 64, "needed": 16, "of": 64, "file": "tinysha/index.js", "line": 3, "said": "contains 64 of 64 SHA-256 round constants (tinysha/index.js:4)"}"#
+        let found = try Self.census(unclaimed: """
+        [{"language": "javascript", "package": "tinysha", "version": "1.0.0", "reaches": "nothing",
+          "known": "reaches no door: code of its own", "files": 1, "calls": 1, "names": ["tinysha.mix"],
+          "could": [{"capability": "hashing", "title": "Hashing", "words": [], "names": 0, "constants": ["SHA-256 round constants"]}],
+          "constants": [\(sha), {"said": ""}, {"set": "x", "said": "contains 1 of 1 x (a.js:1)"}]}]
+        """, more: 0)
+        let one = found.unclaimed[0]
+        #expect(one.could[0].constants == ["SHA-256 round constants"])
+        #expect(one.evidence == [
+            "Evidence for hashing: contains 64 of 64 SHA-256 round constants (tinysha/index.js:4)",
+            "Evidence: contains 1 of 1 x (a.js:1)",
+        ])
+        #expect(try Self.census(unclaimed: "[\(Self.driver)]", more: 0).unclaimed[0].evidence.isEmpty)
+        let packages: CapabilitiesConsole.Packages = try Self.decode("""
+        {"done": true, "phase": "done", "locked": true, "packages": [
+          {"language": "javascript", "name": "wire", "direct": true, "version": "2.0.0", "how": "lock", "reaches": ["net.raw"],
+           "names": [{"name": "wire.attach", "calls": 1, "recorded": true, "effects": [{"effect": "net.raw", "certain": true}]}],
+           "constants": [{"set": "Postgres startup codes", "capability": "database", "found": 2, "needed": 2, "of": 4,
+                          "file": "wire/index.js", "line": 2, "said": "contains 2 of 4 Postgres startup codes (wire/index.js:3)"}]},
+          {"language": "javascript", "name": "left-pad", "direct": true, "how": "lock", "names": []}]}
+        """)
+        #expect(packages.packages[0].evidence == ["Evidence for database: contains 2 of 4 Postgres startup codes (wire/index.js:3)"])
+        // Evidence is for a person: it confirms nothing, and blocks nothing.
+        #expect(packages.packages[0].unconfirmed == ["net.raw"])
+        #expect(packages.packages[1].evidence.isEmpty)
+        let review: CapabilitiesConsole.Review = try Self.decode("""
+        {"offset": 0, "more": 0, "unconfirmed": [{"language": "javascript", "package": "wire", "how": "lock", "recorded": true,
+          "effects": [{"effect": "net.raw", "capabilities": ["database"], "names": ["wire.attach"], "files": 1, "calls": 1}],
+          "files": 1, "calls": 1, "command": "drift capabilities confirm wire net.raw", "constants": [\(sha)]}]}
+        """)
+        #expect(review.unconfirmed[0].evidence.count == 1)
+    }
+
     @Test("Claim and Dismiss of a package are what the engine takes")
     func claimAndDismissAreWhatTheEngineTakes() throws {
         let one = try Self.census(unclaimed: "[\(Self.driver)]", more: 0).unclaimed[0]
