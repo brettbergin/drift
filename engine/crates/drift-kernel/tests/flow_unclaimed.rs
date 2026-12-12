@@ -308,3 +308,155 @@ fn a_dismissed_package_is_not_suggested_for_that_capability_again() {
         "[[capability]]\nname = \"encryption\"\npackages = [\"crypto-js\"]\n"
     );
 }
+
+/// SHA-256's 64 round constants, as JavaScript writes them.
+fn round_constants() -> String {
+    let mut words = Vec::new();
+    let mut found = 0;
+    let mut n: u64 = 2;
+    while found < 64 {
+        if (2..n)
+            .take_while(|d| d * d <= n)
+            .all(|d| !n.is_multiple_of(d))
+        {
+            let root = (n as f64).cbrt();
+            words.push(format!(
+                "0x{:08x}",
+                ((root - root.floor()) * 4_294_967_296.0) as u64
+            ));
+            found += 1;
+        }
+        n += 1;
+    }
+    words.join(", ")
+}
+
+#[test]
+fn the_constants_a_package_carries_are_said_wherever_it_is() {
+    let tree = Tree::new();
+    // A digest whose names say no word of a capability, and a driver
+    // that writes Postgres's startup codes down a socket.
+    tree.write(
+        "node_modules/tinysum/package.json",
+        "{\"name\": \"tinysum\", \"version\": \"1.0.0\", \"main\": \"index.js\"}\n",
+    );
+    tree.write(
+        "node_modules/tinysum/index.js",
+        &format!(
+            "function mix(data) {{\n  let h = 0;\n  return h;\n}}\n\nconst K = [{}];\n\nexports.mix = mix;\n",
+            round_constants()
+        ),
+    );
+    tree.write(
+        "node_modules/wire/package.json",
+        "{\"name\": \"wire\", \"version\": \"2.0.0\", \"main\": \"index.js\"}\n",
+    );
+    tree.write(
+        "node_modules/wire/index.js",
+        "const net = require('net');\n\nconst SSL = 80877103;\nconst START = 196608;\n\n\
+         function attach(port) {\n  return net.connect(port);\n}\n\nexports.attach = attach;\n",
+    );
+    tree.write(
+        "mix.js",
+        "const { mix } = require('tinysum');\nconst { attach } = require('wire');\n\n\
+         function stamp(data) {\n  return mix(data);\n}\n\nfunction dial(port) {\n  return attach(port);\n}\n\n\
+         module.exports = { stamp, dial };\n",
+    );
+    let (mut engine, workspace) = tree.open();
+    let id = counted(&mut engine, workspace);
+    let polled = run(
+        &mut engine,
+        "flow.capabilities_poll",
+        json!({"capabilities": id}),
+    );
+    // What carries constants comes before what only says words.
+    let mut first = packages(&polled["unclaimed"])[..2].to_vec();
+    first.sort();
+    assert_eq!(first, ["tinysum", "wire"], "{polled}");
+    let named = |list: &Value, name: &str| -> Value {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["package"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {name} in {list}"))
+    };
+    let digest = &named(&polled["unclaimed"], "tinysum");
+    assert_eq!(digest["could"][0]["capability"], json!("hashing"));
+    assert_eq!(
+        digest["could"][0]["constants"],
+        json!(["SHA-256 round constants"])
+    );
+    let evidence = &digest["constants"][0];
+    assert_eq!(
+        evidence["set"],
+        json!("SHA-256 round constants"),
+        "{digest}"
+    );
+    assert_eq!(evidence["capability"], json!("hashing"));
+    assert_eq!(
+        (&evidence["found"], &evidence["needed"], &evidence["of"]),
+        (&json!(64), &json!(16), &json!(64))
+    );
+    assert_eq!(
+        evidence["said"],
+        json!("contains 64 of 64 SHA-256 round constants (tinysum/index.js:6)")
+    );
+    // The page says the same.
+    let page = run(
+        &mut engine,
+        "flow.capabilities_unclaimed",
+        json!({"capabilities": id}),
+    );
+    assert_eq!(
+        named(&page["unclaimed"], "tinysum")["constants"],
+        digest["constants"]
+    );
+    let driver = &named(&page["unclaimed"], "wire");
+    assert_eq!(driver["could"][0]["capability"], json!("database"));
+    assert_eq!(
+        driver["constants"][0]["said"],
+        json!("contains 2 of 4 Postgres startup codes (wire/index.js:3)")
+    );
+    // The driver reaches the network, which nobody confirmed: it waits
+    // in the review, with its evidence.
+    let review = run(
+        &mut engine,
+        "flow.capabilities_review",
+        json!({"capabilities": id}),
+    );
+    let waiting = review["unconfirmed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["package"] == "wire")
+        .unwrap_or_else(|| panic!("{review}"));
+    assert_eq!(waiting["constants"], driver["constants"]);
+    // And the read of packages says it of each.
+    let read = run(
+        &mut engine,
+        "flow.packages_start",
+        json!({"workspace": workspace}),
+    )["packages"]
+        .as_u64()
+        .unwrap();
+    run(&mut engine, "flow.packages_wait", json!({"packages": read}));
+    let packages_read = run(&mut engine, "flow.packages_poll", json!({"packages": read}));
+    let tinysum = packages_read["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["name"] == "tinysum")
+        .unwrap_or_else(|| panic!("{packages_read}"));
+    assert_eq!(tinysum["constants"], digest["constants"]);
+    // One that carries none says none.
+    let pg = packages_read["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["name"] == "pg")
+        .unwrap();
+    assert!(pg.get("constants").is_none(), "{pg}");
+    // Evidence is no way: nothing is hashing.
+    assert_eq!(ways(&polled, "hashing"), 0);
+}
