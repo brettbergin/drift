@@ -197,6 +197,19 @@ fn check_folder(
                 .map(|path| (path.clone(), drift_flow::LeftBy::Tests.word())),
         );
     }
+    // What no requirement was held in, and why: a file that could
+    // not be read, or is of a language drift has no table for
+    // (`drift_flow::not_read`).
+    left_out.extend(not_read_of(
+        root,
+        files,
+        &read,
+        &left_out,
+        (&languages, &readers),
+        &left,
+        over_capabilities,
+        unsaved,
+    ));
     left_out.sort();
     let judged: Vec<(String, String)> = left
         .all_judged()
@@ -243,9 +256,21 @@ fn check_folder(
             &bounds,
             &[],
         );
+        // What may carry a capability though no table says it does (a
+        // socket, a program that is run): said, as not sure.
+        let may = drift_flow::may_carry(
+            &read,
+            &requirements,
+            &Holding {
+                capabilities: &capabilities,
+                packages: &packages,
+                left: &left,
+            },
+        );
         // In the order the requirements are written.
         let mut broken = std::mem::take(&mut checked.broken);
         broken.extend(held.broken);
+        broken.extend(may);
         let order = |name: &str| {
             requirements
                 .iter()
@@ -333,6 +358,64 @@ fn check_folder(
         progress.left_out = left_out;
         progress.judged = judged;
     });
+}
+
+/// Each of `files` that no requirement was held in, with the word for
+/// why (`drift_flow::NotRead::word`): `read` are the files that were
+/// read, and `left_out` those the check already says it left out.
+#[allow(clippy::too_many_arguments)]
+fn not_read_of(
+    root: &Path,
+    files: &[String],
+    read: &[File],
+    left_out: &[(String, &'static str)],
+    (languages, readers): (&Languages, &Readers),
+    left: &drift_flow::Left,
+    tables: bool,
+    unsaved: &HashMap<String, String>,
+) -> Vec<(String, &'static str)> {
+    use std::io::Read as _;
+    let read: std::collections::BTreeSet<&str> =
+        read.iter().map(|file| file.path.as_str()).collect();
+    let out: std::collections::BTreeSet<&str> =
+        left_out.iter().map(|(path, _)| path.as_str()).collect();
+    let len = |path: &str| match unsaved.get(path) {
+        Some(text) => Some(text.len() as u64),
+        None => fs::metadata(root.join(path)).ok().map(|file| file.len()),
+    };
+    let start = |path: &str| match unsaved.get(path) {
+        Some(text) => Some(text.as_bytes()[..text.len().min(drift_flow::SNIFFED)].to_vec()),
+        None => {
+            let mut bytes = Vec::with_capacity(drift_flow::SNIFFED);
+            fs::File::open(root.join(path))
+                .ok()?
+                .take(drift_flow::SNIFFED as u64)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            Some(bytes)
+        }
+    };
+    let utf8 = |path: &str| {
+        unsaved.contains_key(path)
+            || fs::read(root.join(path)).is_ok_and(|bytes| std::str::from_utf8(&bytes).is_ok())
+    };
+    drift_flow::not_read(
+        files,
+        &read,
+        &out,
+        languages,
+        readers,
+        left,
+        tables,
+        &drift_flow::Looked {
+            len: &len,
+            start: &start,
+            utf8: &utf8,
+        },
+    )
+    .into_iter()
+    .map(|(path, why)| (path, why.word()))
+    .collect()
 }
 
 /// "New packages are recorded", summed up as a requirement is: what
@@ -613,6 +696,10 @@ fn left_out_said(progress: &crate::flow::Progress, listed: bool) -> Value {
         "ignore": count("ignore"),
         "name": count("name"),
         "tests": count("tests"),
+        "encoding": count("encoding"),
+        "size": count("size"),
+        "language": count("language"),
+        "unknown": count("unknown"),
         "judged": progress
             .judged
             .iter()

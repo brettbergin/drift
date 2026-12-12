@@ -478,6 +478,39 @@ read of a package; `drift capabilities choose CAP=PLACE` promotes
 are where a person looks at the census, points, promotes, and pays
 down debt.
 
+### What may carry another
+
+Two kinds of door are of another effect and can do the same work. A
+socket may speak HTTP, written by hand; and a program that is run may
+do anything, `curl` among it. By the table neither is `net.http`, so
+neither can block under "one way to call out over HTTP": that a
+socket is opened is a lookup, that HTTP is spoken over it is not, and
+what a program does is not read.
+
+So the table says which effects of other capabilities may be which
+capability (`may_be` in `packs/capabilities.toml`: `net.raw` and
+`proc` may be `http`, and `proc` may be `network`; each with the
+effects under it), and under a requirement over that capability a
+call of such a door outside the places it lists is **said as not
+sure**, at the call, with why. A socket whose door says its protocol
+(`smtplib.SMTP`, `net.smtp`) is that protocol by the table, and is
+not said:
+
+```
+Not sure (drift could not tell that these calls do what their capability is; these do not block):
+  app/billing/ping.py:5:9: one way to call out over HTTP: socket.create_connection may be http here, outside app/net/client.py::request: drift cannot tell
+    why: socket.create_connection reaches net.raw (a door of the runtime), which is Other network and may carry HTTP calls: what goes through it is not read, so drift cannot tell whether this is another way to call out over HTTP
+```
+
+It never blocks, and cannot be accepted or confirmed into blocking.
+Only a door of the runtime's own table that the call is sure to be of
+is said; a package's name that reaches a socket inside is weighed as
+before. A hook says the ones a change brings and counts none from
+before. A folder that wants them quiet writes `may_be = []` in its
+own `[[capability]]` of that name (`http`), under seal, and one with
+a capability of its own may give it a `may_be`; one that wants a socket or a subprocess held writes a
+requirement over `network` or `subprocess`, which blocks by lookup.
+
 ## What it will not do
 
 - **Block on what it read alone.** What drift works out by reading a

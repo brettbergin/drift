@@ -371,6 +371,11 @@ words = ["query", "sql", "execute", "transaction", "cursor"]
   claim for each capability whose words its names say (docs/flow.md,
   "Unclaimed packages"). They are words of a kind of work, never names
   of libraries.
+- `may_be` are effects of other capabilities that may be this one
+  though no table says so, each with those under it (`net.raw` and
+  `proc` for `http`): a call of such a door is said as not sure under
+  a requirement over this capability, and never blocks
+  (docs/capabilities.md, "What may carry another").
 - An entry that is wrong is left out and said (a name that is not
   lower-case words with hyphens, an effect that is none, no effects,
   something excepted that is under none of them, a second of one

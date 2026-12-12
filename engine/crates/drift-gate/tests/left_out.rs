@@ -122,7 +122,10 @@ fn a_door_left_out_passes_only_while_nothing_imports_it_and_the_pass_counts_it()
         json!({
             "of": "changed",
             "files": 2,
-            "by_rule": {"ignore": 0, "name": 1, "tests": 1},
+            "by_rule": {"ignore": 0, "name": 1, "tests": 1,
+                        "encoding": 0, "size": 0, "language": 0, "unknown": 0},
+            "not_checked": 0,
+            "blocking": [],
             "listed": [
                 {"file": "app/vendor/client.py", "rule": "name"},
                 {"file": "tests/test_client.py", "rule": "tests"},

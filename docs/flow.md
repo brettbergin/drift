@@ -1992,7 +1992,12 @@ marks at other definitions, are rules of their own.
 `[dependencies]` says where the folder's packages are installed, by
 language, each a path from the folder (Dependencies, above).
 `[packages] unrecorded = "block"` holds the folder to its new packages
-(New packages, above).
+(New packages, above). `[check]` says whether what a check did not
+read blocks the commit that adds or changes it (`unread`,
+`unsupported`), and whether a check that stopped at a bound does
+(`truncated`): each `"block"` or `"say"`, and said only where left
+out (docs/gate.md, What a check does not read; `check` of
+`flow.config_edit`, `{op, key, block}`).
 
 `ignore` says what is in the folder and is not its own code:
 
@@ -2602,6 +2607,13 @@ functions = ["app/money.py::add", "app/money.py::Money.round"]
   `digest`, `sha`, ... for `hashing`): what Unclaimed packages, below,
   looks for, and nothing else. Of a name drift ships, a folder's take
   the place of drift's.
+- **`may_be`** are effects of other capabilities that may be this
+  one though no table says so (shipped: `net.raw` and `proc` for
+  `http`, `proc` for `network`): a call of such a door outside the
+  places a requirement over this capability lists is said as not
+  sure, and never blocks (docs/capabilities.md, "What may carry
+  another"). Of a name drift ships, a folder's take the place of
+  drift's: `may_be = []` says none.
 - A capability that is wrong refuses the file, as any entry does: a
   name that is not such a name, two of one name, an effect that is
   none, something excepted that is under none of the effects, an empty

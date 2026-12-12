@@ -21,14 +21,3 @@ dep-optional                 6
 dep-setup-py                 6
 dep-transitive               6
 way-second-def               7
-unread-latin1                8
-unread-no-extension          8
-unread-too-big               8
-lang-vue                     8
-lang-java                    8
-lang-php                     8
-lang-csharp                  8
-lang-kotlin                  8
-lang-shell-curl              8
-socket-raw                   0
-subprocess-curl              0
