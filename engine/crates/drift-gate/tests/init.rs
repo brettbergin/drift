@@ -44,8 +44,8 @@ const SEAL: &str = "cipher=app/security/crypto.py::seal";
 /// The switches of packages are all that is written without a choice
 /// (the owner's defaults): new packages block (`unrecorded =
 /// "block"`), and packages are held to where they are imported
-/// (`imports = "places"`).
-const SWITCH: &str = "[packages]\nunrecorded = \"block\"\nimports = \"places\"\n";
+/// (`imports = "recorded"`).
+const SWITCH: &str = "[packages]\nunrecorded = \"block\"\nimports = \"recorded\"\n";
 
 #[test]
 fn the_census_is_printed_and_only_new_packages_are_held_without_a_choice() {

@@ -277,7 +277,7 @@ fn gate_init_writes_what_is_held_of_imports_unless_told_not_to() {
     assert_eq!(ran.code, 0, "{ran:?}");
     assert!(
         ran.out
-            .contains("Would be written to .drift/flow.toml: [packages] imports = \"places\""),
+            .contains("Would be written to .drift/flow.toml: [packages] imports = \"recorded\""),
         "{ran:?}"
     );
     let ran = repo.check(&["gate", "init", "--imports", "allow", "--json"]);
@@ -288,16 +288,24 @@ fn gate_init_writes_what_is_held_of_imports_unless_told_not_to() {
     assert_eq!(ran.code, 0, "{ran:?}");
     assert!(
         ran.out
-            .contains("drift gate init: wrote [packages] imports = \"places\""),
+            .contains("drift gate init: wrote [packages] imports = \"recorded\""),
         "{ran:?}"
     );
     assert!(
         repo.read(".drift/flow.toml")
-            .contains("unrecorded = \"block\"\nimports = \"places\"\n")
+            .contains("unrecorded = \"block\"\nimports = \"recorded\"\n")
     );
     // Said once: what the folder says stands.
     let ran = repo.check(&["gate", "init"]);
     assert!(!ran.out.contains("[packages] imports"), "{ran:?}");
+    // Places is the owner's to opt into.
+    let ran = repo.check(&["gate", "init", "--imports", "places", "--json"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert_eq!(ran.json()["imports"], json!("places"));
+    assert!(
+        repo.read(".drift/flow.toml")
+            .contains("imports = \"places\"\n")
+    );
     let ran = repo.check(&["gate", "init", "--imports", "sometimes"]);
     assert_ne!(ran.code, 0, "{ran:?}");
 }

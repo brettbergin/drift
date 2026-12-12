@@ -413,9 +413,15 @@ docs/flow.md, New packages.
 it, and a reading blocks nothing until a person confirms it. Where a
 package is imported is not a reading: it is a fact of the folder's own
 files. With `[packages] imports` in `.drift/flow.toml` (`drift gate
-init` writes `imports = "places"`), three lookups block at the import,
-each against something an owner sealed, and none reads a package,
-asks what one does, or goes by a name drift ships:
+init` writes `imports = "recorded"`: the first two below; `"places"`,
+the third too, is an owner's to opt into under seal), lookups block at
+the import, each against something an owner sealed, and none reads a
+package, asks what one does, or goes by a name drift ships. Under
+`"recorded"` a package used in one file that is no one way's place
+(requests in `app/rates.py`, while the sanctioned client is made with
+something else) can spread to other files: nothing an owner chose
+singles it out. Write `imports = "places"` (`drift gate init --imports
+places`) to hold such a package to its one file:
 
 | | What a commit adds | Looked up in |
 | --- | --- | --- |

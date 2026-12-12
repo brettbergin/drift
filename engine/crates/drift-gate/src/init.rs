@@ -68,13 +68,15 @@ unless the folder says otherwise: a commit that adds a dependency
 manifest. Record what the manifests list with drift capabilities sync
 (and drift capabilities record NAME --none for one installed nowhere).
 
-And [packages] imports = \"places\", unless the folder says otherwise:
-the folder's own code may not import a package the lock does not
-record; nor, outside the places of a capability's one way, a package
-the lock records only in them; nor, anywhere else, a package the lock
-records in one file. Where each package is imported is written to the
-lock by drift capabilities sync (imported_in), and sealed with it
-(docs/capabilities.md, Imports of a package).
+And [packages] imports = \"recorded\", unless the folder says
+otherwise: the folder's own code may not import a package the lock
+does not record; nor, outside the places of a capability's one way, a
+package the lock records only in them. A package used in one file
+that is no one way's place may still be imported elsewhere: --imports
+places holds that one to its file too. Where a held package is
+imported is written to the lock by drift capabilities sync
+(imported_in), and sealed with it (docs/capabilities.md, Imports of a
+package).
 
 And it lists in ignore each directory called node_modules, vendor,
 third_party or thirdparty the folder has today (\"vendor/**\"), so that
@@ -98,10 +100,10 @@ code reaches it (docs/gate.md, What a check leaves out).
                         folder says)
   --imports places|recorded|allow
                         what is held of where the folder's own code
-                        imports a package (default: places, unless the
-                        folder says): recorded leaves out the package
-                        recorded in one file that no one way is made
-                        with; allow holds nothing
+                        imports a package (default: recorded, unless
+                        the folder says): places also holds a package
+                        recorded in one file to that file; allow holds
+                        nothing
   --dry-run             write nothing; show what would be written
   --all                 list every way (the first 10 of a family are)
   --json                the census, and what was chosen, as JSON
@@ -129,7 +131,7 @@ pub struct Options {
     /// blocks (true), or not; None, as the folder says, else it does.
     pub unrecorded: Option<bool>,
     /// `--imports`: what is held of where the folder's own code
-    /// imports a package; None, as the folder says, else `places`.
+    /// imports a package; None, as the folder says, else `recorded`.
     pub imports: Option<drift_flow::Imports>,
     /// `--dry-run`.
     pub dry_run: bool,
@@ -831,7 +833,7 @@ pub fn run_init(
     let imports = options
         .imports
         .or(said_imports)
-        .unwrap_or(drift_flow::Imports::Places);
+        .unwrap_or(drift_flow::Imports::Recorded);
     let imports_switch = (said_imports != Some(imports)
         && (imports.holds() || said_imports.is_some()))
     .then_some(imports);

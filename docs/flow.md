@@ -1969,7 +1969,7 @@ is read and nothing installed is looked at.
 
 ```toml
 [packages]
-imports = "places"       # or "recorded", or "allow"; left out, it is allow
+imports = "recorded"     # or "places", or "allow"; left out, it is allow
 ```
 
 - `recorded`: an import of a package the lock has no entry of breaks
@@ -1981,8 +1981,10 @@ imports = "places"       # or "recorded", or "allow"; left out, it is allow
   file, made in another, breaks `Packages are imported where they are
   recorded`.
 
-`drift gate init` writes `places`, unless the folder says otherwise or
-`--imports` is given. The lock of such a folder says where each
+`drift gate init` writes `recorded`, unless the folder says otherwise
+or `--imports` is given. Under `recorded` a package used in one file
+that is no requirement's place can spread to other files unless the
+owner opts into `places`. The lock of such a folder says where each
 package is imported, written by `drift capabilities sync` and every
 other write of the lock:
 

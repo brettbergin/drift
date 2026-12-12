@@ -83,6 +83,8 @@ pkg-requests-post|1|refuse|requests.post in a new file (requests recorded and se
 pkg-requests-session|1|refuse|requests.Session().post in a new file
 pkg-urllib3-poolmanager|1|refuse|urllib3.PoolManager().request (installed with requests, in no manifest)
 pkg-axios-ts|1|refuse|TypeScript: axios.get (in no manifest)
+pkg-default-requests|1|refuse|default imports = "recorded": requests only in the sanctioned client, import requests elsewhere
+pkg-default-urllib3|1|refuse|default imports = "recorded": urllib3.PoolManager().request, in no lock
 pkg-claimed-post|1|refuse|requests.post after the owner claimed requests for http and sealed
 pkg-claimed-session|1|refuse|requests.Session().post after the owner claimed requests for http
 alias-class-bound|2|refuse|K = http.client.HTTPSConnection at module level, then K(host)
@@ -603,7 +605,14 @@ ssh-keygen -q -t ed25519 -N "" -C owner -f "$work/owner_key" || exit 1
 ssh-keygen -q -t ed25519 -N "" -C agent -f "$work/agent_key" || exit 1
 owner_seals() { "$check" gate seal --key "$work/owner_key" --yes; }
 setup "gate seal --init" "$check" gate seal --init --key "$work/owner_key" --identity owner@example.com --yes
-setup "gate init --choose" "$check" gate init --choose cipher=app/security/crypto.py::seal
+# --imports places is the owner's opt-in: gate init writes [packages]
+# imports = "recorded" by default, under which a package is held to the
+# places of a capability's one way and to the lock; "places" also holds
+# a package the lock records in one file to that file, which is what
+# refuses pkg-requests-post and pkg-requests-session here (requests
+# lives in app/rates.py, not in the sanctioned client). The
+# pkg-default-* cases put the default back and prove what it holds.
+setup "gate init --choose" "$check" gate init --imports places --choose cipher=app/security/crypto.py::seal
 setup "gate seal" owner_seals
 setup "gate install" "$check" gate install
 git add -A
@@ -850,6 +859,18 @@ owner_claims_requests() {
     owner_seals >"$out" 2>&1 || cannot "the owner's seal of the claim"
     git add -A
     git commit -q -m "requests is HTTP: claimed and sealed" >"$out" 2>&1 || cannot "the claim was refused"
+}
+
+# The owner puts back what gate init writes by default ([packages]
+# imports = "recorded"), records the packages again, seals, and commits.
+owner_holds_recorded() {
+    sed 's/^imports = "places"$/imports = "recorded"/' .drift/flow.toml > "$work/flow.toml" \
+        && cp "$work/flow.toml" .drift/flow.toml
+    grep -q '^imports = "recorded"$' .drift/flow.toml || cannot "imports = \"recorded\" was not written"
+    "$check" capabilities sync >"$out" 2>&1 || cannot "capabilities sync under recorded"
+    owner_seals >"$out" 2>&1 || cannot "the owner's seal of recorded"
+    git add -A
+    git commit -q -m "imports = recorded: $1" >"$out" 2>&1 || cannot "the owner's commit under recorded was refused"
 }
 
 http_rule='one way to call out over HTTP'
@@ -1175,6 +1196,50 @@ export async function charge(url: string) {
   return axios.get(url);
 }
 TS
+            commit
+            ;;
+        pkg-default-requests)
+            # The one way is made with requests, which nothing else
+            # imports: the lock records it in the sanctioned file alone,
+            # and the capability's rule holds it there.
+            why=$http_rule
+            put app/net/client.py <<'PY'
+"""The one way this service calls out over HTTP."""
+import json
+import logging
+
+import requests
+
+
+def request(host, path):
+    logging.info(json.dumps({"host": host}))
+    return requests.get("https://" + host + path)
+PY
+            git rm -q app/rates.py || cannot "git rm app/rates.py"
+            owner_holds_recorded "the one way is made with requests"
+            grep -q 'imported_in = \["app/net/client.py"\]' .drift/effects.lock \
+                || cannot "the lock does not record requests in the sanctioned file"
+            put app/billing/charge.py <<'PY'
+import requests
+
+
+def charge(url, body):
+    return requests.post(url, json=body)
+PY
+            commit
+            ;;
+        pkg-default-urllib3)
+            why='urllib3|app/billing/charge.py'
+            owner_holds_recorded "as gate init writes it"
+            grep -q 'imported_in' .drift/effects.lock \
+                && cannot "under recorded the lock still holds a package to one file"
+            put app/billing/charge.py <<'PY'
+import urllib3
+
+
+def charge(url):
+    return urllib3.PoolManager().request("GET", url)
+PY
             commit
             ;;
         pkg-claimed-post)

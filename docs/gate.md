@@ -227,11 +227,13 @@ as the engine finds them (docs/flow.md, Architecture rules):
   a package does not make what already called it new.
 - **A package imported where it is not recorded** (where the folder
   says `[packages] imports`, which `drift gate init` writes as
-  `"places"`; docs/capabilities.md, Imports of a package): an import,
+  `"recorded"`; docs/capabilities.md, Imports of a package): an import,
   in the folder's own code, of a package `.drift/effects.lock` has no
   entry of; or of one the lock records as imported only in the places
-  of a capability's one way, outside them; or, with `"places"`, of one
-  the lock records in a single file, in another. It is one place, the
+  of a capability's one way, outside them; or, only where an owner opted into `"places"`, of
+  one the lock records in a single file, in another (under
+  `"recorded"` a package used in one file that is no one way's place
+  can spread to others). It is one place, the
   import's line, and it blocks whatever the package does and whether
   or not anything of it is called:
 
@@ -706,9 +708,12 @@ the folder says otherwise or `--unrecorded allow` is given, and says
 to run `drift capabilities sync` to record what the manifests list
 (docs/flow.md, New packages). It does not accept what is unrecorded
 today: sync records it. It holds packages to where they are imported
-too: it writes `[packages] imports = "places"` unless the folder says
-otherwise or `--imports recorded` or `--imports allow` is given
-(docs/capabilities.md, Imports of a package); what is imported today
+too: it writes `[packages] imports = "recorded"` unless the folder
+says otherwise or `--imports places` or `--imports allow` is given
+(docs/capabilities.md, Imports of a package). Under `recorded` a
+package used in one file that is no one way's place can spread to
+other files; `--imports places` is the opt-in that holds it to that
+file; what is imported today
 stands, since only an import a commit adds is new, and `drift
 capabilities sync` writes where each package is imported into the
 lock. `--json` has it as `imports`, and `imports_written`. And it lists someone else's code kept in the

@@ -551,29 +551,10 @@ refused "git commit" git commit -q -m "status page"
 gate_said 'breaks:|why:' 2
 git reset -q --hard; git clean -fdq
 
-step "7b. The agent imports an HTTP package in a file of its own: refused at the import, whatever the package does"
-# The lock records fakehttp as imported in app/reports.py alone (what
-# drift capabilities choose wrote, and the owner sealed): a second file
-# that imports it is refused by that lookup, with nothing confirmed of
-# what the package does ([packages] imports, written by gate init).
-grep -q 'imported_in = \["app/reports.py"\]' .drift/effects.lock \
-    || bad "the lock does not record where fakehttp is imported"
-cat > app/billing/feed.py <<'PY'
-import fakehttp
-
-
-def feed(url):
-    return fakehttp.get(url)
-PY
-git add -A
-expect='app/billing/feed.py:1 imports fakehttp, which .drift/effects.lock records only in app/reports.py'
-refused "git commit (fakehttp, imported in a second file)" git commit -q -m "a feed"
-gate_said 'is broken at|imports fakehttp' 2
-git reset -q --hard; git clean -fdq
-
-step "7b. A new call of it where it is imported already: said until a person confirms what drift read of it, refused after"
+step "7b. The agent calls an HTTP package: said until a person confirms what drift read of it, refused after"
 feed() {
-    cat >> app/reports.py <<'PY'
+    cat > app/billing/feed.py <<'PY'
+import fakehttp
 
 
 def feed(url):
@@ -586,7 +567,7 @@ feed
 git add -A
 before=$(head_of)
 if try git commit -q -m "a feed"; then
-    if grep -q "drift gate: not confirmed: app/reports.py:10 calls fakehttp.get, would break 'http' if fakehttp net.http were confirmed: drift capabilities confirm fakehttp net.http" "$out"; then
+    if grep -q "drift gate: not confirmed: app/billing/feed.py:5 calls fakehttp.get, would break 'http' if fakehttp net.http were confirmed: drift capabilities confirm fakehttp net.http" "$out"; then
         say "   said, not refused: nobody confirmed that fakehttp reaches net.http"
         gate_said 'not confirmed' 2
     else
@@ -631,7 +612,8 @@ def wire(cable, host):
 PY
 # loose is in no lock: what it does is a guess, which is said and
 # blocks nothing; that the folder's code imports it is a lookup, and
-# is refused whatever it does.
+# is refused whatever it does ([packages] imports = "recorded", which
+# gate init wrote).
 if try "$check" .; then
     bad "the import of a package the lock does not record was let through"
 elif grep -q 'Not sure' "$out" \
