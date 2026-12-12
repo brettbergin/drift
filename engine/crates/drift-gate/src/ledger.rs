@@ -140,10 +140,7 @@ impl Entry {
     /// already checked.
     #[must_use]
     pub fn by_this_gate(&self, packs: &str) -> bool {
-        self.result == "pass"
-            && !self.pinned
-            && self.ours()
-            && self.packs.as_deref() == Some(packs)
+        self.result == "pass" && !self.pinned && self.ours() && self.packs.as_deref() == Some(packs)
     }
 }
 
@@ -192,12 +189,7 @@ pub fn assertions_of(repo: &Repo, commit: &str) -> String {
 /// # Errors
 ///
 /// When the ledger cannot be written.
-pub fn enter(
-    repo: &Repo,
-    commit: &str,
-    base: Option<&str>,
-    judged: &Judged,
-) -> Result<(), String> {
+pub fn enter(repo: &Repo, commit: &str, base: Option<&str>, judged: &Judged) -> Result<(), String> {
     let git_dir = repo.common_dir()?;
     if read(&git_dir).iter().any(|entry| {
         entry.commit == commit

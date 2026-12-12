@@ -699,11 +699,10 @@ impl Status {
         if mend {
             let _ = writeln!(text, "Put it back in place: drift gate install");
         }
-        let digest = self
-            .resources
-            .digest
-            .as_ref()
-            .map_or_else(|| "unreadable".to_string(), |digest| digest[..16].to_string());
+        let digest = self.resources.digest.as_ref().map_or_else(
+            || "unreadable".to_string(),
+            |digest| digest[..16].to_string(),
+        );
         let _ = writeln!(
             text,
             "The hooks read the language packs at {} ({}; digest {digest}).",
@@ -951,7 +950,10 @@ pub fn main(args: &[String], check: bool) -> i32 {
         crate::resources::ignored_said("drift gate status", &ignored)
     );
     let found = look(&repo).and_then(|mut status| {
-        status.ignored = ignored.iter().map(|(name, _)| (*name).to_string()).collect();
+        status.ignored = ignored
+            .iter()
+            .map(|(name, _)| (*name).to_string())
+            .collect();
         if check {
             check_now(&repo, &mut status)?;
             for commit in &status.unchecked {

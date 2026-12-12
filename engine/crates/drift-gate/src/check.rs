@@ -498,10 +498,7 @@ fn on_disk_only(repo: &Repo, tree: &str, folder: &Path, path: &str) -> bool {
 /// what other packs found is not read as these packs'.
 fn keyed(assertions: &str, lock: Option<&str>, packs: &str) -> String {
     match lock {
-        Some(lock) => format!(
-            "{assertions}\0{}\0{lock}\0packs\0{packs}",
-            drift_flow::LOCK
-        ),
+        Some(lock) => format!("{assertions}\0{}\0{lock}\0packs\0{packs}", drift_flow::LOCK),
         None => format!("{assertions}\0packs\0{packs}"),
     }
 }

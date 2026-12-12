@@ -110,15 +110,22 @@ set, and `drift gate uninstall` takes them out:
   nothing, so a fast-forward to a checked commit is not checked again;
   nor is a branch going back, or a new name for a commit a branch
   already holds. A rebase is checked once, where the branch lands.
-- `pre-push` checks what is about to leave that drift has not
-  checked, at its tip against what the remote has, and refuses the
-  push if it breaks an assertion or carries assertions that are not
-  sealed.
+- `pre-push` checks what is about to leave, at its tip against what
+  the remote has, every time and whatever the ledger says, and
+  refuses the push if it breaks an assertion or carries assertions
+  that are not sealed.
+- The hooks take neither their owners nor their language packs from
+  the environment of whoever commits: `DRIFT_OWNERS`, `DRIFT_PACKS`
+  and the like are said and ignored there (docs/gate.md, What the
+  hooks do not take from the environment).
 
 **What has been checked is written down.** Each commit the gate lets
 through is entered in a ledger under `.git/drift/` with the assertions
-it was held to and the commit it was compared with; an entry speaks
-for the commits that came with it since. A commit on a branch that no
+it was held to, the drift and the language packs that judged it, and
+the commit it was compared with; an entry speaks for the commits that
+came with it since. The ledger is a note, not proof: anyone who can
+commit can write a line, so `drift gate status` and `pre-push` check
+what is not pushed again, and CI is the hold. A commit on a branch that no
 entry speaks for got there round the gate. `drift gate status` says whether the hooks are
 in place and are drift's, whether `core.hooksPath` points away from
 them, and which commits were never checked; a drift window on the

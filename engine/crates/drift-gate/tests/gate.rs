@@ -124,7 +124,11 @@ fn a_clean_commit_passes_and_is_entered_in_the_ledger() {
     // read it (tests/quiet.rs holds it to the packs' digest).
     let judged: Vec<&str> = line[2].split('.').collect();
     assert_eq!(judged.len(), 2, "{line:?}");
-    assert_eq!(judged[0].len(), 16, "a hash of the assertions held: {line:?}");
+    assert_eq!(
+        judged[0].len(),
+        16,
+        "a hash of the assertions held: {line:?}"
+    );
     assert_eq!(judged[1].len(), 16, "the packs that read it: {line:?}");
     assert_eq!(line[3], env!("CARGO_PKG_VERSION"));
     assert!(line[4].ends_with('Z') && line[4].contains('T'), "{line:?}");

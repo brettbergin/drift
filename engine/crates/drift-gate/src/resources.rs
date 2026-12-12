@@ -161,7 +161,11 @@ pub fn of(asked: &Asked) -> (Resources, From) {
             From::Beside
         };
         (
-            find(asked, |name| std::env::var(name).ok(), executable.as_deref()),
+            find(
+                asked,
+                |name| std::env::var(name).ok(),
+                executable.as_deref(),
+            ),
             from,
         )
     };
@@ -449,7 +453,10 @@ mod tests {
 
     #[test]
     fn what_the_gate_ignored_is_said_by_name() {
-        let said = ignored_said("drift gate (pre-commit)", &[("DRIFT_PACKS", "/tmp/x".into())]);
+        let said = ignored_said(
+            "drift gate (pre-commit)",
+            &[("DRIFT_PACKS", "/tmp/x".into())],
+        );
         assert!(said.starts_with("drift gate (pre-commit): DRIFT_PACKS is set"));
         assert!(said.contains("/tmp/x") && said.contains("ignored"));
         assert_eq!(ignored_said("x", &[]), "");

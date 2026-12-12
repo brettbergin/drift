@@ -125,7 +125,11 @@ pub enum How {
 /// ([`crate::resources::packs_mark`]).
 #[must_use]
 pub fn packs_mark() -> String {
-    crate::resources::packs_mark(&crate::resources::of(&crate::resources::Asked::default()).0.packs)
+    crate::resources::packs_mark(
+        &crate::resources::of(&crate::resources::Asked::default())
+            .0
+            .packs,
+    )
 }
 
 /// Holds `commit` to the gate: is it let through, compared with `base`

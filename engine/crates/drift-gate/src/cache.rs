@@ -221,7 +221,14 @@ mod tests {
         for other in [
             passed_entry(&git_dir, "tree", Some("base"), "flow accepted", "", "other"),
             passed_entry(&git_dir, "tree", None, "flow accepted", "", "packs"),
-            passed_entry(&git_dir, "tree2", Some("base"), "flow accepted", "", "packs"),
+            passed_entry(
+                &git_dir,
+                "tree2",
+                Some("base"),
+                "flow accepted",
+                "",
+                "packs",
+            ),
         ] {
             assert_ne!(other.path, pass.path);
             assert_ne!(other.proof, pass.proof);

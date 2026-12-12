@@ -28,9 +28,17 @@ if [ -z "$check" ] || [ ! -x "$check" ]; then
     exit 1
 fi
 case $check in /*) ;; *) check=$(pwd)/$check ;; esac
-DRIFT_PACKS=${DRIFT_PACKS:-$here/packs}
-DRIFT_GRAMMARS=${DRIFT_GRAMMARS:-$here/build/grammars}
-export DRIFT_PACKS DRIFT_GRAMMARS
+# The packs: for what is run by hand here, the environment may say; the
+# gate's hooks read none of it, so they are told at `gate install`
+# (written into .git/drift/gate.json, and said by `gate status`).
+packs=${DRIFT_PACKS:-$here/packs}
+grammars=${DRIFT_GRAMMARS:-$here/build/grammars}
+if [ -n "${DRIFT_PACKS:-}" ] || [ -n "${DRIFT_GRAMMARS:-}" ]; then
+    DRIFT_PACKS=$packs
+    DRIFT_GRAMMARS=$grammars
+    export DRIFT_PACKS DRIFT_GRAMMARS
+fi
+unset DRIFT_RESOURCES DRIFT_FLOW_STORE
 for tool in git ssh-keygen; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "gate-e2e: $tool is not installed: not run" >&2
@@ -152,7 +160,7 @@ try "$check" gate init --choose cipher=app/security/crypto.py::seal || bad "gate
 gate_said 'One way|accepted|waits|break' 4
 try "$check" gate seal --key "$work/owner_key" --yes || bad "gate seal"
 gate_said 'added|accepted|[Ss]ealed' 4
-try "$check" gate install || bad "gate install"
+try "$check" gate install --packs "$packs" --grammars "$grammars" || bad "gate install"
 gate_said 'gate|hook' 2
 git add -A
 if try git commit -q -m "adopt drift: one way to encrypt"; then

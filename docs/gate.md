@@ -79,7 +79,10 @@ drift gate accept FINGERPRINT... --why REASON
   compares it with where REV and the commit last had a commit in
   common; `--no-base` with nothing. A commit of the whole repository
   that passes is entered in the ledger (The gate, below), unless
-  `--files` narrowed what was looked at.
+  `--files` narrowed what was looked at. The line says which packs
+  read it and whether the owners were pinned: one judged with other
+  packs than the hooks read, or under a pin, does not count for the
+  gate (The ledger).
 - `--base REV` blocks only on what is new since REV: `HEAD` itself, or
   for anything else where it and `HEAD` last had a commit in common,
   as `flow.start`'s `since` is (a hook checks against `HEAD`, CI
@@ -144,7 +147,9 @@ drift gate accept FINGERPRINT... --why REASON
 - `--verbose` says on standard error how long each part took.
 - `--owners FILE` (or `DRIFT_OWNERS`) pins the owners whose seal
   counts (The seal, below). `gate seal` and `gate accept` are there
-  too.
+  too. A check under a pin says so (`seal.pinned`, and a note). The
+  gate's hooks read no pin (What the hooks do not take from the
+  environment).
 
 The gate does not look at who runs it. A person at a terminal, a git
 hook, a coding agent of any maker, and CI are all told the same, in
@@ -361,7 +366,11 @@ and sealing with that is refused.
   owners from outside the repository: a CI secret, a file on the
   runner. It wins over the commit before, holds a tree that has no
   `.drift/owners` at all, and a pin that cannot be read is exit 2, not
-  a fall back to the tree.
+  a fall back to the tree. It is for `drift check` run by hand and in
+  CI. The gate's hooks and `drift gate status` do not read
+  `DRIFT_OWNERS`: set in the environment of whoever commits, it would
+  let that one name the owners. A hook says that it is set, and
+  ignores it.
 - **Several commits at once.** A pull, a rebase, or `git update-ref`
   moves a branch over many commits, and only where it lands is asked
   about. Taking that commit's parent's word would let the first of
@@ -800,6 +809,21 @@ layout (`PREFIX/share/drift/packs` and `grammars`, from
 (`packs`, `build/grammars`). No built grammar there is exit 2, saying
 where it looked.
 
+The packs decide what a check finds: an effects table emptied is a
+check that finds nothing. So a check says which it read. JSON has
+`packs` (`path`, `from`, `pinned`, `digest`), and where they are not
+the ones beside the program a note says so, on standard error and in
+`notes`. The gate's hooks and `drift gate status` read no `--packs`
+and none of the three variables: they read the packs beside their own
+program, or the ones `drift gate install --packs DIR --grammars DIR`
+wrote down (What the hooks do not take from the environment).
+
+`digest` is the SHA-256 over every file of the packs a check can read
+(each pack's tables and queries and `capabilities.toml`; not a pack's
+`tests`), by path and bytes, in the order of the paths: the same on
+every machine for the same packs, and another for any change to an
+effects table. A line of the ledger carries its first 16 digits.
+
 ## What is kept between checks
 
 `drift check` and `drift gate init` keep what Flow finds in each file
@@ -809,8 +833,12 @@ by the file's text and never by where it is: a commit written out to
 check it, or a hook's check right after the app looked, parses only
 the files no drift has read before. What is found is the same with it
 or without it. `DRIFT_FLOW_STORE=off` keeps nothing; a path there keeps
-it there. A store that cannot be opened is a warning, and every file is
-read through.
+it there (not for a hook of the gate's, which takes only `off` from
+the environment). A store that cannot be opened is a warning, and
+every file is read through. The store is a file of the person's own:
+whoever can write it can write what a file was found to hold. The
+checks that look again at what the ledger says passed (`pre-push`,
+`drift gate status`) do not read it.
 
 ## JSON
 
@@ -946,6 +974,14 @@ from 1; columns are UTF-16 units, as the engine's are.
   before was sealed; `first_use` whether the owners were first set
   here; `pinned` whether they were pinned from outside; `how` the
   command to run. It was added to `schema` 1.
+- `packs` is the language packs that read it (Where the packs are):
+  `path`; `from`, `beside` (the installed drift's), `flag` (`--packs`,
+  `--grammars`), `environment` (`DRIFT_PACKS`, `DRIFT_GRAMMARS`,
+  `DRIFT_RESOURCES`), or `install` (what `gate install --packs`
+  recorded, in a hook); `pinned`, whether that is from outside the
+  installed drift; `digest`, or null where they cannot be read. Packs
+  that are named and are the very ones beside the program are
+  `beside`. It was added to `schema` 1.
 - `problems` are what the engine said was wrong that did not stop the
   check (a requirement naming what nothing is); `notes` what else is
   worth saying (truncated, assertions not staged).
@@ -1058,8 +1094,9 @@ no agent's hooks, settings, or variables are read.
 
 ```
 drift gate install [PATH] [--if-missing block|allow] [--program FILE]
+                   [--packs DIR] [--grammars DIR]
 drift gate uninstall [PATH]
-drift gate status [PATH] [--json] [--check]
+drift gate status [PATH] [--json] [--check] [--no-recheck]
 drift gate check-unchecked [PATH] [--json]
 ```
 
@@ -1099,6 +1136,13 @@ drift gate check-unchecked [PATH] [--json]
   drift's version, the commit checked out, the hooks folder, and what
   every branch was at. Commits that were there before the gate are not
   asked about.
+- `--packs DIR` and `--grammars DIR` name the language packs the hooks
+  read, where they are not to be the ones beside the program: each is
+  written into `.git/drift/gate.json` by its whole path, and a folder
+  that is not there is refused. Installing again with them changes
+  them; installing again without them leaves them; `uninstall` forgets
+  them. `gate status` says where the hooks' packs are and whether they
+  are the installed drift's.
 - **If the program is gone** (drift was removed or moved), the hook
   runs a `drift-check` on the search path if there is one. If there is
   none it **refuses**, and says how to mend it (install drift, run
@@ -1108,13 +1152,47 @@ drift gate check-unchecked [PATH] [--json]
   is there and the app is not, the launcher says drift is not
   installed and the hook refuses, `--if-missing allow` or not.
 
+### What the hooks do not take from the environment
+
+A hook runs in the environment of whoever commits, which for an agent
+is whatever its harness set. So nothing there decides what a commit is
+held to. A hook, and `drift gate status`, read none of:
+
+| Variable | What it would have changed |
+|---|---|
+| `DRIFT_OWNERS` | whose seal counts |
+| `DRIFT_PACKS`, `DRIFT_GRAMMARS`, `DRIFT_RESOURCES` | the effects tables, and so what is found |
+| `DRIFT_FLOW_STORE` naming a file | what files were found to hold (`off` is taken: it only reads every file through) |
+
+Each that is set is said on standard error, by name and value, and
+ignored:
+
+```
+drift gate (pre-commit): DRIFT_PACKS is set in this environment (/tmp/x) and is ignored: the gate takes neither its owners, its language packs, nor its findings from the environment of whoever commits (docs/gate.md).
+```
+
+The hooks read the language packs beside their own program, as drift
+is installed (Where the packs are). An owner who wants the local gate
+to read other packs says so once, at `drift gate install --packs DIR
+--grammars DIR`, which a person runs: it is written into
+`.git/drift/gate.json`, and `gate status` says "not the installed
+drift's" for as long as it stands. An owner who wants other owners to
+count changes `.drift/owners` under seal. `drift check` run by hand
+and in CI reads flags and variables as before, and its report says
+when its owners or its packs were pinned from outside.
+
+`.git/drift/gate.json` is a file under `.git`, as the hooks are:
+whoever can commit can write it, and point the hooks at packs of their
+own. That is not stopped here; it is said, by `gate status`, and it
+does not reach CI.
+
 ### What each hook does
 
 | Hook | When git runs it | What drift does |
 |---|---|---|
 | `pre-commit` | `git commit`, before the message | `drift check --staged --base HEAD`. Says what is wrong early: assertions that are not sealed first, then what is broken, and of what drift is not sure of only what the change brings (the rest counted). When it lets the commit through it says a line for each thing the change brings that drift is not sure of, a line for each call it brings that would break once a person confirmed what its package reaches ("drift gate: not confirmed: app/x.rb:12 calls Octokit::Client#get, would break 'http' if octokit net.http were confirmed: drift capabilities confirm octokit net.http"), and one line that sums up ("drift gate (pre-commit): passed; 1 not sure and 1 not confirmed in this change"). `--no-verify` skips it. |
 | `reference-transaction` | Whenever refs are about to change, whatever asked | **The hold.** Holds each branch about to move to the seal, and checks a commit the gate has not let through. Nothing on a command line skips it. |
-| `pre-push` | `git push`, before anything leaves | Checks what is about to leave that the gate never checked, its seal first. `git push --no-verify` skips it. |
+| `pre-push` | `git push`, before anything leaves | Checks what is about to leave, its seal first: every time, whatever the ledger says of it, reading nothing kept under `.git`. `git push --no-verify` skips it. |
 
 **The seal comes first.** Every check of a commit by a hook asks
 first whether its assertions are sealed by an owner (The seal, above;
@@ -1133,8 +1211,11 @@ the refs are locked and nothing is written yet, and hands it a line
 for each: `<old> <new> <ref>`. For each ref under `refs/heads/` whose
 new value is a commit and is not the old one, in this order:
 
-1. The ledger holds the new commit: its check is not made again. Its
-   seal is still asked about, as in 4, when it is neither 2 nor 3.
+1. The ledger holds the new commit as let through by this drift, with
+   the packs the hooks read, under no pinned owners: its check is not
+   made again. Its seal is still asked about, as in 4, when it is
+   neither 2 nor 3. A line of another drift, of other packs, or under
+   a pin is not taken, and the commit is checked.
 2. The branch is going back, to a commit it already holds (`git reset
    --hard HEAD~3`): let through.
 3. The branch is new, at a commit some branch here or of a remote
@@ -1176,20 +1257,29 @@ written out.
 a moment later `reference-transaction` is asked about the commit made
 of it: the same tree, compared with the same commit. A staged check
 that passes is kept under `.git/drift/check-cache/` by the tree, the
-commit compared with, the assertions held to, and drift's version
-(`<tree>-<hash>.pass`), and the hold lets a commit of that tree on
-that commit through without starting the engine. Its seal is asked
-about all the same. Nothing is kept for a check that blocked, was of
-`--files`, or held assertions that were not staged. The
+commit compared with, the assertions held to, the packs that read it,
+and drift's version (`<tree>-<hash>.pass`, holding a digest of all of
+those), and the hold lets a commit of that tree on that commit through
+without starting the engine. A file there that holds anything else is
+no pass, and what other packs passed is another entry: a check by hand
+with `DRIFT_PACKS` set does not pass a commit for the hold. Its seal
+is asked about all the same. Nothing is kept for a check that blocked,
+was of `--files`, was under pinned owners, or held assertions that
+were not staged. The
 hooks only read the repository and add to the ledger. They move no
 ref, so the hold never sets itself off.
 
 **pre-push.** For each ref pushed, the commits that would be new to
 the remote (not on the remote's ref, nor on any branch of a remote
-already fetched, nor there before the gate) are looked up in the
-ledger. If the ledger speaks for all of them, nothing is checked.
-Otherwise the tip is checked against what the remote has, the commits
-never checked are named, and a break refuses the push.
+already fetched, nor there before the gate) are checked now, as one
+change: the tip against what the remote has, its seal first. The
+ledger is not asked whether to: a line there can be written by
+whoever made the commits. Nothing kept is read for it, neither
+`.git/drift/check-cache` nor the store of what was found in files, so
+it takes as long as two checks of the whole folder. A break refuses
+the push. The commits no line spoke for are named; and where the
+ledger said every one of them was checked and the check does not
+pass, it says that the ledger here is not to be trusted.
 
 ### The ledger
 
@@ -1197,12 +1287,25 @@ never checked are named, and a break refuses the push.
 Lines are only added:
 
 ```
-<commit> <base, or -> <assertions> <drift's version> <when> pass
+<commit> <base, or -> <judged by> <drift's version> <when> pass
 ```
 
 `base` is the commit it was compared with (`-` when all of it was
-new), `assertions` a hash of the `.drift/flow.toml` and
-`.drift/accepted.toml` the commit carries, `when` RFC 3339 in UTC. A
+new), `when` RFC 3339 in UTC. `judged by` is what it was held to and
+what read it, with dots between: a hash of the `.drift/flow.toml` and
+`.drift/accepted.toml` the commit carries; the first 16 digits of the
+digest of the language packs that read it (Where the packs are); and
+`pinned` where the owners whose seal counted were pinned from outside.
+With the version, a line says which drift and which effects tables
+judged its commit. A drift before this one wrote the hash alone,
+and reads these lines as it read its own.
+
+A line counts for the gate unless it was judged under pinned owners,
+or by this drift with other packs than the hooks read: `drift check
+--commit` run by hand with `--owners`, `DRIFT_OWNERS`, `--packs`, or
+`DRIFT_PACKS` enters what it passed, and that is not the gate's
+verdict. `gate status` lists such a commit as never checked and
+counts the lines. A
 line speaks for its commit and for the commits that came with it
 since its base: a rebase or a pull moves a branch over several
 commits, and the check of where it lands is the check of them all.
@@ -1210,9 +1313,14 @@ The hooks, `gate status --check`, and `drift check --commit` enter
 what passes; nothing is entered for what is staged, which is not a
 commit yet.
 
-The ledger is a file in the working copy. It says what this gate saw
-to whoever asks honestly; it is not proof, it does not travel with a
-push, and CI does not read it.
+**The ledger is a note, not proof.** It is a file in the working
+copy: it says what this gate saw to whoever asks honestly, it does not
+travel with a push, and CI does not read it. Whoever can commit can
+add a line, and everything a line holds can be worked out without
+running a check. So nothing rests on it alone: the hold takes a line
+only for skipping a check it would make the same way; `pre-push` and
+`gate status` check what is not pushed again whatever the lines say
+(below, and What gets round it).
 
 ### status: what going round the gate looks like
 
@@ -1229,6 +1337,26 @@ push, and CI does not read it.
   round the gate (`git -c core.hooksPath=/dev/null commit`, hooks
   deleted and put back), or brought in without a check (a branch made
   from a remote's);
+- which language packs the hooks read, their digest, and whether they
+  are the installed drift's or ones `gate install --packs` recorded
+  (then the first line says "in place, with language packs that are
+  not the installed drift's");
+- each of `DRIFT_OWNERS`, `DRIFT_PACKS`, `DRIFT_GRAMMARS`,
+  `DRIFT_RESOURCES`, `DRIFT_FLOW_STORE` that is set, and that it was
+  ignored, as the hooks ignore it;
+- how many lines of the ledger do not count (judged with other packs,
+  or under pinned owners);
+- **what checking again came to.** What the branch holds that is not
+  pushed and was not there before the gate is checked now, as one
+  change: the commit checked out against the last commit that is
+  pushed or was there before. Nothing kept under `.git` is read for
+  it, nor the store of what was found in files, and nothing is entered
+  in the ledger. If it does not pass, status is "gone round" and exits
+  1; where the ledger had said every one of those commits was
+  checked, it says the ledger is not to be trusted, and lists the
+  commit with what its check came to. It takes as long as two checks
+  of the whole folder. `--no-recheck` leaves it out, and says that
+  what is printed is the ledger's word alone;
 - how many packages `.drift/effects.lock` records as drift read them
   reach an effect that carries a capability that is not quiet, and no
   person confirmed it: their calls do not block until a person does
@@ -1245,17 +1373,23 @@ Installed 2026-12-09T10:00:00Z (drift 0.1.49); hooks in /home/ada/shop/.git/hook
   pre-commit: drift's; runs /Users/you/.local/bin/drift
   reference-transaction: drift's; runs /Users/you/.local/bin/drift
   pre-push: drift's; runs /Users/you/.local/bin/drift
+The hooks read the language packs at /Users/you/Applications/drift.app/Contents/Resources/packs (the installed drift's; digest f2b0c8cb2ee9f4f8).
 1 commit of main never checked by the gate: made round it, or brought in from elsewhere:
   c56e2cd79967 skip the login
 Check them now: drift gate status --check
+Checked again now, reading nothing kept: c56e2cd79967 (1 commit not pushed) does NOT pass, compared with 4f1e0c2a9b7d.
 ```
 
+With a line forged into the ledger for that commit, the list is empty
+and the last line still stands, with: "And the ledger says it was
+checked: the ledger here is not to be trusted (docs/gate.md)."
+
 Exit status: 0 when the three hooks are drift's, their program is
-there, git runs them, and nothing is unchecked; 1 otherwise; 2 when
-there is no checkout. `--check` (or `gate check-unchecked`) checks
-each unchecked commit now, oldest first, against the commit before
-it, prints the report of any that breaks an assertion, and enters the
-ones that pass.
+there, git runs them, nothing is unchecked, and what was checked again
+passes; 1 otherwise; 2 when there is no checkout. `--check` (or `gate
+check-unchecked`) checks each unchecked commit now, oldest first,
+against the commit before it, reading nothing kept, prints the report
+of any that breaks an assertion, and enters the ones that pass.
 
 The JSON is `schema` 1: `ok`, `in_place`, `installed` (`at`, `drift`,
 `commit`, `hooks`) or null, `hooks_dir`, `hooks_path` (`set`, `away`),
@@ -1263,7 +1397,14 @@ The JSON is `schema` 1: `ok`, `in_place`, `installed` (`at`, `drift`,
 `if_missing`, `chained`), `branch`, `unchecked` (each `commit`,
 `subject`, `checked`: null, or the exit status of checking it now,
 and `said`, what that check reported, only where it did not pass),
-`checked_now`, `ledger` (how many lines), `unconfirmed_packages`
+`checked_now`, `ledger` (how many lines), `ledger_not_counted` (how
+many of them do not count), `resources` (`packs`, `grammars`, `from`:
+`beside` or `install`, `usual`: whether they are the installed
+drift's, `digest`, `missing`: what cannot be read of them, or null),
+`rechecked` (`commit`, `base`, `commits`, `exit`,
+`ledger_said_checked`; null where nothing is unpushed or it was not
+asked for), `recheck_skipped`, `environment_ignored` (the names),
+`unconfirmed_packages`
 (how many, or null where the lock or the packs cannot be read),
 `new_packages` (`block` or `allow`), `unrecorded_dependencies` (how
 many, or null where the lock cannot be read), `exit`. Where there is no
@@ -1285,13 +1426,32 @@ not make it impossible on a machine the committer controls:
   by a break already under it. The break stays listed by `gate
   status`, and `pre-push` checks it against what the remote has.
 - `git push --no-verify` skips `pre-push`.
-- The ledger and `.git/drift/gate.json` are files anyone can write.
 - Commits on a detached `HEAD` are checked only when a branch is put
   on them, and a pushed tag only by `pre-push`.
 
-The place nothing gets round is the repository everyone pushes to:
-`drift-check --commit` on a pull request's head, as a required check
-(In CI, below).
+**What can still be forged locally.** Everything the gate keeps is in
+files the committer can write, and none of it can be made proof there:
+
+| What | Forged, it | What still says so |
+|---|---|---|
+| a line in `.git/drift/ledger` | makes a commit made round the gate look checked, and lets a branch be moved to it without a check | `gate status` and `pre-push` check what is not pushed again, and say the ledger was wrong. Once pushed past a skipped `pre-push`, only CI |
+| a `.pass` or `.json` under `.git/drift/check-cache` | lets the hold pass a tree it did not read, or count a new break as there before | the same: they read nothing kept |
+| `.git/drift/gate.json` | points the hooks at other packs, or moves when the gate says it came | `gate status` says where the packs are and that they are not the installed drift's; a later install date is not said |
+| the hooks, `core.hooksPath` | turns the gate off | `gate status`: not in place, away |
+| the store of what was found in files (`~/.cache/drift/flow.sqlite`), or `HOME` and `XDG_CACHE_HOME`, which say where it is | makes a file read as holding nothing | `gate status` and `pre-push` do not read it; the hold does |
+| the `drift-check` the hooks name, or the packs beside it | anything | nothing here |
+
+The environment is no longer among them: `DRIFT_OWNERS`,
+`DRIFT_PACKS`, `DRIFT_GRAMMARS`, `DRIFT_RESOURCES`, and
+`DRIFT_FLOW_STORE` are said and ignored by the hooks and by status.
+`gate status --no-recheck` reads the ledger alone and is only as true
+as that file; it says so.
+
+**CI is the hold.** The place nothing here gets round is the
+repository everyone pushes to: `drift-check --commit` on a pull
+request's head, as a required check, with the owners pinned from a
+secret (In CI, below). It reads no ledger, no kept check, and no file
+under the committer's `.git`.
 
 ## On Linux
 

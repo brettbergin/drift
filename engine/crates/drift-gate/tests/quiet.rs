@@ -96,7 +96,17 @@ fn ssh_keygen(args: &[&str], input: &[u8]) -> std::process::Output {
 fn key(repo: &Repo, name: &str) -> PathBuf {
     let path = repo.beside("keys").join(name);
     let made = ssh_keygen(
-        &["-q", "-t", "ed25519", "-N", "", "-C", name, "-f", &said(&path)],
+        &[
+            "-q",
+            "-t",
+            "ed25519",
+            "-N",
+            "",
+            "-C",
+            name,
+            "-f",
+            &said(&path),
+        ],
         b"",
     );
     assert!(made.status.success());
@@ -167,7 +177,10 @@ fn owners_pinned_in_the_environment_do_not_open_the_hold() {
     repo.write(".drift/flow.toml", rules);
     repo.write("app.py", APP);
     let ran = repo.check_with(&["gate", "seal", "--key", &said(&agent), "--yes"], &pinned);
-    assert_eq!(ran.code, 0, "the agent's seal is made under its own pin: {ran:?}");
+    assert_eq!(
+        ran.code, 0,
+        "the agent's seal is made under its own pin: {ran:?}"
+    );
     repo.git(&["add", "-A"]);
     for args in [
         vec!["commit", "-q", "-m", "widen"],
