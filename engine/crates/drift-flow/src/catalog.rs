@@ -89,6 +89,11 @@ pub struct Catalog {
     /// (`globalThis`, `window`): `window.fetch` is the door `fetch`
     /// is.
     pub globals: Vec<String>,
+    /// The kinds of node the grammar gives the language's literals:
+    /// what the constants of algorithms and wire protocols are looked
+    /// for among in a package's files (`packs/constants.toml`,
+    /// `crate::Constants`). None: they are not looked for.
+    pub literals: Option<Literals>,
     /// The runtime's doors: what the pack's `effects.toml` says, and
     /// not its `flow.toml`.
     pub effects: Vec<Door>,
@@ -102,6 +107,20 @@ pub struct Catalog {
     /// `@mark`; one that captures all of a function marks the whole of
     /// it.
     pub marks: Vec<Rule>,
+}
+
+/// The kinds of node a grammar gives literals (`[literals]` of a
+/// pack's `flow.toml`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Literals {
+    /// The kinds of its integers: `number`, `integer_literal`.
+    #[serde(default)]
+    pub integers: Vec<String>,
+    /// The kinds of its strings, all of one with its quotes: `string`,
+    /// `raw_string_literal`.
+    #[serde(default)]
+    pub strings: Vec<String>,
 }
 
 /// What a folder requires of its paths: that every path from a source
@@ -284,6 +303,7 @@ struct CatalogFile {
     spaces: Option<String>,
     #[serde(default)]
     globals: Vec<String>,
+    literals: Option<Literals>,
     #[serde(default, rename = "source")]
     sources: Vec<RuleFile>,
     #[serde(default, rename = "sink")]
@@ -439,6 +459,7 @@ impl Catalog {
             uses: file.uses,
             spaces: file.spaces,
             globals: file.globals,
+            literals: file.literals,
             effects: Vec::new(),
             sources: rules("source", file.sources)?,
             sinks: rules("sink", file.sinks)?,

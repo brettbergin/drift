@@ -2843,14 +2843,22 @@ names of libraries. A capability any of whose words a name says is
 offered (of a package that reaches no door, where two of its names or
 more say them: one word alone is too little), the one most of its
 names say first, then the heaviest.
-Where its names say none: a package that reaches only a socket is
-offered every capability as heavy as other network or heavier (HTTP,
-database) with no words, as a guess; one that reaches no door is not
-suggested, as nothing says what it could be.
+A capability is offered too where the package's own files write the
+constants of an algorithm or a wire protocol that tell it (Constants
+as evidence, below): SHA-256's round constants say hashing, Postgres's
+startup codes say database, whatever the names say. Such evidence is
+enough alone, for a package that reaches no door too, and what it
+tells is offered first.
+Where neither its names nor its constants say anything: a package that
+reaches only a socket is offered every capability as heavy as other
+network or heavier (HTTP, database) with no words, as a guess; one
+that reaches no door is not suggested, as nothing says what it could
+be.
 
-**The order** is: those whose names say a capability's words before
-those that say none; among them, one that reaches no door and is
-called from one file only after the rest; then by how many files call
+**The order** is: those whose files carry constants that are evidence
+of what they are offered for first; then those whose names say a
+capability's words before those that say none; among them, one that
+reaches no door and is called from one file only after the rest; then by how many files call
 it, then how many calls there are, then how many of its names say the
 words, then the language and the name. So a cipher of its own called
 from one file does not rank high, and a driver called from twenty files
@@ -2885,8 +2893,12 @@ five (`unclaimed`, each `suggested: true`) and how many more
 (`unclaimed_more`), left out where there are none;
 `flow.capabilities_unclaimed` pages through all of them. Each says
 `{language, package, version, how, reaches, known, effects, certain,
-files, calls, names, first, could}`, and each of `could`
-`{capability, title, words, names, claims}`. In the same way the
+files, calls, names, first, could, constants}`, and each of `could`
+`{capability, title, words, names, claims, constants}` (the names of
+the sets that suggest it); `constants`, left out where there are none,
+is the evidence for what it is offered for, each `{set, capability,
+found, needed, of, file, line, said}` (Constants as evidence, below).
+In the same way the
 poll says the first five packages whose calls wait for a person to
 confirm what drift read of them (`unconfirmed`, `unconfirmed_more`),
 and `flow.capabilities_review` pages through them: those the folder
@@ -2894,8 +2906,11 @@ calls whose names reach, certainly and not only inside, an effect a
 call of them carries a capability that is not quiet by, which no
 person confirmed, ranked by files and then calls, each `{language,
 package, version, how, recorded, effects, confirmed, files, calls,
-first, command}` and each effect `{effect, capabilities, via, chain,
-names, files, calls}`.
+first, command, constants}` and each effect `{effect, capabilities,
+via, chain, names, files, calls}`; `constants` is the package's
+evidence, said next to what drift read for the person who confirms it,
+and never blocking. `flow.packages_poll` says it of each package read
+too.
 
 Read on juice-shop with its packages installed (`npm install
 --omit=dev`, 586 packages, the first 200 read): 13 suggested, from 22
@@ -2919,7 +2934,109 @@ What it gets wrong:
   folder calls is in it too, and its spread decides the order before
   the words do.
 - **What reaches no door reaches no door.** A helper library that
-  says no capability's words is not suggested, whatever it does.
+  says no capability's words is not suggested, whatever it does,
+  unless its files carry a set of constants (below).
+
+### Constants as evidence
+
+Words say what a package is called; constants say what it computes.
+An algorithm or a wire protocol has numbers and strings its code
+cannot help writing when it does that work itself, in any language:
+SHA-256's 64 round constants, the AES S-box, Blowfish's P-array,
+ChaCha's `expand 32-byte k`, Postgres's SSL request code `80877103`,
+MySQL's `mysql_native_password`. A digest written in JavaScript
+reaches no door and a driver written in Python reaches only a socket,
+so effects do not say what either does; its constants do. They are
+evidence for a suggestion and nothing more: never a way, never a site,
+never counted, never a break, never blocking.
+
+**The sets** are `packs/constants.toml`, one for every language
+(docs/packs.md, constants.toml): each has a name, the capability it
+tells, its values (integers, strings, or a table matched as a run),
+and how many must be written (`at_least`) so that one common number
+never counts. They are kinds of work and protocols, never names of
+libraries: a set is what every library that does the work writes.
+The sets shipped are the round constants and initial values of SHA-1,
+SHA-256 and SHA-512, the MD5 sine table, the magic text of bcrypt (as
+a string, as words, as bytes), the AES S-box, inverse S-box and
+T-tables, Blowfish's P-array, ChaCha's and Salsa20's constant words
+and strings, the Mersenne Twister's constants, Postgres's startup
+codes, MySQL's auth plugins and handshake flags, MongoDB's opcodes,
+SQLite's file header and schema tables, and Redis's error replies.
+
+**What is read.** The literals of a package's own files, as the
+package's reader reads them (Packages, above), so nothing more is
+parsed: each pack's `[literals]` names the kinds of node its grammar
+writes an integer or a string as (docs/packs.md), and a file's are
+matched as it is scanned, kept with what is kept of the file. An
+integer is matched however its language writes it: in any base, with
+`_` between digits, with a type after it (`u32`, `n`, `L`), as a
+string of hex (`"0x428a2f98"`), or with a minus before it as its 32-
+and 64-bit two's complement; a 64-bit value of a set that says
+`halves` also where its two 32-bit halves are both in one file (how
+JavaScript writes SHA-512). A string is matched by the text inside its
+quotes, whole. A table is matched only as a run of its values one
+after another in one array literal, with nothing but commas and blanks
+between: each byte of an S-box is a small number every program writes,
+and only the run says anything. Each value counts once in a package,
+wherever it is; a set counts where `at_least` of its values (or a run
+that long) are in the package's own files, and its `with` too. The
+evidence names the file with most of them and the first line there:
+"contains 64 of 64 SHA-256 round constants (sha/index.js:40)".
+
+**Where it shows.** Of each package read (`flow.packages_poll`'s
+`constants`); of each unclaimed package, for what it is offered
+(above); and in `drift capabilities review` and
+`flow.capabilities_review`, next to what drift read of a package that
+waits for a person, for the person who confirms it. `drift
+capabilities` says it under the suggestion: "evidence for hashing:
+contains 64 of 64 SHA-256 round constants (sha/index.js:40)". The
+Linux console says it under the package's row in Unclaimed Packages
+and in Packages.
+
+**What it costs.** The literals are found in the walk that scans a
+file, kept with the file, and judged as a package's read is finished
+(and kept with it); the sets are held in hash maps, so a literal costs
+a lookup. On ten real folders, read cold, a census took from 1% less to
+3% longer, run beside the release before, twice each; read warm, the
+same (the sets are part of what is kept, so the first census after an
+upgrade reads packages again).
+
+Read on ten real folders (netbox, CTFd, mastodon, juice-shop, immich's
+server, GitHub's cli, gitea, ripgrep, lemmy, GitLab's gems) with their
+packages installed: no way changed, and no suggestion came or went;
+four true ones moved to first: `redis` as database in netbox (from
+eleventh), `passlib` as hashing in CTFd, `ioredis` as database in
+immich, `bcrypt` as hashing in lemmy. Among every package read, sets
+were found where they are true: Go's `x/crypto` (Blowfish, bcrypt,
+ChaCha20, BLAKE2), `go-sql-driver/mysql`, `go-redis`, `modernc.org/sqlite`,
+RustCrypto's `sha2`, `chacha20` and `blowfish`, `bcrypt`, `postgres-protocol`,
+`aes-js`, `@noble/hashes`, Postgres.js, `ioredis`, `redis-py`,
+`redis-client`, `pymysql`, `passlib`. A few true in what the package
+does and wrong as what a folder would claim it for: Angular's HTTP
+client hashes with SHA-256 (it is not suggested: its calls carry HTTP),
+SQLite's random numbers use ChaCha20, BLAKE2 and BLAKE3 start from
+SHA-256's and SHA-512's initial values.
+
+What it cannot see:
+
+- **A table computed as the package loads.** `crypto-js` builds its AES
+  tables and SHA-256's and MD5's constants with a loop when it is
+  loaded, so its files write none of them; its words still say it.
+- **An algorithm written without its tables.** RustCrypto's `aes` is
+  bitsliced: it has no S-box to find.
+- **Constants in another package.** Evidence is of a package's own
+  files, not of what it imports (one hop would give an ORM hashing
+  through `uuid`): `pg` writes its protocol in `pg-protocol`, which
+  writes one of Postgres's codes only, so neither carries the set.
+- **A package known by the lock alone.** One the effects lock records
+  is not read again unless the read is live, and the lock keeps no
+  constants: it has none.
+- **What a file writes oddly.** A string with an escape in it is matched
+  as written; a comment inside a table breaks its run; a value spread
+  across arithmetic (`0x6a09 << 16 | 0xe667`) is not one literal.
+- **What has no set.** Elliptic curves, Poly1305, Argon2 and scrypt
+  have no set yet.
 
 ## The configuration as one thing
 
@@ -3155,16 +3272,19 @@ it is doing and the last census stays shown.
 - **Unclaimed packages.** After the capabilities and apart from
   them, the packages the census suggests claiming (Unclaimed packages,
   above), each with what drift knows of it, how many files and calls,
-  and what it could be: suggestions, counted in nothing and never
-  blocking. **Claim** writes it among the capability picked beside it
+  what it could be, and the constants its files carry as evidence
+  (Constants as evidence, above): suggestions, counted in nothing and
+  never blocking. **Claim** writes it among the capability picked beside it
   (`flow.capabilities_claim`); **Dismiss** writes it among the
   `dismissed_packages` of each capability it was suggested for
   (`dismiss_package` of `flow.config_edit`), and it is not suggested
   again. Either takes the census again. Choosing one goes to where it
   is first called. On Linux; the Mac does not show them yet.
 - **Packages.** Under it all, the packages the folder uses, each with
-  how it is known and what it reaches, and, for one the lock records
-  as drift read it, what a person confirmed and what waits:
+  how it is known and what it reaches, the constants its files carry
+  as evidence for the person who confirms it (never blocking), and,
+  for one the lock records as drift read it, what a person confirmed
+  and what waits:
   **Confirm** confirms every effect the lock records its names reach
   certainly (`flow.capabilities_confirm`), **Unconfirm** takes every
   one back (`flow.capabilities_unconfirm`), and either takes the
