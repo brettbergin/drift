@@ -72,6 +72,9 @@ struct Folder {
     /// git's word on its checkout for the status line ("main, 2
     /// changed"); None outside a repository, or until git has answered.
     summary: Option<String>,
+    /// Where its checkout is, for the window's header; None outside a
+    /// repository, or until git has answered.
+    head: Option<drift_shell::git::Head>,
     /// The top folder of the repository it is in, as git last said.
     repository: Option<PathBuf>,
 }
@@ -445,6 +448,20 @@ impl Sidebar {
         holding.or_else(|| folders.first())?.summary.clone()
     }
 
+    /// Where the checkout `path` is in stands, as `git_summary` finds it,
+    /// and the top folder of its repository: for the window's header.
+    pub fn git_head(&self, path: Option<&Path>) -> Option<(drift_shell::git::Head, PathBuf)> {
+        let folders = self.inner.folders.borrow();
+        let holding = path.and_then(|path| {
+            folders
+                .iter()
+                .filter(|folder| path.starts_with(&folder.root))
+                .max_by_key(|folder| folder.root.as_os_str().len())
+        });
+        let folder = holding.or_else(|| folders.first())?;
+        Some((folder.head.clone()?, folder.repository.clone()?))
+    }
+
     /// Lets go of every folder: the engine's workspaces and the watching.
     pub fn close(&self) {
         for (_, monitor) in self.inner.monitors.borrow_mut().drain() {
@@ -535,6 +552,7 @@ impl Sidebar {
             name,
             marks: Marks::default(),
             summary: None,
+            head: None,
             repository: None,
         });
         let weak = Rc::downgrade(&self.inner);
@@ -1535,7 +1553,9 @@ impl Sidebar {
                         return;
                     };
                     folder.marks = Marks::new(&status, &folder.root.to_string_lossy());
-                    folder.summary = drift_shell::git::Changes::new(&status).status_summary();
+                    let changes = drift_shell::git::Changes::new(&status);
+                    folder.summary = changes.status_summary();
+                    folder.head = changes.repository.then_some(changes.head);
                     folder.repository = status
                         .get("root")
                         .and_then(Value::as_str)
