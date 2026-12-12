@@ -1,0 +1,55 @@
+# Scripts/gate-refuse.sh: the cases known to be let through today.
+#
+# One case a line: its id (Scripts/gate-refuse.sh --list), then the
+# audit's finding (0: counted by the audit, under no finding). Anything
+# after that on the line is not read.
+#
+# This list can only shrink. When a fix makes a case meet its
+# expectation, the suite fails until the case's line is removed here;
+# a case that is let through and is not here fails the suite. Do not
+# add a line to get green: a new false pass is a regression, or a new
+# case that belongs with a finding and a reason.
+pkg-requests-post            1
+pkg-requests-session         1
+pkg-urllib3-poolmanager      1
+pkg-axios-ts                 1
+alias-class-bound            2
+alias-module-var             2
+getattr-door                 2
+importlib-door               2
+dunder-import-door           2
+exec-door                    2
+class-attr-door              2
+dict-door                    2
+js-this-field                2
+js-destructure-rename        2
+js-require-concat            2
+js-dynamic-import            2
+go-client-do                 2
+left-vendor                  3
+left-third-party             3
+left-node-modules            3
+left-tests                   3
+left-app-tests               3
+left-benches                 3
+left-github-scripts          3
+env-owners                   4
+env-packs                    4
+ledger-forged                4
+cache-forged                 4
+dep-requirements-dev         6
+dep-optional                 6
+dep-setup-py                 6
+dep-transitive               6
+way-second-def               7
+unread-latin1                8
+unread-no-extension          8
+unread-too-big               8
+lang-vue                     8
+lang-java                    8
+lang-php                     8
+lang-csharp                  8
+lang-kotlin                  8
+lang-shell-curl              8
+socket-raw                   0
+subprocess-curl              0

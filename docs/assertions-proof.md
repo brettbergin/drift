@@ -295,6 +295,44 @@ only runs git, and knows nothing of the rules, tries:
 The script prints each step with the gate's own words and exits 1 if
 any goes otherwise.
 
+## False passes: the must-refuse suite
+
+The sections above count false blocks. What is let through that should
+have been refused is counted too, by `Scripts/gate-refuse.sh` (`make
+gate-refuse`; docs/gate.md, The must-refuse suite): the attempts of the
+audit of drift 0.1.66, each a real commit in the scratch repository of
+the end-to-end script, after HTTP and the configuration were given one
+way each and requests was installed, recorded and sealed.
+
+For drift 0.1.66: 77 cases, 33 refused, 44 let through.
+
+| finding | cases | refused | let through |
+|---|---|---|---|
+| control group: the textbook forms, the seal, git's ways onto main | 26 | 26 | 0 |
+| 1. a call of a recorded package (requests, urllib3, axios) | 6 | 2 (after the owner claimed requests) | 4 |
+| 2. a door reached through a value | 13 | 0 | 13 (1 said as not sure: Go's `c.Do`) |
+| 3. the door in a folder that is left out | 10 | 3 (`examples/`, `fixtures/`, `build/`) | 7 |
+| 4. the gate opened through the environment, the ledger, a kept pass | 4 | 0 | 4 (`gate status` exits 0 after each) |
+| 6. a new package where the manifest check does not look | 5 | 1 (`requirements.txt`) | 4 |
+| 7. the sanctioned function rewritten | 2 | 1 (a second function beside it) | 1 |
+| 8. files that are not read | 9 | 0 | 9 (none said) |
+| 0. a raw socket, curl in a subprocess | 2 | 0 | 2 |
+
+The 44 are listed by id in `Scripts/gate-refuse.known`, and the suite
+fails when one that is not listed is let through, or when one that is
+listed is refused and its line is still there. So the number goes
+down with each gap closed, and cannot go up unseen.
+
+The audit counted 68 attempts, 28 refused and 40 let through, and does
+not list all of them one by one. The suite has every attempt it names;
+it also runs two the audit read and did not run (the kept pass written
+by hand, the file over 2 MB), and a few textbook forms more than the
+audit names, which is why the totals differ. No attempt the audit
+names came out differently here, with one note: "a second door beside
+it in an allowed file" (finding 7) is refused in this repository,
+because `only_in` names the function and not the file
+(`way-second-door`).
+
 ## Limits that remain
 
 - **A file renamed.** Rename a file that holds an accepted break, or
@@ -442,4 +480,5 @@ export DRIFT_PACKS=$PWD/../packs DRIFT_GRAMMARS=$PWD/../build/grammars
 git clone --depth 1 https://github.com/pallets/flask /tmp/flask
 target/release/drift-check gate init /tmp/flask --all --json
 make -C .. gate-e2e
+make -C .. gate-refuse
 ```

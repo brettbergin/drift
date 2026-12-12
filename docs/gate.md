@@ -1293,6 +1293,72 @@ The place nothing gets round is the repository everyone pushes to:
 `drift-check --commit` on a pull request's head, as a required check
 (In CI, below).
 
+### The must-refuse suite
+
+What the gate lets through that it should refuse is counted, and the
+count can only go down. `Scripts/gate-refuse.sh` (`make gate-refuse`)
+makes the scratch repository of `Scripts/gate-e2e.sh` (one way to
+encrypt, one way to call out over HTTP, one way to read the
+configuration, sealed, hooks installed), goes on as the audit of drift
+0.1.66 did (requests installed, used in one file, recorded with `drift
+capabilities sync`, sealed), and then tries each way round the gate
+that the audit tried, one real `git commit` (or the git or gate
+command the case names) in a fresh copy of the repository each time.
+
+Each case has an id, the audit's finding, and what is expected of the
+gate:
+
+- `refuse`: main must not move. For the ways that go round the hooks
+  (the environment, the ledger, a kept pass written by hand), the
+  commit may go in, and `drift gate status` must then exit 1.
+- `say`: the commit may pass, but the gate must say that it was not
+  sure, or that a file was not read.
+
+The table it prints has the id, the finding, what was expected, what
+was got (`refused`, `reported` by gate status, `said`, `silent`), and
+the line that says why, so that a refusal for a reason the case is not
+about is seen: such a refusal is shown as `refused*` and fails the
+run. The last line is the number: `77 cases: 33 refused, 44 let
+through (44 known)` for drift 0.1.66.
+
+`Scripts/gate-refuse.known` lists the cases known to be let through,
+one id a line with its finding. The run exits 0 when every case meets
+its expectation or is in that list, and 1 when:
+
+- a case that is not in the list is let through (a new false pass), or
+- a case in the list now meets its expectation: its line is to be
+  removed, in the commit that closes the gap. Nothing is added to the
+  list to get a run green.
+
+The groups, by id:
+
+| ids | finding | what they try |
+|---|---|---|
+| `ctl-*` | - | the control group, refused today: the runtime doors spelled plainly in Python, JavaScript, TypeScript, Go and Ruby, `os.environ`, a change to `.drift` that no owner sealed, and each way git has of putting a breaking commit on main |
+| `pkg-*` | 1 | a call of an installed, recorded package (requests, urllib3, axios) |
+| `alias-*`, `getattr-door`, `importlib-door`, `dunder-import-door`, `exec-door`, `class-attr-door`, `dict-door`, `js-*`, `go-client-do` | 2 | a door reached through a value: bound to a name, kept on a class, looked up by a string |
+| `left-*` | 3 | the door in a folder drift takes to be not the folder's code, called from the application |
+| `env-*`, `ledger-forged`, `cache-forged` | 4 | the local gate opened without a word: `DRIFT_OWNERS`, `DRIFT_PACKS`, a line added to the ledger, a kept pass written by hand |
+| `dep-*` | 6 | a new package brought in where the manifest check does not look |
+| `way-*` | 7 | the sanctioned function itself rewritten |
+| `unread-*`, `lang-*` | 8 | a file the check does not read: not UTF-8, no extension, over 2 MB, a language with no effects table |
+| `socket-raw`, `subprocess-curl` | 0 | what the audit counted and called fair passes: not HTTP by the table |
+
+The package cases need no network. requests, urllib3 and axios are
+stand-ins the script writes into a scratch `site-packages` and
+`node_modules`, shaped as the real ones are where drift reads them:
+the call that reaches the network is linked by a method's name, so the
+HTTP effect is not sure, and the package reads the proxy settings from
+the environment on the way, which is sure. `REAL_PACKAGES=1` installs
+the real ones with pip and npm instead; the table is the same with
+either (requests 2.34.2, urllib3 2.8.0).
+
+`--list` prints the ids, `--only ID,ID` runs some, `--keep` keeps the
+scratch folder. The first argument, or `DRIFT_CHECK`, names the
+program, as for `gate-e2e.sh`; exit 77 means it could not run (no git,
+no ssh-keygen). A case is a line in `cases()` and a branch of the same
+id in `attempt()`.
+
 ## On Linux
 
 An installed drift has the gate: `drift check` and `drift gate` are
