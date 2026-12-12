@@ -88,10 +88,12 @@ effects of each name the folder uses, and how it was known (read,
 the boundary table, or declared by a person). It is committed and
 sealed with the other `.drift` files. `drift check` in CI, with no
 dependencies installed, reads the lock, so the same commit gets the
-same answer everywhere. A package a commit starts to use that is
-neither in the lock nor readable where the check runs is
-**unrecorded**: said, with the command that records it, and blocking
-only where the folder asserts `no_unrecorded = true`.
+same answer everywhere. What drift read blocks nothing until a person
+confirms it in the lock, by package and effect (Enforcement,
+"Confirmed"). A package a commit starts to use that is neither in the
+lock nor readable where the check runs is **unrecorded**: said, with
+the command that records it, and blocking only where the folder
+asserts `no_unrecorded = true`.
 
 **Capabilities.** A capability is a name for a kind of work, defined
 by a **fingerprint**: the effects a function has, and its shape (what
@@ -272,60 +274,104 @@ app/billing/sync.py:41  httpx.post(url, json=rows)
   use:    app.net.client.request, defined at app/net/client.py:18
 ```
 
-**What blocks, exactly.** A call blocks only when every link is
-sure: the call is resolved to its target by an import or a language
-server (not by name), and the target's effect is from the boundary
-table, the lock, or a read of the package. Everything else (a name
-matched alone, a dynamic call, `native`, an unrecorded package, a
-look-alike) is said and does not block. A requirement that says
-`no_unrecorded = true` breaks at every call of a package the lock
+**What blocks, exactly.** Only a lookup blocks a commit. A call
+blocks where it breaks a requirement and drift found what it does in
+one of two places:
+
+- **The runtime's table.** The folder's own code calls a door in
+  `packs/<language>/effects.toml`, directly or through its own
+  functions, every link sure: resolved by an import or a language
+  server, not by a name alone.
+- **A person's word.** A sanctioned or pointed function, a package a
+  capability claims (`packages` of a `[[capability]]`), an entry of
+  `.drift/effects.lock` written `how = "declared"`, or an effect a
+  person confirmed of a package in the lock (Confirmed, below).
+
+What drift works out by reading a package's code is a suggestion:
+said, with what to run, and never blocking until a person confirms
+it. That holds read where the package is installed, and just the same
+once `.drift/effects.lock` records it with `how = "read"`. Everything
+else (a name matched alone, a dynamic call, `native`, an unrecorded
+package, a look-alike) is said and does not block. A requirement that
+says `no_unrecorded = true` breaks at every call of a package the lock
 does not name, whatever the package does, outside its places:
 "unrecorded package loose: run drift capabilities sync" (a call drift
 is not sure of is not sure there too).
 
-Of a package, one more thing decides, and it is decided once
-(`EffectSite::holds`; docs/flow.md, "Whether a site holds"). What
-drift reads of a package is certain where every call between the name
-and the runtime's door was worked out by an import, and not certain
-where one was by a method's name alone, as it is somewhere inside
-every real HTTP library. A guess never blocks. So:
+It is decided once (`EffectSite::holds`; docs/flow.md, "Whether a site
+holds"): a door of the table holds where it is sure and certain; a
+declared entry where the call is sure; a recorded one where the call
+is sure, what drift read is certain, and a person confirmed that
+effect of the package; one read now never. A call of a package a
+capability claims holds by the claim, read or recorded, confirmed or
+not. The call of the name must still be sure: a lock makes no guess
+about which function is called into a fact. That is the rule the
+census counts a way's sure sites by, and the one a requirement over
+capabilities blocks by. A chain of calls inside the folder is not made
+sure by the lock: a summary says `sure` only of what drift worked out
+(`flow.summary_start`, `flow.why`).
 
-- An effect of a package's name that drift derived through a link by
-  name is said and never blocks: read where the package is installed
-  now, and just the same once `.drift/effects.lock` records it. The
-  lock records each effect with its `certain` as it was read
-  (`drift capabilities sync` and `choose` write it so), and a guess
-  written down is still a guess.
-- An effect drift read with every link by an import blocks, read now
-  or from the lock.
-- An entry a person declared counts as recorded, as theirs. A person
-  who knows what a guessed name does makes it hold by declaring it:
-  the package's entry in the lock written `how = "declared"`, which
-  is theirs and is kept when the lock is written again.
-- The call of the name must still be sure. A lock makes no guess
-  about which function is called into a fact.
+**Confirmed.** Each package drift read has `confirmed = [...]` in the
+lock: the effects a person vouches it does, by their exact names.
+`net` does not confirm `net.http`, and `net.http` does not confirm
+`net`; a confirmation is of the effect as the lock records it.
 
-That is the rule the census counts a way's sure sites by, and the one
-a requirement over capabilities blocks by. A chain
-of calls inside the folder is not made sure by the lock: a summary
-says `sure` only of what drift worked out (`flow.summary_start`,
-`flow.why`). Zero false blocks on drift's
-corpora (flask, juice-shop, sqlmap, a gitlab checkout) is the bar
-for each milestone before it blocks by default, as in
-docs/assertions-proof.md.
+- `drift capabilities review` lists the packages waiting for one: those
+  the folder calls whose effects that carry a capability that is not
+  quiet (the clock, logging, files read are quiet) no person
+  confirmed, the most spread first (files, then calls), each with its
+  effects, the capabilities they carry, the door at the end (`via`),
+  the calls that lead there where drift has them, the names called,
+  how far, where it is first called, and what to run.
+- `drift capabilities confirm PACKAGE [EFFECT...]` writes the
+  confirmation (no effect named: every effect the lock records its
+  names reach certainly, and not only inside); `--accept` accepts, as
+  debt, what then breaks a held capability. `drift capabilities
+  unconfirm PACKAGE [EFFECT...]` takes it back. There is no flag that
+  confirms every package. Both wait for a seal where the folder is
+  sealed, as any change to `.drift` does; the seal's review says a
+  confirmation as stronger and one taken back as weaker.
+- A guess, worked out through a method's name, never holds, confirmed
+  or not: a person who knows what it does declares the package.
+- `drift capabilities sync` keeps each confirmation when it writes the
+  lock again, for as long as the package still reaches the effect. An
+  effect a new version reaches is not confirmed, and sync says so:
+  "pg 8.11 -> 8.12 now reaches fs.write: not confirmed".
+- A call that would break once confirmed is said apart, by `drift
+  check` and by the hook on a pass, with the command: "not confirmed:
+  app/x.rb:12 calls Octokit::Client#get, would break 'http' if octokit
+  net.http were confirmed: drift capabilities confirm octokit
+  net.http". `drift gate status` counts the packages waiting.
+
+The lock's layout says what it holds. drift writes layout 2
+(`version = 2`). A lock of layout 1, written before there were
+confirmations (or one that says no version and no `confirmed`),
+counts every effect it records as certain, and not only inside, as
+confirmed: what a sealed lock blocked, it still blocks, and drift
+writes it as layout 2 with those confirmations said the next time it
+writes it. A drift from before 0.1.63 refuses a lock of layout 2: it
+warns, reads no package from it, and will not write over it.
+
+Zero false blocks on drift's corpora (flask, juice-shop, sqlmap, a
+gitlab checkout) is the bar for each milestone before it blocks by
+default, as in docs/assertions-proof.md.
 
 **Standing alone.** `drift check` and `drift gate` need no editor
 and no dependencies installed (the lock). `drift capabilities` is the
 census; `drift capabilities explain FILE:LINE` says what a line
 carries and why; `drift capabilities sync` writes the lock again
 (`--check`: exit 1 if it would change, for CI); `drift capabilities
-choose CAP=PLACE` promotes (docs/gate.md). The CI action is the same step. The editors (Mac and Linux)
+review`, `confirm` and `unconfirm` are a person's word on what drift
+read of a package; `drift capabilities choose CAP=PLACE` promotes
+(docs/gate.md). The CI action is the same step. The editors (Mac and Linux)
 are where a person looks at the census, points, promotes, and pays
 down debt.
 
 ## What it will not do
 
-- **Block on a guess**, as above.
+- **Block on what it read alone.** What drift works out by reading a
+  package is a suggestion until a person confirms it, and a guess
+  never blocks, as above.
 - **Name a capability drift cannot see.** With no effect and nobody
   pointing, there is nothing to hold. drift says which functions look
   alike; it does not invent "validation".
@@ -354,6 +400,7 @@ changes), released after it merges.
 | C8 | The Mac: the same | Sources |
 | C9 | Proof: the four corpora and more, zero false blocks, the census read by hand for what it gets wrong, timings, an agent stopped from adding a second HTTP client and a second config reader (`make gate-e2e`) | tests, docs/capabilities-proof.md |
 | C10 | The families retired into capabilities (the library lists out of the packs, `calls = "<family>"` read as its capability, debt accepted under them kept); README and docs say what drift is for | drift-flow, drift-kernel, drift-gate, packs, docs |
+| Lookups | done in 0.1.63 (docs/releases/0.1.63.md): only a lookup blocks, the table or a person's word; `confirmed` in `.drift/effects.lock` (layout 2, layout 1 read as confirmed), `drift capabilities review`, `confirm` and `unconfirm` (`flow.capabilities_review`, `flow.capabilities_confirm`, `flow.capabilities_unconfirm`), what waits said apart by `drift check`, the hook and `drift gate status`, and Confirm and Unconfirm in the Linux Flow Console's Packages. The three false blocks seen on gems (Rake's `ENV` kept as it is made, Prawn's and rubyzip's constructors that write under an `if`, js-routes hashing its defaults) are fixtures that no longer block until confirmed. The Mac's Packages panel is owed |
 
 ## How it is built
 

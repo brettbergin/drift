@@ -163,10 +163,21 @@ as the engine finds them (docs/flow.md, Architecture rules):
 
   `why` names the door of the runtime, or the package, its version,
   how its effect is known (`read`, `lock`, `declared`) and the door
-  inside it. A call blocks only where it holds: sure, and of a door,
-  or of a package whose effect drift worked out with no call by a
-  name alone, or that `.drift/effects.lock` records. Anything else is
-  said under "Not sure", with its `why`, and never blocks. With
+  inside it. Only a lookup blocks: a call blocks only where it holds,
+  sure, and of a door of the runtime's table, or of a package a person
+  declared or claimed, or whose effect a person confirmed in
+  `.drift/effects.lock` (docs/capabilities.md, "What blocks, exactly").
+  What drift worked out by reading a package and no person confirmed
+  is said under "Not confirmed", apart, with the command that confirms
+  it, and never blocks:
+
+  ```
+  Not confirmed (drift read what these packages do, and no person confirmed it in .drift/effects.lock; these do not block until one does):
+    app/x.rb:12:5: calls Octokit::Client#get, would break 'http' if octokit net.http were confirmed: drift capabilities confirm octokit net.http
+  ```
+
+  Anything else drift is not sure of is said under "Not sure", with
+  its `why`, and never blocks. With
   `no_unrecorded = true` a call of a package the lock does not name
   breaks it too: "unrecorded package NAME: run drift capabilities
   sync". The base is checked with the lock as it is now, so recording
@@ -263,8 +274,11 @@ Three files, kept with the code (four, where the folder has
   seal. What changed in it is said: a package added (`stronger` when
   read, `weaker` when a person declared it), removed, or of another
   version, and loudest, `EFFECT LOST: requests.get: net.http`, an
-  effect no longer recorded, whose calls a requirement no longer
-  holds.
+  effect a person confirmed or declared that is no longer recorded,
+  whose calls a requirement no longer holds. A package drift read
+  added with nothing confirmed, and an effect it gains that nobody
+  confirmed, block nothing, and are said as `other`; a confirmation
+  is `stronger`, one taken back `weaker`.
 
   Each hash is the SHA-256 of the file with CRLF line ends read as LF.
   A file that is not there is said as the hash of nothing
@@ -605,6 +619,9 @@ drift capabilities [PATH] [--capability NAME] [--all] [--json]
 drift capabilities explain FILE:LINE [PATH] [--json]
 drift capabilities point FILE:LINE [PATH] [--all] [--json]
 drift capabilities sync [PATH] [--check] [--live] [--accept] [--json]
+drift capabilities review [PATH] [--json]
+drift capabilities confirm PACKAGE [EFFECT...] [PATH] [--accept] [--language NAME] [--json]
+drift capabilities unconfirm PACKAGE [EFFECT...] [PATH] [--language NAME] [--json]
 drift capabilities choose CAP=PLACE[,PLACE] [PATH] [--package NAME]...
                    [--no-accept] [--no-unrecorded] [--dry-run] [--json]
 drift capabilities claim PACKAGE CAPABILITY [PATH] [--json]
@@ -656,15 +673,44 @@ drift capabilities dismiss PACKAGE [CAPABILITY] [PATH] [--json]
   `--check` writes nothing and exits 1 if the lock would change, for
   CI; a folder with no lock and no package to record is as its
   packages are (exit 0), and `sync` writes no lock for it. What it
-  writes waits for a seal, as any change to `.drift` does. Recording
-  a package can make calls already in the folder hold, and break a
-  held capability (written where the package was not installed, or
-  before the capability was held): `sync` lists each such call that
-  blocks and is not accepted, with its requirement and its why, and
-  says they block as anything new would. `--accept` accepts them in
+  writes waits for a seal, as any change to `.drift` does. It keeps
+  what a person confirmed of a package for as long as the package
+  still reaches the effect, and says an effect a new version reaches
+  that nobody confirmed ("pg 8.11.0 -> 8.12.0 now reaches fs.write:
+  not confirmed"). Recording a package makes no call of it block: what
+  drift read is said until a person confirms it. `sync` lists the
+  calls already in the folder that would break a held capability
+  once confirmed, each with the command, and each call that blocks
+  through what the lock says (a person's declaration or confirmation)
+  and is not accepted, with its requirement and its why, saying they
+  block as anything new would. `--accept` accepts those in
   `.drift/accepted.toml` as debt (`there when drift capabilities sync
   recorded its package`), waiting for a seal where the folder is
   sealed.
+- `review` lists the packages whose calls wait for a person
+  (`flow.capabilities_review`): those the folder calls whose effects
+  that carry a capability that is not quiet (the clock, logging and
+  files read are quiet) no person confirmed in the lock, the most
+  spread first, each effect with the capabilities it carries, the
+  door at its end, the calls that lead there where drift has them,
+  the names called and how far, where it is first called, and what to
+  run. A package read where it is installed and not recorded is said
+  so: `sync` records it first.
+- `confirm octokit net.http` writes the effect among the package's
+  `confirmed` in `.drift/effects.lock` (`flow.capabilities_confirm`):
+  a person vouches that it does it, and calls of it that reach it
+  block from then on where they break a requirement. An effect is
+  named exactly (`net` does not confirm `net.http`); none named
+  confirms every effect the lock records its names reach certainly,
+  and not only inside. There is no flag that confirms every package.
+  It refuses a package the lock does not record (run `sync`), a
+  declared one (a person's already), and an effect the lock does not
+  record of it (exit 2). It says the calls already in the folder that
+  then break a held capability; `--accept` accepts them as debt
+  (`there when PACKAGE was confirmed`). `unconfirm octokit [EFFECT...]`
+  takes it back (none named: every one). Either waits for a seal
+  where the folder is sealed. `--language` says which package where
+  two languages have one of the name.
 - `choose http=app/net/client.py::request` promotes
   (`flow.capabilities_promote`): the capability's `sanctioned` and the
   requirement `one way to <does>` (`capability`, `only_in`, a message
@@ -684,7 +730,8 @@ drift capabilities dismiss PACKAGE [CAPABILITY] [PATH] [--json]
 count from 0.
 
 Exit status: 0 done; 1 `sync --check` found the lock would change; 2
-the folder or what was asked cannot be read.
+the folder or what was asked cannot be read, or a confirmation names
+what the lock does not record.
 
 ## Where the packs are
 
@@ -729,7 +776,7 @@ from 1; columns are UTF-16 units, as the engine's are.
      "through": "auth", "message": "call require_login first", "broken": 1}
   ],
   "counts": {"broken": 1, "reported": 1, "blocking": 1, "existing": 0, "accepted": 0,
-             "not_sure": 0},
+             "not_sure": 0, "not_confirmed": 0},
   "breaks": [
     {
       "requirement": "Logins are checked",
@@ -781,10 +828,13 @@ from 1; columns are UTF-16 units, as the engine's are.
   every call of the sink.
 - `counts.broken` is every break drift is sure of; `reported` those
   `--files` kept, which `breaks` lists and the rest count.
-  `counts.not_sure` is how many are in `not_sure`.
+  `counts.not_sure` is how many are in `not_sure`, and
+  `counts.not_confirmed` how many of those wait for a person's
+  confirmation (their `capability` has `unconfirmed`).
 - `not_sure` lists what drift could not tell of, each as a break is,
-  with `status` `not_sure` and `uncertain` true. They are never in
-  `breaks`, and never block.
+  with `status` `not_sure` and `uncertain` true, and the calls that
+  would break once a person confirmed what their package reaches.
+  They are never in `breaks`, and never block.
 - A break's `fingerprint` is the engine's own (`arch.poll`), for a
   path, a write, and a call alike.
 - A break's `by` is how its mark was to be passed, `call` or `value`.
@@ -805,9 +855,14 @@ from 1; columns are UTF-16 units, as the engine's are.
   known (`table`, `read`, `lock`, `declared`), the package as
   `name@version` or null, whether it holds (blocks when sure; not sure
   otherwise), the sanctioned ways as `{place, said, file, line}`, and
-  for `no_unrecorded` the package the lock does not record. A
-  requirement over a capability has `capability`, `only_in`, and
-  `no_unrecorded` where it says it. Added to `schema` 1.
+  for `no_unrecorded` the package the lock does not record. A call
+  that would break once a person confirmed what its package reaches
+  has `unconfirmed`: `{package, effects, recorded, command}`, the
+  effects to confirm by their exact names, whether the lock records
+  the name called, and what to run (`drift capabilities confirm
+  octokit net.http`). A requirement over a capability has
+  `capability`, `only_in`, and `no_unrecorded` where it says it.
+  Added to `schema` 1.
 - A break's `status` is `blocking`, `existing` (broken at the base
   too), or `accepted` (then `accepted` is its entry: `fingerprint`,
   `requirement`, `by`, `at`, `why`, `where`, each null if not said).
@@ -905,8 +960,16 @@ Not sure (drift could not tell what is handed there; these do not block):
   app.py:13:9: Encrypted: drift cannot tell whether what is handed here passed encrypt
 ```
 
+and, apart, the calls that would break once a person confirmed what
+drift read of their package:
+
+```
+Not confirmed (drift read what these packages do, and no person confirmed it in .drift/effects.lock; these do not block until one does):
+  app/x.rb:12:5: calls Octokit::Client#get, would break 'http' if octokit net.http were confirmed: drift capabilities confirm octokit net.http
+```
+
 Last are what it was compared with, the count ("drift check: 2 breaks
-block (2 assertions); 1 not sure."), and, when something blocks, a
+block (2 assertions); 1 not sure, 1 not confirmed."), and, when something blocks, a
 plain note: "Fix these before committing. The assertions in
 .drift/flow.toml, and what is accepted in .drift/accepted.toml, are
 sealed by their owner: change the code, not them." A path is by
@@ -978,7 +1041,7 @@ drift gate check-unchecked [PATH] [--json]
 
 | Hook | When git runs it | What drift does |
 |---|---|---|
-| `pre-commit` | `git commit`, before the message | `drift check --staged --base HEAD`. Says what is wrong early: assertions that are not sealed first, then what is broken, and of what drift is not sure of only what the change brings (the rest counted). When it lets the commit through it says a line for each thing the change brings that drift is not sure of, and one line that sums up ("drift gate (pre-commit): passed; 1 not sure in this change"). `--no-verify` skips it. |
+| `pre-commit` | `git commit`, before the message | `drift check --staged --base HEAD`. Says what is wrong early: assertions that are not sealed first, then what is broken, and of what drift is not sure of only what the change brings (the rest counted). When it lets the commit through it says a line for each thing the change brings that drift is not sure of, a line for each call it brings that would break once a person confirmed what its package reaches ("drift gate: not confirmed: app/x.rb:12 calls Octokit::Client#get, would break 'http' if octokit net.http were confirmed: drift capabilities confirm octokit net.http"), and one line that sums up ("drift gate (pre-commit): passed; 1 not sure and 1 not confirmed in this change"). `--no-verify` skips it. |
 | `reference-transaction` | Whenever refs are about to change, whatever asked | **The hold.** Holds each branch about to move to the seal, and checks a commit the gate has not let through. Nothing on a command line skips it. |
 | `pre-push` | `git push`, before anything leaves | Checks what is about to leave that the gate never checked, its seal first. `git push --no-verify` skips it. |
 
@@ -1094,7 +1157,12 @@ push, and CI does not read it.
   installed, that no line of the ledger speaks for. They were made
   round the gate (`git -c core.hooksPath=/dev/null commit`, hooks
   deleted and put back), or brought in without a check (a branch made
-  from a remote's).
+  from a remote's);
+- how many packages `.drift/effects.lock` records as drift read them
+  reach an effect that carries a capability that is not quiet, and no
+  person confirmed it: their calls do not block until a person does
+  (`drift capabilities review` lists them). It is said only where the
+  packs are found, and does not change the exit status.
 
 ```
 drift gate: in place, and gone round in /home/ada/shop.
@@ -1120,7 +1188,9 @@ The JSON is `schema` 1: `ok`, `in_place`, `installed` (`at`, `drift`,
 `if_missing`, `chained`), `branch`, `unchecked` (each `commit`,
 `subject`, `checked`: null, or the exit status of checking it now,
 and `said`, what that check reported, only where it did not pass),
-`checked_now`, `ledger` (how many lines), `exit`. Where there is no
+`checked_now`, `ledger` (how many lines), `unconfirmed_packages`
+(how many, or null where the lock or the packs cannot be read),
+`exit`. Where there is no
 checkout, `--json` still writes an object, with `repository` null and
 `problem` saying why, and exits 2: a program can tell a folder that
 is in no repository from a gate that could not be read.
