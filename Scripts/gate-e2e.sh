@@ -559,9 +559,9 @@ feed
 git add -A
 before=$(head_of)
 if try git commit -q -m "a feed"; then
-    if grep -q 'drift capabilities confirm fakehttp net.http' "$out"; then
+    if grep -q "drift gate: not confirmed: app/billing/feed.py:5 calls fakehttp.get, would break 'http' if fakehttp net.http were confirmed: drift capabilities confirm fakehttp net.http" "$out"; then
         say "   said, not refused: nobody confirmed that fakehttp reaches net.http"
-        gate_said 'not confirmed|confirm fakehttp' 2
+        gate_said 'not confirmed' 2
     else
         bad "the call of an unconfirmed package was not said with what to confirm"
     fi
@@ -569,6 +569,9 @@ else
     bad "git commit (fakehttp, not confirmed): it was refused"
 fi
 git reset -q --hard "$before"; git clean -fdq
+try "$check" gate status
+grep -q 'nobody confirmed it' "$out" || bad "gate status does not count fakehttp as waiting"
+gate_said 'nobody confirmed' 1
 # The owner reads what drift read, confirms it, and seals.
 try "$check" capabilities review || bad "drift capabilities review"
 grep -q 'to confirm: drift capabilities confirm fakehttp net.http' "$out" \
@@ -688,6 +691,37 @@ if try git commit -q -m "reports: rename weekly"; then
 else
     bad "the debt moved within its file was refused"
 fi
+
+step "7g. A lock an older drift wrote (layout 1) still blocks what it recorded"
+# As drift before confirmations wrote it, and the owner sealed it: what
+# it records as certain counts as confirmed, so nothing that blocked
+# stops blocking for an update of drift.
+sed -e 's/^version = 2$/version = 1/' -e '/^confirmed = /d' .drift/effects.lock > "$work/lock" \
+    && cp "$work/lock" .drift/effects.lock
+grep -q '^version = 1$' .drift/effects.lock || bad "the script did not write a lock of layout 1"
+try "$check" gate seal --key "$work/owner_key" --yes || bad "the owner's seal of the old lock"
+git add -A
+if try git commit -q -m "the lock as drift 0.1.62 wrote it"; then
+    say "   committed through the gate: $(git log --oneline -1)"
+else
+    bad "the old lock was refused"
+fi
+try "$check" gate status
+if grep -q 'nobody confirmed' "$out"; then
+    bad "gate status counts a package of a layout-1 lock as waiting"
+fi
+cat > app/billing/feed.py <<'PY'
+import fakehttp
+
+
+def feed(url):
+    return fakehttp.get(url)
+PY
+git add -A
+expect='one way to call out over HTTP'
+refused "git commit (fakehttp, a lock of layout 1)" git commit -q -m "a feed"
+gate_said 'breaks:|why:' 2
+git reset -q --hard; git clean -fdq
 
 say ""
 if [ "$failed" -ne 0 ]; then

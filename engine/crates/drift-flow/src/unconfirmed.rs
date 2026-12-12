@@ -30,6 +30,7 @@ use crate::Place;
 use crate::capability::Capabilities;
 use crate::effects::{EffectHow, EffectSite, Origin};
 use crate::graph::File;
+use crate::lock::{Lock, LockedHow};
 use crate::packages::{Packages, Used};
 use crate::unclaimed::FirstCall;
 
@@ -104,65 +105,118 @@ pub fn confirm_command(package: &str, effects: &[String], recorded: bool) -> Str
     }
 }
 
+/// One of a name's effects that a confirmation would make hold, with
+/// the capabilities a call of the name carries by it.
+type Loud<'a> = (
+    &'a crate::packages::UsedName,
+    &'a crate::packages::NameEffect,
+    Vec<String>,
+);
+
 /// For each name of `used` the folder calls, the effects it reaches
 /// that carry a capability that is not quiet, by the rule a call of it
 /// is weighed by ([`Capabilities::carried`]), and are sure, certain,
 /// and not only inside: those a confirmation would make hold. A call a
 /// capability claims is left out: it holds by the claim.
-fn loud_effects<'a>(
-    used: &'a Used,
-    capabilities: &Capabilities,
-) -> Vec<(
-    &'a crate::packages::UsedName,
-    &'a crate::packages::NameEffect,
-    Vec<String>,
-)> {
-    let all = capabilities.all();
+fn loud_effects<'a>(used: &'a Used, capabilities: &Capabilities) -> Vec<Loud<'a>> {
     let mut found = Vec::new();
     for name in &used.names {
         if name.unresolved || name.calls == 0 {
             continue;
         }
-        let (module, last) = name.name.rsplit_once('.').unwrap_or(("", &name.name));
-        let sites: Vec<EffectSite> = name
+        let effects: Vec<(&str, bool, bool)> = name
             .effects
             .iter()
-            .map(|effect| EffectSite {
-                effect: effect.effect.clone(),
-                module: module.to_string(),
-                name: last.to_string(),
-                bytes: 0..0,
-                at: Place::default(),
-                text: String::new(),
-                indent: 0,
-                sure: true,
-                how: EffectHow::Import,
-                call: true,
-                native: effect.effect == "native",
-                origin: Origin::Read,
-                certain: effect.certain,
-                inside: effect.inside,
-                confirmed: false,
-            })
+            .map(|effect| (effect.effect.as_str(), effect.certain, effect.inside))
             .collect();
-        let by = capabilities.carried(&sites);
-        for (index, effect) in name.effects.iter().enumerate() {
-            if !effect.certain
-                || effect.inside
-                || by.claimed[index]
-                || by.outweighed[index]
-                || used.confirmed.contains(&effect.effect)
-            {
-                continue;
-            }
-            let loud: Vec<String> = by.by[index]
+        for (index, loud) in loud_of(&name.name, &effects, &used.confirmed, capabilities) {
+            found.push((name, &name.effects[index], loud));
+        }
+    }
+    found
+}
+
+/// Of the effects a name of a package reaches (`effect`, `certain`,
+/// `inside`), those a call of it carries a capability that is not
+/// quiet by, weighed as a call is, that are certain, not only inside,
+/// not claimed, and not `confirmed`: each by its place, with the
+/// capabilities.
+fn loud_of(
+    name: &str,
+    effects: &[(&str, bool, bool)],
+    confirmed: &[String],
+    capabilities: &Capabilities,
+) -> Vec<(usize, Vec<String>)> {
+    let all = capabilities.all();
+    let (module, last) = name.rsplit_once('.').unwrap_or(("", name));
+    let sites: Vec<EffectSite> = effects
+        .iter()
+        .map(|(effect, certain, inside)| EffectSite {
+            effect: (*effect).to_string(),
+            module: module.to_string(),
+            name: last.to_string(),
+            bytes: 0..0,
+            at: Place::default(),
+            text: String::new(),
+            indent: 0,
+            sure: true,
+            how: EffectHow::Import,
+            call: true,
+            native: *effect == "native",
+            origin: Origin::Read,
+            certain: *certain,
+            inside: *inside,
+            confirmed: false,
+        })
+        .collect();
+    let by = capabilities.carried(&sites);
+    let mut found = Vec::new();
+    for (index, (effect, certain, inside)) in effects.iter().enumerate() {
+        if !certain
+            || *inside
+            || by.claimed[index]
+            || by.outweighed[index]
+            || confirmed.iter().any(|had| had == effect)
+        {
+            continue;
+        }
+        let loud: Vec<String> = by.by[index]
+            .iter()
+            .filter(|at| !all[**at].quiet)
+            .map(|at| all[*at].name.clone())
+            .collect();
+        if !loud.is_empty() {
+            found.push((index, loud));
+        }
+    }
+    found
+}
+
+/// The packages `lock` records as drift read them whose recorded names
+/// reach, certainly and not only inside, an effect a call of them
+/// carries a capability that is not quiet by, which no person
+/// confirmed: each with those effects, by package then language. What
+/// `drift gate status` counts, from the lock alone.
+#[must_use]
+pub fn unconfirmed_in_lock(lock: &Lock, capabilities: &Capabilities) -> Vec<(String, Vec<String>)> {
+    let mut found = Vec::new();
+    for package in &lock.packages {
+        if package.how != LockedHow::Read {
+            continue;
+        }
+        let mut waiting: BTreeSet<String> = BTreeSet::new();
+        for name in &package.names {
+            let effects: Vec<(&str, bool, bool)> = name
+                .effects
                 .iter()
-                .filter(|at| !all[**at].quiet)
-                .map(|at| all[*at].name.clone())
+                .map(|effect| (effect.effect.as_str(), effect.certain, effect.inside))
                 .collect();
-            if !loud.is_empty() {
-                found.push((name, effect, loud));
+            for (index, _) in loud_of(&name.name, &effects, &package.confirmed, capabilities) {
+                waiting.insert(name.effects[index].effect.clone());
             }
+        }
+        if !waiting.is_empty() {
+            found.push((package.name.clone(), waiting.into_iter().collect()));
         }
     }
     found

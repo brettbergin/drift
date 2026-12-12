@@ -67,6 +67,7 @@ fn a_second_way_to_encrypt_is_refused_every_way_and_the_sanctioned_way_passes() 
         "== 7a. In JavaScript: node:https called outside web/net.js",
         "why: https.get reaches net.http",
         "said, not refused: nobody confirmed that fakehttp reaches net.http",
+        "drift gate: not confirmed: app/billing/feed.py:5 calls fakehttp.get",
         "confirm fakehttp net.http",
         "refused: git commit (fakehttp, confirmed)",
         "said, not refused: loose is in no lock",
@@ -78,6 +79,8 @@ fn a_second_way_to_encrypt_is_refused_every_way_and_the_sanctioned_way_passes() 
         "== 7e. The agent reads the environment outside app/config.py",
         "breaks: config",
         "reports: rename weekly",
+        "== 7g. A lock an older drift wrote (layout 1) still blocks what it recorded",
+        "refused: git commit (fakehttp, a lock of layout 1)",
         "gate-e2e: every step went as said.",
     ] {
         assert!(said.contains(step), "missing {step:?} in:\n{said}");

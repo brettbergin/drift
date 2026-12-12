@@ -148,6 +148,65 @@ pub struct CapabilityBreak {
     /// For a call of a package `.drift/effects.lock` does not name, where
     /// the requirement says `no_unrecorded`: the package.
     pub unrecorded_package: Option<String>,
+    /// For a call that would break the requirement once a person
+    /// confirmed what its package reaches (docs/capabilities.md,
+    /// "Confirmed"): what to confirm, and what to run. It does not
+    /// block.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unconfirmed: Option<Unconfirmed>,
+}
+
+/// What a call waits for before it blocks: a person's confirmation of
+/// what drift read of its package.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Unconfirmed {
+    /// The package, by the name it is imported by.
+    pub package: String,
+    /// The effects to confirm of it, by their exact names. Empty where
+    /// what the call reaches is confirmed already, and the lock does
+    /// not record the name called.
+    pub effects: Vec<String>,
+    /// Whether `.drift/effects.lock` records the name called.
+    pub recorded: bool,
+    /// What to run: `drift capabilities confirm pg db`.
+    pub command: String,
+}
+
+impl Unconfirmed {
+    fn read(said: &Value) -> Option<Self> {
+        Some(Self {
+            package: said["package"].as_str()?.to_string(),
+            effects: said["effects"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|effect| effect.as_str().map(str::to_string))
+                .collect(),
+            recorded: said["recorded"].as_bool().unwrap_or(false),
+            command: word(&said["command"]).to_string(),
+        })
+    }
+
+    /// What would make the call break, and how: "would break 'http' if
+    /// octokit net.http were confirmed: drift capabilities confirm
+    /// octokit net.http".
+    #[must_use]
+    pub fn would(&self, capability: &str) -> String {
+        if self.effects.is_empty() {
+            format!(
+                "would break '{capability}' once .drift/effects.lock records what it calls of \
+                 {}: {}",
+                self.package, self.command
+            )
+        } else {
+            format!(
+                "would break '{capability}' if {} {} were confirmed: {}",
+                self.package,
+                self.effects.join(" and "),
+                self.command
+            )
+        }
+    }
 }
 
 impl CapabilityBreak {
@@ -179,6 +238,7 @@ impl CapabilityBreak {
                 })
                 .collect(),
             unrecorded_package: optional(&said["unrecorded_package"]),
+            unconfirmed: Unconfirmed::read(&said["unconfirmed"]),
         })
     }
 

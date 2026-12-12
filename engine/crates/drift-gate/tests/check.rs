@@ -603,7 +603,7 @@ fn what_drift_could_not_tell_of_does_not_block_and_is_said_apart() {
     assert_eq!(
         report["counts"],
         json!({"broken": 0, "reported": 0, "blocking": 0, "existing": 0, "accepted": 0,
-               "not_sure": 1})
+               "not_sure": 1, "not_confirmed": 0})
     );
     assert_eq!(report["requirements"][0]["broken"], json!(0));
     assert_eq!(report["requirements"][0]["uncertain"], json!(1));
@@ -777,7 +777,7 @@ fn json_has_a_stable_shape() {
     assert_eq!(
         report["counts"],
         json!({"broken": 1, "reported": 1, "blocking": 1, "existing": 0, "accepted": 0,
-               "not_sure": 0})
+               "not_sure": 0, "not_confirmed": 0})
     );
     let broken = &report["breaks"][0];
     assert_eq!(broken["requirement"], json!("Logins are checked"));

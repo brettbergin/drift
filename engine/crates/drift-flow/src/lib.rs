@@ -137,7 +137,9 @@ pub use summary::{
     summaries,
 };
 pub use unclaimed::{Claimable, FirstCall, Reaches, Unclaimed, unclaimed_packages};
-pub use unconfirmed::{ToConfirm, ToConfirmEffect, confirm_command, unconfirmed_packages};
+pub use unconfirmed::{
+    ToConfirm, ToConfirmEffect, confirm_command, unconfirmed_in_lock, unconfirmed_packages,
+};
 pub use ways::{
     CapabilityCensus, CapabilityWay, CapabilityWays, ViaFrom, ViaGroup, WayPackage, WaySite,
     WaysPage, capability_census, capability_census_of,

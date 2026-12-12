@@ -226,7 +226,7 @@ fn choosing_writes_the_assertion_and_accepts_what_breaks_it_so_only_what_is_new_
     assert_eq!(
         report["counts"],
         json!({"broken": 3, "reported": 3, "blocking": 0, "existing": 0, "accepted": 3,
-               "not_sure": 0})
+               "not_sure": 0, "not_confirmed": 0})
     );
     assert_eq!(report["problems"], json!([]));
     repo.commit("the gate");
