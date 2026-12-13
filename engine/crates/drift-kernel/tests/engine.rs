@@ -849,3 +849,42 @@ fn a_same_time_replacement_is_protected_until_an_explicit_save_as() {
     assert_eq!(fs::read(&path).unwrap(), b"new abc");
     run(&mut engine, "doc.save", json!({"doc":doc}));
 }
+
+#[test]
+fn reviewed_batch_is_undoable_refuses_aliases_and_preflights_every_buffer() {
+    let dir = Scratch::new();
+    let a = dir.file("a.py", b"pass\n");
+    let b = dir.file("b.py", b"pass\n");
+    let mut e = Engine::new();
+    let one = run(&mut e, "doc.open", json!({"path":a}))["id"].clone();
+    let two = run(&mut e, "doc.open", json!({"path":b}))["id"].clone();
+    let paths = json!({"paths":[a,b]});
+    let snapshot = run(&mut e, "edit.snapshot", paths.clone());
+    let mut args = json!({"snapshot":snapshot,"edits":[
+        {"path":a,"before":"pass\n","after":"x=2\n"},
+        {"path":b,"before":"pass\n","after":"y=1\n"}]});
+    let clean = json!({"doc":one});
+    let mut duplicate = args.clone();
+    duplicate["edits"][1]["path"] = json!(a);
+    assert!(e.run("edit.reviewed", duplicate).is_err());
+    assert_eq!(run(&mut e, "doc.info", clean.clone())["dirty"], false);
+    run(&mut e, "edit.insert", json!({"doc":two,"text":"mine"}));
+    assert!(e.run("edit.reviewed", args.clone()).is_err());
+    assert_eq!(run(&mut e, "doc.info", clean.clone())["dirty"], false);
+    assert_eq!(run(&mut e, "doc.info", json!({"doc":two}))["dirty"], true);
+    run(&mut e, "edit.undo", json!({"doc":two}));
+    assert!(e.run("edit.reviewed", args.clone()).is_err());
+    args["snapshot"] = run(&mut e, "edit.snapshot", paths.clone());
+    assert_eq!(run(&mut e, "edit.reviewed", args.clone()), json!([a, b]));
+    assert_eq!(run(&mut e, "doc.info", clean.clone())["dirty"], true);
+    assert_eq!(fs::read_to_string(&a).unwrap(), "pass\n");
+    run(&mut e, "edit.undo", clean.clone());
+    run(&mut e, "edit.undo", json!({"doc":two}));
+    assert_eq!(run(&mut e, "doc.info", clean.clone())["dirty"], false);
+    args["snapshot"] = run(&mut e, "edit.snapshot", paths);
+    fs::remove_file(&b).unwrap();
+    assert!(e.run("edit.reviewed", args).is_err());
+    assert_eq!(run(&mut e, "doc.info", clean)["dirty"], false);
+    fs::hard_link(&a, &b).unwrap();
+    assert!(e.run("edit.snapshot", json!({"paths":[a,b]})).is_err());
+}

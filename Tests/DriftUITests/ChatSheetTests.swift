@@ -1,10 +1,46 @@
 import AppKit
 import Testing
+import DriftCore
 @testable import DriftUI
 
 @MainActor
 @Suite("Chat review and cancellation")
 struct ChatSheetTests {
+    @Test("A reviewed buffer edit survives the Swift bridge, remains unsaved and undoes")
+    func reviewedBuffers() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = root.appendingPathComponent("one_file.py")
+        try Data("pass\n".utf8).write(to: path)
+        let session = try EngineSession()
+        let doc = try EditorDocument.open(path: path.path, in: session)
+        let absolute = path.resolvingSymlinksInPath().path
+        let enginePath = try #require(doc.info().path)
+        #expect(FileManager.default.contentsEqual(atPath: enginePath, andPath: absolute))
+        #expect(absolute == root.resolvingSymlinksInPath().path + "/one_file.py")
+        let buffers = try ChatBuffers(session: session, root: root.resolvingSymlinksInPath().path, paths: "one_file.py")
+        let edits = [["path": absolute, "before": "pass\n", "after": "value=8\n"]]
+        #expect(try buffers.apply(edits) == [absolute])
+        #expect(try doc.info().dirty)
+        #expect(try Data(contentsOf: path) == Data("pass\n".utf8))
+        _ = try doc.undo()
+        #expect(try !doc.info().dirty)
+        #expect(throws: (any Error).self) { try buffers.apply(edits) }
+    }
+
+    @Test("Edit approval is distinct from send and drops on stop")
+    func hunks() {
+        let sheet = ChatSheet(root: "/tmp", file: "one.py")
+        #expect(sheet.mode.itemTitles.contains("Edit"))
+        sheet.receive(["review": "one.py\n- before\n+ after"])
+        #expect(sheet.sendButton.title == "Check")
+        #expect(sheet.transcript.string.contains("+ after"))
+        #expect(!sheet.transcript.isEditable)
+        sheet.stop(nil)
+        #expect(!sheet.sendButton.isEnabled)
+    }
+
     @Test("Plans are editable and handoff still requires another preview")
     func plans() {
         let sheet = ChatSheet(root: "/tmp", file: "one.py, two.py")

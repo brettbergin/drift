@@ -142,3 +142,28 @@ require separate decisions. Clear removes the plan.
 Planning uses no provider, runs no proposed commands and cannot modify
 the files. A changed HEAD, path list or policy ID requires a new review.
 Working changes and unsaved buffers are outside this committed snapshot.
+
+## Editing buffers
+
+Open the files in the editor first. Choose Edit, select up to eight
+tracked paths and enable Include committed source. Edits require
+clean UTF-8 files with LF endings that match HEAD. Save or set aside
+unrelated work yourself. Links, ambiguous matches, overlapping changes,
+missing files and stale documents stop the batch. Unsupported encodings
+stay untouched. Drift never converts a file for chat.
+
+Preview and Send request exact text replacements. Only a completed
+response can reach review. The transcript shows file and hunk IDs,
+line numbers, byte offsets and escaped old and new text. An empty
+selection accepts nothing. For example, enter `1 3 F2` to include
+hunks 1 and 3 and every hunk of file F2. Stop rejects the change.
+Check authorizes a local gate run on those changes together over HEAD.
+Review remaining findings before choosing Apply. The helper rechecks
+the edit permission and disk contents. The editor independently checks
+all document IDs, revisions, file identities and contents before any
+mutation. A failure leaves every buffer alone.
+
+The result lists the changed buffers. Use Undo once in each edited
+tab to revert. Disk writes remain ordinary manual saves. Check your
+whole working diff and run the staged check before committing. Other
+working changes were outside the simulated gate run.

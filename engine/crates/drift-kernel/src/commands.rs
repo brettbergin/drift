@@ -898,6 +898,145 @@ fn edit_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     })
 }
 
+#[derive(Deserialize)]
+struct Capture {
+    paths: Vec<PathBuf>,
+}
+
+#[derive(Deserialize)]
+struct Reviewed {
+    snapshot: Vec<BufferVersion>,
+    edits: Vec<Replacement>,
+}
+
+#[derive(Deserialize)]
+struct BufferVersion {
+    path: PathBuf,
+    binding: Value,
+}
+
+#[derive(Deserialize)]
+struct Replacement {
+    path: PathBuf,
+    before: String,
+    after: String,
+}
+
+fn stale() -> CommandError {
+    CommandError::new(
+        "stale_edit",
+        "Open clean, distinct UTF-8 files and review again.",
+    )
+}
+
+fn identify(engine: &Engine, path: &Path) -> Result<(u64, Value), CommandError> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt as _;
+    let meta = fs::symlink_metadata(path).map_err(|_| stale())?;
+    if !meta.is_file() || meta.len() > 65536 || fs::canonicalize(path).map_err(|_| stale())? != path
+    {
+        return Err(CommandError::new(
+            "stale_edit",
+            "A file is linked, too large or its path is not canonical.",
+        ));
+    }
+    #[cfg(unix)]
+    if meta.nlink() != 1 {
+        return Err(CommandError::new(
+            "stale_edit",
+            "Hard links cannot be edited.",
+        ));
+    }
+    let mut matches = engine
+        .documents
+        .iter()
+        .filter(|(_, d)| d.path() == Some(path));
+    let (&id, doc) = matches.next().ok_or_else(|| {
+        CommandError::new("stale_edit", "Open each file before requesting changes.")
+    })?;
+    let info = doc.info(0);
+    if matches.next().is_some()
+        || info["disk"] != "unchanged"
+        || info["dirty"] != false
+        || info["binary"] != false
+        || info["encoding"] != "utf8"
+        || !info["load_failed"].is_null()
+        || !info["loading"].is_null()
+    {
+        return Err(CommandError::new(
+            "stale_edit",
+            "Save or set aside pending edits and open clean UTF-8 files.",
+        ));
+    }
+    Ok((id, json!([id, info["revision"]])))
+}
+
+fn edit_snapshot(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let Capture { paths } = parse(args)?;
+    if !(1..=8).contains(&paths.len()) {
+        return Err(CommandError::new(
+            "stale_edit",
+            "Select one to eight open files.",
+        ));
+    }
+    let mut snapshot = HashMap::new();
+    for path in paths {
+        let (_, binding) = identify(engine, &path)?;
+        if snapshot.insert(path, binding).is_some() {
+            return Err(CommandError::new(
+                "stale_edit",
+                "Duplicate paths are not allowed.",
+            ));
+        }
+    }
+    Ok(json!(
+        snapshot
+            .into_iter()
+            .map(|(path, binding)| json!({"path":path,"binding":binding}))
+            .collect::<Vec<_>>()
+    ))
+}
+
+// Preflight the entire batch while holding exclusive access to the engine.
+// The commit phase has no disk writes, fallible dispatch or callbacks.
+fn edit_reviewed(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let Reviewed { snapshot, edits } = parse(args)?;
+    if !(1..=8).contains(&edits.len()) {
+        return Err(CommandError::new("stale_edit", "No edits to apply."));
+    }
+    let mut ready = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for item in edits {
+        let (id, binding) = identify(engine, &item.path)?;
+        if !seen.insert(id)
+            || !snapshot
+                .iter()
+                .any(|entry| entry.path == item.path && entry.binding == binding)
+            || item.before.len() > 65536
+            || item.after.len() > 65536
+            || item.after.contains(['\0', '\r'])
+            || item.before == item.after
+            || fs::read(&item.path).map_err(|_| stale())? != item.before.as_bytes()
+            || engine.documents[&id].buffer.text().to_string() != item.before
+        {
+            return Err(CommandError::new(
+                "stale_edit",
+                "Contents or revisions changed. Preview again.",
+            ));
+        }
+        ready.push((id, item));
+    }
+    let mut changed = Vec::new();
+    for (id, item) in ready {
+        let doc = engine.documents.get_mut(&id).expect("preflighted document");
+        doc.buffer.set_current_view(0);
+        doc.buffer.replace(0..item.before.len(), &item.after);
+        doc.change(0, true);
+        changed.push(item.path);
+    }
+    Ok(json!(changed))
+}
+
 fn edit_begin_group(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let DocArgs { target } = parse(args)?;
     edit(engine, &target, Buffer::begin_undo_group)
@@ -1477,6 +1616,16 @@ pub const BUILT_IN: &[CommandSpec] = &[
         name: "edit.replace",
         title: "Replace Range",
         run: edit_replace,
+    },
+    CommandSpec {
+        name: "edit.reviewed",
+        title: "Apply Reviewed Changes",
+        run: edit_reviewed,
+    },
+    CommandSpec {
+        name: "edit.snapshot",
+        title: "Identify Open Documents",
+        run: edit_snapshot,
     },
     CommandSpec {
         name: "edit.undo",

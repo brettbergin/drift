@@ -87,8 +87,7 @@ pub(crate) fn assess(repo: &Repo, event: &Event) -> Answer<Value> {
         &event.revision,
         check::Proposal {
             tree,
-            path: &event.path,
-            content: &proposed,
+            edits: &[(&event.path, &proposed)],
         },
     )
     .map_err(|_| MISSING)?;

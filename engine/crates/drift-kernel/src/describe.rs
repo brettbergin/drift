@@ -1419,6 +1419,32 @@ const ALL: &[Described] = &[
         result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
     },
     Described {
+        name: "edit.reviewed",
+        about: "Applies exact replacements to clean open UTF-8 documents as one undo step each. The caller must have reviewed and authorized the proposed changes. All files and revisions must match before any change is made. Does not save.",
+        access: "edit",
+        changes: "everything",
+        params: &[
+            req("snapshot", ARRAY, "The records returned by edit.snapshot.").of(&[
+                req("path", STRING, "The absolute file name."),
+                req("binding", ARRAY, "The document and revision numbers.").items(NUMBER),
+            ]),
+            req("edits", ARRAY, "One replacement per file.").of(&[
+                req("path", STRING, "The absolute file name."),
+                req("before", STRING, "The complete previous contents."),
+                req("after", STRING, "The complete proposed contents."),
+            ]),
+        ],
+        result: "The absolute paths of the changed buffers.",
+    },
+    Described {
+        name: "edit.snapshot",
+        about: "Identifies one to eight clean open documents for a later reviewed edit. Refuses aliases and unavailable files.",
+        access: "read",
+        changes: "nothing",
+        params: &[req("paths",ARRAY,"Absolute paths of the open files.").items(STRING)],
+        result: "One record per path, with path and binding, the document number and revision.",
+    },
+    Described {
         name: "edit.undo",
         about: "Takes back the last change.",
         access: "edit",
