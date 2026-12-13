@@ -258,6 +258,10 @@ LINUX_FLAGS := --manifest-path linux/Cargo.toml
 linux: grammars
 	$(CARGO) build $(LINUX_FLAGS) $(if $(filter release,$(CONFIG)),--release)
 	$(CARGO) build $(CARGO_FLAGS) -p drift-gate -p drift-chat $(if $(filter release,$(CONFIG)),--release)
+	# The editor looks up drift-chat beside itself, including in a source build.
+ifeq ($(strip $(CARGO_TARGET_DIR)),)
+	install -m 755 engine/target/$(CONFIG)/drift-chat linux/target/$(CONFIG)/drift-chat
+endif
 
 linux-run: linux
 	linux/target/$(CONFIG)/drift $(FILE)

@@ -16,7 +16,7 @@ try {
             async start() {}
             async stop() {}
             async getAuthStatus() { return { isAuthenticated: process.env.TEST !== "missing", authType: "user" }; }
-            async listModels() { return [{ id: "fixture" }]; }
+            async listModels() { return [{ id: "fixture" }, { id:"blocked", policy:{state:"disabled"} }]; }
             async createSession(config) {
                 if (config.enableConfigDiscovery || config.availableTools.length ||
                     config.excludedTools.length !== 3 || (await config.onPermissionRequest()).kind !== "reject")
@@ -37,13 +37,14 @@ try {
         }
     `);
     for (const [name, expected] of [
+        ["models", [{models:["fixture"]}]],
         ["missing", [{failure:"auth"}]], ["expired", [{failure:"auth"}]],
         ["rate", [{failure:"rate"}]], ["cut", [{text:"response"},{failure:"interrupted"}]],
         ["ok", [{text:"response"},{usage:{input:8,output:3}},{done:true}]]
     ]) {
         const reply = spawnSync(process.execPath, [fileURLToPath(new URL("../src/copilot.mjs", import.meta.url))], {
             encoding: "utf8", cwd: home, env: { HOME: home, TEST: name },
-            input: JSON.stringify({ model:"fixture", prompt:"synthetic" }), timeout: 5000
+            input: JSON.stringify(name === "models" ? {list_models:true} : { model:"fixture", prompt:"synthetic" }), timeout: 5000
         });
         assert.equal(reply.status, 0, reply.stderr);
         assert.deepEqual(reply.stdout.trim().split("\n").map(line => JSON.parse(line)), expected);

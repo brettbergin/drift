@@ -30,7 +30,9 @@ struct ChatSheetTests {
         #expect(pane.transcript.enclosingScrollView?.frame.height ?? 0 > 100)
         pane.provider.selectItem(withTitle: "Local")
         _ = pane.provider.sendAction(pane.provider.action, to: pane.provider.target)
-        pane.model.stringValue = "qwen"
+        #expect((pane.model as NSControl) is NSPopUpButton)
+        pane.setModels(["qwen"])
+        pane.model.selectItem(withTitle: "qwen")
         pane.prompt.stringValue = "Explain this project"
         pane.receive(["event": ["text": "Hello"]])
         window.layoutIfNeeded()
@@ -54,7 +56,13 @@ struct ChatSheetTests {
         window.layoutIfNeeded()
         #expect(host.grid.frame.width > 0)
         #expect(host.chatDock.frame.width >= 330)
+        let longID = "local/" + String(repeating: "a", count: 100)
+        pane.setModels([longID])
+        pane.model.selectItem(withTitle: longID)
+        window.layoutIfNeeded()
+        #expect(pane.selectedModel == longID)
         #expect(pane.model.frame.width > 80)
+        #expect(pane.port.convert(pane.port.bounds, to: host.chatDock).maxX <= host.chatDock.frame.width)
         #expect(pane.prompt.delegate != nil)
         #expect(pane.prompt.delegate?.control?(pane.prompt, textView: NSTextView(),
                                                doCommandBy: #selector(NSResponder.cancelOperation(_:))) == true)
@@ -76,7 +84,8 @@ struct ChatSheetTests {
                 #expect(sheet.port.stringValue == "1234")
                 if index == 3 { sheet.port.stringValue = "11434" }
                 sheet.mode.selectItem(withTitle: mode)
-                sheet.model.stringValue = "private-model"
+                sheet.setModels(["private-model"])
+                sheet.model.selectItem(withTitle: "private-model")
                 sheet.prompt.stringValue = "question"
                 sheet.file.stringValue = "selected.py"
                 sheet.source.state = .on
@@ -88,7 +97,7 @@ struct ChatSheetTests {
                 _ = sheet.provider.sendAction(sheet.provider.action, to: sheet.provider.target)
                 #expect(sheet.port.stringValue == "1234")
                 #expect(!sheet.sendButton.isEnabled)
-                #expect(sheet.transcript.string.isEmpty && sheet.model.stringValue.isEmpty)
+                #expect(sheet.transcript.string.isEmpty && sheet.selectedModel == nil && sheet.model.numberOfItems == 1)
                 #expect(sheet.file.stringValue.isEmpty && sheet.prompt.stringValue.isEmpty)
                 #expect(sheet.source.state == .off)
             }
@@ -162,6 +171,54 @@ struct ChatSheetTests {
         #expect(sheet.transcript.string.isEmpty)
     }
 
+    @Test("Only explicit model refresh contacts the selected port, never with the draft")
+    func discovery() async throws {
+        let root = try TestFolder([:])
+        let script = URL(fileURLWithPath: root.path).appendingPathComponent("models")
+        let stub = #"""
+        #!/bin/sh
+        read -r request || exit 1
+        case "$request" in
+            *private*|*prompt*|*path*|*handoff*) exit 2 ;;
+            *list_models*) ;;
+            *) exit 3 ;;
+        esac
+        case "$request" in
+            *1234*) echo '{"models":["a","b"]}' ;;
+            *11434*) echo '{"models":[]}' ;;
+            *) echo '{"error":"offline"}' ;;
+        esac
+        """#
+        try Data(stub.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let sheet = ChatSheet(root: root.path, file: "", helper: script)
+        sheet.provider.selectItem(withTitle: "Local")
+        _ = sheet.provider.sendAction(sheet.provider.action, to: sheet.provider.target)
+        sheet.prompt.stringValue = "private draft"
+        sheet.file.stringValue = "private.txt"
+        #expect(!sheet.model.isEnabled)
+        sheet.loadModels()
+        try await waitOnMain(seconds: 3) { sheet.model.isEnabled }
+        #expect(sheet.model.itemTitles == ["Select model", "a", "b"])
+        #expect(sheet.selectedModel == nil)
+        sheet.model.selectItem(withTitle: "b")
+        sheet.loadModels()
+        try await waitOnMain(seconds: 3) { sheet.model.isEnabled }
+        #expect(sheet.selectedModel == "b")
+        #expect(sheet.prompt.stringValue == "private draft" && sheet.file.stringValue == "private.txt")
+        sheet.port.stringValue = "11434"
+        sheet.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: sheet.port))
+        #expect(sheet.selectedModel == nil && !sheet.model.isEnabled)
+        sheet.loadModels()
+        try await waitOnMain(seconds: 3) { sheet.reload.isEnabled }
+        #expect(sheet.status.stringValue.contains("No models"))
+        sheet.port.stringValue = "8000"
+        sheet.loadModels()
+        try await waitOnMain(seconds: 3) { sheet.reload.isEnabled }
+        #expect(sheet.status.stringValue == "offline")
+        #expect(sheet.transcript.string.isEmpty)
+    }
+
     @Test("A fresh preview is required after stop, clear or a workspace change")
     func previewScope() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -180,7 +237,8 @@ struct ChatSheetTests {
         try Data(fake.utf8).write(to: script)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         let sheet = ChatSheet(root: root.path, file: "one.py", helper: script)
-        sheet.model.stringValue = "fixture"
+        sheet.setModels(["fixture"])
+        sheet.model.selectItem(withTitle: "fixture")
         sheet.prompt.stringValue = "Explain"
         #expect(sheet.source.state == .off)
         sheet.preview()

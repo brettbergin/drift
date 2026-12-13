@@ -25,6 +25,34 @@ doesn't log prompts, raw provider failures or credentials. Avoid putting
 secrets in prompts and excerpts. File-name exclusions cannot detect
 arbitrary secrets in source text.
 
+## Choosing a model
+
+Choose a provider and click **Load Models**. For Local, set the port
+first. Pick a model in the dropdown. **Refresh** repeats the lookup
+and keeps your choice if the provider still lists it. Changing providers
+or editing the local port discards the old list. Each window keeps its
+own list in memory. Plan works without loading models.
+
+Load Models authorizes a single lookup under the same project and
+personal access rules as chat. Opening the sidebar and switching
+providers do not contact a service. The lookup sends no prompt, file
+paths, source or transcript. It cannot approve a chat request.
+Preview and Send are still separate.
+
+- GitHub Copilot uses the signed-in [SDK model list](https://docs.github.com/en/copilot/how-tos/copilot-sdk/troubleshooting/compatibility)
+  and skips models disabled by policy.
+- [Anthropic](https://platform.claude.com/docs/en/api/models/list)
+  and [OpenAI](https://developers.openai.com/api/reference/resources/models/methods/list)
+  use their model APIs and your existing key in the OS credential store.
+- [LM Studio](https://lmstudio.ai/docs/developer/openai-compat/models)
+  and [Ollama](https://docs.ollama.com/api/openai-compatibility)
+  use the local server's model list on the selected port.
+
+If the list is empty, check sign-in, key permissions or the local server
+and try again. Catalogs may include models for other tasks. Drift filters
+known incompatible IDs, but a listed model can still reject a chat
+request. Select another model and preview again.
+
 ## Local models
 
 Choose **Local** in Ask Drift on Mac or Linux to use a model running
@@ -37,8 +65,8 @@ Drift needs no account, API key or model download for this provider.
    [Ollama](https://docs.ollama.com/api/openai-compatibility) installation,
    use a locally installed model and port 11434 instead.
 2. Open a Git repository with a commit. In Ask Drift choose Ask and
-   Local. Set Port and paste the exact model ID shown by the server.
-   To list IDs in a terminal, use the command below with your port.
+   Local. Set Port, click Load Models and choose your model. To compare
+   the server's list in a terminal, use the command below with your port.
 3. For a first test, leave paths empty and source unchecked. Ask for
    the word "ready". Choose Preview, check the address, model and empty
    context, then Send. Stop cancels an active reply. If the model is
@@ -48,8 +76,9 @@ Drift needs no account, API key or model download for this provider.
 curl -q --noproxy '*' http://127.0.0.1:1234/v1/models
 ```
 
-Drift contacts only `http://127.0.0.1:<port>/v1/chat/completions`
-after approval. It ignores proxy settings, refuses redirects, sends no
+Drift uses `http://127.0.0.1:<port>/v1/models` for the list and
+`/v1/chat/completions` for approved chat requests on the same server.
+It ignores proxy settings, refuses redirects, sends no
 credentials and never falls back to a hosted provider. Changing providers
 resets the port. Local still requires permission to share context with
 another process. Plan works without a server.
@@ -160,8 +189,8 @@ clears the transcript, question, file selection and approvals while
 keeping the provider and model. Each window has its own conversation.
 Changing the active project folder or closing the window discards it.
 
-Select a provider, enter the model ID and a question, then choose
-Preview. The active path is suggested when the pane first opens.
+Select a provider, click **Load Models** and [choose a model](#choosing-a-model).
+Enter a question and choose Preview. The active path is suggested when the pane first opens.
 Switching tabs within a folder keeps the selected paths. Clear the
 path for a question without files. With a path selected, the preview
 includes the applicable rules, example references and findings. Check

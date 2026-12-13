@@ -29,6 +29,10 @@ pace=${DRIFT_SMOKE_PACE:-1}
 pause() { sleep "$(awk -v s="$1" -v p="$pace" 'BEGIN { print s * p }')"; }
 
 binary=$(realpath "$1")
+[[ -x "$(dirname "$binary")/drift-chat" ]] || {
+    echo "linux-smoke: the editor cannot find its chat helper" >&2
+    exit 1
+}
 out=$(realpath -m "$2")
 mkdir -p "$out"
 work=$(mktemp -d)

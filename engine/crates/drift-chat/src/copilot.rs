@@ -53,24 +53,45 @@ impl Provider for Copilot {
         cancel: &AtomicBool,
         send: &mut dyn FnMut(Event) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
-        let home = std::env::var_os("HOME")
-            .filter(|s| std::path::Path::new(s).is_absolute())
-            .ok_or(Failure::Auth)?;
-        let scratch = drift_gate::seal::Private::new().map_err(|_| Failure::Offline)?;
-        let marker = scratch.file("session", b"").map_err(|_| Failure::Offline)?;
-        let service = EditorService::Copilot {
-            home: &home,
-            scratch: marker.parent().ok_or(Failure::Offline)?,
-            adapter: include_str!("copilot.mjs"),
-        };
         let input = json!({"model":request.model,"prompt":crate::prompt(request)?});
-        process::lines(
-            || service.spawn(),
-            input.to_string().into_bytes(),
-            cancel,
-            |line| accept(line, send),
-        )
+        call(input, cancel, |line| accept(line, send))
     }
+}
+
+fn call(
+    input: Value,
+    cancel: &AtomicBool,
+    receive: impl FnMut(&str) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let home = std::env::var_os("HOME")
+        .filter(|s| std::path::Path::new(s).is_absolute())
+        .ok_or(Failure::Auth)?;
+    let scratch = drift_gate::seal::Private::new().map_err(|_| Failure::Offline)?;
+    let marker = scratch.file("session", b"").map_err(|_| Failure::Offline)?;
+    let service = EditorService::Copilot {
+        home: &home,
+        scratch: marker.parent().ok_or(Failure::Offline)?,
+        adapter: include_str!("copilot.mjs"),
+    };
+    process::lines(
+        || service.spawn(),
+        input.to_string().into_bytes(),
+        cancel,
+        receive,
+    )
+}
+
+pub(crate) fn models(cancel: &AtomicBool) -> Result<Vec<String>, Failure> {
+    let mut models = None;
+    call(json!({"list_models":true}), cancel, |line| {
+        let mut val: Value = serde_json::from_str(line).map_err(|_| Failure::Interrupted)?;
+        if val.get("failure").is_some() {
+            return accept(line, &mut |_| Err(Failure::Invalid));
+        }
+        models = Some(serde_json::from_value(val["models"].take()).map_err(|_| Failure::Invalid)?);
+        Ok(())
+    })?;
+    models.ok_or(Failure::Interrupted)
 }
 
 #[cfg(test)]

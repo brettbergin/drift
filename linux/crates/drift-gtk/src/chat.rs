@@ -18,7 +18,8 @@ struct Panel {
     folder: PathBuf,
     provider: gtk::DropDown,
     mode: gtk::DropDown,
-    model: gtk::Entry,
+    model: gtk::DropDown,
+    reload: gtk::Button,
     port: gtk::Entry,
     port_label: gtk::Label,
     file: gtk::Entry,
@@ -55,7 +56,9 @@ impl Panel {
         self.send.set_sensitive(false);
         self.provider.set_sensitive(!busy);
         self.mode.set_sensitive(!busy);
-        self.model.set_sensitive(!busy);
+        self.model
+            .set_sensitive(!busy && self.model.model().is_some_and(|m| m.n_items() > 1));
+        self.reload.set_sensitive(!busy);
         self.port.set_sensitive(!busy);
         self.file.set_sensitive(!busy);
         self.source.set_sensitive(!busy);
@@ -212,19 +215,86 @@ impl Panel {
         true
     }
 
+    fn selected_model(&self) -> Option<glib::GString> {
+        if self.model.selected() == 0 {
+            return None;
+        }
+        self.model
+            .selected_item()
+            .and_downcast::<gtk::StringObject>()
+            .map(|v| v.string())
+    }
+
+    fn set_models(&self, ids: &[String]) {
+        let current = self.selected_model();
+        let list = gtk::StringList::new(&["Select model"]);
+        let mut selected = 0;
+        for id in ids {
+            if Some(id.as_str()) == current.as_deref() {
+                selected = list.n_items();
+            }
+            list.append(id);
+        }
+        self.model.set_model(Some(&list));
+        self.model.set_selected(selected);
+        self.model.set_sensitive(!ids.is_empty());
+        self.reload.set_label(if ids.is_empty() {
+            "Load Models"
+        } else {
+            "Refresh"
+        });
+    }
+
+    fn catalog_result(&self, value: &Value) {
+        let ids =
+            serde_json::from_value::<Vec<String>>(value["models"].clone()).unwrap_or_default();
+        self.set_models(&ids);
+        self.status
+            .set_label(value["error"].as_str().unwrap_or(if ids.is_empty() {
+                "No models available. Check the provider and try again."
+            } else {
+                "Models loaded. Review your selection before sending."
+            }));
+    }
+
+    fn service(&self) -> Option<&'static str> {
+        ["copilot", "anthropic", "openai", "local"]
+            .get(self.provider.selected() as usize)
+            .copied()
+    }
+
+    fn load_models(self: &Rc<Self>) {
+        if self.input.borrow().is_some() || root(&self.host).as_ref() != Some(&self.folder) {
+            return;
+        }
+        let Some(provider) = self.service() else {
+            return;
+        };
+        let mut request = json!({"list_models":provider});
+        if provider == "local" {
+            request["port"] = json!(self.port.text().as_str());
+        }
+        self.model.set_sensitive(false);
+        self.reload.set_sensitive(false);
+        self.status.set_label("Loading available models...");
+        self.start(request, true);
+    }
+
     fn preview(self: &Rc<Self>) {
         self.stop();
         if root(&self.host).as_ref() != Some(&self.folder) {
             self.clear();
             return;
         }
-        let provider = match self.provider.selected() {
-            0 => "copilot",
-            1 => "anthropic",
-            2 => "openai",
-            3 => "local",
-            _ => return,
+        let Some(provider) = self.service() else {
+            return;
         };
+        let selected = self.selected_model();
+        if self.mode.selected() != 1 && selected.is_none() {
+            self.status
+                .set_label("Load models and choose one before previewing.");
+            return;
+        }
         let mode = if self.mode.selected() == 1 {
             self.handoff.take();
             "plan"
@@ -253,18 +323,22 @@ impl Panel {
         } else {
             "ask"
         };
-        let mut draft = json!({"provider":provider,"model":self.model.text().as_str(),"mode":mode,"handoff":*self.handoff.borrow(),
+        let mut draft = json!({"provider":provider,"model":selected.as_deref().unwrap_or_default(),"mode":mode,"handoff":*self.handoff.borrow(),
             "path":self.file.text().as_str(),"include_source":self.source.is_active(),"prompt":self.question.text().as_str()});
         if provider == "local" {
             draft["port"] = json!(self.port.text().as_str());
         }
+        self.view.set_sensitive(false);
+        self.busy(true);
+        self.status.set_label("Reading local policy...");
+        self.start(draft, false);
+    }
+
+    fn start(self: &Rc<Self>, draft: Value, catalog: bool) {
         let folder = self.folder.clone();
         let (tx, rx) = mpsc::sync_channel::<Value>(32);
         let (control, commands) = mpsc::channel();
         self.input.replace(Some(control));
-        self.view.set_sensitive(false);
-        self.busy(true);
-        self.status.set_label("Reading local policy...");
         thread::spawn(move || {
             let Ok(mut child) = drift_kernel::start_assistant(&folder) else {
                 return;
@@ -307,6 +381,7 @@ impl Panel {
             }
             for _ in 0..64 {
                 match rx.try_recv() {
+                    Ok(msg) if catalog => panel.catalog_result(&msg),
                     Ok(msg) if panel.receive(&msg) => continue,
                     Ok(_) => (),
                     Err(mpsc::TryRecvError::Empty) => break,
@@ -337,10 +412,8 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
             .visible(false)
             .tooltip_text("127.0.0.1 only. LM Studio uses 1234 and Ollama uses 11434.")
             .build(),
-        model: gtk::Entry::builder()
-            .placeholder_text("Model ID")
-            .hexpand(true)
-            .build(),
+        model: gtk::DropDown::from_strings(&["Select model"]),
+        reload: gtk::Button::with_label("Load Models"),
         file: gtk::Entry::builder()
             .placeholder_text("Tracked paths, separated by commas")
             .hexpand(true)
@@ -359,25 +432,79 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
             .build(),
         send: gtk::Button::with_label("Send"),
         view: gtk::Button::with_label("View file"),
-        status: gtk::Label::new(Some("Preview the context before sending.")),
+        status: gtk::Label::new(Some(
+            "Choose a provider and load models. Plan works offline.",
+        )),
         reference: RefCell::default(),
         input: RefCell::default(),
         handoff: RefCell::default(),
         generation: Cell::new(0),
     });
+    // Long IDs should never make the editor wider. Keep the full ID in
+    // the list model for searching, preview and dispatch.
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+            let label = gtk::Label::builder()
+                .xalign(0.0)
+                .ellipsize(gtk::pango::EllipsizeMode::Middle)
+                .max_width_chars(40)
+                .build();
+            item.set_child(Some(&label));
+        }
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        if let (Some(label), Some(id)) = (
+            item.child().and_downcast::<gtk::Label>(),
+            item.item().and_downcast::<gtk::StringObject>(),
+        ) {
+            let text = id.string();
+            label.set_text(&text);
+            label.set_tooltip_text((text.len() > 24).then_some(text.as_str()));
+        }
+    });
+    panel
+        .model
+        .set_expression(Some(gtk::StringObject::this_expression("string")));
+    panel.model.set_factory(Some(&factory));
+    panel.model.set_hexpand(true);
+    panel.model.set_enable_search(true);
+    panel.reload.set_tooltip_text(Some(
+        "Contact the selected provider to list models without sending the question or files",
+    ));
+    panel.set_models(&[]);
+    let weak = Rc::downgrade(&panel);
+    panel.reload.connect_clicked(move |_| {
+        if let Some(panel) = weak.upgrade() {
+            panel.load_models();
+        }
+    });
+    let weak = Rc::downgrade(&panel);
+    panel.port.connect_changed(move |_| {
+        if let Some(panel) = weak.upgrade() {
+            panel.stop();
+            panel.set_models(&[]);
+            panel
+                .status
+                .set_label("Load models from the new local port.");
+        }
+    });
     let weak = Rc::downgrade(&panel);
     panel.provider.connect_selected_notify(move |_| {
         if let Some(panel) = weak.upgrade() {
             panel.clear();
-            panel.model.set_text("");
+            panel.set_models(&[]);
             let local = panel.provider.selected() == 3;
             panel.port.set_text("1234");
             panel.port.set_visible(local);
             panel.port_label.set_visible(local);
             panel.status.set_label(if local {
-                "Enter the model ID from your local server on 127.0.0.1."
+                "Check the port and load models from 127.0.0.1."
             } else {
-                "Provider changed. Select a model and new context."
+                "Provider changed. Load models and select new context."
             });
         }
     });
@@ -491,6 +618,7 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.append(&panel.mode);
     row.append(&panel.provider);
+    row.append(&panel.reload);
     body.append(&row);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.append(&panel.model);
@@ -607,6 +735,7 @@ mod tests {
         }));
         let dock = host.chat();
         let p = dock.panel.borrow().clone().unwrap();
+        assert!(p.model.is::<gtk::DropDown>());
         let view = dock.split.end_child().unwrap();
         assert!(view.is_ancestor(&host.window));
         p.question.set_text("draft");
@@ -618,9 +747,26 @@ mod tests {
         assert!(view.get_visible());
         assert_eq!(p.question.text(), "draft");
         assert_eq!(p.transcript.buffer().char_count(), 14);
-        p.model.set_text("fixture");
+        p.set_models(&["fixture".into()]);
+        p.model.set_selected(1);
+        let long = "local/".to_string() + &"a".repeat(100);
+        p.set_models(std::slice::from_ref(&long));
+        p.model.set_selected(1);
+        assert_eq!(p.selected_model().as_deref(), Some(long.as_str()));
+        assert!(
+            p.model.measure(gtk::Orientation::Horizontal, -1).0 <= 240,
+            "long names must fit beside Port"
+        );
+        p.set_models(&["fixture".into()]);
+        p.model.set_selected(1);
         p.clear();
-        assert_eq!(p.model.text(), "fixture");
+        assert_eq!(p.selected_model().as_deref(), Some("fixture"));
+        p.catalog_result(&json!({"models":["a","fixture"]}));
+        assert_eq!(p.model.selected(), 2);
+        p.port.set_text("123");
+        assert!(p.selected_model().is_none() && !p.model.is_sensitive());
+        p.catalog_result(&json!({"models":[]}));
+        assert!(p.status.text().contains("No models"));
         assert_eq!(p.transcript.buffer().char_count(), 0);
         p.question.set_text("sensitive");
         host.close_folder();
@@ -638,7 +784,8 @@ mod tests {
                     p.port.set_text("11434");
                 }
                 p.mode.set_selected(mode);
-                p.model.set_text("fixture");
+                p.set_models(&["fixture".into()]);
+                p.model.set_selected(1);
                 p.file.set_text("one.py");
                 p.question.set_text("goal");
                 p.source.set_active(true);
@@ -651,7 +798,11 @@ mod tests {
                 assert!(p.send.is_sensitive());
                 p.provider.set_selected((provider + 1) % 4);
                 assert!(!p.send.is_sensitive());
-                assert!(p.model.text().is_empty() && p.file.text().is_empty());
+                assert!(
+                    p.selected_model().is_none()
+                        && !p.model.is_sensitive()
+                        && p.file.text().is_empty()
+                );
                 assert!(!p.source.is_active() && p.question.text().is_empty());
                 assert_eq!(p.transcript.buffer().char_count(), 0);
             }

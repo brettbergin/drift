@@ -298,6 +298,7 @@ pub fn run(
     Ok(())
 }
 
+pub mod catalog;
 pub mod copilot;
 pub mod local;
 mod process;
@@ -307,13 +308,7 @@ mod process;
 /// # Errors
 /// Invalid model identifier or context.
 pub fn prompt(req: &Request) -> Result<String, Failure> {
-    if req.model.is_empty()
-        || req.model.len() > 128
-        || !req
-            .model
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._:-/".contains(&b))
-    {
+    if !valid_model(&req.model) {
         return Err(Failure::Model);
     }
     let instruction = if matches!(req.mode, Mode::Edit | Mode::Agent) {
@@ -327,6 +322,14 @@ pub fn prompt(req: &Request) -> Result<String, Failure> {
         serde_json::to_string(&req.files).map_err(|_| Failure::Invalid)?,
         req.prompt
     ))
+}
+
+fn valid_model(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 128
+        && model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-/".contains(&b))
 }
 
 pub mod api;

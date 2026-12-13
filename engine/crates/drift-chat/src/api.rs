@@ -33,7 +33,7 @@ pub struct Api {
     pub model: String,
 }
 
-fn credential(service: Service) -> Result<String, Failure> {
+pub(crate) fn credential(service: Service) -> Result<String, Failure> {
     let account = match service {
         Service::Anthropic => Account::Anthropic,
         Service::OpenAi => Account::OpenAi,
@@ -50,7 +50,7 @@ fn credential(service: Service) -> Result<String, Failure> {
         .map_err(|_| Failure::Auth)
 }
 
-fn config(service: Service, key: &str, body: &Value) -> Result<Vec<u8>, Failure> {
+pub(crate) fn headers(service: Service, key: &str) -> Result<String, Failure> {
     if key.is_empty()
         || key.len() > 4096
         || !key
@@ -59,14 +59,20 @@ fn config(service: Service, key: &str, body: &Value) -> Result<Vec<u8>, Failure>
     {
         return Err(Failure::Auth);
     }
-    let mut options = match service {
-        Service::OpenAi => format!(
-            "url = \"https://api.openai.com/v1/responses\"\nheader = \"Authorization: Bearer {key}\"\n"
-        ),
-        Service::Anthropic => format!(
-            "url = \"https://api.anthropic.com/v1/messages\"\nheader = \"x-api-key: {key}\"\nheader = \"anthropic-version: 2023-06-01\"\n"
-        ),
+    Ok(match service {
+        Service::OpenAi => format!("header = \"Authorization: Bearer {key}\"\n"),
+        Service::Anthropic => {
+            format!("header = \"x-api-key: {key}\"\nheader = \"anthropic-version: 2023-06-01\"\n")
+        }
+    })
+}
+
+fn config(service: Service, key: &str, body: &Value) -> Result<Vec<u8>, Failure> {
+    let url = match service {
+        Service::OpenAi => "https://api.openai.com/v1/responses",
+        Service::Anthropic => "https://api.anthropic.com/v1/messages",
     };
+    let mut options = format!("url = \"{url}\"\n{}", headers(service, key)?);
     options.push_str(
         "header = \"Content-Type: application/json\"\nheader = \"Accept: text/event-stream\"\n",
     );

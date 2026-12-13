@@ -752,6 +752,8 @@ pub enum EditorService<'a> {
     Stream,
     /// Credential-free streaming to a fixed loopback path.
     LocalChat(std::num::NonZeroU16),
+    /// Credential-free, read-only loopback model discovery.
+    LocalModels(std::num::NonZeroU16),
 }
 
 /// The same destination for the consent screen and the transport.
@@ -809,22 +811,27 @@ fn service_command(service: EditorService<'_>) -> io::Result<Command> {
                 cmd
             }
         }
-        EditorService::LocalChat(port) => {
+        EditorService::LocalChat(port) | EditorService::LocalModels(port) => {
             let mut cmd = Command::new("/usr/bin/curl");
-            cmd.env_clear()
-                .args([
-                    "-q",
-                    "--silent",
-                    "--no-buffer",
-                    "--include",
-                    "--noproxy",
-                    "*",
-                    "--proto",
-                    "=http",
-                    "--max-redirs",
-                    "0",
-                    "--connect-timeout",
-                    "3",
+            cmd.env_clear().args([
+                "-q",
+                "--silent",
+                "--no-buffer",
+                "--include",
+                "--noproxy",
+                "*",
+                "--proto",
+                "=http",
+                "--max-redirs",
+                "0",
+                "--connect-timeout",
+                "3",
+            ]);
+            if matches!(service, EditorService::LocalModels(_)) {
+                cmd.args(["--max-time", "15", "--header", "Accept: application/json"])
+                    .arg(format!("http://127.0.0.1:{port}/v1/models"));
+            } else {
+                cmd.args([
                     "--max-time",
                     "110",
                     "--header",
@@ -835,6 +842,7 @@ fn service_command(service: EditorService<'_>) -> io::Result<Command> {
                     "@-",
                 ])
                 .arg(local_chat_url(port));
+            }
             cmd
         }
         EditorService::Stream => {
