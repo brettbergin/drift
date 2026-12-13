@@ -520,6 +520,51 @@ fn look_changed(before: Look, after: Look, changes: &mut Changes) {
     }
 }
 
+/// Compare explicit settings even when their effective defaults match.
+/// Removing a block always restores a non-blocking default.
+fn controls_changed(before: &Project, after: &Project, changes: &mut Changes) {
+    let (old, new) = (before.holds(), after.holds());
+    for (setting, was, is, relaxed) in [
+        (
+            "[packages] unrecorded",
+            before.unrecorded(),
+            after.unrecorded(),
+            "allow",
+        ),
+        ("[check] unread", old.unread, new.unread, "say"),
+        (
+            "[check] unsupported",
+            old.unsupported,
+            new.unsupported,
+            "say",
+        ),
+        ("[check] truncated", old.truncated, new.truncated, "say"),
+    ] {
+        if was == is {
+            continue;
+        }
+        let value = |setting| match setting {
+            Some(true) => "block",
+            Some(false) => relaxed,
+            None => "unset",
+        };
+        let (effect, outcome) = match (was, is) {
+            (_, Some(true)) => (Effect::Stronger, "the policy now blocks this"),
+            (Some(true), _) => (Effect::Weaker, "the policy no longer blocks this"),
+            _ => (Effect::Other, "the policy still allows this"),
+        };
+        changes.say(
+            FLOW,
+            effect,
+            format!(
+                "{setting} changed from {} to {}: {outcome}",
+                value(was),
+                value(is)
+            ),
+        );
+    }
+}
+
 fn flow_changed(before: Option<&str>, after: Option<&str>, changes: &mut Changes) {
     if before == after {
         return;
@@ -571,6 +616,7 @@ fn flow_changed(before: Option<&str>, after: Option<&str>, changes: &mut Changes
             );
         }
     }
+    controls_changed(&was, &is, changes);
     rules_changed(&was, &is, changes);
     capabilities_changed(&was, &is, changes);
     // What is held of where a package is imported: `places` holds
@@ -1601,6 +1647,45 @@ name = \"fakehttp.get\"\neffects = [\n    { effect = \"net.http\", certain = tru
         assert!(lock(Some(&placed), Some(LOCKED))[0].ends_with("anywhere (weaker)"));
         assert!(lock(Some(&wider), Some(&placed))[0].ends_with("(stronger)"));
         assert!(lock(Some(LOCKED), Some(&placed))[0].ends_with("(stronger)"));
+    }
+
+    #[test]
+    fn reviews_package_and_check_controls_even_when_another_rule_changes() {
+        for (section, key, relaxed) in [
+            ("packages", "unrecorded", "allow"),
+            ("check", "unread", "say"),
+            ("check", "unsupported", "say"),
+            ("check", "truncated", "say"),
+        ] {
+            let setting = format!("[{section}] {key}");
+            let block = format!("[{section}]\n{key} = \"block\"\n");
+            let loose = block.replace("block", relaxed);
+            for (policy, value) in [("", "unset"), (loose.as_str(), relaxed)] {
+                let removed = one(&block, policy);
+                assert!(
+                    removed.starts_with(&format!("{setting} changed from block to {value}"))
+                        && removed.ends_with("(weaker)"),
+                    "{removed}"
+                );
+                let added = one(policy, &block);
+                assert!(
+                    added.starts_with(&format!("{setting} changed from {value} to block"))
+                        && added.ends_with("(stronger)"),
+                    "{added}"
+                );
+            }
+            assert!(one("", &loose).ends_with("(other)"));
+            assert!(one(&block, &format!("# review\n{block}")).contains("comments or layout"));
+        }
+        let changes = flow(
+            "[packages]\nunrecorded = \"block\"\n[check]\nunread = \"block\"",
+            "tests = true",
+        );
+        assert_eq!(changes.len(), 3, "{changes:?}");
+        assert_eq!(
+            changes.iter().filter(|s| s.ends_with("(weaker)")).count(),
+            2
+        );
     }
 
     #[test]
