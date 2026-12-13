@@ -30,7 +30,10 @@ BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 APP="${DRIFT_APP:-build/drift.app}"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-stamp() { sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/$BUILD/g" "$1" >"$2"; }
+# The oldest macOS it runs on, from Package.swift, as every binary in it
+# is built (the Makefile; Scripts/minos-check.sh holds them to it).
+MACOS="$(Scripts/macos-target.sh)"
+stamp() { sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/$BUILD/g" -e "s/__MACOS__/$MACOS/g" "$1" >"$2"; }
 stamp Resources/Info.plist "$APP/Contents/Info.plist"
 cp "$BIN/Drift" "$APP/Contents/MacOS/Drift"
 
@@ -152,4 +155,6 @@ done
 "${SIGN[@]}" "$APP/Contents/Helpers/drift-ctl" >/dev/null
 "${SIGN[@]}" "$APP/Contents/Helpers/drift-check" >/dev/null
 "${SIGN[@]}" "$APP" >/dev/null
+# Every binary in it, and the engine linked into it, for that macOS.
+Scripts/minos-check.sh "$APP" build/engine/libdrift.a
 echo "Built $APP ($VERSION build $BUILD, $CONFIG)"

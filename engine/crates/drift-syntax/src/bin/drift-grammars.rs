@@ -6,7 +6,9 @@
 //! the commit it pins, compiles `src/parser.c` (and `src/scanner.c` when
 //! there is one) into `<output>/<pack>.dylib` (`.so` on Linux), and notes
 //! beside it what it was built from. A grammar already built from the
-//! same commit is left alone, so a second run does nothing.
+//! same commit, for the same macOS, is left alone, so a second run does
+//! nothing. On the Mac each is built for `MACOSX_DEPLOYMENT_TARGET`, which
+//! `make grammars` sets to the macOS the app is for.
 //!
 //! The sources stay under `<output>/src`, one checkout per commit.
 //! Needs `git` and a C compiler (`cc`, or `$CC`).
@@ -112,15 +114,39 @@ fn checkout(grammar: &Grammar, out: &Path) -> Result<PathBuf, String> {
     Ok(folder)
 }
 
+/// The oldest macOS a grammar is built for: `MACOSX_DEPLOYMENT_TARGET`,
+/// which the Makefile sets from Package.swift (Scripts/macos-target.sh),
+/// so the grammars run wherever the app does. None elsewhere, and when
+/// it is not set, which leaves it to the compiler.
+fn deployment_target() -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    env::var("MACOSX_DEPLOYMENT_TARGET")
+        .ok()
+        .filter(|target| !target.trim().is_empty())
+}
+
+/// What a grammar is built from, written beside it: one that says
+/// anything else is built again.
+fn stamp(grammar: &Grammar, target: Option<&str>) -> String {
+    format!(
+        "{} {} {} {} macos={} v2\n",
+        grammar.source,
+        grammar.rev,
+        grammar.path,
+        grammar.symbol,
+        target.unwrap_or("default")
+    )
+}
+
 /// Builds `pack`'s grammar unless it is built already. Ok(true) if it
 /// built something.
 fn build(packs: &Packs, pack: &Pack, grammar: &Grammar, out: &Path) -> Result<bool, String> {
     let library = packs.grammar_file(pack);
     let stamp_file = out.join(format!("{}.built", pack.name));
-    let stamp = format!(
-        "{} {} {} {} v1\n",
-        grammar.source, grammar.rev, grammar.path, grammar.symbol
-    );
+    let target = deployment_target();
+    let stamp = stamp(grammar, target.as_deref());
     if library.exists() && fs::read_to_string(&stamp_file).is_ok_and(|built| built == stamp) {
         return Ok(false);
     }
@@ -138,10 +164,11 @@ fn build(packs: &Packs, pack: &Pack, grammar: &Grammar, out: &Path) -> Result<bo
     let compiler = env::var("CC").unwrap_or_else(|_| "cc".to_string());
     let unfinished = out.join(format!("{}.building", pack.name));
     let mut compile = Command::new(compiler);
-    compile
-        .args(["-shared", "-fPIC", "-O2", "-std=c11", "-w", "-I"])
-        .arg(&source)
-        .arg(&parser);
+    compile.args(["-shared", "-fPIC", "-O2", "-std=c11", "-w"]);
+    if let Some(target) = &target {
+        compile.arg(format!("-mmacosx-version-min={target}"));
+    }
+    compile.arg("-I").arg(&source).arg(&parser);
     if scanner.exists() {
         compile.arg(&scanner);
     }
@@ -150,4 +177,26 @@ fn build(packs: &Packs, pack: &Pack, grammar: &Grammar, out: &Path) -> Result<bo
     fs::rename(&unfinished, &library).map_err(|error| error.to_string())?;
     fs::write(&stamp_file, stamp).map_err(|error| error.to_string())?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grammar() -> Grammar {
+        Grammar {
+            source: "https://github.com/tree-sitter/tree-sitter-json".to_string(),
+            rev: "0123456789abcdef0123456789abcdef01234567".to_string(),
+            path: String::new(),
+            symbol: "tree_sitter_json".to_string(),
+        }
+    }
+
+    #[test]
+    fn a_grammar_built_for_another_macos_is_built_again() {
+        let grammar = grammar();
+        assert_eq!(stamp(&grammar, Some("14.0")), stamp(&grammar, Some("14.0")));
+        assert_ne!(stamp(&grammar, Some("14.0")), stamp(&grammar, Some("15.0")));
+        assert_ne!(stamp(&grammar, Some("14.0")), stamp(&grammar, None));
+    }
 }

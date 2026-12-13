@@ -68,8 +68,10 @@ any text has. `hidden = true` is for a pack no file is by itself, which
 another pack brings in.
 
 `make grammars` fetches exactly `rev`, checks that is what it got, and
-builds `src/parser.c` and `src/scanner.c`. The repository must carry
-the generated parser; a C++ scanner is not built.
+builds `src/parser.c` and `src/scanner.c`, on the Mac for the oldest
+macOS the app runs on (docs/releasing.md, The oldest macOS). The
+repository must carry the generated parser; a C++ scanner is not
+built.
 
 ## Its tests
 
