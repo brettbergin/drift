@@ -1,7 +1,7 @@
 <h1 align="center">drift</h1>
 
 <p align="center">
-  <b>A code editor that holds your codebase's foundations in place while AI agents change everything around them.</b>
+  <b>Keep architecture rules consistent across human and agent changes.</b>
 </p>
 
 <p align="center">
@@ -10,24 +10,79 @@
   <img alt="Linux GTK4" src="https://img.shields.io/badge/Linux-GTK4-informational">
 </p>
 
-## What drift is for
+drift checks code changes against a team's architecture rules. If a
+person or a coding agent bypasses the approved configuration reader,
+the checker shows the call and the helper to use. Run it in a terminal
+and CI. The optional native Mac and Linux editors let you explore call
+paths and manage rules.
 
-drift is an editor (Mac and Linux) and a commit gate that hold a
-codebase's foundations still while agents change what is around them.
-It keeps one sanctioned way to do each common thing (call out over
-HTTP, read configuration and secrets, log, read the clock, run a
-program, encrypt, reach the database), finds where it is done several
-ways today, and refuses a commit that adds another. The gate is drift's
-own and provider-neutral: whatever made the change, a person, a script,
-or any agent, meets the same check.
+## Try the checker
 
-Why: an agent without the whole codebase in view makes up what it is
-missing. Ask for a feature that calls an API and you get a second HTTP
-client; ask to store a field and it is encrypted with a library nothing
-else uses. Each change looks fine on its own, and the codebase drifts:
-four ways to read configuration, three ways to encrypt.
+[Install the standalone checker](docs/standalone.md) for Apple silicon
+or Linux and set `checker` to the verified executable's absolute path.
+Use a new Bash shell. The first command only prints the version.
+The rest creates a temporary Git repository with two ways to read
+configuration. It leaves your other repositories and hooks alone.
 
-How:
+```sh
+"$checker" --version
+trial=$(mktemp -d) && cd "$trial" || exit 1
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null DRIFT_FLOW_STORE=off
+git init -q -b main
+git config user.name Example
+git config user.email example@example.invalid
+printf 'import os\n\ndef read(key):\n    return os.getenv(key)\n' >settings.py
+printf 'import os\nlegacy = os.getenv("LEGACY")\n' >legacy.py
+git add settings.py legacy.py
+git commit -qm initial
+"$checker" capabilities
+"$checker" gate init --capability config=settings.py::read --dry-run
+```
+
+The census and preview leave policy untouched. Choose `settings.read`
+as the approved path. The next command writes local rules and a baseline
+under `.drift/`. Review the exception for `legacy.py` before committing.
+Try adding one direct read in a new file.
+
+```sh
+"$checker" gate init --capability config=settings.py::read
+cat .drift/accepted.toml
+git add .drift
+git commit -qm 'Use settings.read for configuration'
+printf 'import os\nregion = os.getenv("REGION")\n' >feature.py
+git add feature.py
+"$checker" check --staged --base HEAD || test "$?" -eq 1
+```
+
+Expect a block at `feature.py:2:10` pointing to `settings.py::read`.
+The existing exception applies only in the legacy file. Replace the
+direct read and run the same check again.
+
+```sh
+printf 'from settings import read\nregion = read("REGION")\n' >feature.py
+git add feature.py
+"$checker" check --staged --base HEAD
+```
+
+Expect no new break and one accepted finding. Close the trial shell
+and discard the temporary folder when finished. This trial leaves
+the policy unsigned. For a shared project, an owner reviews and
+[signs the policy](docs/gate.md#drift-gate-seal). Only
+`"$checker" gate install` installs local hooks. Add the
+[GitHub Actions check](#check-pull-requests) for contributors who
+do not use the hooks.
+
+A **block** fails the check. A **warning** calls for review and
+does not by itself fail the check. **Unchecked** means drift could
+not establish coverage. Review exclusions and incomplete analysis
+even after a pass. Support for editing a language does not imply
+that all its capabilities are checked. See [pack coverage](packs/)
+and [what a check leaves out](docs/gate.md#what-a-check-leaves-out).
+
+Use your existing editor or [install the native editors](#install).
+[Flow](#how-it-works-flow) explores call paths and helps manage rules.
+
+## How drift finds these calls
 
 - **Found from effects, not from lists.** drift works out what code
   does from the doors of the language's runtime it reaches (a socket,
@@ -143,37 +198,31 @@ sudo apt update && sudo apt install drift
 `git config --global core.editor "drift --wait"`. On the Mac,
 `make install` puts the launcher in `~/.local/bin`.
 
-**The commit gate (Mac and Linux).** `drift gate install` in a
-repository sets git hooks so that a commit breaking an assertion in
-`.drift/flow.toml` cannot be made, by a person or any agent, with
-`--no-verify` or without. `drift check` runs the same check by hand;
-`drift gate seal` signs the assertions so agents cannot weaken them;
-`drift gate init` adopts an existing codebase
-([docs/gate.md](docs/gate.md)). On Linux the Flow Console shows all of
-it, under Assertions.
+## Check pull requests
 
-**In CI.** A GitHub action holds every pull request to the same
-assertions, as a required check that nothing local can skip
-([docs/gate.md](docs/gate.md), In CI):
+Save as `.github/workflows/architecture.yml`. The Linux action compares
+each pull request with its base. Start with an advisory job, then make
+it required when the team is ready. Full history is needed. The tag
+after `@` selects the action code. The default selector reads the
+checker version from the project's seal, falling back to the newest
+release with a compatible checker for an unpinned project.
 
 ```yaml
-- uses: actions/checkout@v5
-  with:
-    fetch-depth: 0
-- uses: brettbergin/drift/.github/actions/drift-check@v0.1.77
+name: Architecture
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  architecture:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: brettbergin/drift/.github/actions/drift-check@v0.1.77
 ```
 
-Full history lets the action compare the change with its base. The
-revision after @ selects the action. By default the checker comes from
-the release recorded in the folder's seal. Without a pin, the action
-selects the newest release with a checker for the runner.
-
-## Coming
-
-Tracked in [docs/assertions.md](docs/assertions.md):
-
-- **`drift-check` alone for macOS CI runners.** Each release has it
-  for Linux.
+See [CI options and trust boundaries](docs/gate.md#in-ci).
 
 ## Build from source
 
