@@ -1859,3 +1859,66 @@ fn loading_replacement_is_refused_until_the_buffer_is_writable() {
         assert_eq!(tree.read("a"), "DEF\n");
     }
 }
+
+#[test]
+fn unchanged_replace_on_disk_counts_only_changed_expansions() {
+    let tree = Tree::new(&[("a", "Text text")]);
+    let mut e = Engine::new();
+    let w = tree.open(&mut e);
+    let file = tree.0.join("a");
+    let before = fs::metadata(&file).unwrap();
+    let result = run(
+        &mut e,
+        "search.replace",
+        json!({"workspace":w,"regex":true,"pattern":"(text)","replacement":"$1"}),
+    );
+    assert_eq!(result["replacements"], 0);
+    assert_eq!(result["files"], json!([]));
+    assert!(result["undo"].is_null());
+    assert_eq!(
+        fs::metadata(&file).unwrap().modified().unwrap(),
+        before.modified().unwrap()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        assert_eq!(fs::metadata(&file).unwrap().ino(), before.ino());
+    }
+    let result = run(
+        &mut e,
+        "search.replace",
+        json!({"workspace":w,"pattern":"text","replacement":"text"}),
+    );
+    assert_eq!(result["replacements"], 1);
+    assert_eq!(tree.read("a"), "text text");
+}
+
+#[test]
+fn unchanged_replace_traverses_without_dirtying_or_adding_to_undo() {
+    let tree = Tree::new(&[("a", "Text text")]);
+    let mut e = Engine::new();
+    let info = run(&mut e, "doc.open", json!({"path":tree.0.join("a")}));
+    let doc = &info["id"];
+    run(&mut e, "find.next", json!({"doc":doc,"pattern":"text"}));
+    for all in [false, true] {
+        let r = run(
+            &mut e,
+            "find.replace",
+            json!({"doc":doc,"all":all,"regex":true,"pattern":"(text)","replacement":"$1"}),
+        );
+        assert_eq!(r["replaced"], 0);
+        assert_eq!(r["changed"], false);
+        assert_eq!(r["dirty"], false);
+        assert_eq!(r["revision"], info["revision"]);
+        if !all {
+            assert_eq!(r["index"], 2);
+        }
+    }
+    let r = run(
+        &mut e,
+        "find.replace",
+        json!({"doc":doc,"all":true,"pattern":"text","replacement":"text"}),
+    );
+    assert_eq!(r["replaced"], 1);
+    assert_eq!(run(&mut e, "edit.undo", json!({"doc":doc}))["dirty"], false);
+}

@@ -1114,18 +1114,34 @@ fn find_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     drop(looked);
     // From the last to the first, so that the places of the ones still
     // to do are not moved by the ones done.
-    document.buffer.begin_undo_group();
+    let mut replaced = 0;
     for ((start, end), becomes) in chosen.iter().zip(&becomes).rev() {
+        let normalized = if becomes.contains("\r\n") {
+            std::borrow::Cow::Owned(becomes.replace("\r\n", "\n"))
+        } else {
+            std::borrow::Cow::Borrowed(becomes.as_str())
+        };
+        if end - start == normalized.len()
+            && document.buffer.text().slice_to_string(*start..*end) == normalized
+        {
+            continue;
+        }
+        if replaced == 0 {
+            document.buffer.begin_undo_group();
+        }
         document.buffer.replace(*start..*end, becomes);
+        replaced += 1;
     }
-    document.buffer.end_undo_group();
+    if replaced > 0 {
+        document.buffer.end_undo_group();
+    }
     // What is left to find, in the text as it is now.
     let looked = Looked::at(document, &wanted, &pattern)?;
     let matches = matches_in(document, &pattern, &looked, within);
     let mut answer = if all {
         // Every match is gone, unless what replaced one matches too;
         // the selection is left where the edits carried it.
-        let mut answer = document.change(view, !chosen.is_empty());
+        let mut answer = document.change(view, replaced > 0);
         answer["found"] = json!(false);
         answer["wrapped"] = json!(false);
         answer["count"] = json!(matches.len());
@@ -1136,10 +1152,10 @@ fn find_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         // caret, or the original selection when there was no edit.
         let after = document.selections(view).primary().end();
         let mut answer = select_match(document, view, &matches, after, false);
-        answer["changed"] = json!(!chosen.is_empty());
+        answer["changed"] = json!(replaced > 0);
         answer
     };
-    answer["replaced"] = json!(chosen.len());
+    answer["replaced"] = json!(replaced);
     Ok(answer)
 }
 
