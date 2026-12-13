@@ -56,6 +56,7 @@ the current folder is in, or the current folder.
   --verbose           say how long each part took, on standard error
   -h, --help          this
   --version           drift's version
+  --license           print drift's license and exit
   --packs-digest      the digest of the language packs a check here
                       would read, as a seal pins it, and nothing else
 
@@ -112,6 +113,8 @@ pub struct Options {
     pub help: bool,
     /// `--version`.
     pub version: bool,
+    /// Print the terms carried by this binary.
+    pub license: bool,
     /// `--packs-digest`: say the digest of the packs a check would
     /// read, and check nothing.
     pub packs_digest: bool,
@@ -142,6 +145,7 @@ impl Options {
             match arg.as_str() {
                 "-h" | "--help" => options.help = true,
                 "--version" => options.version = true,
+                "--license" => options.license = true,
                 "--packs-digest" => options.packs_digest = true,
                 "--staged" | "--cached" => options.staged = true,
                 "--strict" => options.strict = true,
@@ -1313,6 +1317,10 @@ pub fn main(args: &[String]) -> i32 {
     };
     if options.help {
         print!("{USAGE}");
+        return EXIT_CLEAN;
+    }
+    if options.license {
+        print!("{}", include_str!("../../../../LICENSE"));
         return EXIT_CLEAN;
     }
     if options.version {

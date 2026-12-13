@@ -59,6 +59,7 @@ put 644 "$here/servers/npm/package-lock.json" "$share/drift/servers/npm/package-
 find "$here/build/grammars/" -maxdepth 1 -name '*.so' -exec install -m644 {} "$share/drift/grammars/" \;
 # The licenses of what drift is built from, which drift > Third-Party
 # Notices shows.
+put 644 "$here/LICENSE" "$share/drift/LICENSE"
 put 644 "$here/THIRD_PARTY_NOTICES.txt" "$share/drift/THIRD_PARTY_NOTICES.txt"
 put 644 "$here/linux/data/$app_id.desktop" "$share/applications/$app_id.desktop"
 put 644 "$here/linux/data/$app_id.metainfo.xml" "$share/metainfo/$app_id.metainfo.xml"

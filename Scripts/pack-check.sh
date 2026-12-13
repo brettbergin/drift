@@ -55,6 +55,21 @@ for artifact in "$@"; do
     root=$artifact
     ;;
   esac
+  # Check the first-party terms and third-party notices beside the
+  # main packs. Quick Look lives inside the app that carries them.
+  for notice in LICENSE THIRD_PARTY_NOTICES.txt; do
+    carried=0
+    while IFS= read -r copy; do
+      if [[ -d $(dirname "$copy")/packs ]] && cmp -s "$here/$notice" "$copy"; then
+        carried=1
+        break
+      fi
+    done < <(find "$root" -type f -name "$notice")
+    if [[ $carried == 0 ]]; then
+      echo "pack-check: FAIL $artifact lacks the checkout's $notice beside its packs" >&2
+      failed=1
+    fi
+  done
   # Every folder of packs in it: the Quick Look extension carries its
   # own copy of the app's.
   found=0

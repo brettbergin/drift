@@ -201,6 +201,18 @@ describe planned work and how to check its progress.
 
 ## License
 
-No license has been chosen yet. The language packs' queries began as
-their tree-sitter grammars' own (MIT, and Apache 2.0 for Markdown); see
-[packs/NOTICE.md](packs/NOTICE.md).
+drift is [source-available](LICENSE). You can use, build and modify the
+engine, CLI, native apps and release artifacts free for personal and
+internal business use, including CI for a commercial product. You can
+share copies at no charge under the same terms. Resale, commercial
+embedding or bundling, and paid hosted drift require a separate
+written agreement. See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
+
+Run `drift check --license` or `drift-check --license` for the full
+terms. The Mac app carries `LICENSE` in `Contents/Resources`, Linux
+installs it in `share/drift`, and the standalone checker includes it
+beside the binary.
+
+Third-party components retain their licenses. See the
+[dependency notices](THIRD_PARTY_NOTICES.txt), [language pack credits](packs/NOTICE.md)
+and [icon credits](icons/NOTICE.md).

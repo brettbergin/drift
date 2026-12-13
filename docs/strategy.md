@@ -65,7 +65,7 @@ records the narrower evidence available today.
 
 Keep the implementation visible and accept community contributions.
 Personal and internal business use, including CI on a commercial product,
-should be free. Resale, commercial embedding and offering drift as a paid
+are free under the [license](../LICENSE). Resale, commercial embedding and offering drift as a paid
 hosted service require a separate agreement. Describe this model as
 source-available. Third-party software retains its own terms.
 

@@ -135,6 +135,7 @@ echo "linux-gate-check: a clean commit is made, and after the install is written
 alone="$work/alone/drift-check"
 mkdir -p "$alone"
 cp "$prefix/bin/drift-check" "$alone/drift-check"
+cp "$prefix/share/drift/LICENSE" "$prefix/share/drift/THIRD_PARTY_NOTICES.txt" "$alone/"
 cp -R "$prefix/share/drift/packs" "$prefix/share/drift/grammars" "$alone/"
 "$alone/drift-check" --commit HEAD --base "$(git rev-list --max-parents=0 HEAD)" >"$work/out" 2>&1 ||
   fail "the gate alone did not pass the branch: $(cat "$work/out")"

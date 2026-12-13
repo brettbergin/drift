@@ -70,7 +70,7 @@ alone="$stage/gate/drift-check"
 mkdir -p "$alone"
 cp "$tree/bin/drift-check" "$alone/drift-check"
 cp -R "$tree/share/drift/packs" "$tree/share/drift/grammars" "$alone/"
-cp "$tree/share/drift/THIRD_PARTY_NOTICES.txt" "$alone/"
+cp "$tree/share/drift/LICENSE" "$tree/share/drift/THIRD_PARTY_NOTICES.txt" "$alone/"
 gate="drift-check-$version-linux-$arch.tar.gz"
 tar -C "$stage/gate" --owner=0 --group=0 -czf "$out/$gate" drift-check
 (cd "$out" && sha256sum "$gate" >"$gate.sha256")
