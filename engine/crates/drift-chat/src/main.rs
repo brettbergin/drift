@@ -28,7 +28,33 @@ mod plan;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Turn {
+    user: String,
+    assistant: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Suggest {
+    suggest: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    path: String,
+    first: usize,
+    last: usize,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Draft {
+    #[serde(default)]
+    selections: Vec<Selection>,
+    #[serde(default)]
+    history: Vec<Turn>,
     provider: String,
     port: Option<String>,
     model: String,
@@ -74,6 +100,7 @@ struct Catalog {
 #[serde(untagged)]
 enum Input {
     Models(Catalog),
+    Suggest(Suggest),
     Chat(Draft),
 }
 
@@ -135,6 +162,60 @@ fn catalog(root: &Path, revision: &str, request: Catalog) -> Result<(), &'static
     Ok(())
 }
 
+// Only filenames are ranked. Reading a blob still requires explicit selection.
+fn suggestions<'a>(tree: &'a str, question: &str) -> Vec<&'a str> {
+    let query = question.to_lowercase();
+    let words: Vec<_> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| {
+            s.len() > 2
+                && !matches!(
+                    *s,
+                    "the"
+                        | "with"
+                        | "does"
+                        | "this"
+                        | "how"
+                        | "can"
+                        | "what"
+                        | "and"
+                        | "for"
+                        | "why"
+                )
+        })
+        .take(24)
+        .collect();
+    let mut best = Vec::new();
+    for path in tree.split_terminator('\0') {
+        if path.contains([',', '�']) || path.trim() != path || !drift_chat::allowed_path(path) {
+            continue;
+        }
+        let lower = path.to_lowercase();
+        let name = lower.rsplit('/').next().unwrap_or_default();
+        let mut score = if name.len() > 2 && query.contains(name) {
+            100
+        } else {
+            0
+        };
+        for word in &words {
+            if name.contains(word) {
+                score += 10;
+            } else if lower.contains(word) {
+                score += 2;
+            }
+        }
+        if matches!(lower.as_str(), "readme.md" | "readme" | "readme.rst") {
+            score += 1;
+        }
+        if score > 0 {
+            best.push((std::cmp::Reverse(score), path.len(), path));
+            best.sort_unstable();
+            best.truncate(5);
+        }
+    }
+    best.into_iter().map(|(_, _, p)| p).collect()
+}
+
 fn session() -> Result<(), &'static str> {
     let input: Input = serde_json::from_str(&line()?).map_err(|_| INVALID)?;
     let repo = Repo::discover(Path::new(".")).ok_or("Open a Git repository first.")?;
@@ -144,8 +225,43 @@ fn session() -> Result<(), &'static str> {
         .map_err(|_| "Make a first commit before starting.")?;
     let input = match input {
         Input::Models(request) => return catalog(root, &revision, request),
+        Input::Suggest(query) => {
+            let tree = repo
+                .git_raw(&[
+                    "--no-replace-objects",
+                    "ls-tree",
+                    "-rz",
+                    "--name-only",
+                    &revision,
+                ])
+                .map_err(|_| "Could not list tracked files.")?;
+            emit(&json!({"suggestions":suggestions(&tree,&query.suggest)}));
+            return Ok(());
+        }
         Input::Chat(input) => input,
     };
+    if !input.selections.is_empty()
+        && (input.mode != Mode::Ask
+            || input.handoff.is_some()
+            || input.selections.len() > 8
+            || input.selections.iter().map(|s| s.text.len()).sum::<usize>() > 65536)
+    {
+        return Err("Use Ask and select up to eight ranges totaling 64 KiB.");
+    }
+    if !input.history.is_empty()
+        && (input.mode != Mode::Ask
+            || input.handoff.is_some()
+            || input.history.len() > 6
+            || input
+                .history
+                .iter()
+                .map(|t| t.user.len() + t.assistant.len())
+                .sum::<usize>()
+                > 24576
+            || input.prompt.trim().is_empty())
+    {
+        return Err(INVALID);
+    }
     if input.mode == Mode::Plan {
         return plan::run(&repo, &revision, &input);
     }
@@ -164,6 +280,17 @@ fn session() -> Result<(), &'static str> {
     } else {
         input.prompt
     };
+    if !input.history.is_empty() {
+        let turns: Vec<_> = input
+            .history
+            .iter()
+            .map(|t| json!({"user":t.user,"assistant":t.assistant}))
+            .collect();
+        prompt = format!(
+            "Earlier conversation (JSON)\n{}\nCurrent question\n{prompt}",
+            Value::Array(turns)
+        );
+    }
     if let Some(hand) = &input.handoff {
         if hand["revision"] != revision || hand["scope"] != input.path {
             return Err(STALE);
@@ -215,6 +342,28 @@ fn session() -> Result<(), &'static str> {
         files.push(Context {
             path: path.to_owned(),
             text: selected,
+        });
+    }
+    // These are exact editor snapshots. Do not expand them with the working
+    // tree or the committed file, even when several share the same path.
+    for selection in input.selections {
+        let Selection {
+            path,
+            first,
+            last,
+            text,
+        } = selection;
+        if !drift_chat::allowed_path(&path)
+            || text.is_empty()
+            || text.contains('\0')
+            || first == 0
+            || last.checked_sub(first) != Some(text.lines().count() - 1)
+        {
+            return Err("Select text in a permitted project file.");
+        }
+        files.push(Context {
+            text: format!("Editor selection (may be unsaved) {path}:{first}-{last}\n{text}"),
+            path,
         });
     }
     let mut provider: Box<dyn Provider> = match input.provider.as_str() {
@@ -275,6 +424,13 @@ fn session() -> Result<(), &'static str> {
             proposed: &data,
         };
         let profile = permissions::personal().map_err(|_| ACCESS)?;
+        for file in request.files.iter().skip(1) {
+            let context = Operation {
+                path: &file.path,
+                ..operation
+            };
+            permissions::review(root, &profile, &context).map_err(|_| ACCESS)?;
+        }
         let permission = permissions::review(root, &profile, &operation).map_err(|_| ACCESS)?;
         if permission.decision() != permissions::Decision::Ask {
             return Err(ACCESS);

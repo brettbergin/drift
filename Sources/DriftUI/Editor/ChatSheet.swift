@@ -13,9 +13,19 @@ extension EditorWindowController {
         }
         if chat?.root != root {
             discardChat()
-            let current = currentTab.path ?? ""
-            let relative = current.hasPrefix(root + "/") ? String(current.dropFirst(root.count + 1)) : ""
-            let pane = ChatSheet(root: root, file: relative)
+            let pane = ChatSheet(root: root, file: "")
+            pane.currentFile = { [weak self] in
+                guard let path = self?.currentTab.path, path.hasPrefix(root + "/") else { return nil }
+                return String(path.dropFirst(root.count + 1))
+            }
+            pane.selectedCode = { [weak self, weak pane] in
+                guard let self, let pane else { return [] }
+                let doc = self.editorDocument
+                guard let info = try? doc.info() else { return [] }
+                let path = info.path == nil ? "Untitled" : pane.currentFile()
+                guard let path else { return [] }
+                return (try? ChatExcerpt.capture(doc, path: path)) ?? []
+            }
             pane.active = { [weak self] in self?.workspace?.root == root }
             pane.session = editorDocument.session
             pane.didApply = { [weak self] in self?.engineWasAskedFromOutside() }
@@ -56,7 +66,7 @@ extension EditorWindowController {
 }
 
 @MainActor
-final class ChatSheet: NSObject, NSTextFieldDelegate {
+final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     let view = NSScrollView()
     var onCollapse: () -> Void = {}
     let provider = NSPopUpButton()
@@ -69,8 +79,32 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
     private let providerIDs = ["copilot", "anthropic", "openai", "local"]
     let file = NSTextField()
     let source = NSButton(checkboxWithTitle: "Include committed source", target: nil, action: nil)
-    let prompt = NSTextField()
-    let transcript = NSTextView()
+    let prompt = NSTextView()
+    let details = NSTextView()
+    var currentFile: () -> String? = { nil }
+    var selectedCode: () -> [ChatExcerpt] = { [] }
+    private(set) var excerpts: [ChatExcerpt] = []
+    private let addCode = NSButton(title: "+ Selection", target: nil, action: nil)
+    private let attached = NSStackView()
+    private(set) var history = ChatHistory()
+    private var direct = false
+    private var pending: String?
+    private var answer = ""
+    private var payload = ""
+    private let placeholder = ComposerHint(labelWithString: "Message Drift…")
+    private var lastReply = ""
+    private var lastQuestion = ""
+    private let inspect = NSButton(title: "Details", target: nil, action: nil)
+    private let files = NSButton(title: "+ Files", target: nil, action: nil)
+    private let fileActions = NSStackView()
+    private let matches = NSPopUpButton(frame: .zero, pullsDown: true)
+    private let primary = NSButton(title: "Send", target: nil, action: nil)
+    private let cancel = NSButton(title: "Stop", target: nil, action: nil)
+    private let retry = NSButton(title: "Retry", target: nil, action: nil)
+    private let previewButton = NSButton(title: "Preview", target: nil, action: nil)
+    private let copyReply = NSButton(title: "Copy reply", target: nil, action: nil)
+    private let welcome = NSTextField(wrappingLabelWithString: "What can I help with?\n\nAsk a coding question, explore an idea or add files to discuss your project.")
+    let transcript: NSTextView = ChatTranscript()
     let status = NSTextField(labelWithString: "Choose a provider and load models. Plan works offline.")
     let root: String
     var session: EngineSession?
@@ -113,21 +147,61 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
         file.stringValue = path
         file.placeholderString = "Tracked paths, separated by commas"
         file.setAccessibilityLabel("Repository file")
-        prompt.placeholderString = "Ask a question about this project"
-        prompt.setAccessibilityLabel("Question")
-        prompt.target = self
-        prompt.action = #selector(preview)
-        transcript.isEditable = false
-        transcript.isRichText = false
-        transcript.isSelectable = true
-        transcript.isVerticallyResizable = true
-        transcript.autoresizingMask = [.width]
-        transcript.textContainer?.widthTracksTextView = true
-        transcript.textContainerInset = NSSize(width: 10, height: 10)
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.documentView = transcript
-        scroll.borderType = .bezelBorder
+        func textArea(_ text: NSTextView, editable: Bool) -> NSScrollView {
+            text.isEditable = editable
+            text.isRichText = false
+            text.isSelectable = true
+            text.isVerticallyResizable = true
+            text.autoresizingMask = [.width]
+            text.textContainer?.widthTracksTextView = true
+            text.textContainerInset = NSSize(width: 8, height: 9)
+            text.font = .systemFont(ofSize: 13)
+            text.isAutomaticQuoteSubstitutionEnabled = false
+            text.isAutomaticDashSubstitutionEnabled = false
+            text.isAutomaticTextReplacementEnabled = false
+            let scroll = NSScrollView()
+            scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = true
+            scroll.scrollerStyle = .overlay
+            scroll.documentView = text
+            scroll.wantsLayer = true
+            scroll.layer?.cornerRadius = 9
+            return scroll
+        }
+        let scroll = textArea(transcript, editable: false)
+        let composer = textArea(prompt, editable: true)
+        let inspector = textArea(details, editable: false)
+        details.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        details.setAccessibilityLabel("Request details")
+        inspector.isHidden = true
+        inspector.heightAnchor.constraint(equalToConstant: 132).isActive = true
+        composer.heightAnchor.constraint(equalToConstant: 74).isActive = true
+        prompt.setAccessibilityLabel("Message Drift. Return to send, Shift Return for a new line.")
+        prompt.delegate = self
+        placeholder.translatesAutoresizingMaskIntoConstraints = false
+        placeholder.textColor = .placeholderTextColor
+        composer.addSubview(placeholder)
+        NSLayoutConstraint.activate([
+            placeholder.leadingAnchor.constraint(equalTo: composer.leadingAnchor, constant: 12),
+            placeholder.topAnchor.constraint(equalTo: composer.topAnchor, constant: 9)
+        ])
+        transcript.setAccessibilityLabel("Conversation")
+        welcome.translatesAutoresizingMaskIntoConstraints = false
+        welcome.textColor = .secondaryLabelColor
+        welcome.alignment = .center
+        welcome.font = .systemFont(ofSize: 13, weight: .medium)
+        scroll.addSubview(welcome)
+        NSLayoutConstraint.activate([
+            welcome.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+            welcome.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+            welcome.widthAnchor.constraint(equalTo: scroll.widthAnchor, constant: -44)
+        ])
+        model.target = self
+        model.action = #selector(changeModel)
+        mode.target = self
+        mode.action = #selector(modeChanged)
+        source.target = self
+        source.action = #selector(updateAction)
         let heading = NSTextField(labelWithString: "Ask Drift")
         heading.font = .boldSystemFont(ofSize: 14)
         let dismiss = NSButton(title: "Hide", target: self, action: #selector(close))
@@ -135,7 +209,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
         let reset = NSButton(title: "New Chat", target: self, action: #selector(clear))
         reset.toolTip = "Stop this request and clear the conversation and file selection"
         let title = NSStackView(views: [heading, NSView(), reset, dismiss])
-        let folder = NSTextField(labelWithString: root)
+        let folder = NSTextField(labelWithString: URL(fileURLWithPath: root).lastPathComponent)
         folder.toolTip = root
         folder.lineBreakMode = .byTruncatingMiddle
         folder.font = .systemFont(ofSize: 11)
@@ -144,11 +218,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
         status.maximumNumberOfLines = 3
         status.font = .systemFont(ofSize: 12)
         status.textColor = .secondaryLabelColor
-        for field in [folder, file, prompt, selection, status] {
+        for field in [folder, file, selection, status] {
             field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         }
-        for field in [file, prompt, selection, port] {
+        for field in [file, selection, port] {
             field.usesSingleLineMode = true
             field.delegate = self
         }
@@ -160,21 +234,49 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
         let server = NSStackView(views: [model, portLabel, port])
         port.isHidden = true
         portLabel.isHidden = true
-        let paths = NSStackView(views: [source, NSView(), referenceButton])
-        sendButton.target = self
-        sendButton.action = #selector(send)
-        referenceButton.target = self
-        referenceButton.action = #selector(showReference)
-        let controls = NSStackView(views: [
-            NSButton(title: "Stop", target: self, action: #selector(stop)),
-            NSButton(title: "Retry", target: self, action: #selector(preview)), NSView(),
-            NSButton(title: "Preview", target: self, action: #selector(preview)), sendButton
-        ])
-        controls.spacing = 4
-        for case let button as NSButton in controls.arrangedSubviews { button.controlSize = .small }
+        attached.orientation = .vertical
+        attached.alignment = .leading
+        attached.spacing = 3
+        attached.isHidden = true
+        addCode.target = self
+        addCode.action = #selector(addSelection)
+        addCode.toolTip = "Attach highlighted code from the editor, including unsaved changes"
+        let paths = NSStackView(views: [files, addCode, NSView(), copyReply, inspect])
+        fileActions.addArrangedSubview(source)
+        fileActions.addArrangedSubview(NSView())
+        fileActions.addArrangedSubview(referenceButton)
+        let current = NSButton(title: "Current file", target: self, action: #selector(addCurrent))
+        let suggest = NSButton(title: "Suggest", target: self, action: #selector(suggestFiles))
+        suggest.toolTip = "Find committed filenames related to your question locally"
+        matches.target = self
+        matches.action = #selector(chooseMatch)
+        matches.isHidden = true
+        matches.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let choices = NSStackView(views: [current, suggest, NSView(), matches])
+        for (button, action) in [
+            (sendButton, #selector(send)), (primary, #selector(submit)), (cancel, #selector(stop)),
+            (retry, #selector(restore)), (previewButton, #selector(preview)), (files, #selector(toggleFiles)),
+            (inspect, #selector(toggleInspector)), (referenceButton, #selector(showReference)),
+            (copyReply, #selector(copyAnswer))
+        ] {
+            button.target = self
+            button.action = action
+        }
+        primary.bezelColor = .controlAccentColor
+        sendButton.bezelColor = .controlAccentColor
+        let hint = NSTextField(labelWithString: "⇧ Return for a new line")
+        hint.font = .systemFont(ofSize: 11)
+        hint.textColor = .secondaryLabelColor
+        hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        hint.lineBreakMode = .byTruncatingTail
+        let controls = NSStackView(views: [hint, NSView(), retry, previewButton, primary, cancel, sendButton])
+        for group in [controls, paths, choices, fileActions, title] {
+            group.spacing = 4
+            for case let button as NSButton in group.arrangedSubviews { button.controlSize = .small }
+        }
         selection.placeholderString = "Hunks or whole files, e.g. 1 3 F2"
         selection.setAccessibilityLabel("Hunks or file IDs to check")
-        let stack = NSStackView(views: [title, folder, row, server, file, paths, scroll, status, prompt, selection, controls])
+        let stack = NSStackView(views: [title, folder, row, server, scroll, paths, attached, choices, file, fileActions, inspector, status, composer, selection, controls])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
@@ -196,26 +298,178 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
             child.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
         }
         referenceButton.isEnabled = false
+        fileChoices = choices
+        showFiles(!path.isEmpty)
         idle()
+    }
+
+    private var fileChoices = NSStackView()
+
+    private var plain: Bool {
+        mode.indexOfSelectedItem == 0 && excerpts.isEmpty && file.stringValue.isEmpty && source.state == .off && handoff == nil
+    }
+
+    @objc private func updateAction() {
+        placeholder.isHidden = !prompt.string.isEmpty || !prompt.isEditable
+        addCode.isHidden = mode.indexOfSelectedItem != 0 || handoff != nil
+        addCode.isEnabled = exchange == nil
+        for case let button as NSButton in attached.arrangedSubviews { button.isEnabled = exchange == nil }
+        primary.title = plain ? "Send" : mode.indexOfSelectedItem == 1 ? "Plan" : "Review"
+        previewButton.isHidden = !plain || exchange != nil
+        retry.isHidden = lastQuestion.isEmpty || !prompt.string.isEmpty || exchange != nil
+        copyReply.isHidden = lastReply.isEmpty
+        inspect.isHidden = payload.isEmpty
+        files.title = file.isHidden ? "+ Files" : file.stringValue.isEmpty ? "Done" : "Remove files"
+        welcome.isHidden = !transcript.string.isEmpty || transcript.isEditable
+    }
+
+    private func busy(_ running: Bool) {
+        for field: NSControl in [file, provider, mode, reload, port, source, files] { field.isEnabled = !running }
+        fileChoices.isHidden = running || file.isHidden
+        mode.isEnabled = !running && excerpts.isEmpty
+        prompt.isEditable = !running
+        model.isEnabled = !running && model.numberOfItems > 1
+        primary.isHidden = running
+        cancel.isHidden = !running
+        sendButton.isHidden = !running
+        updateAction()
     }
 
     private func idle() {
         exchange = nil
+        direct = false
+        if let pending { prompt.string = pending }
+        pending = nil
+        answer = ""
         buffers = nil
         selection.isHidden = true
         selection.stringValue = ""
         transcript.isEditable = false
         sendButton.title = "Send"
         sendButton.isEnabled = false
-        for field: NSControl in [file, prompt, provider, mode, reload, port, source] { field.isEnabled = true }
-        model.isEnabled = model.numberOfItems > 1
+        busy(false)
     }
 
-    private func append(_ text: String) {
-        transcript.textStorage?.append(NSAttributedString(string: text, attributes: [
-            .foregroundColor: NSColor.textColor, .font: NSFont.systemFont(ofSize: 13)
-        ]))
+    private func append(_ text: String, heading: Bool = false, user: Bool = false) {
+        welcome.isHidden = true
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 3
+        style.tailIndent = user ? -6 : 0
+        style.paragraphSpacingBefore = heading ? 10 : 2
+        style.alignment = user ? .right : .left
+        var attributes: [NSAttributedString.Key: Any] = [
+            .foregroundColor: heading ? NSColor.controlAccentColor : NSColor.textColor,
+            .font: NSFont.systemFont(ofSize: heading ? 12 : 13, weight: heading ? .semibold : .regular),
+            .paragraphStyle: style
+        ]
+        if user && !heading { attributes[ChatTranscript.question] = true }
+        transcript.textStorage?.append(NSAttributedString(string: text, attributes: attributes))
         transcript.scrollToEndOfDocument(nil)
+    }
+
+    private func showFiles(_ visible: Bool) {
+        file.isHidden = !visible
+        fileActions.isHidden = !visible
+        fileChoices.isHidden = !visible
+        updateAction()
+    }
+
+    @objc private func toggleFiles() {
+        if !file.isHidden {
+            referenceButton.isEnabled = false
+            file.stringValue = ""
+            source.state = .off
+            matches.isHidden = true
+        }
+        showFiles(file.isHidden)
+    }
+
+    @objc func addSelection() {
+        guard active(), exchange == nil else { return }
+        let batch = selectedCode()
+        guard !batch.isEmpty else {
+            status.stringValue = "Highlight code in a project tab, then choose + Selection."
+            return
+        }
+        let combined = excerpts + batch.filter { !excerpts.contains($0) }
+        guard combined.count <= 8, combined.reduce(0, { $0 + $1.text.utf8.count }) <= 65536 else {
+            status.stringValue = "Choose at most eight ranges totaling 64 KiB."
+            return
+        }
+        excerpts = combined
+        displayExcerpts()
+        status.stringValue = "Selected text includes unsaved changes. Review before sending."
+        focus()
+    }
+
+    private func displayExcerpts() {
+        for child in attached.arrangedSubviews { child.removeFromSuperview() }
+        for (index, excerpt) in excerpts.enumerated() {
+            let remove = NSButton(title: "×  " + excerpt.label, target: self, action: #selector(removeExcerpt(_:)))
+            remove.toolTip = "Remove \(excerpt.label)"
+            remove.tag = index
+            remove.controlSize = .small
+            remove.cell?.lineBreakMode = .byTruncatingMiddle
+            remove.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            attached.addArrangedSubview(remove)
+            remove.widthAnchor.constraint(lessThanOrEqualTo: attached.widthAnchor).isActive = true
+        }
+        attached.isHidden = excerpts.isEmpty
+        mode.isEnabled = exchange == nil && excerpts.isEmpty
+        updateAction()
+    }
+
+    @objc private func removeExcerpt(_ sender: NSButton) {
+        guard exchange == nil, excerpts.indices.contains(sender.tag) else { return }
+        excerpts.remove(at: sender.tag)
+        displayExcerpts()
+        status.stringValue = "Selection removed."
+    }
+
+    func attach(_ path: String) {
+        var list = file.stringValue.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !path.isEmpty, !path.contains(","), path == path.trimmingCharacters(in: .whitespacesAndNewlines),
+              path.rangeOfCharacter(from: .controlCharacters) == nil, list.count < 8, !list.contains(path) else {
+            status.stringValue = "Choose up to eight distinct tracked paths without commas."
+            return
+        }
+        list.append(path)
+        file.stringValue = list.joined(separator: ", ")
+        showFiles(true)
+        status.stringValue = "Review before sending. Source stays local unless checked."
+    }
+
+    @objc private func addCurrent() {
+        guard let path = currentFile() else { status.stringValue = "Open a file in this project first."; return }
+        attach(path)
+    }
+
+    @objc private func chooseMatch() {
+        if matches.indexOfSelectedItem > 0, let path = matches.titleOfSelectedItem { attach(path) }
+    }
+
+    @objc private func suggestFiles() {
+        guard exchange == nil, active() else { return }
+        let run = ChatExchange()
+        exchange = run
+        busy(true)
+        status.stringValue = "Finding related filenames locally…"
+        do {
+            try run.start(helper: helper, root: root, draft: ["suggest": prompt.string]) { [weak self, weak run] value in
+                guard let self, let run, self.exchange === run else { return }
+                guard self.active() else { self.clear(); return }
+                self.idle()
+                let paths = value["suggestions"] as? [String] ?? []
+                self.matches.removeAllItems()
+                self.matches.addItems(withTitles: ["Matches"] + paths)
+                self.matches.isHidden = paths.isEmpty
+                self.status.stringValue = value["error"] as? String ?? (paths.isEmpty
+                    ? "No matches. Try a filename in your question." : "Choose a file from Matches to attach it.")
+            }
+        } catch {
+            idle()
+            status.stringValue = "The chat helper is unavailable."
+        }
     }
 
     func setModels(_ ids: [String]) {
@@ -224,13 +478,17 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
         model.addItem(withTitle: "Select model")
         model.addItems(withTitles: ids)
         if let previous, ids.contains(previous) { model.selectItem(withTitle: previous) }
+        if previous != selectedModel { forget() }
         model.isEnabled = !ids.isEmpty
         reload.title = ids.isEmpty ? "Load Models" : "Refresh"
     }
 
     func controlTextDidChange(_ notification: Notification) {
+        updateAction()
+        if notification.object as? NSTextField === file { referenceButton.isEnabled = false }
         guard notification.object as? NSTextField === port else { return }
         stop(nil)
+        forget()
         setModels([])
         status.stringValue = "Load models from the new local port."
     }
@@ -242,8 +500,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
         if service == "local" { request["port"] = port.stringValue }
         let run = ChatExchange()
         exchange = run
-        model.isEnabled = false
-        reload.isEnabled = false
+        busy(true)
         status.stringValue = "Loading available models..."
         do {
             try run.start(helper: helper, root: root, draft: request) { [weak self, weak run] value in
@@ -262,11 +519,18 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
         }
     }
 
-    @objc func preview() {
-        stop(nil)
+    @objc func submit() { begin(directly: plain) }
+    @objc func preview() { begin(directly: false) }
+
+    private func begin(directly: Bool) {
+        guard exchange == nil else { return }
+        guard !prompt.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            status.stringValue = "Type a message to get started."
+            return
+        }
         guard active() else { status.stringValue = "Workspace changed. Reopen Ask Drift."; return }
         guard mode.titleOfSelectedItem == "Plan" || selectedModel != nil else {
-            status.stringValue = model.isEnabled ? "Select a model before previewing." : "Load models and choose one before previewing."
+            status.stringValue = model.isEnabled ? "Select a model to start chatting." : "Load models and choose one to start chatting."
             return
         }
         if mode.titleOfSelectedItem == "Edit" || mode.titleOfSelectedItem == "Agent" {
@@ -284,7 +548,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
         var draft: [String: Any] = [
             "provider": service,
             "mode": mode.titleOfSelectedItem?.lowercased() ?? "ask", "model": selectedModel ?? "", "path": file.stringValue,
-            "include_source": source.state == .on, "prompt": prompt.stringValue
+            "include_source": source.state == .on, "prompt": prompt.string
         ]
         if service == "local" { draft["port"] = port.stringValue }
         if mode.titleOfSelectedItem == "Plan" {
@@ -292,8 +556,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
         } else if let handoff {
             draft["handoff"] = handoff
         }
-        status.stringValue = "Reading local policy..."
-        for field: NSControl in [file, prompt, provider, mode, model, reload, port, source] { field.isEnabled = false }
+        if mode.indexOfSelectedItem == 0, handoff == nil { draft["history"] = history.turns }
+        if !excerpts.isEmpty { draft["selections"] = excerpts.map(\.fields) }
+        direct = directly && plain
+        status.stringValue = "Checking project permissions…"
+        busy(true)
         do {
             try run.start(helper: helper, root: root, draft: draft) { [weak self, weak run] value in
                 guard let self, let run, self.exchange === run else { return }
@@ -307,6 +574,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
     }
 
     func receive(_ value: [String: Any]) {
+        welcome.isHidden = true
         if let review = value["review"] as? String {
             if mode.titleOfSelectedItem == "Agent" { append("\n" + review + "\n") }
             else { transcript.string = review }
@@ -344,27 +612,49 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
             handoff = value
             transcript.string = text
             mode.selectItem(withTitle: "Ask")
-            prompt.stringValue = "Review the approved plan."
+            prompt.string = "Review the approved plan."
             source.state = .off
             status.stringValue = "Plan approved locally. Preview again before sharing."
             idle()
         } else if let preview = value["preview"] as? String {
             selection.isHidden = true
             sendButton.title = "Send"
-            append("\n\(preview)\n")
+            payload = preview
+            details.string = preview
+            details.scrollToBeginningOfDocument(nil)
+            inspect.isHidden = false
+            inspect.title = "Details"
             reference = value["reference"] as? String ?? ""
             location = "\(value["path"] as? String ?? "") @ \(value["revision"] as? String ?? "")"
             referenceButton.isEnabled = !(value["path"] as? String ?? "").isEmpty
-            status.stringValue = "Review above. Send shares this turn with \(provider.titleOfSelectedItem ?? "")."
             sendButton.isEnabled = true
+            if direct && plain && value["path"] as? String == "" {
+                direct = false
+                send()
+            } else {
+                details.enclosingScrollView?.isHidden = false
+                status.stringValue = "Review the request. Send shares it with \(provider.titleOfSelectedItem ?? "")."
+            }
         } else if let error = value["error"] as? String {
-            append("\n" + error + "\n")
+            if pending != nil { append("\nReply interrupted", heading: true) }
             status.stringValue = error
             idle()
         } else if let event = value["event"] as? [String: Any], let text = event["text"] as? String {
+            answer += text
             append(text)
         } else if value["event"] as? String == "done" {
-            status.stringValue = "Finished. Only the next preview is sent on a new turn."
+            if let pending {
+                if plain { history.remember(user: pending, assistant: answer) }
+                (transcript as? ChatTranscript)?.styleCode(in: answer)
+                lastReply = answer
+                lastQuestion = pending
+                self.pending = nil
+                excerpts.removeAll()
+                displayExcerpts()
+                prompt.string = ""
+                handoff = nil
+            }
+            status.stringValue = history.turns.isEmpty ? "Ready for your next question." : "Included in your next Ask message • \(history.turns.count) recent turns"
             idle()
         }
     }
@@ -390,11 +680,21 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
             return
         }
         status.stringValue = "Waiting for \(provider.titleOfSelectedItem ?? "")..."
-        append("\n")
+        details.enclosingScrollView?.isHidden = true
+        if mode.indexOfSelectedItem == 0 {
+            pending = prompt.string
+            append(transcript.string.isEmpty ? "You\n" : "\n\nYou\n", heading: true, user: true)
+            let references = excerpts.map(\.label).joined(separator: ", ")
+            append((references.isEmpty ? "" : references + "\n") + prompt.string + "\n", user: true)
+            prompt.string = ""
+            updateAction()
+            append("Drift  ·  \(selectedModel ?? "")\n", heading: true)
+        }
         exchange?.send()
     }
 
     @objc func stop(_ sender: Any?) {
+        if pending != nil { append("\nStopped", heading: true) }
         exchange?.stop()
         idle()
         status.stringValue = "Stopped."
@@ -416,21 +716,85 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
         file.stringValue = ""
         stop(nil)
         handoff = nil
-        prompt.stringValue = ""
+        prompt.string = ""
         reference = ""
         location = ""
         referenceButton.isEnabled = false
         source.state = .off
         transcript.string = ""
-        status.stringValue = "Cleared."
+        excerpts.removeAll()
+        displayExcerpts()
+        forget()
+        showFiles(false)
+        status.stringValue = "New chat • No files attached."
+        focus()
+    }
+
+    private func forget() {
+        referenceButton.isEnabled = false
+        reference = ""
+        location = ""
+        history = ChatHistory()
+        lastReply = ""
+        lastQuestion = ""
+        payload = ""
+        details.string = ""
+        details.enclosingScrollView?.isHidden = true
+        matches.removeAllItems()
+        matches.isHidden = true
+        updateAction()
+    }
+
+    @objc private func changeModel() {
+        forget()
+        status.stringValue = "Previous messages stay local. Review any attachments."
+    }
+
+    @objc private func modeChanged() {
+        if mode.indexOfSelectedItem != 0 { showFiles(true) }
+        updateAction()
+    }
+
+    @objc private func restore() {
+        prompt.string = lastQuestion
+        updateAction()
+        focus()
+    }
+
+    @objc private func copyAnswer() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lastReply, forType: .string)
+        status.stringValue = "Reply copied."
+    }
+
+    @objc private func toggleInspector() {
+        guard let scroll = details.enclosingScrollView else { return }
+        let hide = !scroll.isHidden && details.string == payload
+        details.string = payload
+        scroll.isHidden = hide
     }
 
     @objc private func showReference() {
-        append("\nSnapshot · \(location)\n\(reference)\n")
+        details.string = "Snapshot · \(location)\n\(reference)"
+        details.scrollToBeginningOfDocument(nil)
+        details.enclosingScrollView?.isHidden = false
+    }
+
+    func textDidChange(_ notification: Notification) {
+        matches.isHidden = true
+        updateAction()
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(NSResponder.cancelOperation(_:)) { onCollapse(); return true }
+        guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+        if NSApp.currentEvent?.modifierFlags.contains(.shift) == true { return false }
+        submit()
+        return true
     }
 
     func focus() {
-        if prompt.isEnabled { view.window?.makeFirstResponder(prompt) }
+        if prompt.isEditable { view.window?.makeFirstResponder(prompt) }
         else if !selection.isHidden && selection.isEnabled { view.window?.makeFirstResponder(selection) }
         else { view.window?.makeFirstResponder(transcript) }
     }
@@ -442,4 +806,52 @@ final class ChatSheet: NSObject, NSTextFieldDelegate {
     }
 
     @objc private func close() { onCollapse() }
+}
+
+/// Paint behind native, selectable text. Resizing the dock reflows the bubbles.
+private final class ChatTranscript: NSTextView {
+    static let question = NSAttributedString.Key("DriftQuestion")
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let storage = textStorage, let layout = layoutManager, let container = textContainer else { return }
+        let origin = textContainerOrigin
+        let visible = layout.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: container)
+        let range = layout.characterRange(forGlyphRange: visible, actualGlyphRange: nil)
+        storage.enumerateAttribute(Self.question, in: range) { value, part, _ in
+            guard value != nil else { return }
+            var full = NSRange()
+            _ = storage.attribute(Self.question, at: part.location, effectiveRange: &full)
+            let glyphs = layout.glyphRange(forCharacterRange: full, actualCharacterRange: nil)
+            let bounds = layout.boundingRect(forGlyphRange: glyphs, in: container)
+                .offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -8, dy: -4)
+            NSColor.controlAccentColor.withAlphaComponent(0.16).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
+        }
+    }
+
+    func styleCode(in answer: String) {
+        guard let storage = textStorage else { return }
+        let length = answer.utf16.count
+        guard length <= storage.length else { return }
+        let start = storage.length - length
+        var fenced = false
+        storage.beginEditing()
+        defer { storage.endEditing() }
+        var index = start
+        for line in answer.components(separatedBy: "\n") {
+            let fence = line.trimmingCharacters(in: .whitespaces).hasPrefix("```")
+            if fenced || fence {
+                storage.addAttributes([.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+                                       .backgroundColor: NSColor.quaternaryLabelColor],
+                                      range: NSRange(location: index, length: line.utf16.count))
+            }
+            if fence { fenced.toggle() }
+            index += line.utf16.count + 1
+        }
+    }
+}
+
+private final class ComposerHint: NSTextField {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
