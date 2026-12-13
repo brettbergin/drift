@@ -512,11 +512,18 @@ fn what_is_looked_for_can_be_asked() {
             "python",
             "ruby",
             "rust",
+            "swift",
             "tsx",
             "typescript"
         ]
     );
-    let python = &languages[3];
+    let language = |name: &str| {
+        languages
+            .iter()
+            .find(|v| v["pack"] == name)
+            .expect("listed pack")
+    };
+    let python = language("python");
     assert_eq!(python["family"], "python");
     let sinks: Vec<&str> = python["sinks"]
         .as_array()
@@ -542,9 +549,9 @@ fn what_is_looked_for_can_be_asked() {
         (&flask["kind"], &flask["framework"]),
         (&json!("request"), &json!("flask"))
     );
-    assert_eq!(languages[7]["family"], "javascript");
-    assert_eq!(languages[4]["family"], "ruby");
-    assert_eq!(languages[5]["family"], "rust");
+    assert_eq!(language("typescript")["family"], "javascript");
+    assert_eq!(language("ruby")["family"], "ruby");
+    assert_eq!(language("rust")["family"], "rust");
 }
 
 #[test]
@@ -577,7 +584,12 @@ fn rules_a_folder_switches_off_are_listed_with_their_language_and_kind() {
         "each language that has it, inherited or not"
     );
     // And a rule switched off is not one in force.
-    let python = &catalog["languages"][3];
+    let python = catalog["languages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["pack"] == "python")
+        .expect("Python");
     assert!(
         !python["sinks"]
             .as_array()

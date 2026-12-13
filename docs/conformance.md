@@ -86,3 +86,18 @@ The Rust fixture identifies environment reads by a crate path and
 a use alias, with a separate alias for a harmless helper. A call
 through a trait object with a matching method name remains uncertain.
 This check does not specialize generics or expand macros.
+
+## Swift
+
+The Swift pack recognizes reads of the Foundation process environment,
+including an explicit module prefix, a direct type alias, and a read
+inside an extension. A local type or parameter named ProcessInfo
+shadows the imported name. A protocol receiver with matching members
+is uncertain. The pack uses the existing Swift grammar. A dictionary
+subscript does not count as a function call. A secure write follows
+the local parameter name after an external label.
+
+These controls cover same-file declarations and direct reads. They
+do not resolve aliases exported by other modules, chained type aliases,
+conditional compilation, or the concrete type behind a protocol.
+An environment table alone does not cover other capabilities.

@@ -517,7 +517,7 @@ each told by a lookup and never by a list of names drift keeps:
 |---|---|---|
 | `encoding` | Is of a language drift reads, and is not UTF-8: one Latin-1 byte in a comment is enough. | A pack detects it (`[detect]` in its `language.toml`: its name, or for a name with no extension its `#!` line), the pack has a catalog (`flow.toml`), and its bytes are not UTF-8. |
 | `size` | Is of a language drift reads, and is over 2 MB: taken to be made by a program, not written. | The same, and its length. |
-| `language` | Is of a language drift has no table of effects for: Shell, C and Swift today. Under a requirement over a capability nothing can be held there. | A pack detects it, the pack says which of its files are tests (`[tests]`: its files are a program, where a pack of data or markup says no such thing), and it has no `effects.toml` (or no catalog at all). |
+| `language` | Is of a language drift has no table of effects for: Shell and C today. Under a requirement over a capability nothing can be held there. | A pack detects it, the pack says which of its files are tests (`[tests]`: its files are a program, where a pack of data or markup says no such thing), and it has no `effects.toml` (or no catalog at all). |
 | `unknown` | Is text of no language a pack knows: Java, PHP, Kotlin, C#, a `.vue` component, a script with no extension and no `#!` line. | No pack detects it, and there is no NUL in its first 8000 bytes, which is how git tells text from a binary. |
 
 What is none of these is not counted, by the same lookups: a file a

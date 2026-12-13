@@ -564,7 +564,10 @@ impl EffectSite {
 /// a file only where it names a door whose mention is the effect.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Use {
-    /// The chain as written, without space.
+    /// Whether the receiver is ambiguous even though its members match.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uncertain: bool,
+    /// The chain without space, expanded for a resolved type alias.
     pub written: String,
     /// All of it, as bytes of the file.
     pub bytes: Range<usize>,
@@ -1568,7 +1571,7 @@ impl Doors {
             let Some(mut hit) = self.mention(used, written.imports, Some(written)) else {
                 continue;
             };
-            if hit.door.unsure {
+            if hit.door.unsure || used.uncertain {
                 hit.sure = false;
             }
             if hit.name == "ENV"
@@ -1884,6 +1887,7 @@ pub(crate) fn uses(
             },
         );
         let used = Use {
+            uncertain: false,
             written,
             bytes,
             put,

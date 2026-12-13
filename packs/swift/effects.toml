@@ -1,0 +1,6 @@
+# Foundation's process environment dictionary.
+[[door]]
+effect = "env"
+module = ""
+names = ["Foundation.ProcessInfo.processInfo.environment"]
+uses = true

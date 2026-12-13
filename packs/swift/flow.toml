@@ -1,0 +1,20 @@
+coverage = ["config"]
+
+# Free functions and methods, including declarations in extensions.
+functions = '''
+(function_declaration name: (simple_identifier) @name) @function @local
+(lambda_literal) @function
+'''
+
+calls = '''
+(call_expression . (_) @callee (call_suffix (value_arguments "("))) @call
+'''
+
+spaces = '''
+(class_declaration name: (_) @name) @space @type
+'''
+
+# The environment is a property even when immediately subscripted.
+uses = '''
+(navigation_expression) @use
+'''

@@ -92,6 +92,7 @@ mod sealed;
 mod secure;
 mod shape;
 mod summary;
+mod swift;
 mod unclaimed;
 mod unconfirmed;
 mod unread;
