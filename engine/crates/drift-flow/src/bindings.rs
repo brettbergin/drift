@@ -161,3 +161,108 @@ pub(crate) fn native(syntax: &Syntax, text: &Rope, calls: &[Call]) -> Bindings {
     }
     resolve(&rules, calls)
 }
+
+/// PHP imports can rename a function for the current namespace. Method
+/// dispatch through a variable does not establish a free function call.
+pub(crate) fn php(syntax: &Syntax, text: &Rope, calls: &[Call]) -> Bindings {
+    let Some(tree) = syntax.tree() else {
+        return Bindings::new();
+    };
+    let source = |bytes| text.slice_to_string(bytes);
+    let mut rules = Vec::new();
+    let mut cursor = tree.walk();
+    let mut namespace = tree.root_node().byte_range();
+    let mut explicit = Bindings::new();
+    'walk: loop {
+        let node = cursor.node();
+        let field = |key: &str| {
+            node.child_by_field_name(key)
+                .map(|n| source(n.byte_range()))
+        };
+        match node.kind() {
+            "namespace_definition" => {
+                namespace = node.byte_range();
+                if node.child_by_field_name("body").is_none() {
+                    let mut next = node.next_named_sibling();
+                    while let Some(sibling) = next {
+                        if sibling.kind() == "namespace_definition" {
+                            break;
+                        }
+                        next = sibling.next_named_sibling();
+                    }
+                    namespace.end = next.map_or(tree.root_node().end_byte(), |s| s.start_byte());
+                }
+            }
+            "namespace_use_clause"
+                if source(node.byte_range())
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("function")) =>
+            {
+                if let Some(imported) = node.named_child(0) {
+                    let path = source(imported.byte_range());
+                    let name = field("alias")
+                        .unwrap_or_else(|| path.rsplit('\\').next().unwrap_or("").to_owned());
+                    let meaning = if path.trim_start_matches('\\').eq_ignore_ascii_case("getenv") {
+                        Binding::Direct("getenv".into())
+                    } else {
+                        Binding::Local
+                    };
+                    rules.push(Rule {
+                        scope: namespace.clone(),
+                        name,
+                        meaning,
+                    });
+                }
+            }
+            "function_definition"
+                if field("name").is_some_and(|s| s.eq_ignore_ascii_case("getenv")) =>
+            {
+                rules.push(Rule {
+                    scope: namespace.clone(),
+                    name: "getenv".into(),
+                    meaning: Binding::Local,
+                });
+            }
+            "function_call_expression"
+                if field("function").is_some_and(|s| s.eq_ignore_ascii_case("\\getenv")) =>
+            {
+                explicit.insert(node.start_byte(), Binding::Direct("getenv".into()));
+            }
+            "assignment_expression"
+                if field("right")
+                    .is_some_and(|s| matches!(s.as_str(), "'getenv'" | "\"getenv\"")) =>
+            {
+                if let Some(name) = field("left")
+                    && let Some(block) = node.parent().and_then(|p| p.parent())
+                {
+                    rules.push(Rule {
+                        scope: node.end_byte()..block.end_byte(),
+                        name,
+                        meaning: Binding::Possible("getenv".into()),
+                    });
+                }
+            }
+            "member_call_expression" | "scoped_call_expression"
+                if field("name").is_some_and(|s| s.eq_ignore_ascii_case("getenv")) =>
+            {
+                explicit.insert(node.start_byte(), Binding::Local);
+            }
+            _ => {}
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                continue 'walk;
+            }
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+        }
+    }
+    let mut result = resolve(&rules, calls);
+    result.extend(explicit);
+    result
+}

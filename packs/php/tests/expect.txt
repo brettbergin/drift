@@ -1,0 +1,9 @@
+keyword: <?php
+comment: // Read a value once.
+keyword: function
+function: greeting
+variable: $name
+keyword: if
+keyword: return
+string: 'hello'
+number: 42

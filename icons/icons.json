@@ -2350,6 +2350,7 @@
   "make": "makefile",
   "markdown": "markdown",
   "markdown_inline": "markdown",
+  "php": "php",
   "python": "python",
   "ruby": "ruby",
   "rust": "rust",

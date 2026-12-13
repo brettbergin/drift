@@ -1141,10 +1141,15 @@ impl Reader {
 
     /// Where the names of `text` are.
     fn layout(&self, syntax: &Syntax, text: &Rope, calls: &[Call], imports: &[Import]) -> Layout {
-        let mut layout = Layout::default();
-        if matches!(syntax.language().name(), "c" | "cpp") {
-            layout.bindings = crate::bindings::native(syntax, text, calls);
-        }
+        let bindings = match syntax.language().name() {
+            "c" | "cpp" => crate::bindings::native(syntax, text, calls),
+            "php" => crate::bindings::php(syntax, text, calls),
+            _ => Default::default(),
+        };
+        let mut layout = Layout {
+            bindings,
+            ..Layout::default()
+        };
         if let Some(spaces) = &self.spaces {
             for matched in syntax.find(&spaces.pattern, text) {
                 if let Some(package) = spaces.package.and_then(|package| matched.get(package)) {

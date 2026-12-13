@@ -483,6 +483,10 @@ pub(crate) fn parameters(
         {
             return names(labels).last().map(str::to_string);
         }
+        if family == "php" {
+            let (_, tail) = piece.split_once('$')?;
+            return names(tail).next().map(|name| format!("${name}"));
+        }
         if matches!(family, "c" | "cpp") {
             let declarator = piece.split('=').next()?;
             if declarator.contains(['(', '[']) {

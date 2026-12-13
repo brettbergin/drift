@@ -511,6 +511,7 @@ fn what_is_looked_for_can_be_asked() {
             "cpp",
             "go",
             "javascript",
+            "php",
             "python",
             "ruby",
             "rust",

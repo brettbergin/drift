@@ -1,0 +1,18 @@
+coverage = ["config"]
+
+functions = '''
+(function_definition name: (name) @name) @function
+(method_declaration name: (name) @name) @function
+(anonymous_function) @function
+(arrow_function) @function
+'''
+
+calls = '''
+(function_call_expression function: (_) @callee) @call
+(member_call_expression name: (_) @callee) @call
+(scoped_call_expression name: (_) @callee) @call
+'''
+
+spaces = '''
+(class_declaration name: (name) @name) @space @type
+'''

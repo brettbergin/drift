@@ -195,11 +195,12 @@ by = "value"
                 secure.commit("touch file");
                 let ci = secure.check(&["check", "--commit", "HEAD", "--json"]);
                 let location = evidence["locations"].as_array().unwrap().last().unwrap();
-                let expected = broken
-                    .lines()
-                    .position(|s| s.contains("persist(row)"))
-                    .unwrap()
-                    + 1;
+                let write = if self.ext == "php" {
+                    "persist($row)"
+                } else {
+                    "persist(row)"
+                };
+                let expected = broken.lines().position(|s| s.contains(write)).unwrap() + 1;
                 if ci.code == 1
                     && ci.json()["breaks"][0]["evidence"] == *evidence
                     && location["file"] == file
@@ -337,7 +338,7 @@ fn languages() -> Vec<Language> {
             header: "<?php\n",
             function: "function NAME($row) { return EXPR; }\n",
             env: "getenv($row)",
-            shadow: "",
+            shadow: "<?php\nnamespace Mock;\nfunction getenv($key) { return $key; }\nfunction load($key) { return getenv($key); }\n",
         },
         Language {
             title: "Swift",
@@ -537,4 +538,9 @@ fn contract(packs: &[&str]) {
 #[test]
 fn c_and_cpp_meet_the_common_contract() {
     contract(&["c", "cpp"]);
+}
+
+#[test]
+fn php_meets_the_common_contract() {
+    contract(&["php"]);
 }
