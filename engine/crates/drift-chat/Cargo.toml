@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+drift-lsp = { path = "../drift-lsp" }
 drift-flow = { path = "../drift-flow" }
 drift-gate = { path = "../drift-gate" }
 serde = { version = "1", features = ["derive"] }

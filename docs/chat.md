@@ -24,3 +24,37 @@ accepted in the request. Errors are fixed messages and the client
 doesn't log prompts, raw provider failures or credentials. Avoid putting
 secrets in prompts and excerpts. File-name exclusions cannot detect
 arbitrary secrets in source text.
+
+## GitHub Copilot
+
+The optional adapter uses the [official Node SDK](https://www.npmjs.com/package/@github/copilot-sdk/v/1.0.34)
+and [signed-in user authentication](https://docs.github.com/en/copilot/how-tos/copilot-sdk/auth/authenticate).
+Check the [Copilot CLI prerequisites](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli)
+for macOS or Linux. The CLI needs an eligible Copilot account with
+access enabled. Organization restrictions and model availability apply.
+Drift doesn't exchange or extract a GitHub token.
+
+Install Node 22.12+ in a system executable directory. Install this
+specific SDK outside the checkout. Set up Copilot CLI using its own
+sign-in flow and an OS credential store. Decline any plaintext fallback.
+
+```sh
+npm install --prefix "$HOME/.local/share/drift/copilot" --save-exact @github/copilot-sdk@1.0.34
+copilot auth login
+```
+
+After confirmation the adapter checks the login and compares the
+selected model ID with the account's model list before sending. It
+requests [streamed text](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/streaming-events)
+and optional usage. A private working directory, disabled configuration
+discovery, an empty tool list and a rejecting permission handler keep
+the SDK out of the checkout. No MCP tools or automatic edits are
+offered. Stop terminates the local adapter. This cannot retract a
+prompt already delivered. Use `copilot auth logout` to revoke local
+access. Provider-side retention and billing follow GitHub's terms.
+
+For an offline test run `node engine/crates/drift-chat/tests/copilot.mjs`.
+It creates a fake SDK in a temporary home. A live smoke test is optional
+and can count toward usage. With consent, choose an entitled model in
+a disposable repository and ask for the word "ready" with no files
+selected. Check stop and sign-out before attaching real work.

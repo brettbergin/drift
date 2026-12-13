@@ -77,6 +77,7 @@ version = "0.1.83"
 dependencies = [
  "drift-flow",
  "drift-gate",
+ "drift-lsp",
  "serde",
  "serde_json",
 ]
