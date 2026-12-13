@@ -342,6 +342,8 @@ impl WayBreak {
 /// What breaks a requirement.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Break {
+    /// Policy identity, confidence, reason, sanctioned example and one-based locations.
+    pub evidence: Value,
     /// The requirement's name.
     pub requirement: String,
     /// What the requirement says to say where it is broken, if it says.
@@ -570,6 +572,7 @@ impl Break {
         }
         let place = &broken["at"];
         Self {
+            evidence: broken["evidence"].clone(),
             requirement: word(&broken["requirement"]).to_string(),
             message,
             said: word(&broken["said"]).to_string(),

@@ -134,6 +134,7 @@ pub(crate) struct Progress {
     /// For a census: every file is read, and who calls what is being
     /// worked out.
     pub(crate) counting: bool,
+    pub(crate) hold_suspected: bool,
 }
 
 /// What a look and whoever asks about it share.

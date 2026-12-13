@@ -382,6 +382,7 @@ struct ProjectFile {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CheckFile {
+    suspected: Option<String>,
     /// A file of a language drift reads that a change adds or changes
     /// and that could not be read (not UTF-8, too large).
     unread: Option<String>,
@@ -397,6 +398,8 @@ struct CheckFile {
 /// folder says nothing (and it is only said).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Holds {
+    /// Whether new suspected violations block. Unknowns never do.
+    pub suspected: Option<bool>,
     /// `unread`: a file of a language drift reads that a change adds
     /// or changes and that could not be read.
     pub unread: Option<bool>,
@@ -849,6 +852,7 @@ impl Project {
                 }
             },
             holds: Holds {
+                suspected: holds("suspected", file.check.suspected.as_deref())?,
                 unread: holds("unread", file.check.unread.as_deref())?,
                 unsupported: holds("unsupported", file.check.unsupported.as_deref())?,
                 truncated: holds("truncated", file.check.truncated.as_deref())?,

@@ -334,9 +334,9 @@ pub fn check(
                 crate::review::fnv(&format!("{}\n{}", requirement.name, path.fingerprint))
             ),
             also: Vec::new(),
+            uncertain: uncertain || crate::evidence::possible(&path),
             breaks: Breaks::Path(path),
             by: requirement.by,
-            uncertain,
         };
         if requirement.from.is_empty() {
             // Every call of the sinks: a sink tied to one definition is

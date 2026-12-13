@@ -197,7 +197,7 @@ as the engine finds them (docs/flow.md, Architecture rules):
   `.drift/effects.lock` (docs/capabilities.md, "What blocks, exactly").
   What drift worked out by reading a package and no person confirmed
   is said under "Not confirmed", apart, with the command that confirms
-  it, and never blocks:
+  it, and does not block by default:
 
   ```
   Not confirmed (drift read what these packages do, and no person confirmed it in .drift/effects.lock; these do not block until one does):
@@ -228,7 +228,7 @@ as the engine finds them (docs/flow.md, Architecture rules):
   nothing.
 
   Anything else drift is not sure of is said under "Not sure", with
-  its `why`, and never blocks. With
+  its `why`, and does not block by default. With
   `no_unrecorded = true` a call of a package the lock does not name
   breaks it too: "unrecorded package NAME: run drift capabilities
   sync". The base is checked with the lock as it is now, so recording
@@ -297,13 +297,23 @@ as the engine finds them (docs/flow.md, Architecture rules):
   counts once an owner has sealed it, like any change there. A folder
   that seals no place is held as before.
 
-**What drift could not tell of never blocks.** Where the engine says
-`uncertain` (a write handed a field of an object, a name from another
-file), the gate says "not sure": apart from the breaks in every
-format, never counted as blocking, and with no say in the exit
-status, with `--strict` or without. It is not compared with what is
-accepted or with the base either: what was not sure at the base and
-is surely broken now is new.
+### Confidence and blocking
+
+Each finding records how much the engine can establish. A confirmed
+finding can block when it is new. A suspected finding warns by default.
+Unknowns are counted separately and never block. A possible call target
+inferred by name across files, or one of several possible targets, is
+a suspicion. A missing binding or an unresolved operation is unknown.
+A confirmed structural call path proves the relationship in the rule.
+It does not prove that user input reached the destination.
+
+A team can require review of new suspicions by setting
+`suspected = "block"` in the existing `[check]` table of
+`.drift/flow.toml` and sealing the change. Set it to `"say"` or
+remove it to restore warnings. With the stricter threshold, a new
+suspicion still has `uncertain = true` and keeps its confidence label.
+A confirmed violation that was uncertain at the base counts as new.
+The separate `--strict` flag concerns incomplete checks.
 
 ## What a check leaves out
 
@@ -1358,6 +1368,27 @@ checks that look again at what the ledger says passed (`pre-push`,
 
 ## JSON
 
+Use `analysis` to distinguish a complete check from an incomplete
+one. When language packs or grammars are missing,
+drift exits 2 and returns `analysis = "error"` with the reason in
+`error`. Other startup failures, including a mismatch with a sealed
+pin, keep standard output empty and explain the error on standard
+error. An incomplete scan can still report useful findings.
+`evidence_counts` splits the listed findings into `confirmed`,
+`suspected` and `unknown`. The top-level `suspected` field gives
+the selected policy threshold.
+
+The gate, SARIF result properties and editor command `arch.poll`
+share an `evidence` object. Its `rule_id` is the unique requirement
+name used in SARIF. Renaming that requirement changes its identity.
+`scope` and `root` identify the effective rule. `locations` gives
+repository-relative, one-based positions along the path. The other
+fields are `capability`, `confidence`, `reason` and `example`.
+The capability and example can be null when a rule names neither.
+Compare these objects in file and position order across checkouts.
+The editor's `would_block` applies the local threshold and acceptances.
+The gate additionally compares the selected revision with the base.
+
 `--format json` writes one object. Its shape is `schema` 1: a later
 version only adds to it, or is `schema` 2. Lines and columns count
 from 1; columns are UTF-16 units, as the engine's are.
@@ -1434,7 +1465,7 @@ from 1; columns are UTF-16 units, as the engine's are.
   ends); one by value has `by: "value"`; and `uncertain`, when there
   is any, is how many drift could not tell of. `from` is empty for
   every call of the sink.
-- `counts.broken` is every break drift is sure of; `reported` those
+- `counts.broken` includes confirmed findings and suspicions held by policy. `reported` those
   `--files` kept, which `breaks` lists and the rest count.
   `counts.not_sure` is how many are in `not_sure`, and
   `counts.not_confirmed` how many of those wait for a person's
@@ -1442,7 +1473,7 @@ from 1; columns are UTF-16 units, as the engine's are.
 - `not_sure` lists what drift could not tell of, each as a break is,
   with `status` `not_sure` and `uncertain` true, and the calls that
   would break once a person confirmed what their package reaches.
-  They are never in `breaks`, and never block.
+  Suspicions held by policy appear in `breaks` with blocking status instead.
 - A break's `fingerprint` is the engine's own (`arch.poll`), for a
   path, a write, and a call alike.
 - A break's `by` is how its mark was to be passed, `call` or `value`.
