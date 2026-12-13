@@ -518,6 +518,32 @@ fn line_end(text: &[u8], at: usize) -> usize {
     at + memchr::memchr(b'\n', &text[at..]).unwrap_or(text.len() - at)
 }
 
+/// Position at successive, nondecreasing match starts. Each prefix is
+/// decoded once and each line ending located once, even for a dense line.
+#[derive(Default)]
+struct LineCursor {
+    line: usize,
+    start: usize,
+    end: Option<usize>,
+    byte: usize,
+    column: usize,
+}
+
+impl LineCursor {
+    fn advance(&mut self, text: &[u8], at: usize) -> (usize, usize, usize, usize) {
+        for newline in memchr::memchr_iter(b'\n', &text[self.byte..at]) {
+            self.line += 1;
+            self.start = self.byte + newline + 1;
+            self.column = 0;
+            self.end = None;
+        }
+        self.column += units(&text[self.byte.max(self.start)..at]);
+        self.byte = at;
+        let end = *self.end.get_or_insert_with(|| line_end(text, at));
+        (self.line, self.start, self.column, end)
+    }
+}
+
 /// `text` with `to` wherever it has `from`.
 fn with_line_ends(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
@@ -568,6 +594,10 @@ impl Plan {
                 (None, Some(_)) => {}
             }
         }
+        for places in left_out.values_mut().flatten() {
+            places.sort_unstable();
+            places.dedup();
+        }
         Ok(Self {
             pattern,
             replacement: query
@@ -616,29 +646,20 @@ impl Plan {
         let (replacement, expands) = self.replacement_in(text)?;
         let mut becomes = Vec::with_capacity(text.len());
         let (mut copied_to, mut count) = (0, 0);
-        // As `hits` counts them: the line the last match was on, where
-        // it starts, and how far the lines have been counted. Only a
-        // file with something left out pays for the counting.
-        let (mut line, mut line_start, mut counted_to) = (0_usize, 0_usize, 0_usize);
+        let mut cursor = LineCursor::default();
         while let Some((start, end)) = self.pattern.next(text, copied_to) {
             becomes.extend_from_slice(&text[copied_to..start]);
             copied_to = end;
-            if !left_out.is_empty() {
-                for newline in memchr::memchr_iter(b'\n', &text[counted_to..start]) {
-                    line += 1;
-                    line_start = counted_to + newline + 1;
-                }
-                counted_to = start;
-                if left_out.contains(&(line, units(&text[line_start..start]))) {
-                    becomes.extend_from_slice(&text[start..end]);
-                    continue;
-                }
+            let (line, _, column, end_of_line) = cursor.advance(text, start);
+            if left_out.binary_search(&(line, column)).is_ok() {
+                becomes.extend_from_slice(&text[start..end]);
+                continue;
             }
             let offset = becomes.len();
             self.pattern.replace(
                 text,
                 start,
-                line_end(text, start),
+                end_of_line,
                 &replacement,
                 expands,
                 &mut becomes,
@@ -671,23 +692,15 @@ impl Plan {
     fn hits(&self, text: &[u8], most: usize) -> Vec<Hit> {
         let mut found = Vec::new();
         let replacement = self.replacement_in(text);
-        // The line the last match was on, where that line starts, and
-        // how far the lines have been counted: lines are counted only
-        // between one match and the next.
-        let (mut line, mut line_start, mut counted_to) = (0_usize, 0_usize, 0_usize);
+        let mut cursor = LineCursor::default();
         let mut from = 0;
         while found.len() < most {
             let Some((start, end)) = self.pattern.next(text, from) else {
                 break;
             };
             from = end;
-            for newline in memchr::memchr_iter(b'\n', &text[counted_to..start]) {
-                line += 1;
-                line_start = counted_to + newline + 1;
-            }
-            counted_to = start;
-            let mut line_end = line_end(text, start);
-            let whole_line_end = line_end;
+            let (line, line_start, column, whole_line_end) = cursor.advance(text, start);
+            let mut line_end = whole_line_end;
             if line_end > line_start && text[line_end - 1] == b'\r' {
                 line_end -= 1;
             }
@@ -697,7 +710,6 @@ impl Plan {
                 (line + lines, units(&text[start + last + 1..end]))
             });
             let end = end.min(line_end.max(start));
-            let column = units(&text[line_start..start]);
             let length = units(&text[start..end]);
             // A long line is shown from a little before its match.
             let (shown_from, shown_to) = if line_end - line_start <= MOST_SHOWN {
