@@ -11,6 +11,9 @@ the apps link, driven by the commands they send it (`workspace.open`,
 The gate's git hooks and CI run it. docs/assertions.md is
 the plan it is part of.
 
+For a file at a named commit, [agent inspection](agent.md) returns
+scoped rules and diagnostic locations without source excerpts.
+
 It comes with drift, as the binary `drift-check`, and is typed as
 drift's own: `drift check ...` is `drift-check check ...` and `drift
 gate ...` is `drift-check gate ...`.

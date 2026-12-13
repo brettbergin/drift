@@ -240,7 +240,9 @@ pub fn chain<'a>(rules: &'a [Requirement], capability: &str, path: &str) -> Vec<
     matches
 }
 
-pub(crate) fn applies(rule: &Requirement, rules: &[Requirement], path: &str) -> bool {
+/// Whether this particular requirement is effective at a path.
+#[must_use]
+pub fn applies(rule: &Requirement, rules: &[Requirement], path: &str) -> bool {
     let Some(scope) = &rule.scope else {
         return true;
     };
