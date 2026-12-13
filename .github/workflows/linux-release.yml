@@ -72,9 +72,7 @@ jobs:
             exit 1
           fi
       - name: GTK 4 and libadwaita
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends libgtk-4-dev libadwaita-1-dev dpkg-dev
+        run: sudo bash Scripts/ubuntu-release-tools.sh build
       - name: The release key's public half
         env:
           SIGNING_KEY: ${{ secrets.DRIFT_LINUX_SIGNING_KEY }}
