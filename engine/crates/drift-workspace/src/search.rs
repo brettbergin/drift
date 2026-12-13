@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
+use drift_buffer::file::{self, FileFormat};
 use ignore::overrides::{Override, OverrideBuilder};
 use memchr::memmem;
 use regex::bytes::{Regex, RegexBuilder};
@@ -624,7 +625,7 @@ impl Plan {
     /// With them, a digest of the text they were found in.
     fn search(&self, root: &Path, path: &str, most: usize) -> Option<(FileHits, u64)> {
         let text = self.read(&root.join(path), path)?;
-        let hits = self.hits(&text, most);
+        let hits = self.hits(&searchable(&text).0, most);
         (!hits.is_empty()).then(|| {
             let file = FileHits {
                 path: path.to_string(),
@@ -633,6 +634,27 @@ impl Plan {
             (file, digest(&text))
         })
     }
+}
+
+/// Search and replace the same decoded text. Keep the original bytes
+/// for the digest and undo, and borrow ordinary UTF-8 without copying.
+fn searchable(bytes: &[u8]) -> (Cow<'_, [u8]>, Option<FileFormat>) {
+    if std::str::from_utf8(bytes).is_ok()
+        || bytes.starts_with(&[0xff, 0xfe])
+        || bytes.starts_with(&[0xfe, 0xff])
+    {
+        return (Cow::Borrowed(bytes), None);
+    }
+    let decoded = file::decode(bytes);
+    (Cow::Owned(decoded.text.into_bytes()), Some(decoded.format))
+}
+
+fn encoded(bytes: Vec<u8>, format: Option<FileFormat>) -> Option<Vec<u8>> {
+    let Some(format) = format else {
+        return Some(bytes);
+    };
+    let text = String::from_utf8(bytes).ok()?;
+    file::encode(&text.as_str().into(), format)
 }
 
 /// What the threads of a search share.
@@ -967,14 +989,22 @@ pub(crate) fn replace(
         let Some(before) = plan.read(&target, path) else {
             continue;
         };
-        let Some((becomes, count)) = plan.rewritten(&before, left_out) else {
+        let (text, format) = searchable(&before);
+        let Some((becomes, count)) = plan.rewritten(&text, left_out) else {
             continue;
         };
         if leave.contains(path) || left.contains(&target) {
             done.skipped.push(path.clone());
             continue;
         }
-        match drift_buffer::file::replace_existing(&target, &becomes) {
+        let Some(becomes) = encoded(becomes, format) else {
+            done.failed.push((
+                path.clone(),
+                "replacement cannot be represented in the file's encoding".into(),
+            ));
+            continue;
+        };
+        match file::replace_existing(&target, &becomes) {
             Ok(()) => {
                 done.files.push(path.clone());
                 done.replacements += count;
