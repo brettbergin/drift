@@ -360,6 +360,8 @@ struct RequirementFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectFile {
+    #[serde(default)]
+    agent: crate::agent::Profile,
     policy_version: Option<u32>,
     #[serde(default)]
     disable: Vec<String>,
@@ -559,6 +561,8 @@ type ProjectRule = (Option<String>, Rule);
 /// What a folder's own `.drift/flow.toml` says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Project {
+    /// Team ceiling for integrated agent actions.
+    pub agent: crate::agent::Profile,
     /// The names of the rules, a pack's or its own, it switches off.
     disable: Vec<String>,
     /// Whether its languages' test files are looked through.
@@ -880,6 +884,7 @@ impl Project {
         let marks = rules("mark", file.marks)?;
         Ok(Self {
             dependencies: file.dependencies,
+            agent: file.agent.bounded(),
             disable: file.disable,
             tests: file.tests,
             look: file.look.checked()?,

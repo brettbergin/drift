@@ -648,6 +648,26 @@ fn look_changed(before: Look, after: Look, changes: &mut Changes) {
 /// Compare explicit settings even when their effective defaults match.
 /// Removing a block always restores a non-blocking default.
 fn controls_changed(before: &Project, after: &Project, changes: &mut Changes) {
+    let (a, b) = (before.agent, after.agent);
+    for (name, was, is) in [
+        ("edit", a.edit, b.edit),
+        ("check", a.check, b.check),
+        ("destructive", a.destructive, b.destructive),
+        ("external", a.external, b.external),
+        ("exception", a.exception, b.exception),
+    ] {
+        if was != is {
+            changes.say(
+                FLOW,
+                if was > is {
+                    Effect::Weaker
+                } else {
+                    Effect::Stronger
+                },
+                format!("[agent] {name} changed from {was:?} to {is:?}"),
+            );
+        }
+    }
     let (old, new) = (before.holds(), after.holds());
     for (setting, was, is, relaxed) in [
         (
@@ -1343,6 +1363,22 @@ name = "One way to encrypt"
 calls = "cipher"
 only_in = ["app/security/crypto.py"]
 "#;
+
+    #[test]
+    fn relaxing_agent_access_is_a_weaker_policy() {
+        let old = "[agent]\nedit='deny'\n";
+        let new = "[agent]\nedit='ask'\n";
+        assert!(
+            flow(old, new)
+                .iter()
+                .any(|line| line.contains("[agent] edit") && line.contains("weaker"))
+        );
+        assert!(
+            flow(old, "")
+                .iter()
+                .any(|line| line.contains("[agent] edit") && line.contains("weaker"))
+        );
+    }
 
     fn flow(before: &str, after: &str) -> Vec<String> {
         describe(
