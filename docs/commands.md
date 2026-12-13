@@ -522,7 +522,7 @@ Save: Writes a document to its file, or to another, which becomes its file.
 |---|---|---|---|
 | `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
 | `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
-| `path` | string |  | Where to save it. Left out, the file it has. |
+| `path` | string |  | An explicit Save As destination, allowing replacement. Left out, saves to its own file and refuses as `disk_changed` if it changed on disk. |
 
 ### `doc.selected_text`
 

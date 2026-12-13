@@ -446,3 +446,24 @@ fn hits_know_nothing_they_were_not_asked_for() {
     let hit: &Hit = &hits[0].hits[0];
     assert_eq!(hit.replaced, None, "no replacement was asked for");
 }
+
+#[test]
+fn an_unmatched_file_replaced_with_the_same_timestamp_can_now_match() {
+    let tree = Tree::new(&[("a", "old")]);
+    let ws = tree.open();
+    ws.wait_indexed();
+    let search = ws.search(literal("new")).unwrap();
+    search.wait();
+    let path = tree.path().join("a");
+    let when = std::fs::metadata(&path).unwrap().modified().unwrap();
+    tree.write("b", "new");
+    let b = tree.path().join("b");
+    std::fs::File::options()
+        .write(true)
+        .open(&b)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    std::fs::rename(&b, &path).unwrap();
+    assert_eq!(search.unmatched_changed(&HashMap::new()), ["a"]);
+}

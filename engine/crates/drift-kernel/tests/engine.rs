@@ -813,3 +813,39 @@ fn an_empty_line_inside_a_selection_is_still_marked() {
         [(0, 0, true)]
     );
 }
+
+#[test]
+fn a_same_time_replacement_is_protected_until_an_explicit_save_as() {
+    let scratch = Scratch::new();
+    let path = scratch.file("a.txt", b"abc");
+    let when = fs::metadata(&path).unwrap().modified().unwrap();
+    let mut engine = Engine::new();
+    let doc = run(&mut engine, "doc.open", json!({"path":path}))["id"].clone();
+    run(&mut engine, "edit.insert", json!({"doc":doc,"text":"new "}));
+    let other = scratch.file("b.txt", b"def");
+    fs::File::options()
+        .write(true)
+        .open(&other)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    fs::rename(other, &path).unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), when);
+    assert_eq!(
+        run(&mut engine, "doc.info", json!({"doc":doc}))["disk"],
+        "changed"
+    );
+    assert_eq!(
+        fails(&mut engine, "doc.save", json!({"doc":doc})),
+        "disk_changed"
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"def");
+    assert_eq!(
+        run(&mut engine, "doc.info", json!({"doc":doc}))["dirty"],
+        true
+    );
+    let saved = run(&mut engine, "doc.save", json!({"doc":doc,"path":path}));
+    assert_eq!(saved["disk"], "unchanged");
+    assert_eq!(fs::read(&path).unwrap(), b"new abc");
+    run(&mut engine, "doc.save", json!({"doc":doc}));
+}
