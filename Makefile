@@ -31,19 +31,20 @@ ifeq ($(shell uname -s),Darwin)
 export MACOSX_DEPLOYMENT_TARGET := $(shell Scripts/macos-target.sh)
 endif
 ENGINE_LIB := engine/target/$(CONFIG)/libdrift.a
-LINKED_LIB := build/engine/libdrift.a
+LINKED_LIB := build/engine/$(CONFIG)/libdrift.a
 
 # With only the Command Line Tools selected, Swift Testing's macro plugin is
 # outside the default search path; full Xcode does not need this.
 TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
-TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
+ENGINE_LINK := -Xlinker "-L$(CURDIR)/build/engine/$(CONFIG)"
+TEST_FLAGS := $(ENGINE_LINK) $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
 .PHONY: engine build test gate-e2e gate-refuse app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
 	release release-key publish check-update grammars pack-types feature notices icons cask-check action-check pack-check \
 	linux linux-run linux-test linux-lint linux-smoke linux-gate-check linux-check linux-bench linux-install linux-dist linux-flatpak \
 	linux-update-check
 
-# Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
+# Builds libdrift.a and stages it where Swift links it. SwiftPM does
 # not track the archive, so a changed archive touches the C header, which
 # makes everything that imports CDrift rebuild and relink.
 engine:
@@ -53,14 +54,14 @@ engine:
 	@# The scripted language server the shell's tests start. Not part
 	@# of the app, so not built for a release.
 	$(if $(filter release,$(CONFIG)),,$(CARGO) build $(CARGO_FLAGS) -p drift-kernel --bin drift-fake-lsp)
-	@mkdir -p build/engine
+	@mkdir -p $(dir $(LINKED_LIB))
 	@if ! cmp -s $(ENGINE_LIB) $(LINKED_LIB); then \
 		cp $(ENGINE_LIB) $(LINKED_LIB); \
 		touch Sources/CDrift/drift.h; \
 	fi
 
 build: engine
-	swift build -c $(CONFIG)
+	swift build -c $(CONFIG) $(ENGINE_LINK)
 
 # Builds the tree-sitter grammar of every language pack (packs/) into
 # build/grammars, each from the commit its pack pins. The first run
@@ -241,6 +242,7 @@ lint:
 	shellcheck Scripts/*.sh Scripts/drift
 
 check: lint test app pack-check smoke bench
+	bash Scripts/engine-link-test.sh
 
 # drift for Linux (docs/linux.md): GTK 4 and libadwaita over the same engine,
 # a Cargo workspace of its own in linux/. None of this is part of `make check`,
