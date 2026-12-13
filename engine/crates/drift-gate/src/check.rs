@@ -1032,6 +1032,45 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         found.broken.extend(added);
     }
 
+    // What was left out: of the files the change touches, where the
+    // check is of a change; else of the whole folder.
+    let changed: Option<Vec<String>> = match (&repo, &tree_checked, &base_said) {
+        (Some(repo), Some(tree), Some(base)) => base
+            .commit
+            .as_deref()
+            .and_then(|commit| repo.tree_of(commit).ok())
+            .and_then(|before| repo.changed(&before, tree).ok())
+            .map(|paths| {
+                let lead = sub.to_string_lossy();
+                let lead = lead.trim_matches('/');
+                paths
+                    .into_iter()
+                    .filter_map(|path| {
+                        if lead.is_empty() {
+                            Some(path)
+                        } else {
+                            path.strip_prefix(lead)
+                                .and_then(|rest| rest.strip_prefix('/'))
+                                .map(str::to_string)
+                        }
+                    })
+                    .collect()
+            }),
+        _ => None,
+    };
+    // Never use the working copy to decide whether a staged file changed.
+    // With no provable comparison, hold every confirmed secure finding.
+    let working = if !options.staged
+        && commit.is_none()
+        && project.requirements().iter().any(|r| r.secure.is_some())
+    {
+        repo.as_ref()
+            .zip(base_said.as_ref().and_then(|b| b.commit.as_deref()))
+            .and_then(|(repo, base)| worktree_changed(repo, base, &sub))
+    } else {
+        None
+    };
+    let edited = changed.as_ref().or(working.as_ref());
     let messages: Vec<(&str, Option<String>, Option<String>)> = found.config["requirements"]
         .as_array()
         .into_iter()
@@ -1071,6 +1110,15 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                         .is_none_or(|base| !base.unsure.contains(&read.fingerprint))
                 {
                     read.status = Status::Blocking;
+                }
+            } else if read.evidence["secure"] == true {
+                // Even an exact acceptance cannot waive a secure finding.
+                if edited.is_some_and(|paths| !paths.contains(&read.file))
+                    && before
+                        .as_ref()
+                        .is_some_and(|base| base.fingerprints.contains(&read.fingerprint))
+                {
+                    read.status = Status::Existing;
                 }
             } else if let Some(accepted) = accepted.get(&read.fingerprint).or_else(|| {
                 // A recorded file exception expires as soon as a clean
@@ -1147,32 +1195,6 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         breaks.retain(|broken| broken.touches(&files));
         elsewhere = found - breaks.iter().filter(|broken| sure(broken)).count();
     }
-    // What was left out: of the files the change touches, where the
-    // check is of a change; else of the whole folder.
-    let changed: Option<Vec<String>> = match (&repo, &tree_checked, &base_said) {
-        (Some(repo), Some(tree), Some(base)) => base
-            .commit
-            .as_deref()
-            .and_then(|commit| repo.tree_of(commit).ok())
-            .and_then(|before| repo.changed(&before, tree).ok())
-            .map(|paths| {
-                let lead = sub.to_string_lossy();
-                let lead = lead.trim_matches('/');
-                paths
-                    .into_iter()
-                    .filter_map(|path| {
-                        if lead.is_empty() {
-                            Some(path)
-                        } else {
-                            path.strip_prefix(lead)
-                                .and_then(|rest| rest.strip_prefix('/'))
-                                .map(str::to_string)
-                        }
-                    })
-                    .collect()
-            }),
-        _ => None,
-    };
     let mut left_out = LeftOut::read(&found.left_out, changed.as_deref());
     // What was not read blocks where the sealed rules say so, and only
     // of a change: a file it adds or changes (or every file, where

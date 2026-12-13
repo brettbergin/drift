@@ -1021,6 +1021,12 @@ fn accept_main(args: &[String]) -> Result<i32, String> {
         ..check::Options::default()
     })
     .map_err(|check::Unreadable(why)| why)?;
+    if report.breaks.iter().any(|b| {
+        b.evidence["secure"] == true
+            && (options.all_current || options.fingerprints.contains(&b.fingerprint))
+    }) {
+        return Err("secure findings require a code change and cannot be accepted".into());
+    }
     let mut entries = Vec::new();
     let mut already = 0;
     if options.all_current {

@@ -342,6 +342,19 @@ fn requirement_changed(before: &Requirement, after: &Requirement, changes: &mut 
             ),
         );
     }
+    if before.secure.is_some() != after.secure.is_some() {
+        if after.secure.is_some() {
+            say(
+                Effect::Stronger,
+                "requires remediation across the whole file on edit".into(),
+            );
+        } else {
+            say(
+                Effect::Weaker,
+                "removes remediation across the whole file on edit".into(),
+            );
+        }
+    }
     if before.from != after.from {
         match (before.from.is_empty(), after.from.is_empty()) {
             (false, true) => say(

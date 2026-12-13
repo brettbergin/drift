@@ -89,6 +89,7 @@ mod resolve;
 mod review;
 mod rust_names;
 mod sealed;
+mod secure;
 mod shape;
 mod summary;
 mod unclaimed;

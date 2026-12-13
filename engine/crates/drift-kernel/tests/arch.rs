@@ -927,3 +927,46 @@ end
     assert_eq!(found["broken"][0]["fingerprint"], json!(other));
     assert_eq!(found["requirements"][0]["broken"], json!(0));
 }
+
+#[test]
+fn a_secure_finding_is_visible_in_the_editor_and_cannot_be_waived() {
+    let tree = Tree::new(&[
+        ("app.py", "def update(row):\n    db.save(row)\n"),
+        (
+            "guards.py",
+            "def validate_record(row):\n    return row.strip()\n",
+        ),
+        (
+            ".drift/flow.toml",
+            r#"policy_version = 1
+[[sink]]
+name = "Stored record"
+kind = "record-write"
+symbols = ["*.save"]
+
+[[mark]]
+name = "Record validator"
+kind = "approved-validation"
+symbols = ["validate_record"]
+defined = { file = "guards.py", line = 0 }
+
+[[require]]
+name = "Validate records"
+secure = true
+to = "record-write"
+through = "approved-validation"
+by = "value"
+"#,
+        ),
+    ]);
+    let (mut engine, workspace) = tree.open();
+    let check = run(&mut engine, "arch.start", json!({"workspace": workspace}))["check"].clone();
+    run(&mut engine, "arch.wait", json!({"check": check}));
+    let found = run(&mut engine, "arch.poll", json!({"check": check}));
+    let item = &found["broken"][0];
+    assert_eq!(item["would_block"], true, "{found}");
+    assert_eq!(item["evidence"]["example"], "guards.py::validate_record");
+    let args = json!({"workspace": workspace, "breaks": [{"fingerprint": item["fingerprint"], "requirement":"another"}], "why":"waive","by":"Agent"});
+    assert_eq!(refused(&mut engine, "flow.accept", args), "not_written");
+    assert_eq!(tree.read(".drift/accepted.toml"), "");
+}

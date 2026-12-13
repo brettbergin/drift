@@ -315,6 +315,64 @@ suspicion still has `uncertain = true` and keeps its confidence label.
 A confirmed violation that was uncertain at the base counts as new.
 The separate `--strict` flag concerns incomplete checks.
 
+## Whole-file validation on edit
+
+An owner can require validation for every dynamic write in a changed
+file. This is a separate decision from accepting an existing
+implementation of a capability. It is opt-in and applies across the
+repository. Put the following in `.drift/flow.toml` and review the
+change before sealing it.
+
+```toml
+policy_version = 1
+[[sink]]
+name = "Stored record"
+kind = "record-write"
+symbols = ["*.save"]
+
+[[mark]]
+name = "Record validator"
+kind = "approved-validation"
+symbols = ["validate_record"]
+defined = { file = "guards.py", line = 0 }
+
+[[require]]
+name = "Validate records"
+secure = true
+to = "record-write"
+through = "approved-validation"
+by = "value"
+```
+
+Here `guards.py` defines `validate_record` on its first line. The
+`defined` line is zero-based. A secure rule needs version 1, a sink,
+a single mark bound to a definition and `by = "value"`. It has no
+`from`. In this example, `db.save(validate_record(row))` passes when
+the call resolves to the approved helper. A separate call whose
+return value is discarded does not satisfy the rule.
+
+- Compare with a base to adopt existing debt. For instance,
+  `drift check --staged --base HEAD` lists an unchanged violation
+  in an untouched file without refusing the change. Without a base,
+  all confirmed violations block.
+- Changing any part of the file containing the sink makes every
+  confirmed violation in it block, even if the edited code is in
+  another function. A renamed or new file is evaluated in full.
+  Deleting the file leaves no violation there. Only the staged
+  contents count for a staged check.
+- Existing fingerprint acceptances have no effect on secure findings.
+  Fix all confirmed violations in the file before committing.
+  The editor reports the current findings. The comparison with a
+  base determines which of those findings hold a change.
+- A binding that might be the validator is reported separately as
+  unknown. A missing definition also makes the analysis incomplete.
+  The evidence includes the approved helper and `secure = true`.
+
+This uses Flow's every-write analysis, including its limits on
+following values. It skips literal writes and cannot verify what
+the validator does internally. A rule records a required way to
+handle a value. It cannot establish that the application is safe.
+
 ## What a check leaves out
 
 A file is left out of a check only by a rule, and a pass says how many

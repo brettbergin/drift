@@ -65,7 +65,12 @@ impl Broken {
         }
         locations.push(at(&end.file, end.at));
         locations.dedup();
-        json!({
+        let secure = requirement["secure"] == true;
+        if secure {
+            example = requirement["helper"].as_str();
+            reason = format!("Check the whole file when edited. {reason}");
+        }
+        let mut evidence = json!({
             "rule_id":self.requirement,
             "scope":requirement["scope"].as_str().unwrap_or("repository"),
             "root":requirement["root"].as_str().unwrap_or(""),
@@ -74,6 +79,10 @@ impl Broken {
             "reason":reason,
             "example":example,
             "locations":locations,
-        })
+        });
+        if secure {
+            evidence["secure"] = json!(true);
+        }
+        evidence
     }
 }

@@ -142,6 +142,9 @@ pub struct Literals {
 /// and none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Requirement {
+    /// A validation helper required across every edited file. The location
+    /// and symbol come from the one mark selected by this rule.
+    pub secure: Option<(Defined, String)>,
     /// Reviewed callers of legacy helpers.
     pub frozen: Vec<crate::legacy::Frozen>,
     /// Where this capability rule applies in a versioned policy.
@@ -328,6 +331,8 @@ struct CatalogFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RequirementFile {
+    #[serde(default)]
+    secure: bool,
     #[serde(default)]
     frozen: Vec<crate::legacy::Frozen>,
     scope: Option<crate::policy::Layer>,
@@ -576,10 +581,52 @@ pub struct Project {
 }
 
 /// `file` as a requirement, if it can mean something.
-fn required(file: RequirementFile, version: Option<u32>) -> Result<Requirement, String> {
+fn required(
+    file: RequirementFile,
+    version: Option<u32>,
+    marks: &[ProjectRule],
+) -> Result<Requirement, String> {
     let scope =
         crate::policy::Scope::read(version, file.scope, file.root, file.capability.is_some())?;
     let name = file.name.trim().to_string();
+    let secure = if file.secure {
+        if version != Some(1)
+            || file.from.is_some()
+            || file.by.as_deref() != Some("value")
+            || file.to.is_none()
+            || file.calls.is_some()
+            || file.capability.is_some()
+        {
+            return Err(format!(
+                "secure rule {name} needs policy_version 1, to, through and by = 'value' for every write"
+            ));
+        }
+        let through = file.through.as_deref().unwrap_or("").trim();
+        let mut matching = marks
+            .iter()
+            .map(|(_, m)| m)
+            .filter(|m| names_rule(through, &m.name, &m.kind));
+        let invalid = || {
+            format!(
+                "secure rule {name} needs one through mark with one symbol and a defined helper"
+            )
+        };
+        let mark = matching.next().ok_or_else(invalid)?;
+        let [symbol] = mark.symbols.as_slice() else {
+            return Err(invalid());
+        };
+        let defined = mark.defined.clone().ok_or_else(invalid)?;
+        if matching.next().is_some()
+            || through == "*"
+            || symbol.contains('*')
+            || !crate::policy::valid_path(&defined.file)
+        {
+            return Err(invalid());
+        }
+        Some((defined, symbol.clone()))
+    } else {
+        None
+    };
     let mut helpers = std::collections::BTreeSet::new();
     for frozen in &file.frozen {
         if file.capability.is_none()
@@ -757,6 +804,7 @@ fn required(file: RequirementFile, version: Option<u32>) -> Result<Requirement, 
         }
     };
     Ok(Requirement {
+        secure,
         name,
         from,
         to,
@@ -817,6 +865,7 @@ impl Project {
             }
             Ok(read)
         };
+        let marks = rules("mark", file.marks)?;
         Ok(Self {
             dependencies: file.dependencies,
             disable: file.disable,
@@ -824,7 +873,6 @@ impl Project {
             look: file.look.checked()?,
             sources: rules("source", file.sources)?,
             sinks: rules("sink", file.sinks)?,
-            marks: rules("mark", file.marks)?,
             requirements: {
                 if let Some(unknown) = file.policy_version.filter(|v| *v != 1) {
                     return Err(format!("unsupported policy_version {unknown}, expected 1"));
@@ -832,7 +880,7 @@ impl Project {
                 let read = file
                     .requirements
                     .into_iter()
-                    .map(|rule| required(rule, file.policy_version))
+                    .map(|rule| required(rule, file.policy_version, &marks))
                     .collect::<Result<Vec<Requirement>, String>>()?;
                 let mut seen: Vec<&str> = Vec::new();
                 for requirement in &read {
@@ -847,6 +895,7 @@ impl Project {
                 crate::policy::validate(&read)?;
                 read
             },
+            marks,
             capabilities: crate::capability::checked(file.capabilities)?,
             ignore: {
                 if let Some(empty) = file
