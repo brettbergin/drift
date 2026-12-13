@@ -380,7 +380,7 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "arch.poll",
-        about: "How a check of a folder's requirements is getting on; and, once it is done, what breaks each. The first time it is answered done, what breaks them is marked at each path's sink in every document open on that file, and in any opened later, and said as a problem (`lsp.diagnostics`, `lsp.problems`) by `drift`, with the requirement's name as its `code`, in place of what the check before marked. A break the folder has accepted (`.drift/accepted.toml`, `flow.accept`) is not marked: the editor and the gate agree on what is let through.",
+        about: "How a check of a folder's requirements is getting on; and, once it is done, what breaks each. The first time it is answered done, what breaks them is marked at each path's sink in every document open on that file, and in any opened later, and said as a problem (`lsp.diagnostics`, `lsp.problems`) by `drift`, with the requirement's name as its `code`, in place of what the check before marked. A break the folder has accepted (`.drift/accepted.toml`, `flow.accept`) is not marked: the editor and the gate agree on what is let through. Secure findings identify the required helper in the evidence and cannot be waived. The gate compares the sink file to a base to decide whether the finding blocks an edit.",
         access: "read",
         changes: "everything",
         params: &[
@@ -1539,7 +1539,7 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "flow.accept",
-        about: "Accepts breaks of a folder's requirements: writes an `[[accepted]]` entry for each into its `.drift/accepted.toml`, under what the file holds, which stays as it is written, comments too. It is what `drift gate accept` writes, by the same writer: the fingerprint, the requirement, who, when (now, RFC 3339), why, and where. A break accepted already is not written twice. What is accepted is no longer marked in what is open nor said as a problem, and `arch.poll` says it as accepted, as the gate lets it through. Where the folder's assertions are sealed (it has `.drift/owners`), an entry counts for the gate only once an owner has sealed it (`drift gate seal`).",
+        about: "Accepts breaks of a folder's requirements: writes an `[[accepted]]` entry for each into its `.drift/accepted.toml`, under what the file holds, which stays as it is written, comments too. It is what `drift gate accept` writes, by the same writer: the fingerprint, the requirement, who, when (now, RFC 3339), why, and where. A break accepted already is not written twice. A known secure finding makes the entire request fail without a write. What is accepted is no longer marked in what is open nor said as a problem, and `arch.poll` says it as accepted, as the gate lets it through. Where the folder's assertions are sealed (it has `.drift/owners`), an entry counts for the gate only once an owner has sealed it (`drift gate seal`).",
         access: "files",
         changes: "everything",
         params: &[

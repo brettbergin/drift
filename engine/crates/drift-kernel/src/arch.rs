@@ -402,6 +402,10 @@ fn check_folder(
                 "only_in": requirement.only_in,
                 "broken": of_it(false),
             });
+            if let Some((defined, symbol)) = &requirement.secure {
+                said["secure"] = json!(true);
+                said["helper"] = json!(format!("{}::{symbol}", defined.file));
+            }
             // Said only of one about a capability.
             if let Some(capability) = &requirement.capability {
                 said["capability"] = json!(capability);
@@ -660,8 +664,14 @@ fn found(
                 _ => None,
             };
             let confidence = broken.confidence();
-            let held = confidence == "confirmed" || (confidence == "suspected" && progress.hold_suspected);
-            let is_accepted = !broken.uncertain && accepted.get(fingerprint).is_some()
+            let held =
+                confidence == "confirmed" || (confidence == "suspected" && progress.hold_suspected);
+            let requirement = progress
+                .requirements
+                .iter()
+                .find(|r| r["name"] == broken.requirement);
+            let secure = requirement.is_some_and(|rule| rule["secure"] == true);
+            let is_accepted = !secure && !broken.uncertain && accepted.get(fingerprint).is_some()
                 || implementation
                     .as_deref()
                     .is_some_and(|key| accepted.get(key).is_some());
@@ -695,7 +705,7 @@ fn found(
                     });
             }
             let mut entry = json!({
-                "evidence":broken.evidence(progress.requirements.iter().find(|r| r["name"] == broken.requirement)),
+                "evidence":broken.evidence(requirement),
                 "would_block":held && !is_accepted,
                 "requirement": broken.requirement,
                 "through": broken.through,
@@ -967,7 +977,7 @@ impl Engine {
     /// What the last check of the folder `workspace` found broken, if
     /// one is done: each break's fingerprint, the requirement it
     /// breaks, and where it is as `file:line`, lines from 1.
-    pub(crate) fn arch_broken(&self, workspace: u64) -> Vec<(String, String, String)> {
+    pub(crate) fn arch_broken(&self, workspace: u64) -> Vec<(String, String, String, bool)> {
         let Some(check) = self
             .checks
             .values()
@@ -991,6 +1001,10 @@ impl Engine {
                     broken.fingerprint.clone(),
                     broken.requirement.clone(),
                     format!("{}:{}", place.file, place.at.line + 1),
+                    progress
+                        .requirements
+                        .iter()
+                        .any(|rule| rule["secure"] == true && rule["name"] == broken.requirement),
                 )
             })
             .collect()

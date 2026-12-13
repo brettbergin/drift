@@ -168,6 +168,10 @@ fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
                 "by": requirement.by,
                 "unknown": requirement.unknown(&every),
             });
+            if let Some((defined, symbol)) = &requirement.secure {
+                said["secure"] = json!(true);
+                said["helper"] = json!(format!("{}::{symbol}", defined.file));
+            }
             // Said only of one over a capability, so a window does not
             // take it for a path's.
             if let Some(capability) = &requirement.capability {

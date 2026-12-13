@@ -268,6 +268,7 @@ pub fn check(
     known: &[Known],
 ) -> Checked {
     let mut checked = Checked::default();
+    let summaries = std::cell::OnceCell::new();
     for requirement in requirements {
         // Where a capability is done is `crate::held`'s to say: it
         // needs the capabilities and the folder's packages.
@@ -341,9 +342,16 @@ pub fn check(
         if requirement.from.is_empty() {
             // Every call of the sinks: a sink tied to one definition is
             // one only where its call is to that.
-            let kept = tied(&kept, bounds, known).unwrap_or(kept);
+            let mut kept = tied(&kept, bounds, known).unwrap_or(kept);
+            let mut unknown = crate::secure::Unknown::new();
+            if let Some((defined, symbol)) = &requirement.secure {
+                let all = summaries.get_or_init(|| crate::summaries(files, known, bounds));
+                checked.truncated |= all.truncated;
+                unknown = crate::secure::resolve(&mut kept, all, defined, symbol, &mut checked);
+            }
             let made = sealed(&kept, bounds, known, requirement.by == By::Call);
-            let (written, truncated) = every_write(&made.files, &kept, &made.spans, bounds, known);
+            let (written, truncated) =
+                every_write(&made.files, &kept, &made.spans, bounds, known, &unknown);
             checked.truncated |= truncated;
             let from = checked.broken.len();
             checked.broken.extend(

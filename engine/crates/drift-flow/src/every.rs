@@ -98,6 +98,7 @@ enum Handed {
 const HELD_BY_AN_OBJECT: &[&str] = &["self", "this", "cls", "super", "arguments"];
 
 struct Judge<'a> {
+    unknown: &'a crate::secure::Unknown,
     files: &'a [File],
     map: Map<'a>,
     sealed: &'a [Vec<Range<usize>>],
@@ -363,6 +364,9 @@ impl Judge<'_> {
         stack: &mut Vec<Node>,
     ) -> Verdict {
         let call = &self.files[node.file].facts.calls[index];
+        if self.unknown.contains(&(node.file, call.bytes.start)) {
+            return Verdict::Unsure;
+        }
         let targets = self.map.targets(node.file, call, self.bounds);
         if !targets.is_empty() {
             let mut down: Vec<(Node, usize)> = through.to_vec();
@@ -616,8 +620,10 @@ pub(crate) fn every_write(
     sealed: &[Vec<Range<usize>>],
     bounds: &Bounds,
     known: &[Known],
+    unknown: &crate::secure::Unknown,
 ) -> (Vec<Written>, bool) {
     let judge = Judge {
+        unknown,
         files,
         map: Map::new(files, bounds, known),
         sealed,

@@ -91,6 +91,12 @@ fn flow_accept(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
                 "a break is accepted by its fingerprint",
             ));
         }
+        let found = known.iter().find(|(known, _, _, _)| *known == fingerprint);
+        if found.is_some_and(|(_, _, _, secure)| *secure) {
+            return Err(refused(
+                "secure findings require a code change and cannot be accepted".into(),
+            ));
+        }
         if had.get(&fingerprint).is_some() {
             already.push(fingerprint);
             continue;
@@ -98,14 +104,13 @@ fn flow_accept(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         if entries.iter().any(|entry| entry.fingerprint == fingerprint) {
             continue;
         }
-        let found = known.iter().find(|(known, _, _)| *known == fingerprint);
         entries.push(Accepted {
             requirement: broken
                 .requirement
-                .or_else(|| found.map(|(_, requirement, _)| requirement.clone())),
+                .or_else(|| found.map(|(_, requirement, _, _)| requirement.clone())),
             place: broken
                 .place
-                .or_else(|| found.map(|(_, _, place)| place.clone())),
+                .or_else(|| found.map(|(_, _, place, _)| place.clone())),
             fingerprint,
             by: Some(by.to_string()),
             at: Some(at.clone()),

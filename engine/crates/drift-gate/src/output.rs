@@ -815,6 +815,12 @@ impl Report {
                     );
                 }
             }
+            if broken.evidence["secure"] == true {
+                let _ = writeln!(
+                    text,
+                    "   An edit requires validation across the whole file."
+                );
+            }
             if let Some(sanctioned) = &broken.sanctioned {
                 let _ = writeln!(
                     text,
@@ -829,7 +835,10 @@ impl Report {
             .iter()
             .filter(|broken| broken.status != Status::Blocking)
             .collect();
-        if !others.is_empty() && self.change_only() {
+        if !others.is_empty()
+            && self.change_only()
+            && !others.iter().any(|b| b.evidence["secure"] == true)
+        {
             let mut counts = Vec::new();
             if self.count(Status::Accepted) > 0 {
                 counts.push(format!("{} accepted", self.count(Status::Accepted)));
