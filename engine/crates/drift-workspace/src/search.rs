@@ -537,12 +537,11 @@ impl Plan {
 
     /// The bytes of the file at `path`, from `root`, if it is one to
     /// search: text, of a size a source file is, that can be read.
-    fn read<'a>(&'a self, root: &Path, path: &str) -> Option<Cow<'a, [u8]>> {
+    fn read<'a>(&'a self, file: &Path, path: &str) -> Option<Cow<'a, [u8]>> {
         let text: Cow<[u8]> = match self.unsaved.get(path) {
             Some(unsaved) => Cow::Borrowed(unsaved.as_bytes()),
             None => {
-                let file = root.join(path);
-                if fs::metadata(&file).ok()?.len() > MOST_BYTES {
+                if fs::metadata(file).ok()?.len() > MOST_BYTES {
                     return None;
                 }
                 Cow::Owned(fs::read(file).ok()?)
@@ -621,7 +620,7 @@ impl Plan {
     /// none, is not text, or cannot be read.
     /// With them, a digest of the text they were found in.
     fn search(&self, root: &Path, path: &str, most: usize) -> Option<(FileHits, u64)> {
-        let text = self.read(root, path)?;
+        let text = self.read(&root.join(path), path)?;
         let hits = self.hits(&text, most);
         (!hits.is_empty()).then(|| {
             let file = FileHits {
@@ -873,6 +872,8 @@ pub struct Written {
     /// A digest of what was written, to tell whether it has been
     /// changed since.
     after: u64,
+    // Resolve once at replace time. The display name may be a symlink.
+    target: PathBuf,
 }
 
 /// What undoing a replace did.
@@ -894,17 +895,20 @@ pub struct Restored {
 /// `leave` is not touched.
 pub(crate) fn restore(root: &Path, written: &[Written], leave: &HashSet<String>) -> Restored {
     let mut done = Restored::default();
+    let dirty: HashSet<_> = leave.iter().map(|p| target_of(&root.join(p))).collect();
     for file in written {
-        if leave.contains(&file.path) {
+        if leave.contains(&file.path) || dirty.contains(&file.target) {
             done.skipped.push(file.path.clone());
             continue;
         }
         let whole = root.join(&file.path);
-        if fs::read(&whole).ok().map(|bytes| digest(&bytes)) != Some(file.after) {
+        if fs::canonicalize(&whole).as_ref().ok() != Some(&file.target)
+            || fs::read(&file.target).ok().map(|bytes| digest(&bytes)) != Some(file.after)
+        {
             done.changed.push(file.path.clone());
             continue;
         }
-        match write_over(&whole, &file.before) {
+        match drift_buffer::file::replace_existing(&file.target, &file.before) {
             Ok(()) => done.files.push(file.path.clone()),
             Err(error) => done.failed.push((file.path.clone(), error.to_string())),
         }
@@ -916,14 +920,6 @@ pub(crate) fn restore(root: &Path, written: &[Written], leave: &HashSet<String>)
 /// drift-buffer writes it.
 fn target_of(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
-/// Writes `text` over the file at `path` in one step: to a file beside
-/// it, which then takes its place, keeping what the file was allowed.
-/// Through a symbolic link, the file it names is written and the link
-/// stays a link.
-fn write_over(path: &Path, text: &[u8]) -> std::io::Result<()> {
-    drift_buffer::file::replace_existing(&target_of(path), text)
 }
 
 /// Replaces every match of `query` in `files`, paths from `root`, with
@@ -959,11 +955,13 @@ pub(crate) fn replace(
             Some(Some(places)) => places.as_slice(),
             None => &[],
         };
-        let target = target_of(&root.join(path));
+        let Ok(target) = fs::canonicalize(root.join(path)) else {
+            continue;
+        };
         if !seen.insert(target.clone()) {
             continue;
         }
-        let Some(before) = plan.read(root, path) else {
+        let Some(before) = plan.read(&target, path) else {
             continue;
         };
         let Some((becomes, count)) = plan.rewritten(&before, left_out) else {
@@ -973,7 +971,7 @@ pub(crate) fn replace(
             done.skipped.push(path.clone());
             continue;
         }
-        match write_over(&root.join(path), &becomes) {
+        match drift_buffer::file::replace_existing(&target, &becomes) {
             Ok(()) => {
                 done.files.push(path.clone());
                 done.replacements += count;
@@ -981,6 +979,7 @@ pub(crate) fn replace(
                     path: path.clone(),
                     before: before.into_owned(),
                     after: digest(&becomes),
+                    target,
                 });
             }
             Err(error) => done.failed.push((path.clone(), error.to_string())),

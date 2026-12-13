@@ -422,3 +422,36 @@ fn replace_and_undo_leave_preexisting_temporary_names_alone() {
     assert_eq!(read(&tree, "other"), "unrelated");
     assert!(sibling.is_symlink());
 }
+
+#[test]
+fn undo_checks_the_actual_target_even_when_bytes_match() {
+    let tree = Tree::new(&[("one", "old"), ("two", "new")]);
+    let link = tree.path().join("alias");
+    std::os::unix::fs::symlink("one", &link).unwrap();
+    let ws = tree.open();
+    ws.wait_indexed();
+    let done = ws
+        .replace(
+            replacing("old", "new"),
+            Some(&["alias".into()]),
+            &HashSet::new(),
+        )
+        .unwrap();
+    assert_eq!(done.files, ["alias"]);
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("two", &link).unwrap();
+    let restored = ws.restore(&done.undo, &HashSet::new());
+    assert_eq!(read(&tree, "two"), "new");
+    assert_eq!(restored.changed, ["alias"]);
+    assert_eq!(read(&tree, "one"), "new");
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("one", &link).unwrap();
+    assert_eq!(
+        ws.restore(&done.undo, &HashSet::from(["one".into()]))
+            .skipped,
+        ["alias"]
+    );
+    assert_eq!(read(&tree, "one"), "new");
+    assert_eq!(ws.restore(&done.undo, &HashSet::new()).files, ["alias"]);
+    assert_eq!(read(&tree, "one"), "old");
+}
