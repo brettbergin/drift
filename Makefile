@@ -102,6 +102,7 @@ test: engine grammars
 gate-e2e: grammars
 	$(CARGO) build $(CARGO_FLAGS) --release -p drift-gate
 	Scripts/gate-e2e.sh engine/target/release/drift-check
+	bash Scripts/trial-ci.sh
 
 # The must-refuse suite (docs/gate.md): the ways round the gate that the
 # audit tried, each as a real commit in the same scratch repository.
