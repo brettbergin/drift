@@ -73,6 +73,30 @@ pub struct Query {
     pub left_out: HashMap<String, Option<Vec<(usize, usize)>>>,
 }
 
+/// The inputs that determine which matches are in a preview.
+#[derive(PartialEq, Eq)]
+struct Criteria {
+    pattern: String,
+    regex: bool,
+    case_sensitive: bool,
+    whole_word: bool,
+    include: Vec<String>,
+    exclude: Vec<String>,
+}
+
+impl Query {
+    fn criteria(&self) -> Criteria {
+        Criteria {
+            pattern: self.pattern.clone(),
+            regex: self.regex,
+            case_sensitive: self.case_sensitive,
+            whole_word: self.whole_word,
+            include: self.include.clone(),
+            exclude: self.exclude.clone(),
+        }
+    }
+}
+
 /// One match.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hit {
@@ -667,6 +691,7 @@ fn encoded(bytes: Vec<u8>, format: Option<FileFormat>) -> Option<Vec<u8>> {
 
 /// What the threads of a search share.
 struct Shared {
+    criteria: Criteria,
     root: PathBuf,
     files: Arc<Vec<String>>,
     plan: Plan,
@@ -780,6 +805,36 @@ pub struct Search {
 }
 
 impl Search {
+    /// Apply only a complete preview. Bind each file to the bytes that
+    /// supplied its matches, so exclusions cannot migrate to new text.
+    pub fn replace_preview(
+        &self,
+        query: Query,
+        only: Option<&[String]>,
+        leave: &HashSet<String>,
+    ) -> Result<Replaced, String> {
+        let (paths, digests) = {
+            let state = self.shared.state();
+            if self.shared.criteria != query.criteria()
+                || state.working != 0
+                || state.cancelled
+                || state.truncated
+            {
+                return Err("the search is incomplete or has changed; search again".into());
+            }
+            let paths: Vec<_> = state.found.iter().map(|file| file.path.clone()).collect();
+            (paths, state.digests.clone())
+        };
+        replace(
+            &self.shared.root,
+            &paths,
+            query,
+            only,
+            leave,
+            Some(&digests),
+        )
+    }
+
     /// What has been found: the files with matches after the first
     /// `after` of them, and how far the search has got.
     #[must_use]
@@ -965,6 +1020,7 @@ pub(crate) fn replace(
     query: Query,
     only: Option<&[String]>,
     leave: &HashSet<String>,
+    preview: Option<&[u64]>,
 ) -> Result<Replaced, String> {
     if query.replacement.is_none() {
         return Err("there is nothing to replace it with".to_string());
@@ -978,7 +1034,7 @@ pub(crate) fn replace(
         .map(|path| target_of(&root.join(path)))
         .collect();
     let mut seen = HashSet::new();
-    for path in files {
+    for (index, path) in files.iter().enumerate() {
         if only.is_some_and(|only| !only.contains(path)) || !plan.wants(root, path) {
             continue;
         }
@@ -988,15 +1044,35 @@ pub(crate) fn replace(
             Some(Some(places)) => places.as_slice(),
             None => &[],
         };
+        let conflict = || {
+            (
+                path.clone(),
+                "file changed since the preview; search again".to_string(),
+            )
+        };
         let Ok(target) = fs::canonicalize(root.join(path)) else {
+            if preview.is_some() {
+                done.failed.push(conflict());
+            }
             continue;
         };
         if !seen.insert(target.clone()) {
             continue;
         }
+        if preview.is_some() && (leave.contains(path) || left.contains(&target)) {
+            done.skipped.push(path.clone());
+            continue;
+        }
         let Some(before) = plan.read(&target, path) else {
+            if preview.is_some() {
+                done.failed.push(conflict());
+            }
             continue;
         };
+        if preview.is_some_and(|digests| digest(&before) != digests[index]) {
+            done.failed.push(conflict());
+            continue;
+        }
         let Some((text, format)) = searchable(&before) else {
             continue;
         };
@@ -1014,6 +1090,13 @@ pub(crate) fn replace(
             ));
             continue;
         };
+        if preview.is_some()
+            && (target_of(&root.join(path)) != target
+                || fs::read(&target).as_deref().ok() != Some(before.as_ref()))
+        {
+            done.failed.push(conflict());
+            continue;
+        }
         match file::replace_existing(&target, &becomes) {
             Ok(()) => {
                 done.files.push(path.clone());
@@ -1033,12 +1116,14 @@ pub(crate) fn replace(
 
 /// Starts a search of `files`, paths from `root`.
 pub(crate) fn start(root: &Path, files: Arc<Vec<String>>, query: Query) -> Result<Search, String> {
+    let criteria = query.criteria();
     let plan = Plan::new(root, query)?;
     let threads = thread::available_parallelism()
         .map_or(1, usize::from)
         .min(12)
         .min(files.len().div_ceil(HANDFUL).max(1));
     let shared = Arc::new(Shared {
+        criteria,
         root: root.to_path_buf(),
         files,
         plan,

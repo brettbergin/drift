@@ -2953,6 +2953,7 @@ Replace in Files: Replaces every match in a folder's files with something else, 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `search` | number |  | A completed preview of this query, including one across folders. Changes only its matching files and reports changed files as conflicts. |
 | `pattern` | string | yes | What to look for. |
 | `regex` | boolean |  | Whether `pattern` is a regular expression and not plain text. |
 | `case_sensitive` | boolean |  | Whether capitals matter. |

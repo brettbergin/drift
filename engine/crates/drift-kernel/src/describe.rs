@@ -4647,6 +4647,7 @@ const ALL: &[Described] = &[
                 NUMBER,
                 "The open folder, by the number `workspace.open` gave it.",
             ),
+            opt("search", NUMBER, "A completed preview of this query, including one across folders. Changes only its matching files and reports changed files as conflicts."),
             req("pattern", STRING, "What to look for."),
             opt(
                 "regex",
