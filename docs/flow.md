@@ -3449,7 +3449,11 @@ What each part holds:
   breaks it today; **Write and Accept N** makes the edits
   (`flow.config_edit` with the proposal's `edits`) and then accepts
   those calls (`flow.accept`, why "there before the assertion"), so
-  that only a new one is refused.
+  that only a new one is refused. A family whose calls an assertion
+  already holds to its places says "The one way is chosen", marks
+  that way, and offers none again: **Choose Again** takes the
+  assertion out, and one held as its capability is changed in
+  Capabilities.
 - **Accepted Breaks**: every entry of `.drift/accepted.toml` with
   where, who, when and why. One the last check no longer finds says
   "no longer broken": debt paid, to take out. **Remove** takes an

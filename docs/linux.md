@@ -942,7 +942,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Assertions, every kind as a sentence with how it stands and its
   breaks broken, not sure and accepted, and a form for each kind;
   Accepted Breaks; and Find the Ways, the census, with Make This the
-  One Way. Two commands: Gate Status (`flow.gate_status`) and Make
+  One Way (a family whose way is chosen says which, and offers Choose
+  Again in its place: `assertions::chosen`). Two commands: Gate Status (`flow.gate_status`) and Make
   This the Sanctioned Way of a Family... (`flow.sanction`, in the
   editor's menu too).
   - The top says one sentence for each row (`GateStrip::summary`,
