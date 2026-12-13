@@ -113,6 +113,35 @@ pub fn row<P: Copy + Eq>(
     (views, chosen)
 }
 
+/// A button of the row that opens something where it always opens,
+/// in place of putting a page down the side (the Mac's
+/// `SideView.Kind.opens`): it runs a command, and is never the one
+/// shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opens {
+    /// The command it runs: `flow.console`.
+    pub command: &'static str,
+    /// The symbol it is drawn with.
+    pub icon: &'static str,
+    /// What it says under the pointer.
+    pub help: &'static str,
+}
+
+/// The buttons that open something, after the side's own pages, in a
+/// window on a folder: the Flow Console and Problems.
+pub const OPENS: [Opens; 2] = [
+    Opens {
+        command: "flow.console",
+        icon: "security-high-symbolic",
+        help: "Flow Console",
+    },
+    Opens {
+        command: "problem.list",
+        icon: "dialog-warning-symbolic",
+        help: "Problems",
+    },
+];
+
 /// How narrow and how wide a page down the side may be, in pixels.
 pub const WIDTHS: (f64, f64) = (120.0, 600.0);
 
@@ -143,6 +172,24 @@ pub fn kept_widths(widths: &BTreeMap<String, f64>) -> BTreeMap<String, f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_buttons_that_open_run_commands_drift_has() {
+        let catalog = crate::commands::catalog();
+        for opens in OPENS {
+            assert!(
+                catalog.iter().any(|command| command.id == opens.command),
+                "{} is not a command",
+                opens.command
+            );
+            assert!(!opens.icon.is_empty() && !opens.help.is_empty());
+        }
+        assert_eq!(
+            OPENS.map(|opens| opens.help),
+            ["Flow Console", "Problems"],
+            "as the Mac's row says them"
+        );
+    }
 
     #[test]
     fn everything_fits_in_a_wide_row() {

@@ -634,6 +634,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         case .search: showFindInFiles(nil)
         case .changes: showChanges(nil)
         case .flows: showFlows(nil)
+        case .console: showFlowConsole(nil)
+        case .problems: showProblems(nil)
         case let .feature(id): showFeaturePanel(id: id)
         }
     }

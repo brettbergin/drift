@@ -3470,10 +3470,12 @@ What each part holds:
   (`flow.config_edit` with the proposal's `edits`) and then accepts
   those calls (`flow.accept`, why "there before the assertion"), so
   that only a new one is refused. A family whose calls an assertion
-  already holds to its places says "The one way is chosen", marks
-  that way, and offers none again: **Choose Again** takes the
-  assertion out, and one held as its capability is changed in
-  Capabilities.
+  already holds to its places says "The standard way is chosen",
+  and offers none again: **Choose Again** takes the assertion out,
+  and one held as its capability is changed in Capabilities. Such a
+  family has left what there is to choose: the tab does not count
+  it, and it is listed after the rest under "Already standardized",
+  shut; opened, it shows its ways with the standard one marked.
 - **Allowed Exceptions**: every entry of `.drift/accepted.toml` with
   where, who, when and why. One the last check no longer finds says
   "no longer broken": debt paid, to take out. **Remove** takes an

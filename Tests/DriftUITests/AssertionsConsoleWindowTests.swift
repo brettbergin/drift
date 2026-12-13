@@ -150,6 +150,13 @@ struct AssertionsConsoleWindowTests {
         // The way chosen is said as chosen, and no way of its family is offered again.
         console.show(pane: .ways)
         #expect(text(console, "census.\(family).chosen")?.contains("One way to encrypt") == true)
+        // It has left what there is to choose: listed after the rest, shut, and not counted.
+        #expect(text(console, "census.done") == Assertions.alreadyStandardized(1))
+        let panes = try #require(console.control("requirements.panes") as? NSSegmentedControl)
+        let families = try #require(console.census?.families.count)
+        #expect(panes.label(forSegment: 2) == Assertions.Pane.ways.tab(families - 1))
+        #expect(console.control("census.\(family).way.\(way)") == nil)
+        try click(console, "census.\(family)")
         #expect(text(console, "census.\(family).way.\(way).is") == Assertions.theOneWay)
         for index in 0 ..< 5 {
             #expect(console.control("census.\(family).way.\(index).choose") == nil)
@@ -158,6 +165,7 @@ struct AssertionsConsoleWindowTests {
         try click(console, "census.\(family).chosen.stop")
         #expect(!folder.read(".drift/flow.toml").contains("calls = \"cipher\""))
         #expect(console.control("census.\(family).chosen") == nil)
+        #expect(console.control("census.done") == nil)
         #expect(console.control("census.\(family).way.\(way).choose") != nil)
     }
 
@@ -319,7 +327,9 @@ struct AssertionsConsoleWindowTests {
         // Where the assertion just written is.
         #expect(console.pane == .assertions)
         try settle(controller)
-        #expect(try parts(console) == ["Rules (1)", "Allowed Exceptions (1)", "Standardize (\(console.census?.families.count ?? 0))"])
+        // The family whose standard was just chosen is no longer one to choose.
+        let left = (console.census?.families.count ?? 0) - 1
+        #expect(try parts(console) == ["Rules (1)", "Allowed Exceptions (1)", Assertions.Pane.ways.tab(left)])
         #expect(text(console, "stand.assertions.title") == "The rule holds")
         #expect(text(console, "requirement.0.name") == "One way to encrypt")
         #expect(console.control("requirement.0.break.0") == nil)

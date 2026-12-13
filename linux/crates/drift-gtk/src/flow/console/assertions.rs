@@ -478,7 +478,13 @@ impl Console {
     /// assertions, the entries of `.drift/accepted.toml`, and the
     /// families of a census that is done.
     fn pane_counts(&self, config: &Config) -> [Option<usize>; 3] {
-        let ways = self.window.upgrade().as_ref().and_then(adopt::census_found);
+        // What there is still to choose: a family with its standard
+        // chosen is done.
+        let ways = self
+            .window
+            .upgrade()
+            .as_ref()
+            .and_then(|window| adopt::census_to_choose(window, &config.requirements));
         [
             Some(config.requirements.len()),
             Some(self.stands.borrow().accepted.len()),
@@ -1761,7 +1767,17 @@ impl Console {
             page.add(&self::working(&census.said()));
         }
         let root = self.root();
-        for family in census.iter().flat_map(|census| &census.families) {
+        // Those with a standard chosen have left what there is to do:
+        // they come after the rest, in a group of their own, shut.
+        let listed = census.as_ref().map_or_else(Vec::new, |census| {
+            assertions::listed(&census.families, &config.requirements)
+        });
+        let done_count = listed.iter().filter(|one| one.chosen.is_some()).count();
+        let done = adw::PreferencesGroup::new();
+        done.set_title(&assertions::already_standardized(done_count));
+        for one in &listed {
+            let (family, chosen) = (one.family, &one.chosen);
+            let group = if chosen.is_some() { &done } else { &group };
             let key = format!("family|{}", family.kind);
             let row = adw::ExpanderRow::new();
             row.set_title(&esc(&family.heading()));
@@ -1772,14 +1788,16 @@ impl Console {
             ))));
             row.set_subtitle_lines(3);
             // A family done more than one way is what to read: open.
+            // One with its standard chosen is shut until asked for.
+            let several = family.ways.len() > 1 && chosen.is_none();
             let open = if self.open.borrow().contains(&format!("{key}|shut")) {
                 false
             } else {
-                family.ways.len() > 1 || self.open.borrow().contains(&key)
+                several || self.open.borrow().contains(&key)
             };
             row.set_expanded(open);
             let weak = Rc::downgrade(self);
-            let (opened, several) = (key.clone(), family.ways.len() > 1);
+            let opened = key.clone();
             row.connect_expanded_notify(move |row| {
                 if let Some(console) = weak.upgrade()
                     && !console.drawing.get()
@@ -1803,8 +1821,7 @@ impl Console {
             );
             // A way chosen is not offered again: the family says which
             // it is, and how to choose another.
-            let chosen = assertions::chosen(family, &config.requirements);
-            if let Some(chosen) = &chosen {
+            if let Some(chosen) = chosen {
                 let said = adw::ActionRow::new();
                 said.set_title(&esc(&assertions::soft(&chosen.said())));
                 said.set_title_lines(4);
@@ -1829,7 +1846,7 @@ impl Console {
             }
             for way in family.ways.iter().take(paged.shown) {
                 // Offered only while no way of the family is chosen.
-                let beside: Option<gtk::Widget> = match &chosen {
+                let beside: Option<gtk::Widget> = match chosen {
                     None => {
                         let choose = button("Make This the Standard", false);
                         let weak = self.window.clone();
@@ -1893,6 +1910,9 @@ impl Console {
                 row.add_row(&self.more_row(&key, more, "census"));
             }
             group.add(&row);
+        }
+        if done_count > 0 {
+            page.add(&done);
         }
     }
 

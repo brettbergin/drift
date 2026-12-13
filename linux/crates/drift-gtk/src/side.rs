@@ -318,8 +318,17 @@ impl Side {
         }
         let (views, chosen) = self.views();
         let width = self.inner.width.get();
+        // The Flow Console and Problems, which open where they always
+        // do, keep a button each after the pages of a window on a folder.
+        let opens: &[side_views::Opens] = if self.has(Page::Files) {
+            &side_views::OPENS
+        } else {
+            &[]
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let taken = opens.len() as f64 * side_views::NARROWEST_SHARE;
         let layout = if width > 0 {
-            RowLayout::fit(&views, chosen, f64::from(width), 1.0)
+            RowLayout::fit(&views, chosen, (f64::from(width) - taken).max(0.0), 1.0)
         } else {
             RowLayout {
                 shown: views.clone(),
@@ -348,6 +357,16 @@ impl Side {
             });
             row.append(&button);
             buttons.push((page, button));
+        }
+        for each in opens {
+            let button = gtk::Button::from_icon_name(each.icon);
+            button.set_tooltip_text(Some(each.help));
+            button.add_css_class("flat");
+            let action = format!("win.{}", drift_shell::commands::action_name(each.command));
+            button.connect_clicked(move |button| {
+                let _ = WidgetExt::activate_action(button, &action, None);
+            });
+            row.append(&button);
         }
         if layout.has_more() {
             self.inner

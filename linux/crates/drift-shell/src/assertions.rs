@@ -1246,6 +1246,50 @@ impl Chosen {
     }
 }
 
+/// A family as Standardize lists it: its place in the census, and the
+/// way chosen for it, if one is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed<'a> {
+    /// Its place among the census's families.
+    pub number: usize,
+    pub family: &'a Family,
+    pub chosen: Option<Chosen>,
+}
+
+/// The census's families as Standardize lists them: those with no
+/// standard chosen first, which is what there is to do, then those
+/// already standardized. Each keeps its order within its part.
+#[must_use]
+pub fn listed<'a>(families: &'a [Family], requirements: &[Requirement]) -> Vec<Listed<'a>> {
+    let mut all: Vec<Listed<'a>> = families
+        .iter()
+        .enumerate()
+        .map(|(number, family)| Listed {
+            number,
+            family,
+            chosen: chosen(family, requirements),
+        })
+        .collect();
+    all.sort_by_key(|one| one.chosen.is_some());
+    all
+}
+
+/// How many families have no standard chosen yet: what Standardize
+/// counts.
+#[must_use]
+pub fn to_choose(families: &[Family], requirements: &[Requirement]) -> usize {
+    families
+        .iter()
+        .filter(|family| chosen(family, requirements).is_none())
+        .count()
+}
+
+/// The heading over the families already standardized.
+#[must_use]
+pub fn already_standardized(count: usize) -> String {
+    format!("Already standardized ({count})")
+}
+
 /// What a way that is the chosen one says in place of its button.
 pub const THE_ONE_WAY: &str = "The standard way";
 

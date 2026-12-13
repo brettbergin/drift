@@ -36,8 +36,8 @@ struct SideSwitcherWindowTests {
         defer { withExtendedLifetime(folder) { controller.close() } }
         let row = controller.sideSwitcher
         #expect(!row.isHidden)
-        #expect(row.views.map(\.kind) == [.files, .search, .changes, .flows])
-        #expect(row.buttons.count == 4)
+        #expect(row.views.map(\.kind) == [.files, .search, .changes, .flows, .console, .problems])
+        #expect(row.buttons.count == 6)
         #expect(row.buttons.allSatisfy { $0.title.isEmpty && $0.image != nil && $0.toolTip != nil })
         #expect(row.chosen == .files)
         // Under the tree, as wide as it, and above the status line.
@@ -64,6 +64,23 @@ struct SideSwitcherWindowTests {
         #expect(controller.sideSwitcher.chosen == .files)
         // Under whatever is down the side, the row stays.
         #expect(!controller.sideSwitcher.isHidden)
+    }
+
+    @Test("The Flow Console's symbol opens it in a tab, and Problems' its list; what is down the side stays")
+    func opening() throws {
+        let (controller, folder) = try window()
+        defer { withExtendedLifetime(folder) { controller.close() } }
+        try press(.search, in: controller)
+        try press(.console, in: controller)
+        #expect(controller.focusedConsole != nil)
+        #expect(controller.sideSwitcher.chosen == .search && !controller.searchPanel.isHidden)
+        // Picked as its button picks it: a list opened from inside a
+        // button's own click takes the keyboard while the click is still
+        // being tracked, which a test's process does not survive.
+        controller.sideSwitcher.onPick?(.problems)
+        let list = try #require(controller.palette)
+        list.close()
+        #expect(controller.sideSwitcher.chosen == .search)
     }
 
     @Test("The row goes with the side when it is put away, and with the folder")
@@ -114,7 +131,8 @@ struct SideSwitcherWindowTests {
         }
         check()
         let before = row.buttons[0].frame.width
-        try drag(controller, by: -80)
+        // Not so far that the six no longer fit: then the last go behind More.
+        try drag(controller, by: -50)
         #expect(row.frame.width == controller.sidebar.frame.width)
         #expect(row.buttons[0].frame.width < before, "narrower with the side")
         check()
@@ -143,7 +161,8 @@ struct SideSwitcherOverflowTests {
         #expect(shown.count == 7)
         #expect(abs(row.moreButton.frame.maxX - (240 - SideRowLayout.inset)) <= 1)
         let menu = row.moreMenu()
-        #expect(menu.items.map(\.title) == ["Panel 4", "Panel 5", "Panel 6", "Panel 7", "Panel 8"])
+        // The folder's six keep their symbols, and the first panel the seventh.
+        #expect(menu.items.map(\.title) == ["Panel 2", "Panel 3", "Panel 4", "Panel 5", "Panel 6", "Panel 7", "Panel 8"])
         var picked: SideView.Kind?
         row.onPick = { picked = $0 }
         let item = try #require(menu.items.last)

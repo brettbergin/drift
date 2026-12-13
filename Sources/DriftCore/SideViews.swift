@@ -7,8 +7,18 @@ public struct SideView: Equatable, Sendable {
         case search
         case changes
         case flows
+        /// The Flow Console, which opens in a tab.
+        case console
+        /// The list of what is wrong, which opens over the window.
+        case problems
         /// The panel a feature added, by its id.
         case feature(String)
+
+        /// Whether its button opens something instead of putting a view
+        /// down the side: such a one is never the one shown.
+        public var opens: Bool {
+            self == .console || self == .problems
+        }
     }
 
     /// A panel a feature added, as the row needs it.
@@ -37,13 +47,16 @@ public struct SideView: Equatable, Sendable {
 
 public enum SideViews {
     /// Every view the row offers, in order: the folder's own when the
-    /// window is on one, then each panel features added.
+    /// window is on one, the Flow Console and Problems, which open
+    /// where they always do, then each panel features added.
     public static func all(hasFolder: Bool, panels: [SideView.Panel]) -> [SideView] {
         let folder: [SideView] = hasFolder ? [
             SideView(kind: .files, symbol: "folder", help: "Files"),
             SideView(kind: .search, symbol: "magnifyingglass", help: "Search"),
             SideView(kind: .changes, symbol: "arrow.triangle.branch", help: "Changes"),
             SideView(kind: .flows, symbol: "point.3.connected.trianglepath.dotted", help: "Flows"),
+            SideView(kind: .console, symbol: "checkmark.shield", help: "Flow Console"),
+            SideView(kind: .problems, symbol: "exclamationmark.triangle", help: "Problems"),
         ] : []
         return folder + panels.map { SideView(kind: .feature($0.id), symbol: "puzzlepiece.extension", help: $0.title) }
     }

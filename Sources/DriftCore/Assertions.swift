@@ -661,6 +661,36 @@ public enum Assertions {
         return nil
     }
 
+    /// A family as Standardize lists it: its place in the census, and
+    /// the way chosen for it, if one is.
+    public struct Listed: Equatable, Sendable {
+        /// Its place among the census's families.
+        public var number: Int
+        public var family: Family
+        public var chosen: Chosen?
+    }
+
+    /// The census's families as Standardize lists them: those with no
+    /// standard chosen first, which is what there is to do, then those
+    /// already standardized. Each keeps its order within its part.
+    public static func listed(_ families: [Family], requirements: [FlowConfig.Requirement]) -> [Listed] {
+        let all = families.enumerated().map {
+            Listed(number: $0.offset, family: $0.element, chosen: chosen($0.element, requirements: requirements))
+        }
+        return all.filter { $0.chosen == nil } + all.filter { $0.chosen != nil }
+    }
+
+    /// How many families have no standard chosen yet: what Standardize
+    /// counts.
+    public static func toChoose(_ families: [Family], requirements: [FlowConfig.Requirement]) -> Int {
+        families.count { chosen($0, requirements: requirements) == nil }
+    }
+
+    /// The heading over the families already standardized.
+    public static func alreadyStandardized(_ count: Int) -> String {
+        "Already standardized (\(count))"
+    }
+
     /// What `flow.census_poll` says.
     public struct Census: Decodable, Equatable, Sendable {
         public var done = false

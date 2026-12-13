@@ -121,6 +121,9 @@ public final class FlowConsoleTab: PaneTab {
     var afterCensus: [(UInt64) -> Void] = []
     /// The census's families folded away, by kind.
     var folded: Set<String> = []
+    /// Those with their standard chosen that were opened, by kind: they
+    /// start shut.
+    var unfolded: Set<String> = []
     // MARK: Capabilities (FlowConsoleTab+Capabilities.swift)
 
     /// The census over capabilities, the read of the packages, and what

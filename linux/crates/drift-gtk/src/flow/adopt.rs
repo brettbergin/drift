@@ -51,9 +51,13 @@ pub(crate) fn census(window: &Window) -> Option<Census> {
     window.flows().state.borrow().adopt.found.clone()
 }
 
-/// How many families the census that is done found; None while none
-/// is done. Nothing of the census is copied to say it.
-pub(crate) fn census_found(window: &Window) -> Option<usize> {
+/// How many families of the census that is done have no standard
+/// chosen yet; None while none is done. Nothing of the census is
+/// copied to say it.
+pub(crate) fn census_to_choose(
+    window: &Window,
+    requirements: &[drift_shell::flow_console::Requirement],
+) -> Option<usize> {
     window
         .flows()
         .state
@@ -62,7 +66,7 @@ pub(crate) fn census_found(window: &Window) -> Option<usize> {
         .found
         .as_ref()
         .filter(|census| census.done && !census.cancelled)
-        .map(|census| census.families.len())
+        .map(|census| assertions::to_choose(&census.families, requirements))
 }
 
 /// The number of the census under way or last taken: which one it is.

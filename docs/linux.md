@@ -532,7 +532,10 @@ Each is usable on its own; screenshots go in the PR that lands it.
   pages; when they would need shares narrower than 28 points, the last
   is a More button whose menu lists the rest, and the page shown always
   keeps a button of its own (`side_views::RowLayout`, the Mac's
-  `SideRowLayout`). It searches as you type (`search.start`,
+  `SideRowLayout`). After the pages of a window on a folder the row
+  has Flow Console and Problems, which run `flow.console` and
+  `problem.list` and put nothing down the side (`side_views::OPENS`,
+  the Mac's `SideView.Kind.opens`). It searches as you type (`search.start`,
   polled with `search.poll`), with Match Case, Whole Words, Regular
   Expression, and files to include and exclude; results come by file,
   each line cut to show its match. The arrows show each match in the

@@ -30,11 +30,22 @@ extension FlowConsoleTab {
             views += part("census", key: censusDrawn) { censusViews() }
             if let census, census.done, !census.cancelled {
                 // Each family a part of its own: Show More draws only its own.
-                for (number, family) in census.families.enumerated() {
-                    // A way chosen is not offered again: the family is drawn by what holds it.
-                    let chosen = Assertions.chosen(family, requirements: config.requirements)
-                    let key: [AnyHashable] = [censusDrawn, folded.contains(family.kind), waysAsked[family.kind] ?? 0, chosen]
-                    views += part("census.\(number)", key: key) { [card { familyViews(family, number: number, chosen: chosen) }] }
+                // Those with a standard chosen have left what there is to
+                // do: they come after the rest, under a heading, shut.
+                let listed = Assertions.listed(census.families, requirements: config.requirements)
+                let done = listed.count { $0.chosen != nil }
+                for one in listed {
+                    if one.chosen != nil, one.number == listed.first(where: { $0.chosen != nil })?.number {
+                        views += part("census.done", key: done) {
+                            let said = heading(Assertions.alreadyStandardized(done), size: NSFont.systemFontSize)
+                            register(said, "census.done")
+                            return [said]
+                        }
+                    }
+                    let key: [AnyHashable] = [censusDrawn, folded.contains(one.family.kind), unfolded.contains(one.family.kind), waysAsked[one.family.kind] ?? 0, one.chosen]
+                    views += part("census.\(one.number)", key: key) {
+                        [card { familyViews(one.family, number: one.number, chosen: one.chosen) }]
+                    }
                 }
             }
         }
@@ -53,7 +64,10 @@ extension FlowConsoleTab {
         let all = Assertions.Pane.allCases
         let counts: [Assertions.Pane: Int?] = [
             .assertions: config.requirements.count, .accepted: acceptedCount(),
-            .ways: census.flatMap { $0.done && !$0.cancelled ? $0.families.count : nil },
+            // What there is still to choose: a family with its standard chosen is done.
+            .ways: census.flatMap {
+                $0.done && !$0.cancelled ? Assertions.toChoose($0.families, requirements: config.requirements) : nil
+            },
         ]
         let chose = keep { [weak self] sender in
             guard let control = sender as? NSSegmentedControl, all.indices.contains(control.selectedSegment) else { return }
@@ -796,10 +810,17 @@ extension FlowConsoleTab {
         let width = contentWidth - 200
         do {
             let key = "census.\(number)"
-            let open = !folded.contains(family.kind)
+            // One with its standard chosen is shut until asked for; the rest are open.
+            let open = chosen == nil ? !folded.contains(family.kind) : unfolded.contains(family.kind)
             let title = button("\(open ? "\u{25BE}" : "\u{25B8}") \(family.heading)", key) { [weak self] in
                 guard let self else { return }
-                if open { folded.insert(family.kind) } else { folded.remove(family.kind) }
+                if chosen != nil {
+                    if open { unfolded.remove(family.kind) } else { unfolded.insert(family.kind) }
+                } else if open {
+                    folded.insert(family.kind)
+                } else {
+                    folded.remove(family.kind)
+                }
                 rebuild(keepScroll: true)
             }
             title.isBordered = false
@@ -807,7 +828,7 @@ extension FlowConsoleTab {
             let counts = smallWrapping(Assertions.soft("\(family.countsReadAs)\(Assertions.dot)calls \(family.called)"), width: contentWidth - 260)
             register(counts, "\(key).counts")
             views.append(row([title, counts]))
-            guard open else { return views }
+            guard open || chosen != nil else { return views }
             if let chosen {
                 let said = smallWrapping(Assertions.soft(chosen.said), width: width)
                 register(said, "\(key).chosen")
@@ -818,6 +839,8 @@ extension FlowConsoleTab {
                     again.append(stop)
                 }
                 views.append(spread([row([icon(.good), said])], again))
+                // Which way it is says so above: its ways are there to read when asked for.
+                guard open else { return views }
                 views.append(separator())
             }
             let paged = Assertions.paged(family.ways.count, asked: waysAsked[family.kind] ?? 0)
