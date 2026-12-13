@@ -3463,8 +3463,13 @@ What each part holds:
   census if none is done and lists the calls it would break today
   (`flow.census_propose`), nothing written.
 - **Standardize** runs the census ("The census" above): each family
-  with "N ways, M uses", each way a row to choose and go to, with its
-  callers and what it calls. **Make This the Standard** shows what
+  a card that starts shut, saying itself in one line: "N ways, M
+  uses", and the call it makes most. Opened, it says the capability
+  it is read as, then lists what it calls as a table, each call with
+  how often, the most called first: five of them, and the rest on
+  **Show All N**. Under that are its ways, the most called first, a
+  part at a time: each a row to choose and go to, with its callers
+  and what it calls. **Make This the Standard** shows what
   would be written to `.drift/flow.toml`, as text, and each call that
   breaks it today; **Write and Allow N** makes the edits
   (`flow.config_edit` with the proposal's `edits`) and then accepts

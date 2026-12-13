@@ -119,11 +119,11 @@ public final class FlowConsoleTab: PaneTab {
     var waysAsked: [String: Int] = [:]
     var acceptedAsked = 0
     var afterCensus: [(UInt64) -> Void] = []
-    /// The census's families folded away, by kind.
-    var folded: Set<String> = []
-    /// Those with their standard chosen that were opened, by kind: they
-    /// start shut.
+    /// The census's families that were opened, by kind: each starts
+    /// shut, saying itself in a line.
     var unfolded: Set<String> = []
+    /// Those asked to list all they call, by kind: a few until then.
+    var calleesAll: Set<String> = []
     // MARK: Capabilities (FlowConsoleTab+Capabilities.swift)
 
     /// The census over capabilities, the read of the packages, and what

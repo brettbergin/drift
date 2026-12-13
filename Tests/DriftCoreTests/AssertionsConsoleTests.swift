@@ -57,6 +57,41 @@ struct AssertionsConsoleTests {
         #expect(ways[1].fileSaid == "legacy/sync.py")
     }
 
+    @Test("A family shut says itself in one line; open, what it calls is listed most called first, a few at a time")
+    func aFamilyIsSummedAndWhatItCallsListed() throws {
+        let family: Assertions.Family = try Self.decode("""
+        {"kind": "hash", "title": "Hashing", "calls": 26, "uses": 26, "ways": [], "libraries": [],
+         "capability": "hashing",
+         "callees": [{"callee": "a", "calls": 1}, {"callee": "hexdigest", "shown": "Digest::SHA256.hexdigest", "calls": 9},
+                     {"callee": "c", "calls": 3}, {"callee": "d", "calls": 3}, {"callee": "e", "calls": 2},
+                     {"callee": "f", "calls": 1}, {"callee": "g", "calls": 7}]}
+        """)
+        // Shut: the counts and the call made most, on one line.
+        #expect(family.summary == "0 ways, 26 uses\(Assertions.dot)mostly Digest::SHA256.hexdigest")
+        #expect(family.readAs == "Read as the capability hashing")
+        // Open: the most called first, those called as often in the engine's order.
+        let top = Assertions.calleeRows(family, all: false)
+        #expect(top.rows.map(\.said) == ["Digest::SHA256.hexdigest", "g", "c", "d", "e"])
+        #expect(top.rows.map(\.calls) == [9, 7, 3, 3, 2])
+        #expect(top.toggle == "Show All 7")
+        let all = Assertions.calleeRows(family, all: true)
+        #expect(all.rows.map(\.said) == ["Digest::SHA256.hexdigest", "g", "c", "d", "e", "a", "f"])
+        #expect(all.toggle == "Show Top 5")
+        #expect(Assertions.whatItCalls(family) == "What it calls (7)")
+        #expect(Assertions.waysHeading(family) == "Ways (0)")
+
+        // One call is the whole of it; few are all shown, with nothing to ask for.
+        var one = family
+        one.callees = [family.callees[1]]
+        one.capability = nil
+        #expect(one.summary == "0 ways, 26 uses\(Assertions.dot)calls Digest::SHA256.hexdigest")
+        #expect(one.readAs == nil)
+        #expect(Assertions.calleeRows(one, all: false).toggle == nil)
+        one.callees = []
+        #expect(one.summary == "0 ways, 26 uses")
+        #expect(Assertions.calleeRows(one, all: false).rows.isEmpty)
+    }
+
     @Test("What is called is shown with what it is sent to")
     func whatIsCalledIsShown() throws {
         let family: Assertions.Family = try Self.decode("""

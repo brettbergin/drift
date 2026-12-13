@@ -1779,39 +1779,29 @@ impl Console {
             let (family, chosen) = (one.family, &one.chosen);
             let group = if chosen.is_some() { &done } else { &group };
             let key = format!("family|{}", family.kind);
+            // Shut until asked for: a line says it, and what is under
+            // it waits. One whose standard was chosen since is shut
+            // again, under a key of its own.
+            let opened = if chosen.is_some() {
+                format!("{key}|done")
+            } else {
+                key.clone()
+            };
             let row = adw::ExpanderRow::new();
             row.set_title(&esc(&family.heading()));
-            row.set_subtitle(&esc(&assertions::soft(&format!(
-                "{}  \u{b7}  calls {}",
-                family.counts_read_as(),
-                family.called()
-            ))));
-            row.set_subtitle_lines(3);
-            // A family done more than one way is what to read: open.
-            // One with its standard chosen is shut until asked for.
-            let several = family.ways.len() > 1 && chosen.is_none();
-            let open = if self.open.borrow().contains(&format!("{key}|shut")) {
-                false
-            } else {
-                several || self.open.borrow().contains(&key)
-            };
-            row.set_expanded(open);
+            row.set_subtitle(&esc(&assertions::soft(&family.summary())));
+            row.set_subtitle_lines(1);
+            row.set_expanded(self.open.borrow().contains(&opened));
             let weak = Rc::downgrade(self);
-            let opened = key.clone();
             row.connect_expanded_notify(move |row| {
                 if let Some(console) = weak.upgrade()
                     && !console.drawing.get()
                 {
                     let mut open = console.open.borrow_mut();
-                    let shut = format!("{opened}|shut");
                     if row.is_expanded() {
                         open.insert(opened.clone());
-                        open.remove(&shut);
                     } else {
                         open.remove(&opened);
-                        if several {
-                            open.insert(shut);
-                        }
                     }
                 }
             });
@@ -1844,6 +1834,10 @@ impl Console {
                 }
                 row.add_row(&said);
             }
+            for line in self.callee_rows(family, &key) {
+                row.add_row(&line);
+            }
+            row.add_row(&heading_row(&assertions::ways_heading(family)));
             for way in family.ways.iter().take(paged.shown) {
                 // Offered only while no way of the family is chosen.
                 let beside: Option<gtk::Widget> = match chosen {
@@ -1914,6 +1908,78 @@ impl Console {
         if done_count > 0 {
             page.add(&done);
         }
+    }
+
+    /// What an open family calls: the capability it is read as, then
+    /// each call and how often, the most called first, a few until
+    /// all are asked for.
+    fn callee_rows(self: &Rc<Self>, family: &assertions::Family, key: &str) -> Vec<gtk::Widget> {
+        let mut rows: Vec<gtk::Widget> = Vec::new();
+        if let Some(read_as) = family.read_as() {
+            let said = lines_row(&read_as, &[], None, None);
+            said.add_css_class("dim-label");
+            rows.push(said.upcast());
+        }
+        let all = format!("{key}|calls");
+        let calls = assertions::callee_rows(family, self.open.borrow().contains(&all));
+        if calls.rows.is_empty() {
+            return rows;
+        }
+        rows.push(heading_row(&assertions::what_it_calls(family)).upcast());
+        // One row holds the table: a row a call would be a list of
+        // dozens, each as tall as a way.
+        let grid = gtk::Grid::new();
+        grid.set_row_spacing(4);
+        grid.set_column_spacing(24);
+        grid.set_margin_top(6);
+        grid.set_margin_bottom(9);
+        grid.set_margin_start(12);
+        grid.set_margin_end(12);
+        for (index, callee) in (0i32..).zip(&calls.rows) {
+            let name = gtk::Label::new(Some(&assertions::soft(&callee.said)));
+            name.set_xalign(0.0);
+            name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            name.set_tooltip_text(Some(&callee.said));
+            name.add_css_class("monospace");
+            name.add_css_class("caption");
+            let count = gtk::Label::new(Some(&callee.calls.to_string()));
+            count.set_xalign(1.0);
+            count.add_css_class("numeric");
+            count.add_css_class("dim-label");
+            count.add_css_class("caption");
+            grid.attach(&name, 0, index, 1, 1);
+            grid.attach(&count, 1, index, 1, 1);
+        }
+        let table = adw::PreferencesRow::new();
+        table.set_activatable(false);
+        table.set_child(Some(&grid));
+        rows.push(table.upcast());
+        if let Some(toggle) = &calls.toggle {
+            let show = button(toggle, false);
+            let weak = Rc::downgrade(self);
+            show.connect_clicked(move |_| {
+                if let Some(console) = weak.upgrade() {
+                    {
+                        let mut open = console.open.borrow_mut();
+                        if !open.remove(&all) {
+                            open.insert(all.clone());
+                        }
+                    }
+                    // Not while the button is in the middle of its click.
+                    let console = console.clone();
+                    glib::idle_add_local_once(move || console.draw_part("census"));
+                }
+            });
+            show.set_halign(gtk::Align::Start);
+            show.set_margin_top(6);
+            show.set_margin_bottom(6);
+            show.set_margin_start(12);
+            let more = adw::PreferencesRow::new();
+            more.set_activatable(false);
+            more.set_child(Some(&show));
+            rows.push(more.upcast());
+        }
+        rows
     }
 
     /// The row that ends a list not all shown: what is left, and the
@@ -2196,6 +2262,21 @@ pub(super) fn lines_row(
     let row = adw::PreferencesRow::new();
     row.set_activatable(false);
     row.set_child(Some(&across));
+    row
+}
+
+/// What heads a part of an open row: small, and not dim.
+fn heading_row(text: &str) -> adw::PreferencesRow {
+    let label = gtk::Label::new(Some(text));
+    label.set_xalign(0.0);
+    label.add_css_class("caption-heading");
+    label.set_margin_top(9);
+    label.set_margin_bottom(3);
+    label.set_margin_start(12);
+    label.set_margin_end(12);
+    let row = adw::PreferencesRow::new();
+    row.set_activatable(false);
+    row.set_child(Some(&label));
     row
 }
 
