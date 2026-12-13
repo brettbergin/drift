@@ -3553,7 +3553,7 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "git.unstage",
-        about: "Takes files out of what is staged.",
+        about: "Takes files out of what is staged. A file staged as renamed is named by its new path, and its old one comes out with it.",
         access: "git",
         changes: "everything",
         params: &[
