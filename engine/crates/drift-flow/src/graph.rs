@@ -753,7 +753,11 @@ impl<'a> Map<'a> {
         let Some(name) = last_name(&call.callee) else {
             return Vec::new();
         };
-        if let Some(targets) = self.imported(file, &call.callee, name, bounds) {
+        // A Go parameter that shadows a package still shadows it in
+        // the fallback resolver. Only name-based evidence remains.
+        if let Some(targets) = self.imported(file, &call.callee, name, bounds)
+            && !self.hidden(file, call)
+        {
             return targets;
         }
         let Some(all) = self.named.get(&(self.files[file].family.as_str(), name)) else {
@@ -803,7 +807,7 @@ impl<'a> Map<'a> {
     /// a value and no package, though the file imports a package of
     /// its name: in Go, something a function round the call is handed
     /// (`func wait(time clock) { time.Now() }`).
-    fn hidden(&self, file: usize, call: &Call) -> bool {
+    pub(crate) fn hidden(&self, file: usize, call: &Call) -> bool {
         let read = &self.files[file];
         let Some((head, _)) = call.callee.split_once('.') else {
             return false;

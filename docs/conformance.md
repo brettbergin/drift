@@ -71,3 +71,11 @@ providers. The last remains unknown in a staged check. The effects
 suite also exercises comprehension target scope, rebinding print
 inside a function and real versus in-memory standard output.
 These checks do not follow arbitrary dynamic imports.
+
+## Go
+
+In a nested module a package alias calls that module's reader. A
+parent package with a similar path and a harmless helper is the
+control. When a parameter hides the import, matching the receiver's
+method by name provides only uncertain evidence. The fixture does
+not infer concrete interface implementations or evaluate build tags.

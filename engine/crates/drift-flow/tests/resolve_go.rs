@@ -195,3 +195,44 @@ fn a_census_counts_a_call_through_an_import_in_go_as_sure() {
     // start's call is sure; other's is of what it is handed.
     assert_eq!(ways, ["vault/vault.go::Seal callers=2 unsure=1"]);
 }
+
+#[test]
+fn aliases_and_receivers_in_a_nested_module_do_not_inherit_the_parent_path() {
+    let files = folder(&[
+        ("go.mod", "module example.org/root\n"),
+        (
+            "settings/read.go",
+            "package settings\nfunc Read(key string) string { return key }\n",
+        ),
+        ("cmd/go.mod", "module example.org/tool\n"),
+        (
+            "cmd/settings/read.go",
+            "package settings\nimport \"os\"\nfunc Read(key string) string { return os.Getenv(key) }\n",
+        ),
+        (
+            "cmd/main.go",
+            "package main\nimport (\n cfg \"example.org/tool/settings\"\n parent \"example.org/root/settings\"\n)\nfunc allowed() string { return parent.Read(\"KEY\") }\nfunc selected() string { return cfg.Read(\"KEY\") }\nfunc supplied(cfg Reader) string { return cfg.Read(\"KEY\") }\n",
+        ),
+    ]);
+    let effects = summed(&files);
+    assert!(
+        effects
+            .iter()
+            .any(|s| s == "cmd/main.go::selected env sure 1 by import"),
+        "{effects:?}"
+    );
+    assert!(
+        !effects.iter().any(|s| s.contains("::allowed ")),
+        "{effects:?}"
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|s| s.starts_with("cmd/main.go::supplied env unsure ")),
+        "{effects:?}"
+    );
+    assert!(
+        !effects.iter().any(|s| s.contains("::supplied env sure ")),
+        "{effects:?}"
+    );
+}
