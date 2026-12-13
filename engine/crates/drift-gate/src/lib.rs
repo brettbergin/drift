@@ -48,6 +48,7 @@ mod mcp;
 pub mod output;
 pub mod owners;
 pub mod permissions;
+mod repair;
 pub mod resources;
 pub mod seal;
 pub mod sealing;
