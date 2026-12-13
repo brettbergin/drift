@@ -546,7 +546,9 @@ impl LeftOut {
                         .filter(|other| *other != hit)
                         .map(|other| (other.line, other.column))
                         .collect();
-                    self.hits.insert(file.path.clone(), rest);
+                    if file.hits.len() > 1 {
+                        self.hits.insert(file.path.clone(), rest);
+                    }
                     return;
                 }
                 let place = (hit.line, hit.column);
@@ -556,6 +558,9 @@ impl LeftOut {
                 }
                 if set.is_empty() {
                     self.hits.remove(&file.path);
+                } else if file.hits.iter().all(|h| set.contains(&(h.line, h.column))) {
+                    self.hits.remove(&file.path);
+                    self.files.insert(file.path.clone());
                 }
             }
         }
@@ -1169,6 +1174,29 @@ mod tests {
         );
         assert_eq!(byte_at("\u{e9}a", 1), 2);
         assert_eq!(byte_at("ab", 9), 2);
+    }
+
+    #[test]
+    fn individual_exclusions_toggle_the_file_and_confirmation() {
+        let results = results();
+        let mut out = LeftOut::default();
+        out.toggle(&results, Row::Hit(0, 0));
+        assert!(!out.is_left_out(&results, Row::File(0)));
+        out.toggle(&results, Row::Hit(0, 1));
+        assert!(out.is_left_out(&results, Row::File(0)));
+        assert_eq!(out.count(&results), 2);
+        assert_eq!(out.args(), json!([{"path":"a.rs"}]));
+        assert_eq!(
+            replace_question("foo", "bar", &results, &out).0,
+            "Replace 1 result in 1 file?"
+        );
+        out.toggle(&results, Row::File(0));
+        assert_eq!(out.args(), json!([]));
+        assert_eq!(out.count(&results), 0);
+        assert_eq!(
+            replace_question("foo", "bar", &results, &out).0,
+            "Replace 3 results in 2 files?"
+        );
     }
 
     #[test]
