@@ -2014,3 +2014,49 @@ fn hard_links_survive_refused_save_replace_and_undo() {
     );
     check("new");
 }
+
+#[test]
+fn daily_edit_without_servers_navigates_edits_undoes_saves_and_reloads() {
+    use std::os::unix::fs::symlink;
+    let text = "🙂x".repeat(4000);
+    let tree = Tree::new(&[("Å.py", "x = 1\n"), ("long.txt", &text)]);
+    symlink("Å.py", tree.0.join("link.py")).unwrap();
+    let mut e = Engine::new();
+    run(
+        &mut e,
+        "lsp.configure",
+        json!({"path":[tree.0.join("empty")]}),
+    );
+    assert_eq!(run(&mut e, "lsp.servers", json!({}))["servers"], json!([]));
+    let w = tree.open(&mut e);
+    let matched = run(&mut e, "workspace.find", json!({"workspace":w,"query":"å"}));
+    assert_eq!(matched["total"], 1);
+    let path = tree.0.join("Å.py");
+    let doc = run(&mut e, "doc.open", json!({"path":tree.0.join("link.py")}))["id"].clone();
+    assert_eq!(run(&mut e, "doc.open", json!({"path":path}))["id"], doc);
+    let found = search(
+        &mut e,
+        json!({"workspace":w,"pattern":"x","case_sensitive":true}),
+    );
+    assert_eq!(found["matches"], 4001);
+    let result = run(
+        &mut e,
+        "search.replace",
+        json!({"workspace":w,"pattern":"x","replacement":"z","case_sensitive":true}),
+    );
+    assert_eq!(result["replacements"], 4001);
+    assert_eq!(tree.read("long.txt"), "🙂z".repeat(4000));
+    assert_eq!(tree.read("link.py"), "z = 1\n");
+    let undone = run(&mut e, "search.undo", json!({"undo":result["undo"]}));
+    assert_eq!(undone["failed"], json!([]));
+    assert_eq!(tree.read("long.txt"), text);
+    assert_eq!(tree.read("link.py"), "x = 1\n");
+    run(&mut e, "edit.insert", json!({"doc":doc,"text":"# ok\n"}));
+    run(&mut e, "doc.save", json!({"doc":doc}));
+    assert_eq!(tree.read("link.py"), "# ok\nx = 1\n");
+    fs::write(path, "x = 2\n").unwrap();
+    let state = run(&mut e, "doc.reload", json!({"doc":doc}));
+    assert_eq!(state["dirty"], false);
+    assert_eq!(state["length"], 6);
+    assert!(tree.0.join("link.py").is_symlink());
+}
