@@ -309,3 +309,26 @@ fn gate_init_writes_what_is_held_of_imports_unless_told_not_to() {
     let ran = repo.check(&["gate", "init", "--imports", "sometimes"]);
     assert_ne!(ran.code, 0, "{ran:?}");
 }
+
+#[test]
+fn a_scoped_rule_only_restricts_recorded_imports_in_its_own_module() {
+    let repo = service(Some("recorded"));
+    let scoped = format!(
+        "policy_version = 1\n{}",
+        repo.read(".drift/flow.toml")
+            .replace("[[require]]", "[[require]]\nscope = 'module'\nroot = 'app'")
+    );
+    repo.write(".drift/flow.toml", &scoped);
+    repo.write("elsewhere.py", "import requests\n");
+    repo.write("app/extra.py", "import requests\n");
+    let report = repo.check(&["check", "--json", "--base", "HEAD"]).json();
+    let new: Vec<_> = report["breaks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["status"] == "blocking")
+        .collect();
+    assert_eq!(new.len(), 1, "{new:?}");
+    assert_eq!(new[0]["requirement"], "one way to call out over HTTP");
+    assert!(new[0].to_string().contains("app/extra.py"));
+}

@@ -1246,6 +1246,14 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
         .requirements()
         .iter()
         .find(|requirement| requirement.capability.as_deref() == Some(name));
+    if had.is_some_and(|rule| rule.scope.is_some()) {
+        return Err(CommandError::new(
+            "bad_rules",
+            format!(
+                "the standard for {name} has a scope. Edit the intended requirement in {PROJECT} and review its inherited rules"
+            ),
+        ));
+    }
     let only_in = joined(
         had.map(|requirement| requirement.only_in.as_slice())
             .unwrap_or_default(),

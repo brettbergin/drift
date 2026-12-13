@@ -95,7 +95,12 @@ pub fn sentence(requirement: &Requirement) -> String {
             .map(|entry| drift_flow::sealed_entry(entry).0)
             .collect();
         return format!(
-            "what carries the capability \"{capability}\" is done only in {}{}{}",
+            "{}what carries the capability \"{capability}\" is done only in {}{}{}",
+            requirement
+                .scope
+                .as_ref()
+                .map(|s| format!("in {s}, "))
+                .unwrap_or_default(),
             requirement.only_in.join(", "),
             if requirement.no_unrecorded {
                 ", and no package the lock does not record is called"
@@ -142,6 +147,21 @@ fn requirement_changed(before: &Requirement, after: &Requirement, changes: &mut 
     let mut say = |effect: Effect, said: String| {
         changes.say(FLOW, effect, format!("requirement \"{name}\" {said}"));
     };
+    if before.scope != after.scope {
+        let label = |rule: &Requirement| {
+            rule.scope
+                .as_ref()
+                .map_or_else(|| "legacy repository".to_string(), ToString::to_string)
+        };
+        say(
+            Effect::Weaker,
+            format!(
+                "changed scope from {} to {}. Review the paths it no longer covers",
+                label(before),
+                label(after)
+            ),
+        );
+    }
     if before.calls.is_some() != after.calls.is_some()
         || before.capability.is_some() != after.capability.is_some()
     {
@@ -1685,6 +1705,19 @@ name = \"fakehttp.get\"\neffects = [\n    { effect = \"net.http\", certain = tru
         assert_eq!(
             changes.iter().filter(|s| s.ends_with("(weaker)")).count(),
             2
+        );
+    }
+
+    #[test]
+    fn the_owner_reviews_the_scope_and_a_change_of_root() {
+        let module = "policy_version = 1\n[[require]]\nname='app'\nscope='module'\nroot='svc'\ncapability='logging'\nonly_in=['log.py']\n";
+        assert!(one("", module).contains("module svc"));
+        let moved = one(module, &module.replace("svc", "other"));
+        assert!(
+            moved.contains("module svc")
+                && moved.contains("module other")
+                && moved.ends_with("(weaker)"),
+            "{moved}"
         );
     }
 

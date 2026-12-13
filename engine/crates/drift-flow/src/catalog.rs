@@ -142,6 +142,8 @@ pub struct Literals {
 /// and none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Requirement {
+    /// Where this capability rule applies in a versioned policy.
+    pub scope: Option<crate::policy::Scope>,
     /// What it is called, which says what is broken.
     pub name: String,
     /// The sources it is about. Empty: none, but every call of a sink
@@ -324,6 +326,8 @@ struct CatalogFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RequirementFile {
+    scope: Option<crate::policy::Layer>,
+    root: Option<String>,
     name: String,
     from: Option<String>,
     to: Option<String>,
@@ -340,6 +344,7 @@ struct RequirementFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectFile {
+    policy_version: Option<u32>,
     #[serde(default)]
     disable: Vec<String>,
     #[serde(default)]
@@ -564,7 +569,9 @@ pub struct Project {
 }
 
 /// `file` as a requirement, if it can mean something.
-fn required(file: RequirementFile) -> Result<Requirement, String> {
+fn required(file: RequirementFile, version: Option<u32>) -> Result<Requirement, String> {
+    let scope =
+        crate::policy::Scope::read(version, file.scope, file.root, file.capability.is_some())?;
     let name = file.name.trim().to_string();
     if name.is_empty() {
         return Err("a requirement has no name".to_string());
@@ -647,6 +654,7 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
             message,
             only_in,
             capability: Some(capability),
+            scope,
             no_unrecorded: file.no_unrecorded.unwrap_or(false),
             sealed,
             ..Requirement::default()
@@ -796,10 +804,13 @@ impl Project {
             sinks: rules("sink", file.sinks)?,
             marks: rules("mark", file.marks)?,
             requirements: {
+                if let Some(unknown) = file.policy_version.filter(|v| *v != 1) {
+                    return Err(format!("unsupported policy_version {unknown}, expected 1"));
+                }
                 let read = file
                     .requirements
                     .into_iter()
-                    .map(required)
+                    .map(|rule| required(rule, file.policy_version))
                     .collect::<Result<Vec<Requirement>, String>>()?;
                 let mut seen: Vec<&str> = Vec::new();
                 for requirement in &read {
@@ -811,6 +822,7 @@ impl Project {
                     }
                     seen.push(&requirement.name);
                 }
+                crate::policy::validate(&read)?;
                 read
             },
             capabilities: crate::capability::checked(file.capabilities)?,

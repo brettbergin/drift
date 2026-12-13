@@ -1097,3 +1097,33 @@ fn ruby_controller_can_ask_where_a_parameter_goes_and_inspect_the_catalog() {
     assert_eq!(goes["paths"][0]["sink"]["file"], "files.rb", "{goes}");
     assert_eq!(goes["paths"][0]["sink"]["rule"], "File path");
 }
+
+#[test]
+fn local_policy_is_visible_to_the_editor() {
+    let tree = Tree::new(&[
+        (
+            ".drift/flow.toml",
+            r#"
+policy_version = 1
+[[require]]
+name = "team"
+scope = "module"
+root = "svc"
+capability = "logging"
+only_in = ["svc/out.py"]
+"#,
+        ),
+        ("svc/jobs.py", "print('held')\n"),
+        ("outside.py", "print('local')\n"),
+    ]);
+    let (mut engine, workspace) = tree.open();
+    let config = run(&mut engine, "flow.config", json!({"workspace":workspace}));
+    assert_eq!(config["requirements"][0]["scope"], "module");
+    assert_eq!(config["requirements"][0]["root"], "svc");
+    let id = run(&mut engine, "arch.start", json!({"workspace":workspace}))["check"].clone();
+    run(&mut engine, "arch.wait", json!({"check":id}));
+    let report = run(&mut engine, "arch.poll", json!({"check":id}));
+    assert_eq!(report["requirements"][0]["scope"], "module");
+    assert_eq!(report["requirements"][0]["root"], "svc");
+    assert_eq!(report["requirements"][0]["broken"], 1);
+}

@@ -683,8 +683,21 @@ pub fn check_imports(files: &[File], holding: &Holding<'_>) -> Vec<Broken> {
         }
         let held_by = holding.requirements.iter().find(|requirement| {
             requirement.capability.is_some()
+                && requirement
+                    .scope
+                    .as_ref()
+                    .is_none_or(|scope| scope.contains(path))
                 && !requirement.only_in.is_empty()
                 && places.iter().all(|place| among(requirement, place))
+        });
+        // A child may have removed the very location in which the
+        // parent recorded the import. It still inherits that restriction.
+        let held_by = held_by.map(|rule| match (&rule.scope, &rule.capability) {
+            (Some(_), Some(name)) => crate::policy::chain(holding.requirements, name, path)
+                .last()
+                .copied()
+                .unwrap_or(rule),
+            _ => rule,
         });
         match held_by {
             Some(requirement) => {

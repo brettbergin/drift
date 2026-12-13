@@ -404,6 +404,10 @@ fn check_folder(
             // Said only of one about a capability.
             if let Some(capability) = &requirement.capability {
                 said["capability"] = json!(capability);
+                if let Some(scope) = &requirement.scope {
+                    said["scope"] = json!(scope.layer);
+                    said["root"] = json!(scope.root);
+                }
                 said["no_unrecorded"] = json!(requirement.no_unrecorded);
                 // Said only where it seals a place.
                 if !requirement.sealed.is_empty() {

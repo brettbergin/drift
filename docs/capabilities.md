@@ -11,6 +11,79 @@ from lists of libraries. This says what it does and how, with the
 milestones it was built in kept as history (Milestones, Status);
 docs/assertions.md is the gate it stands on.
 
+## Which rule applies to a file
+
+Run `drift capabilities policy svc/tasks/new.py --capability logging`
+from the checked folder. The target need not exist. Use `--json` for
+the rule, source, inherited chain, scope, relative root and allowed
+places. This reads the local working policy. Use the staged or commit
+gate to validate its signature and enforce it.
+
+To opt in, put `policy_version = 1` at the top of
+`.drift/flow.toml`, before the first table. The repository carries
+all four layers. For example, a team that shares a logging standard
+can allow fewer implementations within one module.
+
+```toml
+policy_version = 1
+
+[[require]]
+name = "Company logging"
+scope = "organization"
+capability = "logging"
+only_in = ["common/log.py", "svc/local.py", "legacy.py"]
+
+[[require]]
+name = "Product logging"
+scope = "repository"
+capability = "logging"
+only_in = ["common/log.py", "svc/local.py"]
+
+[[require]]
+name = "Service logging"
+scope = "module"
+root = "svc"
+capability = "logging"
+only_in = ["common/log.py", "svc/local.py"]
+
+[[require]]
+name = "Background jobs"
+scope = "directory"
+root = "svc/tasks"
+capability = "logging"
+only_in = ["common/log.py"]
+```
+
+A call in `svc/tasks/new.py` is held to Background jobs. It may
+call the shared logger, but may not print directly. A call in
+`svc/local.py` is held to Service logging. All paths start at the
+checked folder, including places outside a child scope. Roots are
+literal directories. A scope matches whole path components.
+
+Layers are optional. Organization comes first, followed by repository
+(the default), module and directory. Within a layer the deepest matching
+root wins. A module cannot start inside a directory policy for the
+same capability. Two rules at the same scope for the same capability
+are an error. A child may remove places or restrict an allowed file
+pattern to a function in it. Repeat inherited patterns exactly. Drift
+does not guess whether one arbitrary glob is a subset of another.
+Retain inherited sealed entries and any restriction on calls to
+unrecorded packages. Version 1 refuses weaker children.
+
+Where no rule applies, the command counts confirmed sites per local
+implementation. A unique leader is an advisory inference. A tie or
+missing evidence is uncertain. Inferences never add rules or exceptions
+and cannot block a commit.
+
+Unversioned rules retain their previous behavior. Before migrating,
+review any independent rules for the same capability and assign
+unambiguous scopes. Edit versioned rules by name in the policy file.
+The unscoped choice command cannot extend an existing scoped rule.
+Review the diff and the scope changes reported by `drift gate seal`
+with the owner. Use a checker that supports the new schema. To roll
+back, restore the previous policy text and have the current owner seal
+that change with a fresh serial.
+
 ## Why this, and why not families
 
 An agent without the whole codebase in view writes a second HTTP
