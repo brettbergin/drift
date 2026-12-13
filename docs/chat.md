@@ -89,3 +89,18 @@ For an optional billable check, first review a prompt with no attached
 files in a throwaway repository. Only after opting in, ask for a short
 reply. Stop a second reply and verify that removing the test key
 prevents another send. Do not use private repository data for this test.
+
+## OpenAI
+
+The OpenAI client uses the [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
+with a personal API key and an account model ID. It sends the reviewed
+prompt with `store` set to false and an empty tool list. Streamed text
+is provisional until [response completion](https://developers.openai.com/api/docs/guides/streaming-responses).
+The adapter reports token counts when provided. It stops on an incomplete
+response or a tool request. A failed stream does not retry automatically.
+
+Use the same macOS keychain service with account `openai`. On Linux
+use `secret-tool store --label="Drift OpenAI" application drift provider openai`.
+Remove the keychain item or run
+`secret-tool clear application drift provider openai` and revoke the API
+key at the provider. The optional smoke procedure above applies here too.

@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub enum Service {
     /// Anthropic Messages.
     Anthropic,
+    /// OpenAI Responses.
+    OpenAi,
 }
 
 impl Service {
@@ -18,6 +20,7 @@ impl Service {
     pub fn id(self) -> &'static str {
         match self {
             Self::Anthropic => "anthropic",
+            Self::OpenAi => "openai",
         }
     }
 }
@@ -33,6 +36,7 @@ pub struct Api {
 fn credential(service: Service) -> Result<String, Failure> {
     let account = match service {
         Service::Anthropic => Account::Anthropic,
+        Service::OpenAi => Account::OpenAi,
     };
     let result = EditorService::Credential(account)
         .spawn()
@@ -56,6 +60,9 @@ fn config(service: Service, key: &str, body: &Value) -> Result<Vec<u8>, Failure>
         return Err(Failure::Auth);
     }
     let mut options = match service {
+        Service::OpenAi => format!(
+            "url = \"https://api.openai.com/v1/responses\"\nheader = \"Authorization: Bearer {key}\"\n"
+        ),
         Service::Anthropic => format!(
             "url = \"https://api.anthropic.com/v1/messages\"\nheader = \"x-api-key: {key}\"\nheader = \"anthropic-version: 2023-06-01\"\n"
         ),
@@ -106,6 +113,32 @@ impl Stream {
         }
         let item: Value = serde_json::from_str(data).map_err(|_| Failure::Interrupted)?;
         match item["type"].as_str() {
+            Some("response.output_text.delta" | "response.refusal.delta") => {
+                send(Event::Text(
+                    item["delta"]
+                        .as_str()
+                        .ok_or(Failure::Interrupted)?
+                        .to_owned(),
+                ))?;
+            }
+            Some("response.output_item.added")
+                if !matches!(item["item"]["type"].as_str(), Some("message" | "reasoning")) =>
+            {
+                return Err(Failure::Unsupported);
+            }
+            Some("response.completed") if item["response"]["status"] == "completed" => {
+                let usage = &item["response"]["usage"];
+                self.input = usage["input_tokens"].as_u64();
+                self.output = usage["output_tokens"].as_u64();
+                self.done = true;
+            }
+            Some("response.failed" | "response.incomplete") => {
+                return Err(match item["response"]["error"]["code"].as_str() {
+                    Some("invalid_api_key" | "authentication_error") => Failure::Auth,
+                    Some("rate_limit_exceeded" | "insufficient_quota") => Failure::Rate,
+                    _ => Failure::Interrupted,
+                });
+            }
             Some("error") => {
                 return Err(match item["error"]["type"].as_str() {
                     Some("authentication_error" | "permission_error") => Failure::Auth,
@@ -179,6 +212,9 @@ impl Provider for Api {
         }
         let prompt = crate::prompt(req)?;
         let body = match self.service {
+            Service::OpenAi => {
+                json!({"model":req.model,"input":prompt,"stream":true,"store":false,"tools":[]})
+            }
             Service::Anthropic => {
                 json!({"model":req.model,"messages":[{"role":"user","content":prompt}],"max_tokens":4096,"stream":true})
             }
@@ -274,5 +310,71 @@ mod tests {
             1
         );
         assert!(data.contains("api.anthropic.com/v1/messages"));
+    }
+}
+
+#[cfg(test)]
+mod responses {
+    use super::*;
+
+    #[test]
+    fn openai_needs_completed_even_after_text_is_done() {
+        let mut stream = Stream::default();
+        let mut events = Vec::new();
+        for line in [
+            "HTTP/2 200",
+            "",
+            r#"data: {"type":"response.output_text.delta","delta":"one"}"#,
+            r#"data: {"type":"response.output_text.done","text":"one"}"#,
+        ] {
+            stream
+                .line(line, &mut |e| {
+                    events.push(e);
+                    Ok(())
+                })
+                .unwrap();
+        }
+        assert_eq!(stream.finish(), Err(Failure::Interrupted));
+        stream.line(r#"data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":6,"output_tokens":1}}}"#,
+          &mut |e|{events.push(e);Ok(())}).unwrap();
+        assert_eq!(stream.finish(), Ok(()));
+        assert_eq!(
+            events,
+            vec![
+                Event::Text("one".into()),
+                Event::Usage {
+                    input: 6,
+                    output: 1
+                },
+                Event::Done
+            ]
+        );
+    }
+
+    #[test]
+    fn openai_errors_and_tool_requests_are_not_assistant_text() {
+        for (event, expected) in [
+            (
+                r#"data: {"type":"response.incomplete"}"#,
+                Failure::Interrupted,
+            ),
+            (
+                r#"data: {"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded"}}}"#,
+                Failure::Rate,
+            ),
+            (
+                r#"data: {"type":"response.failed","response":{"error":{"code":"invalid_api_key"}}}"#,
+                Failure::Auth,
+            ),
+            (
+                r#"data: {"type":"response.output_item.added","item":{"type":"function_call"}}"#,
+                Failure::Unsupported,
+            ),
+        ] {
+            let mut stream = Stream::default();
+            stream.line("HTTP/2 200", &mut |_| panic!()).unwrap();
+            stream.line("", &mut |_| panic!()).unwrap();
+            assert_eq!(stream.line(event, &mut |_| panic!()), Err(expected));
+        }
     }
 }
