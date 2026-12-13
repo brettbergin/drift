@@ -53,6 +53,17 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 pub use commands::LOAD_BEHIND_BYTES;
+
+/// Start the installed assistant for a native shell. No feature or
+/// engine command can choose a helper program or request a provider.
+/// The caller owns its pipes and is responsible for waiting for exit.
+///
+/// # Errors
+/// Fails if the installed sibling helper or its pipes cannot be opened.
+pub fn start_assistant(folder: &std::path::Path) -> std::io::Result<std::process::Child> {
+    drift_lsp::client::EditorService::Assistant(folder).spawn()
+}
+
 use commands::Target;
 pub use describe::commands_document;
 use document::Document;

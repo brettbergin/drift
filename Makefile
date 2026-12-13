@@ -49,7 +49,7 @@ TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/
 engine:
 	$(CARGO) build $(CARGO_FLAGS) -p drift-ffi $(if $(filter release,$(CONFIG)),--release)
 	@# drift check and drift gate (docs/gate.md): a helper of the app.
-	$(CARGO) build $(CARGO_FLAGS) -p drift-gate --bin drift-check $(if $(filter release,$(CONFIG)),--release)
+	$(CARGO) build $(CARGO_FLAGS) -p drift-gate --bin drift-check -p drift-chat --bin drift-chat $(if $(filter release,$(CONFIG)),--release)
 	@# The scripted language server the shell's tests start. Not part
 	@# of the app, so not built for a release.
 	$(if $(filter release,$(CONFIG)),,$(CARGO) build $(CARGO_FLAGS) -p drift-kernel --bin drift-fake-lsp)
@@ -253,7 +253,7 @@ LINUX_FLAGS := --manifest-path linux/Cargo.toml
 # gate` are the drift-check beside it (docs/gate.md).
 linux: grammars
 	$(CARGO) build $(LINUX_FLAGS) $(if $(filter release,$(CONFIG)),--release)
-	$(CARGO) build $(CARGO_FLAGS) -p drift-gate $(if $(filter release,$(CONFIG)),--release)
+	$(CARGO) build $(CARGO_FLAGS) -p drift-gate -p drift-chat $(if $(filter release,$(CONFIG)),--release)
 
 linux-run: linux
 	linux/target/$(CONFIG)/drift $(FILE)

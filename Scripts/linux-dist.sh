@@ -59,7 +59,7 @@ check=${DRIFT_CHECK:-}
 # The tarball.
 tree="$stage/tarball/drift"
 "$here/Scripts/linux-install.sh" "$binary" "$tree" ${check:+"$check"} >/dev/null
-strip "$tree/bin/drift" "$tree/bin/drift-check" 2>/dev/null || true
+strip "$tree/bin/drift" "$tree/bin/drift-check" "$tree/bin/drift-chat" 2>/dev/null || true
 updates "$tree/share/drift" tarball
 tarball="$out/drift-$version-linux-$arch.tar.gz"
 tar -C "$stage/tarball" --owner=0 --group=0 -czf "$tarball" drift
@@ -86,12 +86,12 @@ fi
 deb_arch=$(dpkg --print-architecture)
 root="$stage/deb"
 "$here/Scripts/linux-install.sh" "$binary" "$root/usr" ${check:+"$check"} >/dev/null
-strip "$root/usr/bin/drift" "$root/usr/bin/drift-check" 2>/dev/null || true
+strip "$root/usr/bin/drift" "$root/usr/bin/drift-check" "$root/usr/bin/drift-chat" 2>/dev/null || true
 updates "$root/usr/share/drift" apt
 # What the binary and the grammars link, as package names and versions.
 mkdir -p "$stage/shlibs/debian"
 printf 'Source: drift\n\nPackage: drift\nArchitecture: any\n' >"$stage/shlibs/debian/control"
-depends=$(cd "$stage/shlibs" && dpkg-shlibdeps -O -e "$root/usr/bin/drift" -e "$root/usr/bin/drift-check" "$root"/usr/share/drift/grammars/*.so 2>/dev/null |
+depends=$(cd "$stage/shlibs" && dpkg-shlibdeps -O -e "$root/usr/bin/drift" -e "$root/usr/bin/drift-check" -e "$root/usr/bin/drift-chat" "$root"/usr/share/drift/grammars/*.so 2>/dev/null |
   sed -n 's/^shlibs:Depends=//p')
 if [[ -z $depends ]]; then
   echo "linux-dist: dpkg-shlibdeps found nothing drift links" >&2

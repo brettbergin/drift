@@ -90,6 +90,13 @@ mod tests {
     }
 
     #[test]
+    fn ask_has_a_keyboard_command() {
+        let ask = find("flow.chat");
+        assert_eq!(ask.title, "Ask Drift...");
+        assert!(ask.key.is_some());
+    }
+
+    #[test]
     fn the_catalog_is_the_table_in_keys_md() {
         let all = catalog();
         assert!(all.len() > 150, "{}", all.len());

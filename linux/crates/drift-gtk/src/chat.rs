@@ -1,0 +1,320 @@
+//! Native Ask sheet. A separate helper owns the single-use consent and
+//! provider stream. It has no editor command channel.
+use crate::window::Window;
+use gtk::{glib, prelude::*};
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    io::{BufRead as _, BufReader, Write as _},
+    path::PathBuf,
+    rc::Rc,
+    sync::mpsc::{self, Sender},
+    thread,
+    time::Duration,
+};
+
+struct Panel {
+    host: Window,
+    folder: PathBuf,
+    provider: gtk::DropDown,
+    mode: gtk::DropDown,
+    model: gtk::Entry,
+    file: gtk::Entry,
+    question: gtk::Entry,
+    source: gtk::CheckButton,
+    transcript: gtk::TextView,
+    send: gtk::Button,
+    view: gtk::Button,
+    status: gtk::Label,
+    reference: RefCell<String>,
+    input: RefCell<Option<Sender<&'static str>>>,
+    generation: Cell<u64>,
+}
+
+impl Panel {
+    fn append(&self, text: &str) {
+        let buffer = self.transcript.buffer();
+        buffer.insert(&mut buffer.end_iter(), text);
+        self.transcript
+            .scroll_to_iter(&mut buffer.end_iter(), 0.0, false, 0.0, 0.0);
+    }
+
+    fn busy(&self, busy: bool) {
+        self.send.set_sensitive(false);
+        self.provider.set_sensitive(!busy);
+        self.mode.set_sensitive(!busy);
+        self.model.set_sensitive(!busy);
+        self.file.set_sensitive(!busy);
+        self.source.set_sensitive(!busy);
+        self.question.set_sensitive(!busy);
+    }
+
+    fn stop(&self) {
+        self.generation.set(self.generation.get() + 1);
+        if let Some(input) = self.input.take() {
+            let _ = input.send("stop");
+        }
+        self.busy(false);
+        self.status.set_label("Stopped.");
+    }
+
+    fn clear(&self) {
+        self.stop();
+        self.question.set_text("");
+        self.reference.borrow_mut().clear();
+        self.view.set_sensitive(false);
+        self.source.set_active(false);
+        self.transcript.buffer().set_text("");
+        self.status.set_label("Cleared.");
+    }
+
+    fn send(&self) {
+        if self.host.folder().as_ref() != Some(&self.folder) {
+            self.clear();
+            return;
+        }
+        self.send.set_sensitive(false);
+        self.status.set_label("Waiting for provider...");
+        if let Some(input) = self.input.borrow().as_ref() {
+            let _ = input.send("send");
+        }
+    }
+
+    fn receive(&self, value: &Value) -> bool {
+        if let Some(preview) = value["preview"].as_str() {
+            self.append(&format!("\n{preview}\n\n"));
+            self.reference.replace(format!(
+                "\nSnapshot {} @ {}\n{}\n",
+                value["path"],
+                value["revision"],
+                value["reference"].as_str().unwrap_or_default()
+            ));
+            self.view.set_sensitive(value["path"] != "");
+            self.send.set_sensitive(true);
+            self.status
+                .set_label("Review above. Send shares this turn with the selected provider.");
+        } else if let Some(err) = value["error"].as_str() {
+            self.status.set_label(err);
+            return false;
+        } else if let Some(text) = value["event"]["text"].as_str() {
+            self.append(text);
+        } else if value["event"] == "done" {
+            self.status
+                .set_label("Finished. Only the next preview is sent on a new turn.");
+            return false;
+        }
+        true
+    }
+
+    fn preview(self: &Rc<Self>) {
+        self.stop();
+        if self.host.folder().as_ref() != Some(&self.folder) {
+            self.clear();
+            return;
+        }
+        let provider = match self.provider.selected() {
+            0 => "copilot",
+            1 => "anthropic",
+            _ => "openai",
+        };
+        let draft = json!({"provider":provider,"model":self.model.text().as_str(),"mode":"ask",
+            "path":self.file.text().as_str(),"include_source":self.source.is_active(),"prompt":self.question.text().as_str()});
+        let folder = self.folder.clone();
+        let (tx, rx) = mpsc::sync_channel::<Value>(32);
+        let (control, commands) = mpsc::channel();
+        self.input.replace(Some(control));
+        self.view.set_sensitive(false);
+        self.busy(true);
+        self.status.set_label("Reading local policy...");
+        thread::spawn(move || {
+            let Ok(mut child) = drift_kernel::start_assistant(&folder) else {
+                return;
+            };
+            let mut input = child.stdin.take().expect("pipe");
+            thread::spawn(move || {
+                if writeln!(input, "{draft}").is_err() {
+                    return;
+                }
+                for cmd in commands {
+                    if writeln!(input, "{cmd}").is_err() || cmd == "stop" {
+                        break;
+                    }
+                }
+            });
+            for line in BufReader::new(child.stdout.take().expect("pipe"))
+                .lines()
+                .map_while(Result::ok)
+            {
+                if let Ok(msg) = serde_json::from_str(&line)
+                    && tx.send(msg).is_err()
+                {
+                    break;
+                }
+            }
+            let _ = child.wait();
+        });
+        let generation = self.generation.get();
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(Duration::from_millis(35), move || {
+            let Some(panel) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if panel.generation.get() != generation {
+                return glib::ControlFlow::Break;
+            }
+            if panel.host.folder().as_ref() != Some(&panel.folder) {
+                panel.clear();
+                return glib::ControlFlow::Break;
+            }
+            for _ in 0..64 {
+                match rx.try_recv() {
+                    Ok(msg) if panel.receive(&msg) => continue,
+                    Ok(_) => (),
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => panel
+                        .status
+                        .set_label("Chat helper unavailable or interrupted."),
+                }
+                panel.busy(false);
+                panel.input.take();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+}
+
+pub(crate) fn show(host: &Window) {
+    let Some(folder) = host.folder() else {
+        host.say("Open a Git repository before asking a question.");
+        return;
+    };
+    let dialog = gtk::Window::builder()
+        .title("Ask Drift")
+        .modal(true)
+        .transient_for(&host.window)
+        .default_width(680)
+        .default_height(555)
+        .build();
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    body.set_margin_start(18);
+    body.set_margin_end(18);
+    body.set_margin_top(18);
+    body.set_margin_bottom(18);
+    let panel = Rc::new(Panel {
+        host: host.clone(),
+        folder: folder.clone(),
+        provider: gtk::DropDown::from_strings(&["GitHub Copilot", "Anthropic", "OpenAI"]),
+        mode: gtk::DropDown::from_strings(&["Ask"]),
+        model: gtk::Entry::builder()
+            .placeholder_text("Model ID")
+            .hexpand(true)
+            .build(),
+        file: gtk::Entry::builder()
+            .placeholder_text("Tracked path, or leave empty for no files")
+            .hexpand(true)
+            .build(),
+        question: gtk::Entry::builder()
+            .placeholder_text("Ask a question about this project")
+            .build(),
+        source: gtk::CheckButton::with_label("Include committed source"),
+        transcript: gtk::TextView::builder()
+            .editable(false)
+            .wrap_mode(gtk::WrapMode::WordChar)
+            .build(),
+        send: gtk::Button::with_label("Send"),
+        view: gtk::Button::with_label("View file"),
+        status: gtk::Label::new(Some("Preview the context before sending.")),
+        reference: RefCell::default(),
+        input: RefCell::default(),
+        generation: Cell::new(0),
+    });
+    if let Some(path) = host.front_path()
+        && let Ok(name) = path.strip_prefix(&folder)
+    {
+        panel.file.set_text(&name.to_string_lossy());
+    }
+    let repo = gtk::Label::new(Some(&folder.to_string_lossy()));
+    repo.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    body.append(&repo);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.append(&panel.mode);
+    row.append(&panel.provider);
+    row.append(&panel.model);
+    body.append(&row);
+    let files = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    files.append(&panel.file);
+    files.append(&panel.source);
+    body.append(&files);
+    body.append(
+        &gtk::ScrolledWindow::builder()
+            .vexpand(true)
+            .child(&panel.transcript)
+            .build(),
+    );
+    panel.status.set_wrap(true);
+    body.append(&panel.status);
+    body.append(&panel.question);
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let clear = gtk::Button::with_label("Clear");
+    let retry = gtk::Button::with_label("Retry");
+    let stop = gtk::Button::with_label("Stop");
+    let preview = gtk::Button::with_label("Preview");
+    panel.view.set_sensitive(false);
+    panel.busy(false);
+    for (button, action) in [
+        (&clear, Panel::clear as fn(&Panel)),
+        (&stop, Panel::stop),
+        (&panel.send, Panel::send),
+    ] {
+        let weak = Rc::downgrade(&panel);
+        button.connect_clicked(move |_| {
+            if let Some(p) = weak.upgrade() {
+                action(&p)
+            }
+        });
+    }
+    for button in [&preview, &retry] {
+        let weak = Rc::downgrade(&panel);
+        button.connect_clicked(move |_| {
+            if let Some(p) = weak.upgrade() {
+                p.preview()
+            }
+        });
+    }
+    let weak = Rc::downgrade(&panel);
+    panel.question.connect_activate(move |_| {
+        if let Some(p) = weak.upgrade() {
+            p.preview()
+        }
+    });
+    let weak = Rc::downgrade(&panel);
+    panel.view.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade() {
+            p.append(&p.reference.borrow())
+        }
+    });
+    for button in [&clear, &panel.view, &stop, &retry, &preview, &panel.send] {
+        buttons.append(button);
+    }
+    body.append(&buttons);
+    let keys = gtk::EventControllerKey::new();
+    let weak_dialog = dialog.downgrade();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gtk::gdk::Key::Escape {
+            if let Some(dialog) = weak_dialog.upgrade() {
+                dialog.close();
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    dialog.add_controller(keys);
+    dialog.set_child(Some(&body));
+    panel.question.grab_focus();
+    dialog.connect_close_request(move |_| {
+        panel.stop();
+        glib::Propagation::Proceed
+    });
+    dialog.present();
+}

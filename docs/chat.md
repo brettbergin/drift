@@ -104,3 +104,27 @@ use `secret-tool store --label="Drift OpenAI" application drift provider openai`
 Remove the keychain item or run
 `secret-tool clear application drift provider openai` and revoke the API
 key at the provider. The optional smoke procedure above applies here too.
+
+## Asking a question
+
+Open a Git repository and choose **Flow > Ask Drift...** or use the
+command palette. Select a provider, enter the model ID and a question,
+then choose Preview. The active tracked path is suggested. Clear the
+path for a question without files. With a path selected, the preview
+includes the applicable rules, example references and findings. Check
+Include committed source only to share the file itself. View file opens
+the selected revision as a read-only snapshot in the conversation.
+It can differ from the current editor buffer.
+
+Review the displayed folder, commit, provider, model and exact prompt
+before choosing Send. The helper rechecks the revision and external
+permission. A stale preview needs a new review. Ask has no tools,
+editor commands or policy writes. Stop cancels the current exchange.
+Retry prepares a new preview. Clear removes the transcript and question
+and turns source sharing off. History is local to this panel. Previous
+turns are not automatically sent to the next provider.
+
+Provider access is optional. The editable checkout, saved settings and
+gate work without the helper, an account or a network connection.
+Sandboxed distributions may lack access to the system credential
+store, SDK or curl. An unavailable transport stops the exchange.

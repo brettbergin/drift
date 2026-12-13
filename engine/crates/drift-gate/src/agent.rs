@@ -194,7 +194,11 @@ fn inspect_tree(
     Ok(response)
 }
 
-pub(crate) fn inspect(repo: &Repo, revision: &str, path: &str) -> Answer<Value> {
+/// Return one path's evidence at the supplied full HEAD commit.
+///
+/// # Errors
+/// A stable error code for stale, unavailable or out-of-scope input.
+pub fn inspect(repo: &Repo, revision: &str, path: &str) -> Answer<Value> {
     inspect_until(repo, revision, path, || false)
 }
 

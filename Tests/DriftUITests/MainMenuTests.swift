@@ -8,6 +8,14 @@ import Testing
 @MainActor
 @Suite("MainMenu")
 struct MainMenuTests {
+    @Test("Ask has a keyboard-accessible command")
+    func chatCommand() throws {
+        let ask = try item("flow.chat", in: MainMenu.build(keymap: keymap()))
+        #expect(ask.title == "Ask Drift...")
+        #expect(!ask.keyEquivalent.isEmpty)
+    }
+
+
     private func keymap(_ file: String? = nil) -> Keymap {
         Keymap(defaults: MainMenu.keymapDefaults, file: file.map(TOMLDocument.parse))
     }

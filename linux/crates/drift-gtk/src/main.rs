@@ -12,6 +12,7 @@
 mod bench;
 mod bench_more;
 mod changes;
+mod chat;
 mod config;
 mod control;
 mod crumbs;

@@ -45,6 +45,7 @@ put() {
 
 put 755 "$binary" "$prefix/bin/drift"
 put 755 "$check" "$prefix/bin/drift-check"
+put 755 "$(dirname "$check")/drift-chat" "$prefix/bin/drift-chat"
 mkdir -p "$share/drift/grammars"
 rm -rf "$share/drift/icons"
 # The packs the Mac app carries too, so a seal made on either is checked

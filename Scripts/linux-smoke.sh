@@ -359,6 +359,25 @@ xdotool search --name "elsewhere.md" >/dev/null || {
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-folders.png" 2>/dev/null || true
 echo "linux-smoke: Duplicate copied a file, and a folder added with --add was searched; picture in $out/linux-smoke-folders.png"
 
+# Chat opens offline, without access to a key or an external provider.
+xdotool key --delay 60 ctrl+alt+shift+a
+for _ in $(seq 25); do
+    xdotool search --onlyvisible --name '^Ask Drift$' >/dev/null 2>&1 && break
+    pause 0.2
+done
+xdotool search --onlyvisible --name '^Ask Drift$' >/dev/null || {
+    echo "linux-smoke: Ask Drift did not open" >&2
+    exit 1
+}
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-chat.png" 2>/dev/null || true
+xdotool key --delay 60 Escape
+pause 0.4
+if xdotool search --onlyvisible --name '^Ask Drift$' >/dev/null 2>&1; then
+    echo "linux-smoke: Escape did not dismiss Ask Drift" >&2
+    exit 1
+fi
+echo "linux-smoke: Ask Drift opened and closed offline"
+
 # The window's two folders, and how wide its side was, are kept with the
 # session: Ctrl+Q, then drift started with nothing named puts the window
 # back on both, which it keeps again as it comes back.
