@@ -18,6 +18,10 @@ paths and manage rules.
 
 ## Try the checker
 
+[Watch the refusal and correction](docs/demo/config.cast) or
+[read the transcript](docs/demo/README.md). The demo uses a seeded
+mistake in a disposable project.
+
 [Install the standalone checker](docs/standalone.md) for Apple silicon
 or Linux and set `checker` to the verified executable's absolute path.
 Use a new Bash shell. The first command only prints the version.
