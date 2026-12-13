@@ -1,13 +1,8 @@
 // swift-tools-version: 6.2
 import PackageDescription
 
-// The Rust engine (engine/) is built by `make engine`, which stages
-// libdrift.a in build/engine. SwiftPM only links it; run make, not bare
-// `swift build`, after changing Rust code.
-let engineLink: [LinkerSetting] = [
-    .unsafeFlags(["-L\(Context.packageDirectory)/build/engine"]),
-]
-
+// Make supplies the matching library search path at link time.
+// Use make build or make test to build and stage the Rust engine.
 let package = Package(
     name: "Drift",
     platforms: [.macOS(.v14)],
@@ -18,8 +13,7 @@ let package = Package(
         .target(
             name: "DriftCore",
             dependencies: ["CDrift"],
-            path: "Sources/DriftCore",
-            linkerSettings: engineLink
+            path: "Sources/DriftCore"
         ),
         // AppKit views and windows.
         .target(

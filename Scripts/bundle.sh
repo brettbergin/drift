@@ -20,7 +20,7 @@ cd "$(dirname "$0")/.."
 CONFIG="${1:-release}"
 make --no-print-directory engine CONFIG="$CONFIG"
 make --no-print-directory grammars
-swift build -c "$CONFIG"
+swift build -c "$CONFIG" -Xlinker "-L$PWD/build/engine/$CONFIG"
 BIN="$(swift build -c "$CONFIG" --show-bin-path)"
 
 VERSION="${DRIFT_VERSION:-$(Scripts/version.sh)}"
@@ -158,5 +158,5 @@ done
 "${SIGN[@]}" "$APP/Contents/Helpers/drift-check" >/dev/null
 "${SIGN[@]}" "$APP" >/dev/null
 # Every binary in it, and the engine linked into it, for that macOS.
-Scripts/minos-check.sh "$APP" build/engine/libdrift.a
+Scripts/minos-check.sh "$APP" "build/engine/$CONFIG/libdrift.a"
 echo "Built $APP ($VERSION build $BUILD, $CONFIG)"
