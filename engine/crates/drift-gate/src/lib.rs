@@ -27,6 +27,7 @@
 //!   does not look at who that is), as JSON, and as SARIF.
 
 pub mod accepted;
+mod baseline;
 pub mod breaks;
 pub mod cache;
 pub mod capabilities;

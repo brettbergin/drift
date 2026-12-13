@@ -317,6 +317,28 @@ pub fn rfc3339(seconds: u64) -> String {
     )
 }
 
+/// A file exception for a single capability requirement. Keep these
+/// disjoint from site fingerprints, including for paths with delimiters.
+#[must_use]
+pub fn implementation(requirement: &str, capability: &str, file: &str) -> String {
+    format!(
+        "file-v1:{}",
+        serde_json::json!([requirement, capability, file])
+    )
+}
+
+/// The file covered by this entry for a specific capability requirement.
+#[must_use]
+pub fn implementation_file(
+    entry: &Accepted,
+    requirement: &str,
+    capability: &str,
+) -> Option<String> {
+    let key = entry.fingerprint.strip_prefix("file-v1:")?;
+    let [rule, name, file]: [String; 3] = serde_json::from_str(key).ok()?;
+    (rule == requirement && name == capability).then_some(file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

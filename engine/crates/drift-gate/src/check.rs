@@ -323,7 +323,10 @@ fn as_base(found: &Found) -> Base {
             .broken
             .iter()
             .filter(|broken| broken["uncertain"].as_bool().unwrap_or(false) == unsure)
-            .map(crate::breaks::fingerprint)
+            .flat_map(|broken| {
+                std::iter::once(crate::breaks::fingerprint(broken))
+                    .chain(broken["implementation"].as_str().map(str::to_owned))
+            })
             .collect()
     };
     Base {
@@ -1060,7 +1063,19 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             if read.status == Status::NotSure {
                 // What drift could not tell of never blocks, and is
                 // not what was accepted or was broken before either.
-            } else if let Some(accepted) = accepted.get(&read.fingerprint) {
+            } else if let Some(accepted) = accepted.get(&read.fingerprint).or_else(|| {
+                // A recorded file exception expires as soon as a clean
+                // base no longer contains that implementation. Recreating
+                // a deleted path cannot revive a dormant acceptance.
+                let key = broken["implementation"].as_str()?;
+                if before
+                    .as_ref()
+                    .is_some_and(|base| !base.fingerprints.contains(key))
+                {
+                    return None;
+                }
+                accepted.get(key)
+            }) {
                 read.status = Status::Accepted;
                 read.accepted = Some(accepted.clone());
             } else if before
