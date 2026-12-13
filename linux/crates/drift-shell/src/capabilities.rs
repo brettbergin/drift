@@ -188,6 +188,41 @@ impl Held {
 /// What is said of a capability no requirement holds.
 pub const NOT_HELD: &str = "Not enforced: nothing stops another way";
 
+/// Whether a capability is enforced, in a word or two: what its heading
+/// carries at its end. `Held::said` and `NOT_HELD` say it in full.
+#[must_use]
+pub fn enforced_said(held: Option<&Held>) -> String {
+    match held {
+        None => "Not enforced".to_owned(),
+        Some(held) if held.checked && held.broken > 0 => {
+            format!("Enforced, {} violated", held.broken)
+        }
+        Some(_) => "Enforced".to_owned(),
+    }
+}
+
+/// What the button that chooses a way says: short, as the rows repeat it.
+#[must_use]
+pub fn choose_label(held: bool) -> &'static str {
+    if held {
+        "Also Allow Here"
+    } else {
+        "Make Standard"
+    }
+}
+
+/// What choosing a way does, in full: the button's tooltip.
+#[must_use]
+pub fn choose_tip(does: &str, held: bool) -> String {
+    if held {
+        format!("Make this one of the places the standard way to {does} may be done too")
+    } else {
+        format!(
+            "Make this the standard way to {does}: what is there today is allowed as an exception, and the commit check refuses only a new way"
+        )
+    }
+}
+
 /// How the capability `name` is held, if a requirement of the folder's
 /// holds it: by `config`'s rules, counted by `checked`, the last check.
 #[must_use]
@@ -482,6 +517,34 @@ impl Way {
         parts.join(DOT)
     }
 
+    /// The line under its name, short enough for one line: where, what
+    /// kind, how many call it and reach it. `detail` says it in full,
+    /// for a tooltip.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let mut parts = vec![self.where_(), self.kind_said().to_owned()];
+        if !self.pointed {
+            parts.push(if self.callers > 0 {
+                count(self.callers, "caller", "callers")
+            } else {
+                "no callers".to_owned()
+            });
+        }
+        if self.users > 0 {
+            parts.push(format!(
+                "reached from {}",
+                count(self.users, "place", "places")
+            ));
+        }
+        if self.sanctioned {
+            parts.insert(0, "the standard way".to_owned());
+        }
+        if self.not_sure() {
+            parts.push("not sure".to_owned());
+        }
+        parts.join(DOT)
+    }
+
     /// Whether none of its sites holds: said, and never counted.
     #[must_use]
     pub fn not_sure(&self) -> bool {
@@ -630,6 +693,19 @@ impl Capability {
             count(self.ways_total, "way", "ways"),
             count(self.files, "file", "files")
         )
+    }
+
+    /// The line beside its heading: "3 sure  .  through 2 things", with
+    /// how many are not sure only when some are.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let not_sure = self.ways_total.saturating_sub(self.ways_sure);
+        let sure = if not_sure == 0 {
+            format!("{} sure", self.ways_sure)
+        } else {
+            format!("{} sure, {not_sure} not sure", self.ways_sure)
+        };
+        format!("{sure}{DOT}through {}", count(self.vias, "thing", "things"))
     }
 
     /// "3 sure, 1 not sure, through 2 things".

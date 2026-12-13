@@ -44,6 +44,10 @@ use drift_shell::flow_console::{Config, Requirement, Section};
 use drift_shell::lookalikes;
 use drift_shell::unclaimed::{self, Unclaimed};
 
+/// How wide the column of a way's buttons is: the same on every row, so
+/// that they line up.
+const WAY_ACTIONS_WIDTH: i32 = 220;
+
 /// What the section has asked of the engine, and what it answered.
 #[derive(Default)]
 pub(super) struct Caps {
@@ -1139,13 +1143,20 @@ impl Console {
         let held = model::held(&capability.name, config, checked);
         let row = adw::ExpanderRow::new();
         row.set_title(&esc(&capability.heading()));
+        // One line: how sure, through what, and whether it is enforced;
+        // each in full on hover.
         row.set_subtitle(&esc(&format!(
+            "{}  \u{b7}  {}",
+            capability.summary(),
+            model::enforced_said(held.as_ref())
+        )));
+        row.set_subtitle_lines(1);
+        row.set_tooltip_text(Some(&format!(
             "{}\n{}",
             capability.counts(),
             held.as_ref()
                 .map_or_else(|| model::NOT_HELD.to_owned(), model::Held::said)
         )));
-        row.set_subtitle_lines(3);
         if held.is_some() {
             let mark = gtk::Image::from_icon_name("object-select-symbolic");
             mark.add_css_class(if held.as_ref().is_some_and(|held| held.broken == 0) {
@@ -1323,26 +1334,48 @@ impl Console {
         root: Option<&std::path::Path>,
     ) -> adw::PreferencesRow {
         let (sites, more) = way.site_lines();
-        let mut under: Vec<String> = vec![way.detail()];
-        if let Some(said) = way.not_sure_said() {
-            under.push(said);
-        }
-        let under: Vec<&str> = under.iter().map(String::as_str).collect();
+        let summary = way.summary();
+        // Why and Make Standard at the end of the row, in a column as wide
+        // on every row, so that they line up.
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        buttons.set_size_request(WAY_ACTIONS_WIDTH, -1);
+        buttons.set_hexpand(false);
+        // Why last, at the end of the row, where it is on every row.
+        let ends = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        ends.set_halign(gtk::Align::End);
+        ends.set_hexpand(true);
+        buttons.append(&ends);
         let row = lines_row(
             &if way.sanctioned {
                 format!("{}  (standard)", way.name())
             } else {
                 way.name()
             },
-            &under,
+            &[&summary],
             None,
-            None,
+            Some(buttons.upcast_ref()),
         );
-        // The sites, then the buttons, under the lines.
+        buttons.set_valign(gtk::Align::Start);
+        // Each line one line, cut short, with the whole of it on hover.
         let column = row
             .child()
-            .and_then(|across| across.last_child())
+            .and_then(|across| across.first_child())
             .and_downcast::<gtk::Box>();
+        if let Some(column) = &column {
+            let mut line = column.first_child();
+            while let Some(label) = line.and_downcast_ref::<gtk::Label>() {
+                label.set_wrap(false);
+                label.set_lines(1);
+                label.set_tooltip_text(Some(&label.text()));
+                line = label.next_sibling();
+            }
+            if let Some(detail) = column.first_child().and_then(|first| first.next_sibling()) {
+                let full: Vec<String> = std::iter::once(way.detail())
+                    .chain(way.not_sure_said())
+                    .collect();
+                detail.set_tooltip_text(Some(&full.join("\n")));
+            }
+        }
         if let Some(column) = &column {
             for site in sites {
                 let go = gtk::Button::with_label(&site.line());
@@ -1350,7 +1383,7 @@ impl Console {
                 go.add_css_class("monospace");
                 go.add_css_class("caption");
                 go.add_css_class("drift-caps-site");
-                go.set_tooltip_text(Some("Go to this call"));
+                go.set_tooltip_text(Some(&site.line()));
                 go.set_halign(gtk::Align::Start);
                 if let Some(label) = go.child().and_downcast::<gtk::Label>() {
                     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -1373,13 +1406,16 @@ impl Console {
                 label.add_css_class("caption");
                 column.append(&label);
             }
-            let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             let open = self
                 .caps
                 .borrow()
                 .whys
                 .contains_key(&way_key(&capability.name, way));
             let why = button(if open { "Hide Why" } else { "Why" }, false);
+            why.set_tooltip_text(Some(&format!(
+                "Why this is a way to {}: the calls from it to the edge of the runtime",
+                capability.does
+            )));
             let weak = Rc::downgrade(self);
             let (name, this) = (capability.name.clone(), way.clone());
             why.connect_clicked(move |_| {
@@ -1387,16 +1423,10 @@ impl Console {
                     console.toggle_why(&name, &this);
                 }
             });
-            buttons.append(&why);
+            ends.append(&why);
             if !way.sanctioned && !way.pointed {
-                let choose = button(
-                    &if held {
-                        "Also Allow Here".to_owned()
-                    } else {
-                        format!("Make This the Standard Way to {}", capability.does)
-                    },
-                    false,
-                );
+                let choose = button(model::choose_label(held), false);
+                choose.set_tooltip_text(Some(&model::choose_tip(&capability.does, held)));
                 let weak = Rc::downgrade(self);
                 let (name, place) = (capability.name.clone(), way.place.clone());
                 choose.connect_clicked(move |_| {
@@ -1404,9 +1434,8 @@ impl Console {
                         console.choose(&name, &place);
                     }
                 });
-                buttons.append(&choose);
+                ends.prepend(&choose);
             }
-            column.append(&buttons);
         }
         let weak = self.window.clone();
         let path = root.map(|root| root.join(&way.file));

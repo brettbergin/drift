@@ -178,6 +178,57 @@ fn a_way_says_where_it_is_who_calls_it_and_whether_drift_is_sure() {
 }
 
 #[test]
+fn a_ways_line_under_its_name_is_short_and_its_detail_says_it_in_full() {
+    let census = census();
+    let http = census.capability("http").unwrap();
+    let request = &http.groups[0].ways[0];
+    assert_eq!(
+        request.summary(),
+        "shop/net/client.py:6  \u{b7}  wrapper  \u{b7}  3 callers  \u{b7}  reached from 4 places"
+    );
+    let push = &http.groups[1].ways[0];
+    assert_eq!(
+        push.summary(),
+        "shop/billing/sync.py:6  \u{b7}  direct  \u{b7}  no callers  \u{b7}  reached from 1 place  \u{b7}  not sure"
+    );
+    let mut standard = request.clone();
+    standard.sanctioned = true;
+    assert!(
+        standard
+            .summary()
+            .starts_with("the standard way  \u{b7}  shop/net/client.py:6")
+    );
+}
+
+#[test]
+fn a_capabilitys_heading_line_is_short() {
+    let census = census();
+    let http = census.capability("http").unwrap();
+    assert_eq!(
+        http.summary(),
+        "2 sure, 1 not sure  \u{b7}  through 2 things"
+    );
+    let mut all_sure = http.clone();
+    all_sure.ways_sure = all_sure.ways_total;
+    assert_eq!(all_sure.summary(), "3 sure  \u{b7}  through 2 things");
+    assert_eq!(enforced_said(None), "Not enforced");
+}
+
+#[test]
+fn choosing_a_way_is_said_short_on_its_button_and_in_full_in_its_tooltip() {
+    assert_eq!(choose_label(false), "Make Standard");
+    assert_eq!(choose_label(true), "Also Allow Here");
+    assert_eq!(
+        choose_tip("hash", false),
+        "Make this the standard way to hash: what is there today is allowed as an exception, and the commit check refuses only a new way"
+    );
+    assert_eq!(
+        choose_tip("hash", true),
+        "Make this one of the places the standard way to hash may be done too"
+    );
+}
+
+#[test]
 fn ways_come_a_page_at_a_time_and_each_knows_its_page() {
     let mut census = census();
     let http = census.capability("http").unwrap().clone();
@@ -254,6 +305,8 @@ fn a_capability_is_held_by_a_requirement_over_it_and_says_its_debt() {
         held.said(),
         "Enforced: only in shop/settings.py::setting. 3 allowed as exceptions, 1 violated, 2 not sure"
     );
+    assert_eq!(enforced_said(Some(&unchecked)), "Enforced");
+    assert_eq!(enforced_said(Some(&held)), "Enforced, 1 violated");
     assert_eq!(
         config.requirements[0].sentence(),
         "Calls that carry config are made only in shop/settings.py::setting"

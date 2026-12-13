@@ -159,6 +159,62 @@ struct ConsoleCaptures {
         try more(console, controller)
     }
 
+    /// The Capabilities page of a folder of one's own, read where it is
+    /// and never written to, with one capability open: for looking at
+    /// how a large folder's ways are laid out.
+    ///
+    ///     DRIFT_CONSOLE_CAPTURE_DIR=/tmp/console \
+    ///     DRIFT_CONSOLE_CAPTURE_FOLDER=~/code/app DRIFT_CONSOLE_CAPTURE_CAPABILITY=hashing \
+    ///     swift test --filter ConsoleCaptures
+    @Test("The Capabilities page of a folder named, a capability open",
+          .enabled(if: ProcessInfo.processInfo.environment["DRIFT_CONSOLE_CAPTURE_FOLDER"] != nil))
+    func capabilitiesOfAFolder() throws {
+        let environment = ProcessInfo.processInfo.environment
+        let path = (environment["DRIFT_CONSOLE_CAPTURE_FOLDER"] ?? "") as NSString
+        let asked = (environment["DRIFT_CONSOLE_CAPTURE_CAPABILITY"] ?? "hashing").lowercased()
+        _ = NSApplication.shared
+        let session = try EngineSession()
+        try session.configureSyntax(packs: Self.root.appendingPathComponent("packs"), grammars: Self.root.appendingPathComponent("build/grammars"))
+        let controller = EditorWindowController(
+            document: try EditorDocument.untitled(in: session), contentSize: NSSize(width: 1100, height: 1400)
+        )
+        controller.grid.animation = .off
+        controller.usesGit = false
+        controller.window?.appearance = NSAppearance(named: .darkAqua)
+        let fill = Fill(frame: controller.glass.bounds)
+        fill.autoresizingMask = [.width, .height]
+        controller.glass.addSubview(fill, positioned: .below, relativeTo: nil)
+        let workspace = try Workspace.open(path: path.expandingTildeInPath, in: session)
+        try workspace.finishIndexing()
+        controller.openFolder(workspace)
+        controller.window?.layoutIfNeeded()
+
+        let console = try #require(controller.openFlowConsole(at: .capabilities))
+        console.tell = { _, _ in }
+        let until = Date().addingTimeInterval(900)
+        while console.caps.found == nil || console.caps.working != nil, Date() < until {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        }
+        let found = try #require(console.caps.found, "the scan did not finish")
+        settle(controller, seconds: 1)
+        try write(controller, "capabilities-folder.png")
+        let capability = try #require(found.capabilities.first {
+            $0.name.lowercased() == asked || $0.called.lowercased() == asked || $0.called.lowercased().hasPrefix(asked)
+        }, "no capability \(asked): \(found.capabilities.map(\.called))")
+        console.showCapability(capability.name)
+        settle(controller, seconds: 1)
+        // Its heading at the top of the page.
+        if let heading = console.control("caps.\(capability.name)"), let scroll = heading.enclosingScrollView,
+           let page = scroll.documentView {
+            let at = heading.convert(NSPoint.zero, to: page)
+            let top = page.isFlipped ? at.y - 60 : page.bounds.height - at.y - 60
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: max(top, 0)))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        settle(controller, seconds: 0.5)
+        try write(controller, "capabilities-folder-\(capability.name).png")
+    }
+
     /// The other parts of the Assertions page, and a row opened.
     private func more(_ console: FlowConsoleTab, _ controller: EditorWindowController) throws {
         (console.control("requirement.form.cancel") as? NSButton)?.performClick(nil)
