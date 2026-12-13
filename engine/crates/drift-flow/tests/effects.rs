@@ -1109,3 +1109,29 @@ def tell(text):
         ]
     );
 }
+
+#[test]
+fn python_comprehensions_bind_the_body_and_later_clauses_only() {
+    let files = real(&[(
+        "scope.py",
+        r#"def show():
+    a = [print(1) for print in [str] if print(2)]
+    b = {print(1) for _, print in [(0, str)]}
+    c = {x: print(x) for x in [1] for print in [str]}
+    d = (print(1) for print in [str])
+    real = [print(1) for x in [0]]
+    seq = [print(1) for print in [print(2)]]
+    early = [print(x) for x in [1] if print(x) for print in [str]]
+    print(3)
+"#,
+    )]);
+    assert_eq!(
+        lines(&of(&files, "scope.py").facts),
+        [
+            "6 stream :print call global",
+            "7 stream :print call global",
+            "8 stream :print call global",
+            "9 stream :print call global",
+        ]
+    );
+}

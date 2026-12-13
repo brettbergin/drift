@@ -348,6 +348,7 @@ pub struct Reader {
     /// their functions are their own.
     rust: bool,
     ruby: bool,
+    python: bool,
     doors: Doors,
     builtins: Vec<String>,
     sources: Vec<Finder>,
@@ -645,6 +646,7 @@ impl Reader {
                 spaces,
                 rust: language.name() == "rust",
                 ruby: language.name() == "ruby",
+                python: language.name() == "python",
                 doors,
                 builtins: catalog.builtins.clone(),
                 sources,
@@ -937,6 +939,7 @@ impl Reader {
             imports: &imports,
             text: text.whole,
             said: layout.said.as_ref(),
+            local_targets: &layout.local_targets,
         };
         let shown = |line: u32| {
             (
@@ -1176,6 +1179,9 @@ impl Reader {
             layout
                 .spaces
                 .sort_by_key(|space| (space.bytes.start, Reverse(space.bytes.end)));
+        }
+        if self.python {
+            layout.local_targets = layout::python_bindings(syntax, text);
         }
         if !(self.rust || self.ruby) {
             return layout;

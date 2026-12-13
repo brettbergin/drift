@@ -445,6 +445,7 @@ pub struct Called {
 pub(crate) fn imported_called(file: &File, call: usize) -> Option<(Vec<String>, bool)> {
     let facts = &file.facts;
     let written = Written {
+        local_targets: &facts.layout.local_targets,
         functions: &facts.functions,
         imports: &facts.imports,
         text: &facts.text,
