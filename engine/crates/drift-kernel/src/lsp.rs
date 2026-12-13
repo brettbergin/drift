@@ -53,8 +53,8 @@ use drift_syntax::Role;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::commands::{Target, parse};
-use crate::document::Document;
+use crate::commands::{Target, parse, reload};
+use crate::document::{Document, Load};
 use crate::{CommandError, CommandSpec, Engine};
 
 /// The layer of a buffer's tracked ranges that holds what a server
@@ -1170,6 +1170,11 @@ fn settled(path: &Path) -> PathBuf {
     whole.join(name)
 }
 
+/// Whether there is a link at `path`, wherever it leads.
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_symlink())
+}
+
 /// Whether there is anything at `path`, a link that leads nowhere
 /// included.
 fn is_there(path: &Path) -> bool {
@@ -1689,11 +1694,21 @@ impl Engine {
                         Err("it is already there".to_owned())
                     };
                 }
+                // A link is written through: what is open is of the
+                // file it leads to.
+                let real = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                let open = self.lsp_open_of(&real, false);
+                if let Some(why) = self.lsp_held(&open) {
+                    return Err(why);
+                }
                 if let Some(folder) = path.parent() {
                     fs::create_dir_all(folder).map_err(said)?;
                 }
                 fs::write(&path, "").map_err(said)?;
                 applied.created.push(operation.path.clone());
+                // What it had is gone from the file, and so from it:
+                // what follows is written in the file as it is now.
+                self.lsp_read_again(&open, applied);
             }
             OperationKind::Rename => {
                 let Some(wanted) = &operation.to else {
@@ -1710,13 +1725,49 @@ impl Engine {
                         Err(format!("{wanted} is already there"))
                     };
                 }
+                // Where it really was, to find what is open of it. A
+                // link is moved itself and not what it leads to, so
+                // nothing open goes with it: a document is of the file
+                // as it really is, never of a link.
+                let link = is_link(&path);
+                let before = if link {
+                    path.clone()
+                } else {
+                    fs::canonicalize(&path).unwrap_or_else(|_| path.clone())
+                };
+                // What is open where it is going is of a file it takes
+                // the place of: one document to a file, and nothing
+                // unsaved lost.
+                let replaced: Vec<u64> = self
+                    .lsp_open_of(&to, true)
+                    .into_iter()
+                    .filter(|id| {
+                        self.documents
+                            .get(id)
+                            .and_then(Document::path)
+                            .is_none_or(|had| !had.starts_with(&before))
+                    })
+                    .collect();
+                if let Some(why) = self.lsp_held(&replaced) {
+                    return Err(why);
+                }
+                if !replaced.is_empty() && !self.lsp_open_of(&before, true).is_empty() {
+                    return Err(format!(
+                        "{} is open, and so is {}, which it would take the place of: close one first",
+                        name_of(&operation.path),
+                        name_of(wanted)
+                    ));
+                }
                 if let Some(folder) = to.parent() {
                     fs::create_dir_all(folder).map_err(said)?;
                 }
-                // Where it really was, to find what is open of it.
-                let before = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
                 fs::rename(&path, &to).map_err(said)?;
-                let after = fs::canonicalize(&to).unwrap_or(to);
+                let after = if link {
+                    to
+                } else {
+                    fs::canonicalize(&to).unwrap_or(to)
+                };
+                self.lsp_read_again(&replaced, applied);
                 let moved = self.lsp_follow(&before, &after);
                 if moved.is_empty() {
                     applied
@@ -1752,6 +1803,61 @@ impl Engine {
             }
         }
         Ok(())
+    }
+
+    /// The documents open of the file at `path` as it really is, in
+    /// the order of their ids; with `within`, those of a file in the
+    /// folder at `path` too.
+    fn lsp_open_of(&self, path: &Path, within: bool) -> Vec<u64> {
+        let mut open: Vec<u64> = self
+            .documents
+            .values()
+            .filter(|document| {
+                document
+                    .path()
+                    .is_some_and(|had| had == path || (within && had.starts_with(path)))
+            })
+            .map(|document| document.id)
+            .collect();
+        open.sort_unstable();
+        open
+    }
+
+    /// Why the files of the documents `open` may not have another put
+    /// in their place, if they may not: what would be lost.
+    fn lsp_held(&self, open: &[u64]) -> Option<String> {
+        open.iter().find_map(|id| {
+            let document = self.documents.get(id)?;
+            let name = document
+                .path()
+                .and_then(Path::file_name)
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            if document.buffer.is_dirty() {
+                Some(format!(
+                    "{name} is open with changes that are not saved, which it would lose"
+                ))
+            } else if matches!(document.load, Some(Load::Running(_))) {
+                Some(format!("{name} is open and still being read"))
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Reads again the files of the documents `open`, which another has
+    /// taken the place of; says in `applied` of one that could not be.
+    fn lsp_read_again(&mut self, open: &[u64], applied: &mut Applied) {
+        for id in open {
+            let Some(document) = self.documents.get_mut(id) else {
+                continue;
+            };
+            if let Err(error) = reload(document) {
+                let path = document
+                    .path()
+                    .map_or_else(String::new, |path| path.to_string_lossy().into_owned());
+                applied.failed.push((path, error.message));
+            }
+        }
     }
 
     /// The file or folder at `before` is now at `after`: every open

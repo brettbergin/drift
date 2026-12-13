@@ -2436,7 +2436,7 @@ Make an Edit Across Files: Makes an edit across files: what a rename answered wi
 
 - Access: `files`
 - Changes: everything
-- Gives: `{changed, written, failed, created, renamed, deleted}`: the open documents changed, the files written, the files that could not be, each with `why`, and the files made, renamed (`from`, `to`, and the `doc` that followed), and deleted. With `asked` (`message`, `detail`) and nothing done, when it would delete a file or put one over another and was not `confirmed`.
+- Gives: `{changed, written, failed, created, renamed, deleted}`: the open documents changed, the files written, the files that could not be, each with `why`, and the files made, renamed (`from`, `to`, and the `doc` that followed), and deleted. With `asked` (`message`, `detail`) and nothing done, when it would delete a file or put one over another and was not `confirmed`. A file made or moved over one that is open is read again into its document before what follows is written; that is refused, in `failed`, when the document has unsaved changes or what is moved is open too. A link that is moved takes no document with it.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
