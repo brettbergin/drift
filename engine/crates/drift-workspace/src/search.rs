@@ -12,6 +12,12 @@
 //! out only for the lines that match. A match runs from one line into
 //! the next only when what is looked for says where a line ends: a line
 //! break in the text, or `\n` in a regular expression.
+//!
+//! What is searched is the file as the editor shows it
+//! ([`searchable`]): a byte order mark is not part of its first line, and where every line
+//! ends `\r\n`, a line ends once, with `\n`. So a pattern finds in a
+//! folder what it finds in a document, and a replace writes the file
+//! back with the mark and the line endings it had.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -252,36 +258,75 @@ fn says_line_end(pattern: &str, regex: bool) -> bool {
 /// A line's end as a file may have it: Windows's `\r\n` or `\n`.
 const ANY_LINE_END: &str = r"(?:\r?\n)";
 
+/// What goes before a class that lists a line end, so that a Windows
+/// line end is taken whole and not a half at a time; a `)` closes it.
+const WHOLE_LINE_END_OR: &str = r"(?:\r\n|";
+
 /// `pattern`, a regular expression, with each line end it says (`\n`,
 /// or a line break in it) taking a `\r` before it too, so that it
-/// matches in a file with Windows line endings. In a class, `\n` is
-/// joined by `\r`.
+/// matches in text with Windows line endings. A class that lists `\n`
+/// takes `\r\n` as one as well; a class that leaves `\n` out leaves
+/// `\r` out with it. Either way no half of a line end is matched by
+/// itself.
 fn either_line_end(pattern: &str) -> String {
     let mut out = String::with_capacity(pattern.len() + 16);
-    let mut in_class = false;
-    let mut characters = pattern.chars();
+    // The classes this place is in, the outermost first: whether each
+    // leaves out what it lists. Of the outermost, where it starts in
+    // `out` and whether a line end is listed in it.
+    let mut classes: Vec<bool> = Vec::new();
+    let (mut class_at, mut lists_line_end) = (0, false);
+    let mut characters = pattern.chars().peekable();
     while let Some(character) = characters.next() {
         match character {
             '\\' => match characters.next() {
-                Some('n') if in_class => out.push_str(r"\r\n"),
-                Some('n') => out.push_str(ANY_LINE_END),
+                Some('n') => {}
                 Some(escaped) => {
                     out.push('\\');
                     out.push(escaped);
+                    continue;
                 }
-                None => out.push('\\'),
+                None => {
+                    out.push('\\');
+                    continue;
+                }
             },
-            '\n' if in_class => out.push_str(r"\r\n"),
-            '\n' => out.push_str(ANY_LINE_END),
+            '\n' => {}
             '[' => {
-                in_class = true;
+                if classes.is_empty() {
+                    (class_at, lists_line_end) = (out.len(), false);
+                }
                 out.push('[');
+                classes.push(characters.next_if_eq(&'^').is_some());
+                if classes.last() == Some(&true) {
+                    out.push('^');
+                }
+                // A `]` that comes first is listed, and closes nothing.
+                if characters.next_if_eq(&']').is_some() {
+                    out.push(']');
+                }
+                continue;
             }
             ']' => {
-                in_class = false;
                 out.push(']');
+                if classes.pop() == Some(false) && classes.is_empty() && lists_line_end {
+                    out.insert_str(class_at, WHOLE_LINE_END_OR);
+                    out.push(')');
+                }
+                continue;
             }
-            _ => out.push(character),
+            _ => {
+                out.push(character);
+                continue;
+            }
+        }
+        // A line end.
+        if classes.is_empty() {
+            out.push_str(ANY_LINE_END);
+        } else if classes.contains(&true) {
+            out.push_str(r"\r\n");
+        } else {
+            out.push_str(r"\n");
+            lists_line_end = true;
         }
     }
     out
@@ -466,6 +511,19 @@ fn line_end(text: &[u8], at: usize) -> usize {
     at + memchr::memchr(b'\n', &text[at..]).unwrap_or(text.len() - at)
 }
 
+/// `text` with `to` wherever it has `from`.
+fn with_line_ends(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut copied_to = 0;
+    for at in memmem::find_iter(text, from) {
+        out.extend_from_slice(&text[copied_to..at]);
+        out.extend_from_slice(to);
+        copied_to = at + from.len();
+    }
+    out.extend_from_slice(&text[copied_to..]);
+    out
+}
+
 impl Plan {
     /// Makes `query` ready to search files under `root`, or says why it
     /// cannot be.
@@ -514,21 +572,28 @@ impl Plan {
         }
     }
 
-    /// What the match at `start` of `text` becomes, if a replacement
-    /// was asked for. `line_end` is where its line ends.
-    fn replaced(&self, text: &[u8], start: usize, line_end: usize) -> Option<String> {
+    /// What replaces a match in `text`, a file as it is seen, if a
+    /// replacement was asked for, and whether `$1` in it means a group.
+    /// A Windows line end in it is a line end of the file's kind where
+    /// the file has one kind: `\n` here, written as the file has it.
+    /// Only a file with both kinds takes it as it was typed.
+    fn replacement_in(&self, text: &[u8]) -> Option<(Cow<'_, [u8]>, bool)> {
         let (replacement, expands) = self.replacement.as_ref()?;
-        let mut becomes = Vec::new();
-        self.pattern
-            .replace(text, start, line_end, replacement, *expands, &mut becomes);
-        Some(String::from_utf8_lossy(&becomes).into_owned())
+        let returns = memmem::find(replacement, b"\r\n").is_some();
+        let replacement = if returns && memmem::find(text, b"\r\n").is_none() {
+            Cow::Owned(with_line_ends(replacement, b"\r\n", b"\n"))
+        } else {
+            Cow::Borrowed(replacement.as_slice())
+        };
+        Some((replacement, *expands))
     }
 
-    /// `text` with every match replaced, and how many there were; but
+    /// `text`, a file as it is seen, with every match replaced, and how
+    /// many there were; but
     /// not the matches that start at one of the places in `left_out`,
     /// which stay as they are. None if nothing was replaced.
     fn rewritten(&self, text: &[u8], left_out: &[(usize, usize)]) -> Option<(Vec<u8>, usize)> {
-        let (replacement, expands) = self.replacement.as_ref()?;
+        let (replacement, expands) = self.replacement_in(text)?;
         let mut becomes = Vec::with_capacity(text.len());
         let (mut copied_to, mut count) = (0, 0);
         // As `hits` counts them: the line the last match was on, where
@@ -553,8 +618,8 @@ impl Plan {
                 text,
                 start,
                 line_end(text, start),
-                replacement,
-                *expands,
+                &replacement,
+                expands,
                 &mut becomes,
             );
             count += 1;
@@ -578,9 +643,11 @@ impl Plan {
         Some(text)
     }
 
-    /// Every match in `text`, a file's bytes, up to `most` of them.
+    /// Every match in `text`, a file as it is seen, up to `most` of
+    /// them.
     fn hits(&self, text: &[u8], most: usize) -> Vec<Hit> {
         let mut found = Vec::new();
+        let replacement = self.replacement_in(text);
         // The line the last match was on, where that line starts, and
         // how far the lines have been counted: lines are counted only
         // between one match and the next.
@@ -629,7 +696,18 @@ impl Plan {
                 length,
                 text: String::from_utf8_lossy(&text[shown_from..shown_to]).into_owned(),
                 text_column: units(&text[shown_from..start]),
-                replaced: self.replaced(text, start, whole_line_end),
+                replaced: replacement.as_ref().map(|(replacement, expands)| {
+                    let mut becomes = Vec::new();
+                    self.pattern.replace(
+                        text,
+                        start,
+                        whole_line_end,
+                        replacement,
+                        *expands,
+                        &mut becomes,
+                    );
+                    String::from_utf8_lossy(&becomes).into_owned()
+                }),
                 end: ends_after,
             });
         }
@@ -659,8 +737,19 @@ impl Plan {
     }
 }
 
-/// Search and replace the same decoded text. Keep the original bytes
-/// for the digest and undo, and borrow ordinary UTF-8 without copying.
+/// Whether every line of `bytes` ends `\r\n`, and there is one: the
+/// editor then shows each as one line end, `\n`. Most files end their
+/// first line with `\n` alone, and are not looked at further.
+fn ends_lines_as_windows(bytes: &[u8]) -> bool {
+    let returned = |at: usize| at > 0 && bytes[at - 1] == b'\r';
+    memchr::memchr(b'\n', bytes).is_some_and(returned)
+        && memchr::memchr_iter(b'\n', bytes).all(returned)
+}
+
+/// Search and replace the same decoded text: the file as the editor
+/// shows it, without a byte order mark and, where every line ends
+/// `\r\n`, with `\n` for each. Keep the original bytes for the digest
+/// and undo, and borrow ordinary UTF-8 without copying.
 fn searchable(bytes: &[u8]) -> Option<(Cow<'_, [u8]>, Option<FileFormat>)> {
     let utf16 = bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff");
     if !utf16 {
@@ -668,7 +757,10 @@ fn searchable(bytes: &[u8]) -> Option<(Cow<'_, [u8]>, Option<FileFormat>)> {
         if memchr::memchr(0, start).is_some() {
             return None;
         }
-        if !bytes.starts_with(b"\xef\xbb\xbf") && std::str::from_utf8(bytes).is_ok() {
+        if !bytes.starts_with(b"\xef\xbb\xbf")
+            && !ends_lines_as_windows(bytes)
+            && std::str::from_utf8(bytes).is_ok()
+        {
             return Some((Cow::Borrowed(bytes), None));
         }
     }

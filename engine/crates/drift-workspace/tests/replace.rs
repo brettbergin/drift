@@ -403,6 +403,198 @@ fn a_link_to_a_file_left_alone_is_left_alone_too() {
     assert_eq!(done.skipped, ["b.txt"], "named once");
 }
 
+// MARK: Windows line endings and a byte order mark
+
+/// A UTF-8 byte order mark, as a file may start with one.
+const MARK: &str = "\u{feff}";
+
+fn bytes(tree: &Tree, path: &str) -> Vec<u8> {
+    fs::read(tree.path().join(path)).unwrap()
+}
+
+/// What `query` makes of a file holding `text`: its bytes afterwards
+/// and how many matches were replaced. Putting the replace back leaves
+/// the bytes the file had.
+fn rewritten(text: &str, query: Query) -> (String, usize) {
+    let tree = Tree::new(&[("a.txt", text)]);
+    let workspace = tree.open();
+    workspace.wait_indexed();
+    let done = workspace.replace(query, None, &HashSet::new()).unwrap();
+    let after = String::from_utf8(bytes(&tree, "a.txt")).unwrap();
+    let restored = workspace.restore(&done.undo, &HashSet::new());
+    assert_eq!(restored.files.len(), done.files.len());
+    assert_eq!(
+        bytes(&tree, "a.txt"),
+        text.as_bytes(),
+        "put back byte for byte"
+    );
+    (after, done.replacements)
+}
+
+fn pattern(pattern: &str, with: &str) -> Query {
+    Query {
+        regex: true,
+        ..replacing(pattern, with)
+    }
+}
+
+#[test]
+fn a_replace_across_lines_keeps_the_line_endings_a_file_has() {
+    // Typed as text, the line break in what is looked for and in what
+    // replaces it is the file's own kind of line break.
+    assert_eq!(
+        rewritten("aaa\r\nbbb\r\n", replacing("aaa\nbbb", "xx\nyy")),
+        ("xx\r\nyy\r\n".to_string(), 1)
+    );
+    assert_eq!(
+        rewritten("aaa\nbbb\n", replacing("aaa\nbbb", "xx\nyy")),
+        ("xx\nyy\n".to_string(), 1)
+    );
+    // A match on one line that becomes two.
+    assert_eq!(
+        rewritten("aaa\r\nbbb\r\n", replacing("aaa", "x\ny")),
+        ("x\r\ny\r\nbbb\r\n".to_string(), 1)
+    );
+    // With groups, across lines.
+    assert_eq!(
+        rewritten("aaa\r\nbbb\r\n", pattern(r"(\w+)\n(\w+)", "$2\n$1")),
+        ("bbb\r\naaa\r\n".to_string(), 1)
+    );
+    assert_eq!(
+        rewritten("aaa\nbbb\n", pattern(r"(\w+)\n(\w+)", "$2\n$1")),
+        ("bbb\naaa\n".to_string(), 1)
+    );
+    // A group that holds a line break puts back a whole one.
+    assert_eq!(
+        rewritten("aaa\r\nbbb\r\n", pattern(r"aaa(\n)bbb", "x${1}y$1")),
+        ("x\r\ny\r\n\r\n".to_string(), 1)
+    );
+}
+
+#[test]
+fn a_windows_line_end_in_what_replaces_is_not_doubled_and_not_brought_in() {
+    // Pasted from a file with Windows line endings: a file that has
+    // them gets no second `\r`, and a file that has none gets none.
+    assert_eq!(
+        rewritten("aaa\r\nbbb\r\n", replacing("aaa\nbbb", "xx\r\nyy")),
+        ("xx\r\nyy\r\n".to_string(), 1)
+    );
+    assert_eq!(
+        rewritten("aaa\nbbb\n", replacing("aaa\nbbb", "xx\r\nyy")),
+        ("xx\nyy\n".to_string(), 1)
+    );
+    assert_eq!(
+        rewritten("aaa\r\nbbb\r\n", replacing("aaa", "x\r\ny")),
+        ("x\r\ny\r\nbbb\r\n".to_string(), 1)
+    );
+}
+
+#[test]
+fn the_start_and_end_of_a_line_are_where_they_are_seen_to_be() {
+    // `$` is before a Windows line end, not between its halves.
+    assert_eq!(
+        rewritten("test\r\ntest\r\n", pattern("test$", "ok")),
+        ("ok\r\nok\r\n".to_string(), 2)
+    );
+    assert_eq!(
+        rewritten("test\ntest\n", pattern("test$", "ok")),
+        ("ok\nok\n".to_string(), 2)
+    );
+    // A dot is not the `\r` of a line end.
+    assert_eq!(
+        rewritten("aa\r\nbb\r\n", pattern("(.+)$", "|")),
+        ("|\r\n|\r\n".to_string(), 2)
+    );
+    assert_eq!(
+        rewritten("aa\r\nbb\r\n", pattern("^(.*)$", "<$1>")),
+        ("<aa>\r\n<bb>\r\n".to_string(), 2)
+    );
+    // `^` is after a byte order mark, which stays where it was.
+    assert_eq!(
+        rewritten(&format!("{MARK}abc\n"), pattern("^abc", "x")),
+        (format!("{MARK}x\n"), 1)
+    );
+    assert_eq!(
+        rewritten("abc\n", pattern("^abc", "x")),
+        ("x\n".to_string(), 1)
+    );
+    // Both at once.
+    assert_eq!(
+        rewritten(&format!("{MARK}abc\r\nabc\r\n"), pattern("^abc$", "x\ny")),
+        (format!("{MARK}x\r\ny\r\nx\r\ny\r\n"), 2)
+    );
+}
+
+#[test]
+fn a_line_end_in_a_class_is_one_line_end_whichever_kind_it_is() {
+    for (text, each, joined) in [
+        ("aa\r\nbb\r\n", "aa|bb|", "aa|b\r\n"),
+        ("aa\nbb\n", "aa|bb|", "aa|b\n"),
+    ] {
+        assert_eq!(
+            rewritten(text, pattern(r"[\n]", "|")),
+            (each.to_string(), 2),
+            "as `\\n` by itself"
+        );
+        assert_eq!(rewritten(text, pattern(r"\n", "|")), (each.to_string(), 2));
+        // No half of a line end is left behind.
+        assert_eq!(
+            rewritten(text, pattern(r"[a\n]b", "|")),
+            (joined.to_string(), 1)
+        );
+    }
+    // A file with both kinds: each line end is still taken whole.
+    assert_eq!(
+        rewritten("aa\r\nbb\ncc\n", pattern(r"[\n]", "|")),
+        ("aa|bb|cc|".to_string(), 3)
+    );
+    assert_eq!(
+        rewritten("aa\r\nbb\n", pattern(r"[a\n]b", "|")),
+        ("aa|b\n".to_string(), 1)
+    );
+}
+
+#[test]
+fn a_class_that_leaves_a_line_end_out_takes_no_half_of_one() {
+    for (text, lines, not_a, any) in [
+        ("aa\r\nbb\r\n", "|\r\n|\r\n", "aa\r\n||\r\n", "aa\r\n|\r\n"),
+        ("aa\nbb\n", "|\n|\n", "aa\n||\n", "aa\n|\n"),
+    ] {
+        assert_eq!(
+            rewritten(text, pattern(r"[^\n]+", "|")),
+            (lines.to_string(), 2)
+        );
+        assert_eq!(
+            rewritten(text, pattern(r"[^a\n]", "|")),
+            (not_a.to_string(), 2)
+        );
+        // Without a word about line ends, a class stays on its line.
+        assert_eq!(
+            rewritten(text, pattern(r"[^a]+", "|")),
+            (any.to_string(), 1)
+        );
+    }
+}
+
+#[test]
+fn a_match_left_out_is_found_where_a_search_said_it_was() {
+    // After a byte order mark the first line still starts at 0.
+    let text = format!("{MARK}old old\r\nold\r\n");
+    let tree = Tree::new(&[("a.txt", &text)]);
+    let workspace = tree.open();
+    workspace.wait_indexed();
+    let mut query = replacing("old", "new");
+    query
+        .left_out
+        .insert("a.txt".to_string(), Some(vec![(0, 0), (1, 0)]));
+    let done = workspace.replace(query, None, &HashSet::new()).unwrap();
+    assert_eq!(done.replacements, 1);
+    assert_eq!(
+        bytes(&tree, "a.txt"),
+        format!("{MARK}old new\r\nold\r\n").as_bytes()
+    );
+}
+
 #[test]
 fn replace_and_undo_leave_preexisting_temporary_names_alone() {
     let tree = Tree::new(&[("notes", "old"), ("other", "unrelated")]);
