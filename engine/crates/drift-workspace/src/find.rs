@@ -10,8 +10,8 @@
 //!
 //! This runs over every file of a project on every key, so it works on
 //! bytes and looks at each path twice at most: once to see whether the
-//! letters are there at all, and once to score it. Case is folded for
-//! ASCII only: an accented capital does not match its small letter.
+//! letters are there at all, and once to score it. Non-ASCII paths
+//! use one scoring symbol per lowercase scalar, with UTF-16 origins.
 
 use std::thread;
 
@@ -317,26 +317,61 @@ impl Scorer {
     }
 }
 
-/// Byte offsets into `path`, in order, as UTF-16 units, each character
-/// once however many of its bytes were matched.
-fn in_utf16(path: &str, bytes: &[usize]) -> Vec<usize> {
-    let mut units = Vec::with_capacity(bytes.len());
-    let mut characters = path.char_indices().peekable();
-    let mut count = 0;
-    for &byte in bytes {
-        // The character this byte is in.
-        while let Some(&(start, character)) = characters.peek() {
-            if start + character.len_utf8() > byte {
-                break;
-            }
-            count += character.len_utf16();
-            characters.next();
-        }
-        if units.last() != Some(&count) {
-            units.push(count);
-        }
+/// Leave ASCII unchanged for scoring. A query has at most 64 distinct
+/// non-ASCII scalars, so each fits in a spare symbol. 255 matches none.
+fn encode_query(query: &str) -> (Vec<u8>, Vec<char>) {
+    if query.is_ascii() {
+        return (letters(query), Vec::new());
     }
-    units
+    let mut extra = Vec::new();
+    let symbols = query
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .take(MOST_LETTERS)
+        .map(|c| {
+            if c.is_ascii() {
+                return c as u8;
+            }
+            let index = extra.iter().position(|&v| v == c).unwrap_or_else(|| {
+                extra.push(c);
+                extra.len() - 1
+            });
+            128 + index as u8
+        })
+        .collect();
+    (symbols, extra)
+}
+
+fn encode_path<'a>(
+    path: &'a str,
+    extra: &[char],
+    mut origins: Option<&mut Vec<usize>>,
+) -> std::borrow::Cow<'a, [u8]> {
+    if path.is_ascii() {
+        return std::borrow::Cow::Borrowed(path.as_bytes());
+    }
+    let mut encoded = Vec::with_capacity(path.len());
+    let mut offset = 0;
+    for c in path.chars() {
+        for part in c.to_lowercase() {
+            if let Some(map) = origins.as_mut() {
+                map.push(offset);
+            }
+            encoded.push(if c.is_ascii() {
+                c as u8
+            } else if part.is_ascii() {
+                part as u8
+            } else {
+                extra
+                    .iter()
+                    .position(|&v| v == part)
+                    .map_or(255, |i| 128 + i as u8)
+            });
+        }
+        offset += c.len_utf16();
+    }
+    std::borrow::Cow::Owned(encoded)
 }
 
 /// The `limit` paths among `paths` that `query` fits best, best first.
@@ -346,7 +381,7 @@ fn in_utf16(path: &str, bytes: &[usize]) -> Vec<usize> {
 /// the first `limit` paths come back as they are.
 #[must_use]
 pub fn rank<S: AsRef<str> + Sync>(paths: &[S], query: &str, limit: usize) -> Ranked {
-    let wanted = letters(query);
+    let (wanted, extra) = encode_query(query);
     if wanted.is_empty() {
         return Ranked {
             matches: paths
@@ -371,8 +406,8 @@ pub fn rank<S: AsRef<str> + Sync>(paths: &[S], query: &str, limit: usize) -> Ran
         let mut fitting: Vec<(i64, usize)> = Vec::new();
         let mut placed = Vec::new();
         for (index, path) in some.iter().enumerate() {
-            let path = path.as_ref().as_bytes();
-            let score = wanted.score(path, &mut placed);
+            let path = encode_path(path.as_ref(), &extra, None);
+            let score = wanted.score(&path, &mut placed);
             if score > NONE {
                 // A shorter path wins a tie.
                 fitting.push((
@@ -422,10 +457,18 @@ pub fn rank<S: AsRef<str> + Sync>(paths: &[S], query: &str, limit: usize) -> Ran
         .into_iter()
         .map(|(score, index)| {
             let path = paths[index].as_ref();
-            scorer.score(&wanted, path.as_bytes(), Some(&mut places));
+            let mut origins = Vec::new();
+            let encoded = encode_path(path, &extra, Some(&mut origins));
+            scorer.score(&wanted, &encoded, Some(&mut places));
+            if !origins.is_empty() {
+                for at in &mut places {
+                    *at = origins[*at];
+                }
+                places.dedup();
+            }
             Found {
                 path: path.to_string(),
-                positions: in_utf16(path, &places),
+                positions: places.clone(),
                 score,
                 index,
             }
