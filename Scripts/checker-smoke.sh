@@ -2,6 +2,7 @@
 # A self-contained checker, both sides of a policy decision and a hook upgrade.
 set -euo pipefail
 unset DRIFT_OWNERS DRIFT_RESOURCES DRIFT_PACKS DRIFT_GRAMMARS GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+selector=$(cd "$(dirname "$0")/../.github/actions/drift-check" && pwd)/pinned-version.sh
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export HOME="$work" GIT_CONFIG_NOSYSTEM=1 DRIFT_FLOW_STORE=off
@@ -32,6 +33,11 @@ ssh-keygen -q -t ed25519 -N '' -C smoke -f "$work/owner"
 "$check" gate seal --init --identity example@example.invalid --key "$work/owner" --yes
 git add .drift
 git commit -qm policy
+base=$(git rev-parse HEAD)
+pinned=$("$selector" . HEAD)
+test -n "$pinned"
+test "$("$check" --version)" = "drift check $pinned"
+echo "pin: $pinned"
 "$check" gate install
 "$check" gate uninstall
 check=$work/new/drift-check
@@ -39,6 +45,21 @@ check=$work/new/drift-check
 rm -rf "$work/old"
 printf 'import os\nregion = os.getenv("REGION")\n' >feature.py
 git add feature.py
+# Hold a candidate commit to the same base as the local index. The
+# temporary commit is never put on a branch or pushed to a remote.
+candidate=$(git commit-tree "$(git write-tree)" -p "$base" -m trial)
+test "$("$selector" . "$candidate")" = "$pinned"
+expect_block() {
+    result=0
+    "$check" check "$@" --base "$base" >"$work/out" 2>&1 || result=$?
+    if [[ $result != 1 ]] || ! grep -q 'feature.py:2:10' "$work/out" || ! grep -q 'settings.py::read' "$work/out"; then
+        cat "$work/out" >&2
+        exit 1
+    fi
+}
+expect_block --staged
+expect_block --commit "$candidate"
+echo "local and CI rejected the direct read"
 if git commit -qm violation >"$work/refusal" 2>&1; then
     echo "hook missed direct read" >&2
     exit 1
@@ -48,8 +69,12 @@ grep -q feature.py "$work/refusal"
 grep -q settings.py "$work/refusal"
 printf 'from settings import read\nregion = read("REGION")\n' >feature.py
 git add feature.py
+"$check" check --staged --base "$base"
 git commit -qm correction
-"$check" check
+test "$("$selector" . HEAD)" = "$pinned"
+"$check" check --commit HEAD --base "$base"
+git diff --exit-code "$base" HEAD -- .drift
+echo "local and CI passed the correction"
 "$check" gate uninstall
 # Optional absolute destination for cross-platform verification. Only
 # the example commits travel. HOME, keys and hooks stay in the scratch tree.
