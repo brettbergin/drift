@@ -11,6 +11,8 @@ name = "drift-check"
 path = "src/main.rs"
 
 [dependencies]
+# Preserve permissions and attributes on instruction files as the editor does.
+drift-buffer = { path = "../drift-buffer" }
 # The same engine the apps link, driven by the same commands, so that
 # what the gate finds is what the editor underlines.
 drift-kernel = { path = "../drift-kernel" }

@@ -96,6 +96,7 @@ dependencies = [
 name = "drift-gate"
 version = "0.1.82"
 dependencies = [
+ "drift-buffer",
  "drift-flow",
  "drift-git",
  "drift-kernel",
