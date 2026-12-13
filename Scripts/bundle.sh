@@ -71,30 +71,12 @@ cp "$BIN/drift-wait" "$APP/Contents/Helpers/drift-wait"
 cp "$BIN/drift-ctl" "$APP/Contents/Helpers/drift-ctl"
 cp "engine/target/$CONFIG/drift-check" "$APP/Contents/Helpers/drift-check"
 
-# The language packs (data: a language.toml and queries each, and a
-# flow.toml and an effects.toml where a pack has them) and the grammars `make grammars`
-# built from them. A grammar is code, so it goes where code goes and is
-# signed like the rest.
-for pack in packs/*/; do
-  name="$(basename "$pack")"
-  [[ -f $pack/language.toml ]] || continue
-  mkdir -p "$APP/Contents/Resources/packs/$name"
-  cp "$pack/language.toml" "$APP/Contents/Resources/packs/$name/"
-  if [[ -d $pack/queries ]]; then
-    cp -R "$pack/queries" "$APP/Contents/Resources/packs/$name/"
-  fi
-  if [[ -f $pack/flow.toml ]]; then
-    cp "$pack/flow.toml" "$APP/Contents/Resources/packs/$name/"
-  fi
-  if [[ -f $pack/effects.toml ]]; then
-    cp "$pack/effects.toml" "$APP/Contents/Resources/packs/$name/"
-  fi
-done
-# The capabilities drift ships, the same for every language: beside the
-# packs, where the engine looks for it.
-if [[ -f packs/capabilities.toml ]]; then
-  cp packs/capabilities.toml "$APP/Contents/Resources/packs/"
-fi
+# The language packs (data: tables and queries; Scripts/packs.sh says
+# which, for Linux as for the Mac, so a seal made on one is checked on
+# the other: docs/gate.md, The pin), and below, the grammars `make
+# grammars` built from them. A grammar is code, so it goes where code
+# goes and is signed like the rest.
+Scripts/packs.sh "$APP/Contents/Resources/packs"
 # drift's own lockfile of the language servers it gets by npm when one
 # is found nowhere (ServerSupply): data, which nothing runs from here.
 mkdir -p "$APP/Contents/Resources/servers/npm"

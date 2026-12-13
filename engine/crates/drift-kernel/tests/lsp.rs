@@ -2380,6 +2380,248 @@ fn a_file_is_not_renamed_onto_another_unless_the_edit_says_what_to_do() {
     assert_eq!(fs::read_to_string(&to).unwrap(), A);
 }
 
+/// `edit` as it is once asked about.
+fn confirmed(mut edit: Value) -> Value {
+    edit["confirmed"] = json!(true);
+    edit
+}
+
+#[test]
+fn making_a_file_over_an_open_one_leaves_its_document_with_only_what_follows() {
+    let project = Project::new(json!({}), &[("dest.demo", "old")]);
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "dest.demo");
+    let dest = project.path("dest.demo");
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        confirmed(edit_of(
+            json!([{"kind": "create", "path": dest, "overwrite": true}]),
+            json!([put(&dest, "X")]),
+        )),
+    );
+    assert_eq!(applied["failed"], json!([]));
+    assert_eq!(applied["created"], json!([dest]));
+    assert_eq!(applied["changed"], json!([doc]));
+    assert_eq!(applied["written"], json!([]));
+    // The file was made anew, and the document is of it: what was in
+    // the old one is not under what was written.
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "");
+    assert_eq!(text_of(&mut engine, doc), "X");
+    let info = run(&mut engine, "doc.info", json!({"doc": doc}));
+    assert_eq!(info["path"], json!(dest));
+    assert_eq!(info["dirty"], true);
+    run(&mut engine, "doc.save", json!({"doc": doc}));
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "X");
+}
+
+#[test]
+fn making_a_file_over_a_closed_one_writes_only_what_follows() {
+    let project = Project::new(json!({}), &[("dest.demo", "old")]);
+    let (mut engine, _) = project.engine();
+    let dest = project.path("dest.demo");
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        confirmed(edit_of(
+            json!([{"kind": "create", "path": dest, "overwrite": true}]),
+            json!([put(&dest, "X")]),
+        )),
+    );
+    assert_eq!(applied["failed"], json!([]));
+    assert_eq!(applied["created"], json!([dest]));
+    assert_eq!(applied["written"], json!([dest]));
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "X");
+}
+
+#[test]
+fn a_file_is_not_made_over_one_open_with_unsaved_changes() {
+    let project = Project::new(json!({}), &[("dest.demo", "old")]);
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "dest.demo");
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "typed "}),
+    );
+    let dest = project.path("dest.demo");
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        confirmed(edit_of(
+            json!([{"kind": "create", "path": dest, "overwrite": true}]),
+            json!([put(&dest, "X")]),
+        )),
+    );
+    let failed = applied["failed"].as_array().unwrap();
+    assert_eq!(failed.len(), 2, "{applied}");
+    assert_eq!(failed[0]["path"], json!(dest));
+    assert!(
+        failed[0]["why"].as_str().unwrap().contains("not saved"),
+        "{applied}"
+    );
+    assert!(applied.get("created").is_none(), "{applied}");
+    assert_eq!(applied["changed"], json!([]));
+    // Neither what was typed nor the file is lost.
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "old");
+    assert_eq!(text_of(&mut engine, doc), "typed old");
+    let info = run(&mut engine, "doc.info", json!({"doc": doc}));
+    assert_eq!(info["dirty"], true);
+}
+
+#[test]
+fn renaming_onto_an_open_file_leaves_its_document_with_what_was_moved_there() {
+    let project = Project::new(
+        json!({}),
+        &[("src.demo", "source\n"), ("dest.demo", "old\n")],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "dest.demo");
+    let (src, dest) = (project.path("src.demo"), project.path("dest.demo"));
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        confirmed(edit_of(
+            json!([{"kind": "rename", "path": src, "to": dest, "overwrite": true}]),
+            json!([put(&dest, "X")]),
+        )),
+    );
+    assert_eq!(applied["failed"], json!([]));
+    assert_eq!(applied["changed"], json!([doc]));
+    assert_eq!(applied["written"], json!([]));
+    assert!(!Path::new(&src).exists());
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "source\n");
+    assert_eq!(text_of(&mut engine, doc), "Xsource\n");
+    let info = run(&mut engine, "doc.info", json!({"doc": doc}));
+    assert_eq!(info["path"], json!(dest));
+}
+
+#[test]
+fn renaming_an_open_file_onto_another_open_one_is_refused_and_each_keeps_its_own() {
+    let project = Project::new(
+        json!({}),
+        &[("src.demo", "source\n"), ("dest.demo", "old\n")],
+    );
+    let (mut engine, _) = project.engine();
+    let (moving, _) = project.open(&mut engine, "src.demo");
+    let (staying, _) = project.open(&mut engine, "dest.demo");
+    let (src, dest) = (project.path("src.demo"), project.path("dest.demo"));
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        confirmed(edit_of(
+            json!([{"kind": "rename", "path": src, "to": dest, "overwrite": true}]),
+            json!([put(&dest, "X")]),
+        )),
+    );
+    let failed = applied["failed"].as_array().unwrap();
+    assert_eq!(failed.len(), 2, "{applied}");
+    assert_eq!(failed[0]["path"], json!(src));
+    assert!(
+        failed[0]["why"].as_str().unwrap().contains("open"),
+        "{applied}"
+    );
+    assert!(applied.get("renamed").is_none(), "{applied}");
+    assert_eq!(applied["changed"], json!([]));
+    assert_eq!(fs::read_to_string(&src).unwrap(), "source\n");
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "old\n");
+    // One document to a path, as before.
+    let info = run(&mut engine, "doc.info", json!({"doc": moving}));
+    assert_eq!(info["path"], json!(src));
+    let info = run(&mut engine, "doc.info", json!({"doc": staying}));
+    assert_eq!(info["path"], json!(dest));
+    assert_eq!(text_of(&mut engine, moving), "source\n");
+    assert_eq!(text_of(&mut engine, staying), "old\n");
+}
+
+#[test]
+fn renaming_onto_a_file_open_with_unsaved_changes_is_refused() {
+    let project = Project::new(
+        json!({}),
+        &[("src.demo", "source\n"), ("dest.demo", "old\n")],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "dest.demo");
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "typed "}),
+    );
+    let (src, dest) = (project.path("src.demo"), project.path("dest.demo"));
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        confirmed(edit_of(
+            json!([{"kind": "rename", "path": src, "to": dest, "overwrite": true}]),
+            json!([put(&dest, "X")]),
+        )),
+    );
+    let failed = applied["failed"].as_array().unwrap();
+    assert_eq!(failed.len(), 2, "{applied}");
+    assert_eq!(failed[0]["path"], json!(src));
+    assert!(
+        failed[0]["why"].as_str().unwrap().contains("not saved"),
+        "{applied}"
+    );
+    assert!(applied.get("renamed").is_none(), "{applied}");
+    assert_eq!(fs::read_to_string(&src).unwrap(), "source\n");
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "old\n");
+    assert_eq!(text_of(&mut engine, doc), "typed old\n");
+    let info = run(&mut engine, "doc.info", json!({"doc": doc}));
+    assert_eq!(info["path"], json!(dest));
+    assert_eq!(info["dirty"], true);
+}
+
+#[test]
+fn moving_a_link_leaves_the_document_of_what_it_led_to_where_it_is() {
+    let project = Project::new(
+        json!({}),
+        &[("src.demo", "source\n"), ("folder/in.demo", "inside\n")],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "src.demo");
+    let (inside, _) = project.open(&mut engine, "folder/in.demo");
+    let src = project.path("src.demo");
+    // A link as written, relative or whole, to a file or a folder.
+    let links = [
+        ("relative.demo", PathBuf::from("src.demo")),
+        ("whole.demo", PathBuf::from(&src)),
+        ("folder-link", PathBuf::from("folder")),
+    ];
+    for (name, target) in &links {
+        std::os::unix::fs::symlink(target, project.path(name)).unwrap();
+        let (from, to) = (project.path(name), project.path(&format!("nested/{name}")));
+        let applied = run(
+            &mut engine,
+            "lsp.apply",
+            edit_of(
+                json!([{"kind": "rename", "path": from, "to": to}]),
+                json!([]),
+            ),
+        );
+        assert_eq!(applied["failed"], json!([]), "{name}");
+        assert_eq!(
+            applied["renamed"],
+            json!([{"from": from, "to": to, "doc": null}]),
+            "{name}"
+        );
+        assert!(
+            fs::symlink_metadata(&to).unwrap().file_type().is_symlink(),
+            "{name}"
+        );
+        let info = run(&mut engine, "doc.info", json!({"doc": doc}));
+        assert_eq!(info["path"], json!(src), "{name}");
+        let info = run(&mut engine, "doc.info", json!({"doc": inside}));
+        assert_eq!(
+            info["path"],
+            json!(project.path("folder/in.demo")),
+            "{name}"
+        );
+    }
+    assert_eq!(fs::read_to_string(&src).unwrap(), "source\n");
+    assert_eq!(text_of(&mut engine, doc), "source\n");
+}
+
 #[test]
 fn deleting_a_file_is_asked_about_first_and_asking_changes_nothing() {
     let project = Project::new(json!({}), &[("a.demo", A), ("b.demo", "other\n")]);
@@ -3038,4 +3280,105 @@ fn a_server_with_no_settings_is_started_with_no_options() {
     events_until(&mut engine, is_running);
     let started = project.sent_of("initialize", 1);
     assert!(started[0]["params"].get("initializationOptions").is_none());
+}
+
+#[test]
+fn server_edits_must_match_the_version_shown_to_the_sender() {
+    for (version, allowed) in [(json!(1), false), (json!(2), true), (Value::Null, true)] {
+        let project = Project::new(
+            json!({
+                "capabilities":{"hoverProvider":true,"executeCommandProvider":{"commands":["demo.fix"]}},
+                "replies":{"textDocument/hover":{"result":null},"workspace/executeCommand":{"result":null}},
+                "after":{"workspace/executeCommand":[{"request":"workspace/applyEdit","params":{
+                    "edit":{"documentChanges":[{"textDocument":{"uri":"$root/a.demo","version":version},"edits":[{"range":range(0,0,0,3),"newText":"const"}]}]}
+                }}]},
+            }),
+            &[("a.demo", A)],
+        );
+        let (mut engine, _) = project.engine();
+        let (doc, view) = project.open(&mut engine, "a.demo");
+        run(
+            &mut engine,
+            "edit.insert",
+            json!({"view":view,"text":"// new\n"}),
+        );
+        let h = run(&mut engine, "lsp.hover", json!({"view":view}));
+        answer(&mut engine, &h);
+        let change = project
+            .log()
+            .into_iter()
+            .find(|m| m["method"] == "textDocument/didChange")
+            .unwrap();
+        assert_eq!(change["params"]["textDocument"]["version"], 2);
+        let before = text_of(&mut engine, doc);
+        let server = run(&mut engine, "lsp.status", json!({}))["servers"][0]["id"].clone();
+        run(
+            &mut engine,
+            "lsp.execute",
+            json!({"server":server,"command":"demo.fix"}),
+        );
+        events_until(&mut engine, |event| event["type"] == "edited");
+        let sent = project.sent(|m| m["result"].get("applied").is_some());
+        let told = sent
+            .iter()
+            .find(|m| m["result"].get("applied").is_some())
+            .unwrap();
+        assert_eq!(told["result"]["applied"], allowed, "{told}");
+        if allowed {
+            assert_eq!(
+                text_of(&mut engine, doc),
+                before.replacen("// ", "const", 1)
+            );
+        } else {
+            assert_eq!(text_of(&mut engine, doc), before);
+            assert!(
+                told["result"]["failureReason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("version")
+            );
+        }
+    }
+}
+
+#[test]
+fn delayed_confirmation_rechecks_the_version_before_any_operation() {
+    let project = Project::new(
+        json!({
+            "capabilities": {"executeCommandProvider": {"commands": ["demo.tidy"]}},
+            "replies": {"workspace/executeCommand": {"result": null}},
+            "after": {"workspace/executeCommand": [{"request": "workspace/applyEdit", "params": {
+                "label": "tidy",
+                "edit": {"documentChanges": [
+                    {"textDocument": {"uri": "$root/a.demo","version":1}, "edits": [{"range": range(0, 0, 0, 3), "newText": "const"}]},
+                    {"kind": "delete", "uri": "$root/b.demo"},
+                ]},
+            }}]},
+        }),
+        &[("a.demo", A), ("b.demo", "other\n")],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    let server = run(&mut engine, "lsp.status", json!({}))["servers"][0]["id"].clone();
+    run(
+        &mut engine,
+        "lsp.execute",
+        json!({"server": server, "command": "demo.tidy"}),
+    );
+    let events = events_until(&mut engine, |event| event["type"] == "edit_asked");
+    let asked = events.last().unwrap();
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view":view,"text":"// new\n"}),
+    );
+    let before = text_of(&mut engine, doc);
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        json!({"edit":asked["edit"],"confirmed":true}),
+    );
+    assert!(!applied["failed"].as_array().unwrap().is_empty());
+    assert_eq!(text_of(&mut engine, doc), before);
+    assert!(Path::new(&project.path("b.demo")).exists());
 }

@@ -1592,3 +1592,62 @@ fn a_replace_in_files_across_lines_keeps_windows_line_endings() {
     run(&mut engine, "search.undo", json!({"undo": done["undo"]}));
     assert_eq!(fs::read(tree.0.join("a.txt")).unwrap(), b"aaa\r\nbbb\r\n");
 }
+
+#[test]
+fn confirmed_preview_only_writes_the_files_and_bytes_that_were_shown() {
+    let tree = Tree::new(&[("a", "old\nold\n"), ("b", "other"), ("c", "old")]);
+    let mut engine = Engine::new();
+    let ws = tree.open(&mut engine);
+    let id = run(
+        &mut engine,
+        "search.start",
+        json!({"workspace":ws,"pattern":"old"}),
+    )["search"]
+        .clone();
+    run(&mut engine, "search.wait", json!({"search":id}));
+    fs::write(tree.0.join("a"), "shift\nold\nold\n").unwrap();
+    fs::write(tree.0.join("b"), "old").unwrap();
+    let result = run(
+        &mut engine,
+        "search.replace",
+        json!({
+            "workspace":ws,"pattern":"old","replacement":"new","search":id,
+            "leave_out":[{"path":"a","hits":[{"line":1,"column":0}]}]
+        }),
+    );
+    assert_eq!(tree.read("a"), "shift\nold\nold\n");
+    assert_eq!(tree.read("b"), "old");
+    assert_eq!(tree.read("c"), "new");
+    assert_eq!(result["failed"][0]["path"], "a");
+    assert_eq!(result["files"], json!(["c"]));
+}
+
+#[test]
+fn preview_must_be_complete_and_belong_to_the_query_and_workspace() {
+    let tree = sample();
+    let mut engine = Engine::new();
+    let ws = tree.open(&mut engine);
+    let second = sample();
+    let other = second.open(&mut engine);
+    for (limit, workspace, pattern) in [(1, ws, "needle"), (0, ws, "nothing"), (0, other, "needle")]
+    {
+        let id = run(
+            &mut engine,
+            "search.start",
+            json!({"workspace":ws,"pattern":"needle","limit":limit}),
+        )["search"]
+            .clone();
+        run(&mut engine, "search.wait", json!({"search":id}));
+        assert_eq!(
+            refused(
+                &mut engine,
+                "search.replace",
+                json!({
+                    "workspace":workspace,"search":id,"pattern":pattern,"replacement":"new"
+                })
+            ),
+            "stale_preview"
+        );
+    }
+    assert_eq!(tree.read("a.txt"), second.read("a.txt"));
+}

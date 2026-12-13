@@ -114,7 +114,7 @@ pub fn roles() -> Vec<&'static str> {
 pub struct CommandError {
     /// A stable word the shell can switch on: `unknown_command`,
     /// `bad_arguments`, `no_such_document`, `no_such_view`, `last_view`,
-    /// `no_path`, `io`, `bad_request`, `loading`.
+    /// `no_path`, `io`, `bad_request`, `loading`, `open_elsewhere`.
     pub code: &'static str,
     /// For a person.
     pub message: String,

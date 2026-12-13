@@ -4,7 +4,13 @@
 //! [`Transaction`] whose edits are in the coordinates of the text before
 //! the command, applies it, and derives the new selections by mapping the
 //! old ones through it. That is all multi-cursor editing is.
+//!
+//! The text holds a line break as `\n` alone, however it arrives:
+//! every command that puts text in turns a `\r\n` in it into `\n`, as
+//! reading a file with Windows line endings does, and writing the file
+//! puts its `\r\n` back once.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -881,6 +887,10 @@ impl Buffer {
             .map(|(range, text)| {
                 let start = self.text.floor_char_boundary(range.start.min(length));
                 let end = self.text.floor_char_boundary(range.end.min(length));
+                let text = match plain_line_breaks(&text) {
+                    Cow::Borrowed(_) => text,
+                    Cow::Owned(plain) => plain,
+                };
                 Edit {
                     range: start..end.max(start),
                     text,
@@ -1140,6 +1150,8 @@ impl Buffer {
 
     /// Types `text` at every cursor, replacing what is selected.
     pub fn insert(&mut self, text: &str) {
+        let text = plain_line_breaks(text);
+        let text = text.as_ref();
         let mut graphemes = unicode_segmentation::UnicodeSegmentation::graphemes(text, true);
         let kind = match (graphemes.next(), graphemes.next()) {
             (Some(only), None) if only.contains(['\n', '\r']) => EditKind::Other,
@@ -1154,11 +1166,11 @@ impl Buffer {
     /// for each, every cursor gets its own line; otherwise each gets all
     /// of it.
     pub fn paste(&mut self, text: &str) {
+        let text = plain_line_breaks(text);
+        let text = text.as_ref();
         let lines: Vec<&str> = text.split('\n').collect();
         if self.views[self.current].len() > 1 && lines.len() == self.views[self.current].len() {
-            self.replace_selections(EditKind::Other, |index, _| {
-                lines[index].trim_end_matches('\r').to_owned()
-            });
+            self.replace_selections(EditKind::Other, |index, _| lines[index].to_owned());
         } else {
             self.replace_selections(EditKind::Other, |_, _| text.to_owned());
         }
@@ -1374,6 +1386,8 @@ impl Buffer {
     /// For changes that come from outside the keyboard: an input method, a
     /// language server, a script.
     pub fn replace(&mut self, range: Range<usize>, text: &str) {
+        let text = plain_line_breaks(text);
+        let text = text.as_ref();
         let start = self.text.floor_char_boundary(range.start);
         let end = self.text.floor_char_boundary(range.end).max(start);
         let caret = Selections::caret(start + text.len());
@@ -1627,5 +1641,15 @@ impl Buffer {
     /// Ends a group started with [`Buffer::begin_undo_group`].
     pub fn end_undo_group(&mut self) {
         self.history.end_group();
+    }
+}
+
+/// `text` with each `\r\n` in it made a `\n`: how the text holds a line
+/// break. A `\r` on its own is a character, as it is in a file.
+fn plain_line_breaks(text: &str) -> Cow<'_, str> {
+    if text.contains("\r\n") {
+        Cow::Owned(text.replace("\r\n", "\n"))
+    } else {
+        Cow::Borrowed(text)
     }
 }

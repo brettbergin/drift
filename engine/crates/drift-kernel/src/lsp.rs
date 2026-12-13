@@ -53,8 +53,8 @@ use drift_syntax::Role;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::commands::{Target, parse};
-use crate::document::Document;
+use crate::commands::{Target, parse, reload};
+use crate::document::{Document, Load};
 use crate::{CommandError, CommandSpec, Engine};
 
 /// The layer of a buffer's tracked ranges that holds what a server
@@ -1076,6 +1076,15 @@ fn counts(found: &[Diagnostic]) -> (usize, usize) {
     (of(Severity::Error), of(Severity::Warning))
 }
 
+/// A version belongs to one server. Carry its identity with the edit
+/// through a rename preview, code action, or confirmation in a shell.
+fn from_server(mut edit: WorkspaceEdit, server: u64) -> WorkspaceEdit {
+    if edit.files.iter().any(|file| file.version.is_some()) {
+        edit.server = Some(server);
+    }
+    edit
+}
+
 /// What was done with an edit across files.
 #[derive(Default)]
 struct Applied {
@@ -1159,6 +1168,11 @@ fn settled(path: &Path) -> PathBuf {
     let mut whole = real;
     whole.extend(below.iter().rev());
     whole.join(name)
+}
+
+/// Whether there is a link at `path`, wherever it leads.
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_symlink())
 }
 
 /// Whether there is anything at `path`, a link that leads nowhere
@@ -1567,6 +1581,38 @@ impl Engine {
     /// had been.
     fn lsp_apply(&mut self, edit: &WorkspaceEdit, confirmed: bool) -> Applied {
         let mut applied = Applied::default();
+        // Validate the entire batch before even the first file operation.
+        // Recheck on confirmation, including edits not yet sent by didChange.
+        for file in &edit.files {
+            let Some(version) = file.version else {
+                continue;
+            };
+            let real = fs::canonicalize(&file.path).unwrap_or_else(|_| PathBuf::from(&file.path));
+            let current = self
+                .lsp
+                .servers
+                .iter()
+                .find(|server| Some(server.id) == edit.server)
+                .is_some_and(|server| {
+                    self.documents.values().any(|doc| {
+                        doc.path() == Some(real.as_path())
+                            && server.open.get(&doc.id).is_some_and(|shown| {
+                                shown.version == version
+                                    && shown.stamp == doc.text_stamp()
+                                    && shown.uri == file_uri(&real)
+                            })
+                    })
+                });
+            if !current {
+                applied.failed.push((
+                    file.path.clone(),
+                    format!("document version {version} is no longer current for this server"),
+                ));
+            }
+        }
+        if !applied.failed.is_empty() {
+            return applied;
+        }
         if !confirmed && let Some(asked) = question_before(edit) {
             applied.asked = Some(asked);
             return applied;
@@ -1648,11 +1694,21 @@ impl Engine {
                         Err("it is already there".to_owned())
                     };
                 }
+                // A link is written through: what is open is of the
+                // file it leads to.
+                let real = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                let open = self.lsp_open_of(&real, false);
+                if let Some(why) = self.lsp_held(&open) {
+                    return Err(why);
+                }
                 if let Some(folder) = path.parent() {
                     fs::create_dir_all(folder).map_err(said)?;
                 }
                 fs::write(&path, "").map_err(said)?;
                 applied.created.push(operation.path.clone());
+                // What it had is gone from the file, and so from it:
+                // what follows is written in the file as it is now.
+                self.lsp_read_again(&open, applied);
             }
             OperationKind::Rename => {
                 let Some(wanted) = &operation.to else {
@@ -1669,13 +1725,49 @@ impl Engine {
                         Err(format!("{wanted} is already there"))
                     };
                 }
+                // Where it really was, to find what is open of it. A
+                // link is moved itself and not what it leads to, so
+                // nothing open goes with it: a document is of the file
+                // as it really is, never of a link.
+                let link = is_link(&path);
+                let before = if link {
+                    path.clone()
+                } else {
+                    fs::canonicalize(&path).unwrap_or_else(|_| path.clone())
+                };
+                // What is open where it is going is of a file it takes
+                // the place of: one document to a file, and nothing
+                // unsaved lost.
+                let replaced: Vec<u64> = self
+                    .lsp_open_of(&to, true)
+                    .into_iter()
+                    .filter(|id| {
+                        self.documents
+                            .get(id)
+                            .and_then(Document::path)
+                            .is_none_or(|had| !had.starts_with(&before))
+                    })
+                    .collect();
+                if let Some(why) = self.lsp_held(&replaced) {
+                    return Err(why);
+                }
+                if !replaced.is_empty() && !self.lsp_open_of(&before, true).is_empty() {
+                    return Err(format!(
+                        "{} is open, and so is {}, which it would take the place of: close one first",
+                        name_of(&operation.path),
+                        name_of(wanted)
+                    ));
+                }
                 if let Some(folder) = to.parent() {
                     fs::create_dir_all(folder).map_err(said)?;
                 }
-                // Where it really was, to find what is open of it.
-                let before = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
                 fs::rename(&path, &to).map_err(said)?;
-                let after = fs::canonicalize(&to).unwrap_or(to);
+                let after = if link {
+                    to
+                } else {
+                    fs::canonicalize(&to).unwrap_or(to)
+                };
+                self.lsp_read_again(&replaced, applied);
                 let moved = self.lsp_follow(&before, &after);
                 if moved.is_empty() {
                     applied
@@ -1711,6 +1803,61 @@ impl Engine {
             }
         }
         Ok(())
+    }
+
+    /// The documents open of the file at `path` as it really is, in
+    /// the order of their ids; with `within`, those of a file in the
+    /// folder at `path` too.
+    fn lsp_open_of(&self, path: &Path, within: bool) -> Vec<u64> {
+        let mut open: Vec<u64> = self
+            .documents
+            .values()
+            .filter(|document| {
+                document
+                    .path()
+                    .is_some_and(|had| had == path || (within && had.starts_with(path)))
+            })
+            .map(|document| document.id)
+            .collect();
+        open.sort_unstable();
+        open
+    }
+
+    /// Why the files of the documents `open` may not have another put
+    /// in their place, if they may not: what would be lost.
+    fn lsp_held(&self, open: &[u64]) -> Option<String> {
+        open.iter().find_map(|id| {
+            let document = self.documents.get(id)?;
+            let name = document
+                .path()
+                .and_then(Path::file_name)
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            if document.buffer.is_dirty() {
+                Some(format!(
+                    "{name} is open with changes that are not saved, which it would lose"
+                ))
+            } else if matches!(document.load, Some(Load::Running(_))) {
+                Some(format!("{name} is open and still being read"))
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Reads again the files of the documents `open`, which another has
+    /// taken the place of; says in `applied` of one that could not be.
+    fn lsp_read_again(&mut self, open: &[u64], applied: &mut Applied) {
+        for id in open {
+            let Some(document) = self.documents.get_mut(id) else {
+                continue;
+            };
+            if let Err(error) = reload(document) {
+                let path = document
+                    .path()
+                    .map_or_else(String::new, |path| path.to_string_lossy().into_owned());
+                applied.failed.push((path, error.message));
+            }
+        }
     }
 
     /// The file or folder at `before` is now at `after`: every open
@@ -2291,11 +2438,14 @@ impl Engine {
             What::Completion => to_json(&read::completions(value)),
             What::ResolveCompletion => to_json(&read::resolved(value)),
             What::SignatureHelp => to_json(&read::signature_help(value)),
-            What::Rename => json!({"edit": read::workspace_edit(value)}),
+            What::Rename => json!({"edit": from_server(read::workspace_edit(value), server)}),
             What::CodeActions => {
                 let actions: Vec<Value> = read::code_actions(value)
-                    .iter()
-                    .map(|action| whose(to_json(action)))
+                    .into_iter()
+                    .map(|mut action| {
+                        action.edit = action.edit.map(|edit| from_server(edit, server));
+                        whose(to_json(&action))
+                    })
                     .collect();
                 json!({"actions": actions})
             }
@@ -2472,7 +2622,7 @@ impl Engine {
             }
             "workspace/applyEdit" => {
                 let edit = self.lsp_recounted(index, params["edit"].clone(), None, true);
-                let edit = read::workspace_edit(&edit);
+                let edit = from_server(read::workspace_edit(&edit), self.lsp.servers[index].id);
                 // What would lose something is asked about first, and
                 // a server is not kept waiting on a person: it is told
                 // no, and whoever shows the question makes the edit
@@ -2498,7 +2648,10 @@ impl Engine {
                     said.remove("failed");
                 }
                 self.lsp.events.push_back(event);
-                Ok(json!({"applied": applied.failed.is_empty()}))
+                match applied.failed.first() {
+                    Some((_, reason)) => Ok(json!({"applied": false, "failureReason": reason})),
+                    None => Ok(json!({"applied": true})),
+                }
             }
             _ => Err(RpcError {
                 code: METHOD_NOT_FOUND,

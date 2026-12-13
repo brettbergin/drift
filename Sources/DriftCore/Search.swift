@@ -387,6 +387,7 @@ extension Workspace {
         var limit: Int
         var files: [String]?
         var leaveOut: [SearchLeftOut]?
+        var search: UInt64?
     }
 
     private struct Undo: Encodable {
@@ -419,9 +420,11 @@ extension Workspace {
     /// files themselves; in `files` only, if any are named, and but
     /// for what `leaving` says to leave as it is.
     public func replace(
-        _ query: SearchQuery, files: [String]? = nil, leaving: [SearchLeftOut] = []
+        _ query: SearchQuery, files: [String]? = nil, leaving: [SearchLeftOut] = [], search: UInt64? = nil
     ) throws(EngineError) -> ReplaceOutcome {
-        try session.run(.searchReplace, arguments(query, files: files, leaving: leaving))
+        var args = arguments(query, files: files, leaving: leaving)
+        args.search = search
+        return try session.run(.searchReplace, args)
     }
 
     /// Puts back the files a replace wrote, as they were before it:

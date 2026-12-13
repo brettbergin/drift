@@ -75,6 +75,9 @@ gate="drift-check-$version-linux-$arch.tar.gz"
 tar -C "$stage/gate" --owner=0 --group=0 -czf "$out/$gate" drift-check
 (cd "$out" && sha256sum "$gate" >"$gate.sha256")
 echo "linux-dist: $out/$gate"
+# Both carry the packs the Mac app does (Scripts/packs.sh), or a seal
+# made on one would be refused by the other (docs/gate.md, The pin).
+"$here/Scripts/pack-check.sh" "$tree/bin/drift-check" "$tarball" "$out/$gate"
 
 # The .deb, where dpkg is.
 if ! command -v dpkg-deb >/dev/null; then

@@ -13,8 +13,8 @@
 //! the next only when what is looked for says where a line ends: a line
 //! break in the text, or `\n` in a regular expression.
 //!
-//! What is searched is the file as the editor shows it ([`Seen`]): a
-//! byte order mark is not part of its first line, and where every line
+//! What is searched is the file as the editor shows it
+//! ([`searchable`]): a byte order mark is not part of its first line, and where every line
 //! ends `\r\n`, a line ends once, with `\n`. So a pattern finds in a
 //! folder what it finds in a document, and a replace writes the file
 //! back with the mark and the line endings it had.
@@ -23,11 +23,13 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::hash::{DefaultHasher, Hasher};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
+use drift_buffer::file::{self, Encoding, FileFormat};
 use ignore::overrides::{Override, OverrideBuilder};
 use memchr::memmem;
 use regex::bytes::{Regex, RegexBuilder};
@@ -75,6 +77,30 @@ pub struct Query {
     /// at these places, each a line counted from 0 and where on it in
     /// UTF-16 units, as a [`Hit`] says where it is.
     pub left_out: HashMap<String, Option<Vec<(usize, usize)>>>,
+}
+
+/// The inputs that determine which matches are in a preview.
+#[derive(PartialEq, Eq)]
+struct Criteria {
+    pattern: String,
+    regex: bool,
+    case_sensitive: bool,
+    whole_word: bool,
+    include: Vec<String>,
+    exclude: Vec<String>,
+}
+
+impl Query {
+    fn criteria(&self) -> Criteria {
+        Criteria {
+            pattern: self.pattern.clone(),
+            regex: self.regex,
+            case_sensitive: self.case_sensitive,
+            whole_word: self.whole_word,
+            include: self.include.clone(),
+            exclude: self.exclude.clone(),
+        }
+    }
 }
 
 /// One match.
@@ -138,7 +164,7 @@ fn digest(bytes: &[u8]) -> u64 {
 
 /// A stamp of the file at `path`, from `root`: if it is in `unsaved`
 /// (text not saved, by path from the root), a digest of that text;
-/// otherwise its length and when it was last changed on disk, or that
+/// otherwise its identity, length and when it was last changed on disk, or that
 /// it is gone. Never 0, which stands for a file not searched.
 fn stamp(root: &Path, path: &str, unsaved: &HashMap<String, String>) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -150,6 +176,8 @@ fn stamp(root: &Path, path: &str, unsaved: &HashMap<String, String>) -> u64 {
         None => match fs::metadata(root.join(path)) {
             Ok(meta) => {
                 hasher.write_u8(2);
+                hasher.write_u64(meta.dev());
+                hasher.write_u64(meta.ino());
                 hasher.write_u64(meta.len());
                 if let Ok(when) = meta.modified()
                     && let Ok(since) = when.duration_since(std::time::UNIX_EPOCH)
@@ -483,73 +511,6 @@ fn line_end(text: &[u8], at: usize) -> usize {
     at + memchr::memchr(b'\n', &text[at..]).unwrap_or(text.len() - at)
 }
 
-/// The mark a UTF-8 file may start with to say that it is one.
-const BYTE_ORDER_MARK: &[u8] = &[0xEF, 0xBB, 0xBF];
-
-/// A file's bytes as the editor shows them, which is what a pattern is
-/// looked for in: without the byte order mark of a UTF-8 file, and,
-/// where every line of it ends `\r\n`, with `\n` for each (as
-/// drift-buffer reads a file in). A file with both kinds of line end is
-/// seen as it is, `\r` and all.
-struct Seen<'a> {
-    text: Cow<'a, [u8]>,
-    /// Whether a byte order mark was taken off the front.
-    marked: bool,
-    /// Whether each `\n` of `text` is `\r\n` in the file.
-    windows: bool,
-}
-
-impl<'a> Seen<'a> {
-    fn of(bytes: &'a [u8]) -> Self {
-        let (rest, marked) = match bytes.strip_prefix(BYTE_ORDER_MARK) {
-            Some(rest) if std::str::from_utf8(rest).is_ok() => (rest, true),
-            _ => (bytes, false),
-        };
-        // Most files end their first line with `\n` alone, and are not
-        // looked at further.
-        let returned = |at: usize| at > 0 && rest[at - 1] == b'\r';
-        let windows = memchr::memchr(b'\n', rest).is_some_and(returned)
-            && memchr::memchr_iter(b'\n', rest).all(returned);
-        let text = if windows {
-            Cow::Owned(with_line_ends(rest, b"\r\n", b"\n"))
-        } else {
-            Cow::Borrowed(rest)
-        };
-        Self {
-            text,
-            marked,
-            windows,
-        }
-    }
-
-    /// Text that is the file's own already: nothing is taken off it.
-    fn as_it_is(text: &'a [u8]) -> Self {
-        Self {
-            text: Cow::Borrowed(text),
-            marked: false,
-            windows: false,
-        }
-    }
-
-    /// `text`, what is seen of the file after a change, as the file's
-    /// bytes: with the mark and the line endings the file had.
-    fn as_file(&self, text: Vec<u8>) -> Vec<u8> {
-        if !self.marked && !self.windows {
-            return text;
-        }
-        let mut bytes = Vec::with_capacity(text.len() + BYTE_ORDER_MARK.len());
-        if self.marked {
-            bytes.extend_from_slice(BYTE_ORDER_MARK);
-        }
-        if self.windows {
-            bytes.extend(with_line_ends(&text, b"\n", b"\r\n"));
-        } else {
-            bytes.extend(text);
-        }
-        bytes
-    }
-}
-
 /// `text` with `to` wherever it has `from`.
 fn with_line_ends(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
@@ -627,17 +588,6 @@ impl Plan {
         Some((replacement, *expands))
     }
 
-    /// The file at `path`, from the root, whose bytes are `bytes`, as
-    /// the editor shows it. Text that has not been saved is that
-    /// already.
-    fn seen<'a>(&self, path: &str, bytes: &'a [u8]) -> Seen<'a> {
-        if self.unsaved.contains_key(path) {
-            Seen::as_it_is(bytes)
-        } else {
-            Seen::of(bytes)
-        }
-    }
-
     /// `text`, a file as it is seen, with every match replaced, and how
     /// many there were; but
     /// not the matches that start at one of the places in `left_out`,
@@ -680,19 +630,17 @@ impl Plan {
 
     /// The bytes of the file at `path`, from `root`, if it is one to
     /// search: text, of a size a source file is, that can be read.
-    fn read<'a>(&'a self, root: &Path, path: &str) -> Option<Cow<'a, [u8]>> {
+    fn read<'a>(&'a self, file: &Path, path: &str) -> Option<Cow<'a, [u8]>> {
         let text: Cow<[u8]> = match self.unsaved.get(path) {
             Some(unsaved) => Cow::Borrowed(unsaved.as_bytes()),
             None => {
-                let file = root.join(path);
-                if fs::metadata(&file).ok()?.len() > MOST_BYTES {
+                if fs::metadata(file).ok()?.len() > MOST_BYTES {
                     return None;
                 }
                 Cow::Owned(fs::read(file).ok()?)
             }
         };
-        let start = &text[..text.len().min(LOOKED_AT_FOR_TEXT)];
-        memchr::memchr(0, start).is_none().then_some(text)
+        Some(text)
     }
 
     /// Every match in `text`, a file as it is seen, up to `most` of
@@ -777,8 +725,8 @@ impl Plan {
     /// none, is not text, or cannot be read.
     /// With them, a digest of the text they were found in.
     fn search(&self, root: &Path, path: &str, most: usize) -> Option<(FileHits, u64)> {
-        let text = self.read(root, path)?;
-        let hits = self.hits(&self.seen(path, &text).text, most);
+        let text = self.read(&root.join(path), path)?;
+        let hits = self.hits(&searchable(&text)?.0, most);
         (!hits.is_empty()).then(|| {
             let file = FileHits {
                 path: path.to_string(),
@@ -789,8 +737,53 @@ impl Plan {
     }
 }
 
+/// Whether every line of `bytes` ends `\r\n`, and there is one: the
+/// editor then shows each as one line end, `\n`. Most files end their
+/// first line with `\n` alone, and are not looked at further.
+fn ends_lines_as_windows(bytes: &[u8]) -> bool {
+    let returned = |at: usize| at > 0 && bytes[at - 1] == b'\r';
+    memchr::memchr(b'\n', bytes).is_some_and(returned)
+        && memchr::memchr_iter(b'\n', bytes).all(returned)
+}
+
+/// Search and replace the same decoded text: the file as the editor
+/// shows it, without a byte order mark and, where every line ends
+/// `\r\n`, with `\n` for each. Keep the original bytes for the digest
+/// and undo, and borrow ordinary UTF-8 without copying.
+fn searchable(bytes: &[u8]) -> Option<(Cow<'_, [u8]>, Option<FileFormat>)> {
+    let utf16 = bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff");
+    if !utf16 {
+        let start = &bytes[..bytes.len().min(LOOKED_AT_FOR_TEXT)];
+        if memchr::memchr(0, start).is_some() {
+            return None;
+        }
+        if !bytes.starts_with(b"\xef\xbb\xbf")
+            && !ends_lines_as_windows(bytes)
+            && std::str::from_utf8(bytes).is_ok()
+        {
+            return Some((Cow::Borrowed(bytes), None));
+        }
+    }
+    let decoded = file::decode(bytes);
+    // A malformed UTF-16 file falls back to Latin-1 in the editor.
+    // Never match the raw bytes of such a file in a batch operation.
+    if decoded.is_binary || (utf16 && decoded.format.encoding == Encoding::Latin1) {
+        return None;
+    }
+    Some((Cow::Owned(decoded.text.into_bytes()), Some(decoded.format)))
+}
+
+fn encoded(bytes: Vec<u8>, format: Option<FileFormat>) -> Option<Vec<u8>> {
+    let Some(format) = format else {
+        return Some(bytes);
+    };
+    let text = String::from_utf8(bytes).ok()?;
+    file::encode(&text.as_str().into(), format)
+}
+
 /// What the threads of a search share.
 struct Shared {
+    criteria: Criteria,
     root: PathBuf,
     files: Arc<Vec<String>>,
     plan: Plan,
@@ -904,6 +897,36 @@ pub struct Search {
 }
 
 impl Search {
+    /// Apply only a complete preview. Bind each file to the bytes that
+    /// supplied its matches, so exclusions cannot migrate to new text.
+    pub fn replace_preview(
+        &self,
+        query: Query,
+        only: Option<&[String]>,
+        leave: &HashSet<String>,
+    ) -> Result<Replaced, String> {
+        let (paths, digests) = {
+            let state = self.shared.state();
+            if self.shared.criteria != query.criteria()
+                || state.working != 0
+                || state.cancelled
+                || state.truncated
+            {
+                return Err("the search is incomplete or has changed; search again".into());
+            }
+            let paths: Vec<_> = state.found.iter().map(|file| file.path.clone()).collect();
+            (paths, state.digests.clone())
+        };
+        replace(
+            &self.shared.root,
+            &paths,
+            query,
+            only,
+            leave,
+            Some(&digests),
+        )
+    }
+
     /// What has been found: the files with matches after the first
     /// `after` of them, and how far the search has got.
     #[must_use]
@@ -950,7 +973,7 @@ impl Search {
     }
 
     /// The files it searched and found nothing in that are not as they
-    /// were when it searched them: changed on disk (in length or in
+    /// were when it searched them: changed on disk (in identity, length or in
     /// when they were last written), gone, or, for those in `unsaved`
     /// (text not saved, by path from the root, as for a [`Query`]),
     /// changed in the editor. One of them may match now; the pattern is
@@ -1029,6 +1052,8 @@ pub struct Written {
     /// A digest of what was written, to tell whether it has been
     /// changed since.
     after: u64,
+    // Resolve once at replace time. The display name may be a symlink.
+    target: PathBuf,
 }
 
 /// What undoing a replace did.
@@ -1050,17 +1075,20 @@ pub struct Restored {
 /// `leave` is not touched.
 pub(crate) fn restore(root: &Path, written: &[Written], leave: &HashSet<String>) -> Restored {
     let mut done = Restored::default();
+    let dirty: HashSet<_> = leave.iter().map(|p| target_of(&root.join(p))).collect();
     for file in written {
-        if leave.contains(&file.path) {
+        if leave.contains(&file.path) || dirty.contains(&file.target) {
             done.skipped.push(file.path.clone());
             continue;
         }
         let whole = root.join(&file.path);
-        if fs::read(&whole).ok().map(|bytes| digest(&bytes)) != Some(file.after) {
+        if fs::canonicalize(&whole).as_ref().ok() != Some(&file.target)
+            || fs::read(&file.target).ok().map(|bytes| digest(&bytes)) != Some(file.after)
+        {
             done.changed.push(file.path.clone());
             continue;
         }
-        match write_over(&whole, &file.before) {
+        match drift_buffer::file::replace_existing(&file.target, &file.before) {
             Ok(()) => done.files.push(file.path.clone()),
             Err(error) => done.failed.push((file.path.clone(), error.to_string())),
         }
@@ -1074,24 +1102,6 @@ fn target_of(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// Writes `text` over the file at `path` in one step: to a file beside
-/// it, which then takes its place, keeping what the file was allowed.
-/// Through a symbolic link, the file it names is written and the link
-/// stays a link.
-fn write_over(path: &Path, text: &[u8]) -> std::io::Result<()> {
-    let path = &target_of(path);
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let beside = path.with_file_name(format!(".{name}.drift-{}", std::process::id()));
-    let permissions = fs::metadata(path)?.permissions();
-    let written = fs::write(&beside, text)
-        .and_then(|()| fs::set_permissions(&beside, permissions))
-        .and_then(|()| fs::rename(&beside, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&beside);
-    }
-    written
-}
-
 /// Replaces every match of `query` in `files`, paths from `root`, with
 /// its replacement, in the files themselves. With `only`, in those
 /// files and no others. A file in `leave` that has matches is not
@@ -1102,6 +1112,7 @@ pub(crate) fn replace(
     query: Query,
     only: Option<&[String]>,
     leave: &HashSet<String>,
+    preview: Option<&[u64]>,
 ) -> Result<Replaced, String> {
     if query.replacement.is_none() {
         return Err("there is nothing to replace it with".to_string());
@@ -1115,7 +1126,7 @@ pub(crate) fn replace(
         .map(|path| target_of(&root.join(path)))
         .collect();
     let mut seen = HashSet::new();
-    for path in files {
+    for (index, path) in files.iter().enumerate() {
         if only.is_some_and(|only| !only.contains(path)) || !plan.wants(root, path) {
             continue;
         }
@@ -1125,25 +1136,60 @@ pub(crate) fn replace(
             Some(Some(places)) => places.as_slice(),
             None => &[],
         };
-        let target = target_of(&root.join(path));
+        let conflict = || {
+            (
+                path.clone(),
+                "file changed since the preview; search again".to_string(),
+            )
+        };
+        let Ok(target) = fs::canonicalize(root.join(path)) else {
+            if preview.is_some() {
+                done.failed.push(conflict());
+            }
+            continue;
+        };
         if !seen.insert(target.clone()) {
             continue;
         }
-        let Some(before) = plan.read(root, path) else {
+        if preview.is_some() && (leave.contains(path) || left.contains(&target)) {
+            done.skipped.push(path.clone());
+            continue;
+        }
+        let Some(before) = plan.read(&target, path) else {
+            if preview.is_some() {
+                done.failed.push(conflict());
+            }
             continue;
         };
-        // Looked through as it is seen, and written as it was: with
-        // its byte order mark and its own line endings.
-        let seen = plan.seen(path, &before);
-        let Some((becomes, count)) = plan.rewritten(&seen.text, left_out) else {
+        if preview.is_some_and(|digests| digest(&before) != digests[index]) {
+            done.failed.push(conflict());
+            continue;
+        }
+        let Some((text, format)) = searchable(&before) else {
             continue;
         };
-        let becomes = seen.as_file(becomes);
+        let Some((becomes, count)) = plan.rewritten(&text, left_out) else {
+            continue;
+        };
         if leave.contains(path) || left.contains(&target) {
             done.skipped.push(path.clone());
             continue;
         }
-        match write_over(&root.join(path), &becomes) {
+        let Some(becomes) = encoded(becomes, format) else {
+            done.failed.push((
+                path.clone(),
+                "replacement cannot be represented in the file's encoding".into(),
+            ));
+            continue;
+        };
+        if preview.is_some()
+            && (target_of(&root.join(path)) != target
+                || fs::read(&target).as_deref().ok() != Some(before.as_ref()))
+        {
+            done.failed.push(conflict());
+            continue;
+        }
+        match file::replace_existing(&target, &becomes) {
             Ok(()) => {
                 done.files.push(path.clone());
                 done.replacements += count;
@@ -1151,6 +1197,7 @@ pub(crate) fn replace(
                     path: path.clone(),
                     before: before.into_owned(),
                     after: digest(&becomes),
+                    target,
                 });
             }
             Err(error) => done.failed.push((path.clone(), error.to_string())),
@@ -1161,12 +1208,14 @@ pub(crate) fn replace(
 
 /// Starts a search of `files`, paths from `root`.
 pub(crate) fn start(root: &Path, files: Arc<Vec<String>>, query: Query) -> Result<Search, String> {
+    let criteria = query.criteria();
     let plan = Plan::new(root, query)?;
     let threads = thread::available_parallelism()
         .map_or(1, usize::from)
         .min(12)
         .min(files.len().div_ceil(HANDFUL).max(1));
     let shared = Arc::new(Shared {
+        criteria,
         root: root.to_path_buf(),
         files,
         plan,

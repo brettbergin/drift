@@ -384,3 +384,132 @@ fn discarding_a_line_added_after_a_last_line_leaves_the_file_ending_as_it_did_be
     assert_eq!(ours.state(), gits.state());
     assert_eq!(ours.read("f.txt"), "a\nb\n");
 }
+
+// A file staged as renamed: one row, two paths.
+
+/// `old.txt` committed and since staged as renamed to `new.txt` (with
+/// its line 10 changed too if `edited`), beside an unrelated change to
+/// `other.txt` that is staged as well.
+fn renamed(fixture: &Fixture, edited: bool) {
+    fixture.write("old.txt", &twenty());
+    fixture.write("other.txt", "other\n");
+    fixture.commit("first");
+    fixture.write("other.txt", "other, changed\n");
+    fixture.git(&["add", "other.txt"]);
+    fixture.git(&["mv", "old.txt", "new.txt"]);
+    if edited {
+        fixture.write("new.txt", &with_line(&twenty(), 10, "line ten"));
+        fixture.git(&["add", "new.txt"]);
+    }
+}
+
+#[test]
+fn unstaging_a_renamed_file_by_its_new_name_unstages_both_of_its_sides() {
+    let (ours, gits) = twins(|fixture| renamed(fixture, false));
+    assert!(
+        ours.state().contains("R  old.txt -> new.txt"),
+        "{}",
+        ours.state()
+    );
+    ours.repo().unstage(&["new.txt"]).unwrap();
+    gits.git(&["restore", "--staged", "old.txt", "new.txt"]);
+    assert_eq!(ours.state(), gits.state());
+    let state = ours.state();
+    assert!(
+        state.contains(" D old.txt") && state.contains("?? new.txt"),
+        "{state}"
+    );
+    assert!(
+        !state.contains("D  old.txt"),
+        "the removal is still staged: {state}"
+    );
+    assert!(state.contains("M  other.txt"), "{state}");
+    assert_eq!(ours.read("new.txt"), twenty());
+}
+
+#[test]
+fn unstaging_a_renamed_and_changed_file_unstages_both_of_its_sides() {
+    let (ours, gits) = twins(|fixture| renamed(fixture, true));
+    ours.repo().unstage(&["new.txt"]).unwrap();
+    gits.git(&["restore", "--staged", "old.txt", "new.txt"]);
+    assert_eq!(ours.state(), gits.state());
+    let state = ours.state();
+    assert!(
+        state.contains(" D old.txt") && state.contains("?? new.txt"),
+        "{state}"
+    );
+    assert!(state.contains("M  other.txt"), "{state}");
+    assert_eq!(ours.read("new.txt"), with_line(&twenty(), 10, "line ten"));
+}
+
+#[test]
+fn unstaging_the_one_hunk_of_a_renamed_file_leaves_it_renamed() {
+    let (ours, gits) = twins(|fixture| renamed(fixture, true));
+    ours.repo().unstage_hunk("new.txt", 0).unwrap();
+    index_holds(&gits, "new.txt", &twenty());
+    assert_eq!(ours.state(), gits.state());
+    assert!(
+        ours.state().contains("RM old.txt -> new.txt"),
+        "{}",
+        ours.state()
+    );
+}
+
+#[test]
+fn unstaging_lines_of_a_renamed_file_leaves_it_renamed() {
+    let (ours, gits) = twins(|fixture| renamed(fixture, true));
+    // The hunk is lines 7 to 13: three before, `-line 10`, `+line ten`,
+    // three after.
+    ours.repo().unstage_lines("new.txt", 0, &[3, 4]).unwrap();
+    index_holds(&gits, "new.txt", &twenty());
+    assert_eq!(ours.state(), gits.state());
+    assert!(
+        ours.state().contains("RM old.txt -> new.txt"),
+        "{}",
+        ours.state()
+    );
+}
+
+#[test]
+fn selected_paths_are_literal_even_when_a_sibling_matches_as_a_pattern() {
+    for (selected, other) in [
+        ("file[1].txt", "file1.txt"),
+        ("text?.md", "text2.md"),
+        ("a*b", "axb"),
+        (":!other", "other"),
+        ("nested/[id].ts", "nested/i.ts"),
+    ] {
+        let f = Fixture::new();
+        for name in [selected, other] {
+            f.write(name, "old\n");
+        }
+        f.commit("base");
+        for name in [selected, other] {
+            f.write(name, "changed\n");
+        }
+        let repo = f.repo();
+        assert_eq!(repo.diff(selected, Side::Worktree).unwrap().path, selected);
+        repo.stage(&[selected]).unwrap();
+        assert_eq!(
+            f.git(&["diff", "--cached", "--name-only", "-z"]),
+            format!("{selected}\0")
+        );
+        repo.stage(&[other]).unwrap();
+        repo.unstage(&[selected]).unwrap();
+        assert_eq!(
+            f.git(&["diff", "--cached", "--name-only", "-z"]),
+            format!("{other}\0")
+        );
+        repo.unstage(&[other]).unwrap();
+        repo.discard(&[selected]).unwrap();
+        assert_eq!(f.read(selected), "old\n");
+        assert_eq!(f.read(other), "changed\n");
+        f.write(selected, "again\n");
+        assert!(
+            repo.stash_some(Some("one"), false, &[selected.to_owned()])
+                .unwrap()
+        );
+        assert_eq!(f.read(selected), "old\n");
+        assert_eq!(f.read(other), "changed\n");
+    }
+}

@@ -119,6 +119,7 @@ struct StartArgs {
 
 #[derive(Deserialize)]
 struct ReplaceArgs {
+    search: Option<u64>,
     workspace: u64,
     #[serde(flatten)]
     wanted: Wanted,
@@ -456,6 +457,7 @@ fn search_cancel(engine: &mut Engine, args: Value) -> Result<Value, CommandError
 /// the files themselves.
 fn search_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let ReplaceArgs {
+        search,
         workspace,
         wanted,
         include,
@@ -486,10 +488,36 @@ fn search_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
             .collect(),
         ..Query::default()
     };
-    let mut done = engine
-        .workspace(workspace)?
-        .replace(query, files.as_deref(), &leave)
-        .map_err(bad_pattern)?;
+    let mut done = if let Some(id) = search {
+        let missing = || {
+            CommandError::new(
+                "stale_preview",
+                "the preview is no longer available; search again",
+            )
+        };
+        let part = if let Some(group) = group(engine, id) {
+            group?
+                .into_iter()
+                .find(|(of, _)| *of == workspace)
+                .ok_or_else(missing)?
+                .1
+        } else {
+            id
+        };
+        let (_, preview) = engine
+            .searches
+            .get(&part)
+            .filter(|(of, _)| *of == workspace)
+            .ok_or_else(missing)?;
+        preview
+            .replace_preview(query, files.as_deref(), &leave)
+            .map_err(|why| CommandError::new("stale_preview", why))?
+    } else {
+        engine
+            .workspace(workspace)?
+            .replace(query, files.as_deref(), &leave)
+            .map_err(bad_pattern)?
+    };
     let reloaded = engine.reload_written(&done.files, &unchanged);
     // What it wrote is kept to undo, for the last few of the folder's.
     let undo = (!done.undo.is_empty()).then(|| {

@@ -387,7 +387,9 @@ impl Repo {
     /// Runs git with `args` and then `paths`, as paths and nothing
     /// else.
     fn run_on(&self, args: &[&str], paths: &[&str]) -> Done<Vec<u8>> {
-        let mut all = args.to_vec();
+        // The separator ends options, but git still expands pathspecs.
+        let mut all = vec!["--literal-pathspecs"];
+        all.extend_from_slice(args);
         all.push("--");
         all.extend_from_slice(paths);
         self.run(&all)
@@ -428,6 +430,22 @@ impl Repo {
         }
         let printed = self.run_on(&args, &[path])?;
         if let Some(mut found) = FileDiff::parse(&printed).into_iter().next() {
+            // A file staged as renamed is new to git when it is asked
+            // of that path alone: asked of both, it is the rename, and
+            // only the lines that changed on the way.
+            if side == Side::Index
+                && found.header.contains("\nnew file mode ")
+                && let Some(from) = self.staged_from(path)?
+            {
+                args.push("-M");
+                let printed = self.run_on(&args, &[path, &from])?;
+                if let Some(renamed) = FileDiff::parse(&printed)
+                    .into_iter()
+                    .find(|diff| diff.path == path)
+                {
+                    found = renamed;
+                }
+            }
             found.mark_within();
             return Ok(found);
         }
@@ -689,15 +707,49 @@ impl Repo {
 
     /// Takes `paths` back out of what is staged, leaving the files as
     /// they are.
+    ///
+    /// A file staged as renamed is unstaged by its new name whole: its
+    /// old name, whose removal is the other side of the rename, is
+    /// unstaged with it.
     pub fn unstage(&self, paths: &[&str]) -> Done {
         if self.has_commits() {
-            self.run_on(&["restore", "--staged"], paths).map(drop)
+            let renamed = self.staged_renames()?;
+            let mut all = paths.to_vec();
+            for file in &renamed {
+                if let Some(from) = &file.from
+                    && paths.contains(&file.path.as_str())
+                    && !all.contains(&from.as_str())
+                {
+                    all.push(from);
+                }
+            }
+            self.run_on(&["restore", "--staged"], &all).map(drop)
         } else {
             // Before the first commit there is nothing to restore
             // from: unstaged is not in the index at all.
             self.run_on(&["rm", "--cached", "-r", "-q"], paths)
                 .map(drop)
         }
+    }
+
+    /// The files staged as renamed or copied, each with where it came
+    /// from.
+    fn staged_renames(&self) -> Done<Vec<ChangedFile>> {
+        let printed = self.run(&["diff", "--cached", "-M", "-z", "--name-status"])?;
+        Ok(changed_files(&printed)
+            .into_iter()
+            .filter(|file| file.from.is_some())
+            .collect())
+    }
+
+    /// Where the file staged at `path` was renamed or copied from, if
+    /// it was.
+    fn staged_from(&self, path: &str) -> Done<Option<String>> {
+        Ok(self
+            .staged_renames()?
+            .into_iter()
+            .find(|file| file.path == path)
+            .and_then(|file| file.from))
     }
 
     /// Stages everything.
@@ -1229,13 +1281,12 @@ impl Repo {
         if let Some(message) = message {
             args.extend(["-m", message]);
         }
-        if !paths.is_empty() {
-            // A path that matches nothing is an error to git; one
-            // with nothing changed in it is not, and stashes nothing.
-            args.push("--");
-            args.extend(paths.iter().map(String::as_str));
+        if paths.is_empty() {
+            self.run(&args)?;
+        } else {
+            let names: Vec<_> = paths.iter().map(String::as_str).collect();
+            self.run_on(&args, &names)?;
         }
-        self.run(&args)?;
         Ok(self.newest_stash() != before)
     }
 

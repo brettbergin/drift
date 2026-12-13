@@ -240,6 +240,7 @@ fn an_edit_across_files_names_each_file_and_what_changes_in_it() {
         edit.files,
         vec![
             FileEdit {
+                version: None,
                 path: "/p/a.py".to_owned(),
                 edits: vec![TextEdit {
                     span: span(0, 4, 0, 7),
@@ -247,6 +248,7 @@ fn an_edit_across_files_names_each_file_and_what_changes_in_it() {
                 }]
             },
             FileEdit {
+                version: None,
                 path: "/p/b.py".to_owned(),
                 edits: vec![TextEdit {
                     span: span(1, 0, 1, 3),
@@ -265,6 +267,7 @@ fn an_edit_across_files_names_each_file_and_what_changes_in_it() {
         ],
     });
     let edit = read::workspace_edit(&by_document);
+    assert_eq!(edit.files[0].version, Some(3));
     assert_eq!(edit.files.len(), 1);
     assert_eq!(edit.files[0].path, "/p/a.py");
 }

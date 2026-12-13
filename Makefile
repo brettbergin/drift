@@ -30,7 +30,7 @@ TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugin
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
 .PHONY: engine build test gate-e2e gate-refuse app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
-	release release-key publish check-update grammars pack-types feature notices icons cask-check action-check \
+	release release-key publish check-update grammars pack-types feature notices icons cask-check action-check pack-check \
 	linux linux-run linux-test linux-lint linux-smoke linux-gate-check linux-check linux-bench linux-install linux-dist linux-flatpak \
 	linux-update-check
 
@@ -108,6 +108,13 @@ gate-refuse: grammars
 action-check:
 	$(CARGO) build $(CARGO_FLAGS) -p drift-gate --bin drift-check
 	Scripts/action-pin-check.sh engine/target/debug/drift-check
+
+# The language packs build/drift.app carries are the checkout's, as
+# Linux's and the gate's tarball's are (Scripts/pack-check.sh; docs/gate.md,
+# The pin): a seal made on one is checked by the others.
+pack-check:
+	$(CARGO) build $(CARGO_FLAGS) -p drift-gate --bin drift-check
+	Scripts/pack-check.sh engine/target/debug/drift-check build/drift.app
 
 # build/drift.app, release and debug.
 app:
@@ -224,7 +231,7 @@ lint:
 	$(CARGO) clippy $(CARGO_FLAGS) --workspace --all-targets -- -D warnings
 	shellcheck Scripts/*.sh Scripts/drift
 
-check: lint test app smoke bench
+check: lint test app pack-check smoke bench
 
 # drift for Linux (docs/linux.md): GTK 4 and libadwaita over the same engine,
 # a Cargo workspace of its own in linux/. None of this is part of `make check`,
