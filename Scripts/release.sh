@@ -126,6 +126,16 @@ else
   swift Scripts/sign-update.swift manifest "$VERSION" "$ARCHIVE" "$SIGNATURE" >"$OUT/drift.json"
 fi
 
+# The CLI gets an independent signature over its exact archive bytes.
+CHECKER="$OUT/drift-check-$VERSION-macos-arm64.zip"
+bash Scripts/mac-checker.sh "$OUT/drift.app" "$CHECKER"
+Scripts/pack-check.sh "$OUT/drift.app/Contents/Helpers/drift-check" "$CHECKER"
+if [[ $NOTARIZE == 1 ]]; then
+  notarize "$CHECKER"
+fi
+swift Scripts/sign-update.swift keychain-sign "$CHECKER" >"$CHECKER.sig"
+swift Scripts/verify-checker.swift Resources/update-key.txt "$CHECKER"
+
 # The disk image is for a person: drift.app beside a link to
 # /Applications, to drag one onto the other. Updates never use it; they
 # take the zip the manifest names. It holds the stapled app, and is
@@ -151,5 +161,6 @@ fi
 echo "Built drift $VERSION:"
 echo "  $ZIP"
 echo "  $DMG"
+echo "  $CHECKER and $CHECKER.sig"
 echo "  $OUT/drift.json"
 echo "Nothing has been published. make publish puts it on GitHub as v$VERSION."

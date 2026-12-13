@@ -12,6 +12,7 @@ VERSION="$(Scripts/version.sh)"
 ZIP="dist/drift-$VERSION.zip"
 DMG="dist/drift-$VERSION.dmg"
 NOTES="docs/releases/$VERSION.md"
+CHECKER="dist/drift-check-$VERSION-macos-arm64.zip"
 
 if [[ ! -f $ZIP || ! -f $DMG || ! -f dist/drift.json ]]; then
   echo "publish: there is no release of $VERSION in dist/; run make release first" >&2
@@ -22,6 +23,7 @@ if [[ "$(plutil -extract CFBundleShortVersionString raw dist/drift.app/Contents/
   exit 1
 fi
 
+swift Scripts/verify-checker.swift Resources/update-key.txt "$CHECKER"
 printf 'Publish drift %s to %s as v%s? Installed copies will offer it. [y/N] ' "$VERSION" "$REPO" "$VERSION"
 read -r answer
 if [[ $answer != y && $answer != Y ]]; then
@@ -30,7 +32,7 @@ if [[ $answer != y && $answer != Y ]]; then
 fi
 
 if [[ -f $NOTES ]]; then
-  gh release create "v$VERSION" "$ZIP" "$DMG" dist/drift.json --repo "$REPO" --title "drift $VERSION" --notes-file "$NOTES"
+  gh release create "v$VERSION" "$ZIP" "$DMG" dist/drift.json "$CHECKER" "$CHECKER.sig" --repo "$REPO" --title "drift $VERSION" --notes-file "$NOTES"
 else
-  gh release create "v$VERSION" "$ZIP" "$DMG" dist/drift.json --repo "$REPO" --title "drift $VERSION" --notes "drift $VERSION"
+  gh release create "v$VERSION" "$ZIP" "$DMG" dist/drift.json "$CHECKER" "$CHECKER.sig" --repo "$REPO" --title "drift $VERSION" --notes "drift $VERSION"
 fi
