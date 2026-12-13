@@ -53,6 +53,7 @@
 
 pub mod accepted;
 mod ask;
+mod bindings;
 mod capability;
 mod carry;
 mod catalog;

@@ -626,7 +626,7 @@ fn a_fence_can_name_its_language_by_any_name_a_pack_answers_to() {
     assert_eq!(
         named(&lines[1]),
         vec![("int", "type"), ("x", "variable"), (";", "punctuation")],
-        "C++ is colored as C"
+        "C++ inherits C syntax"
     );
     assert_eq!(
         named(&lines[5]),
@@ -654,7 +654,12 @@ fn the_languages_say_every_name_they_answer_to() {
         serde_json::from_value(language["names"].clone()).unwrap()
     };
     let c = names_of("c");
-    assert!(c.contains(&"cpp".to_string()), "{c:?}");
+    assert!(c.contains(&"h".to_string()), "{c:?}");
+    let cpp = names_of("cpp");
+    for name in ["cpp", "c++", "cc", "cxx", "hpp"] {
+        assert!(!c.contains(&name.to_string()), "{c:?}");
+        assert!(cpp.contains(&name.to_string()), "{cpp:?}");
+    }
     let python = names_of("python");
     for name in ["python", "py", "python3"] {
         assert!(python.contains(&name.to_string()), "{name}: {python:?}");

@@ -2100,7 +2100,7 @@ says otherwise:
   editor's font, a block colored as its fence's language where a pack
   is that language or answers to its name (the `names` the engine
   lists for each pack, in any case: clangd's `cpp` is colored by the
-  C pack), and links to web pages, which open in the browser when
+  C++ pack), and links to web pages, which open in the browser when
   clicked.
 - **The selected completion's documentation is shown beside the
   list.** Where the list left it out and the server can say more, it

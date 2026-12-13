@@ -1,0 +1,20 @@
+// A constant inside a namespace.
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+namespace example {
+^^^^^^^^^ keyword
+          ^^^^^^^ type
+constexpr int answer() { return 42; }
+^^^^^^^^^ keyword
+          ^^^ type
+              ^^^^^^ function
+                         ^^^^^^ keyword
+                                ^^ number
+                                  ^ punctuation
+}
+int main() { return example::answer(); }
+^^^ type
+    ^^^^ function
+             ^^^^^^ keyword
+                    ^^^^^^^ type
+                             ^^^^^^ function
+                                     ^ punctuation

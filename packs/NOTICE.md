@@ -13,6 +13,7 @@ Every one of these repositories is under the MIT License, below.
 |---|---|---|
 | bash | https://github.com/tree-sitter/tree-sitter-bash | (c) 2017 Max Brunsfeld |
 | c | https://github.com/tree-sitter/tree-sitter-c | (c) 2014 Max Brunsfeld |
+| cpp | https://github.com/tree-sitter/tree-sitter-cpp | (c) 2014 Max Brunsfeld |
 | css | https://github.com/tree-sitter/tree-sitter-css | (c) 2018 Max Brunsfeld |
 | dockerfile | https://github.com/camdencheek/tree-sitter-dockerfile | (c) 2021 Camden Cheek |
 | go | https://github.com/tree-sitter/tree-sitter-go | (c) 2014 Max Brunsfeld |

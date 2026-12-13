@@ -69,16 +69,21 @@ struct SyntaxTests {
         #expect(try session.languages().contains(LanguageInfo(name: "python", title: "Python")))
     }
 
-    @Test("The engine says every name each pack answers to: the C pack's include cpp")
+    @Test("The engine distinguishes C headers from C++ names and aliases")
     func languageNames() throws {
         let session = try Packs.session()
         let names = try session.languageNames()
         #expect(names.map(\.name) == (try session.languages().map(\.name)))
         let c = try #require(names.first { $0.name == "c" })
         #expect(c.names.contains("c"))
-        #expect(c.names.contains("cpp"))
-        #expect(c.names.contains("c++"))
-        #expect(HoverText.pack(forFence: "cpp", among: names) == "c")
+        #expect(c.names.contains("h"))
+        #expect(HoverText.pack(forFence: "h", among: names) == "c")
+        let cpp = try #require(names.first { $0.name == "cpp" })
+        for name in ["cpp", "c++", "cc", "cxx", "hpp"] {
+            #expect(cpp.names.contains(name))
+            #expect(!c.names.contains(name))
+            #expect(HoverText.pack(forFence: name, among: names) == "cpp")
+        }
         #expect(HoverText.pack(forFence: "golang", among: names) == "go")
     }
 

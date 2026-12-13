@@ -2340,6 +2340,7 @@
  "languages": {
   "bash": "console",
   "c": "c",
+  "cpp": "cpp",
   "css": "css",
   "dockerfile": "docker",
   "go": "go",

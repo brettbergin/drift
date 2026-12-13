@@ -336,7 +336,7 @@ pub struct Detect {
     /// Ways the first line of such a file can begin.
     pub first_line: Vec<String>,
     /// Other names text can call the language by, in lower case: what
-    /// a Markdown fence or an injection names it (`cpp` for C).
+    /// a Markdown fence or an injection names it (`c++` for C++).
     pub aliases: Vec<String>,
 }
 
@@ -901,7 +901,7 @@ impl Packs {
     /// The pack text calls `name` (a Markdown fence, an injection), in
     /// any case: one of that name, then one that has it as an alias, a
     /// modeline's name, an extension, and last a program a `#!` line
-    /// runs. A code block marked `py` is Python; one marked `cpp`, C.
+    /// runs. A code block marked `py` is Python; one marked `cpp`, C++.
     #[must_use]
     pub fn named(&self, name: &str) -> Option<&Pack> {
         let name = name.trim().to_lowercase();

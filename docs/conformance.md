@@ -101,3 +101,23 @@ These controls cover same-file declarations and direct reads. They
 do not resolve aliases exported by other modules, chained type aliases,
 conditional compilation, or the concrete type behind a protocol.
 An environment table alone does not cover other capabilities.
+
+## C and C++
+
+A definition can return a pointer. An ordinary header declaration
+alone does not define a helper. The fixtures read getenv from the
+standard library, call the approved helper through its declaration,
+and check a function pointer parameter with the same name. A local
+pointer initialized from getenv and a macro naming it are uncertain.
+The C++ pack uses its own pinned grammar. It checks std::getenv,
+a direct namespace alias, a using declaration and a different
+namespace with the same method name.
+
+These checks do not run the preprocessor, expand arbitrary macros,
+read system headers, or resolve function pointers across files. The
+environment table covers this read only. The common controls and the
+binding tests can be rerun together with the following command.
+
+```sh
+cargo test --offline --manifest-path engine/Cargo.toml -p drift-gate --test conformance --test language_bindings
+```

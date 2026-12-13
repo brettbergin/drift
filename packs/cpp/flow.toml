@@ -1,0 +1,11 @@
+coverage = ["config"]
+
+# A declaration in a header alone is not a definition.
+functions = '''
+(function_definition declarator: (function_declarator declarator: (identifier) @name)) @function
+(function_definition declarator: (pointer_declarator declarator: (function_declarator declarator: (identifier) @name))) @function
+'''
+
+calls = '''
+(call_expression function: (_) @callee) @call
+'''

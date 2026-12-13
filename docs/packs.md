@@ -605,8 +605,8 @@ no file is in by itself names none.
 A code block in Markdown, or any language named inside another, is
 found by any name the pack answers to, in any case: its own, then an
 alias, a modeline's name, an extension, a `#!` program. So `py`,
-`python3`, and `golang` need no alias, and the C pack's `cpp` colors
-C++ as C. `syntax.languages` lists each pack's `names`.
+`python3`, and `golang` need no alias, and `cpp` and `c++` select
+the C++ pack. `syntax.languages` lists each pack's `names`.
 
 ## Kinds of project
 

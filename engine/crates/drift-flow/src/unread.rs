@@ -16,7 +16,7 @@
 //!    (`[tests]`: so its files are a program, where a pack of data or
 //!    markup says no such thing), and the language has no table of
 //!    what its runtime does (`effects.toml`): [`NotRead::Language`].
-//!    Shell and C today. A requirement over a capability holds
+//!    Shell today. A requirement over a capability holds
 //!    nothing there.
 //! 3. No pack detects it, and it is text: no NUL in its first
 //!    [`SNIFFED`] bytes, as git tells text from a binary
