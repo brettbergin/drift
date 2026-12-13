@@ -179,6 +179,10 @@ before contributing.
 
 ## Docs
 
+The [product strategy](docs/strategy.md), [enforcement and assistant
+design](docs/enforcement-architecture.md) and [delivery roadmap](docs/roadmap.md)
+describe planned work and how to check its progress.
+
 | | |
 |---|---|
 | [docs/capabilities.md](docs/capabilities.md) | Capabilities: one way to do each common thing, found from effects |
