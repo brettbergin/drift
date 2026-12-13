@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Fake {
     calls: usize,
+    name: &'static str,
     online: bool,
     tools: bool,
 }
@@ -11,7 +12,7 @@ struct Fake {
 impl Provider for Fake {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
-            provider: "scripted".into(),
+            provider: self.name.into(),
             models: vec!["local".into()],
             streaming: true,
             tools: self.tools,
@@ -61,6 +62,7 @@ fn request() -> Request {
 fn cancellation_missing_consent_changed_payload_and_unavailable_model_never_send() {
     let mut p = Fake {
         calls: 0,
+        name: "scripted",
         online: true,
         tools: false,
     };
@@ -94,6 +96,7 @@ fn cancellation_missing_consent_changed_payload_and_unavailable_model_never_send
 fn text_and_usage_stream_but_tools_cannot_run_in_ask() {
     let mut p = Fake {
         calls: 0,
+        name: "scripted",
         online: true,
         tools: false,
     };
@@ -128,6 +131,7 @@ fn text_and_usage_stream_but_tools_cannot_run_in_ask() {
 fn offline_and_cancelled_streams_do_not_report_completion() {
     let mut p = Fake {
         calls: 0,
+        name: "scripted",
         online: false,
         tools: false,
     };
@@ -150,4 +154,41 @@ fn offline_and_cancelled_streams_do_not_report_completion() {
     );
     assert_eq!(events.len(), 1);
     assert_ne!(Failure::Auth.message(), Failure::Rate.message());
+}
+
+#[test]
+fn provider_by_mode_matrix_has_no_implicit_or_reusable_approval() {
+    let stop = AtomicBool::new(false);
+    for name in ["copilot", "openai", "anthropic"] {
+        for mode in [Mode::Plan, Mode::Ask, Mode::Edit, Mode::Agent] {
+            let mut fake = Fake {
+                calls: 0,
+                name,
+                online: true,
+                tools: false,
+            };
+            let mut req = request();
+            req.mode = mode;
+            req.provider = name.into();
+            let preview = review(&fake.capabilities(), &req);
+            if mode == Mode::Plan {
+                assert!(
+                    preview.is_err(),
+                    "Local plan cannot be dispatched to {name}"
+                );
+                continue;
+            }
+            let approval = preview.unwrap().confirm();
+            req.files.clear();
+            assert_eq!(
+                run(&mut fake, &req, Some(approval), &stop, |_| panic!()),
+                Err(Failure::Consent)
+            );
+            let approval = review(&fake.capabilities(), &req).unwrap().confirm();
+            let mut events = vec![];
+            run(&mut fake, &req, Some(approval), &stop, |e| events.push(e)).unwrap();
+            assert_eq!(events.last(), Some(&Event::Done));
+            assert_eq!(fake.calls, 1);
+        }
+    }
 }

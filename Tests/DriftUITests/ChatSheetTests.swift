@@ -6,6 +6,31 @@ import DriftCore
 @MainActor
 @Suite("Chat review and cancellation")
 struct ChatSheetTests {
+    @Test("Every mode discards the previous review and file context on a provider change")
+    func providers() {
+        let sheet = ChatSheet(root: "/tmp", file: "")
+        for index in 0..<3 {
+            for mode in ["Ask", "Plan", "Edit", "Agent"] {
+                sheet.provider.selectItem(at: index)
+                sheet.mode.selectItem(withTitle: mode)
+                sheet.model.stringValue = "private-model"
+                sheet.prompt.stringValue = "question"
+                sheet.file.stringValue = "selected.py"
+                sheet.source.state = .on
+                if mode == "Plan" { sheet.receive(["plan": "local"]) }
+                else if mode == "Ask" { sheet.receive(["preview": "private"]) }
+                else { sheet.receive(["review": "proposal"]) }
+                #expect(sheet.sendButton.isEnabled)
+                sheet.provider.selectItem(at: (index + 1) % 3)
+                _ = sheet.provider.sendAction(sheet.provider.action, to: sheet.provider.target)
+                #expect(!sheet.sendButton.isEnabled)
+                #expect(sheet.transcript.string.isEmpty && sheet.model.stringValue.isEmpty)
+                #expect(sheet.file.stringValue.isEmpty && sheet.prompt.stringValue.isEmpty)
+                #expect(sheet.source.state == .off)
+            }
+        }
+    }
+
     @Test("A repair has a new approval boundary and keeps the original review visible")
     func agent() {
         let sheet = ChatSheet(root: "/tmp", file: "one.py")

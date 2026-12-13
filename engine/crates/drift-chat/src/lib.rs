@@ -172,6 +172,9 @@ impl Preview {
 /// # Errors
 /// Unknown model, unsafe file scope or an oversized request.
 pub fn review(caps: &Capabilities, req: &Request) -> Result<Preview, Failure> {
+    if req.mode == Mode::Plan {
+        return Err(Failure::Unsupported);
+    }
     if caps.provider != req.provider || !caps.models.contains(&req.model) {
         return Err(Failure::Model);
     }
