@@ -753,3 +753,21 @@ DRIFT_SNAPSHOTS=write make test
 
 Queries copied from a grammar's repository keep that repository's
 license; add the pack to `packs/NOTICE.md`.
+
+## Partial capability tables
+
+A pack with a limited effects table declares its supported capability
+names at the top of its own flow.toml, before any tables.
+
+```toml
+coverage = ["config"]
+```
+
+If a rule for the path requires an unlisted capability, the result
+includes the file under the language reason for incomplete checks.
+The folder's unsupported setting determines whether this blocks.
+A validation rule can still check values and an active configuration
+rule still runs. An omitted list keeps the existing behavior for
+packs with a nonempty effects table. A missing effects table cannot
+establish coverage. A listed capability describes the cases tested
+in the language matrix, with the limits in docs/conformance.md.

@@ -56,6 +56,9 @@ pub struct Defined {
 pub struct Catalog {
     /// The pack whose catalog this adds to.
     pub inherits: Option<String>,
+    /// Where a partial pack declares the capabilities its table covers.
+    /// None keeps the historical behavior of unrestricted tables.
+    pub coverage: Option<Vec<String>>,
     /// The query that finds functions: all of one as `@function`, and
     /// its name, if it has one, as `@name`.
     pub functions: Option<String>,
@@ -312,6 +315,7 @@ struct ProjectRuleFile {
 #[serde(deny_unknown_fields)]
 struct CatalogFile {
     inherits: Option<String>,
+    coverage: Option<Vec<String>>,
     functions: Option<String>,
     calls: Option<String>,
     imports: Option<String>,
@@ -530,6 +534,7 @@ impl Catalog {
         };
         Ok(Self {
             inherits: file.inherits,
+            coverage: file.coverage,
             functions: file.functions,
             calls: file.calls,
             imports: file.imports,

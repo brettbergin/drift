@@ -492,3 +492,47 @@ fn gate_init_writes_that_what_cannot_be_read_blocks_unless_told_not_to() {
         "{ran:?}"
     );
 }
+
+#[test]
+fn config_coverage_cannot_certify_an_http_requirement() {
+    for (file, contents) in [
+        (
+            "tools/ping.php",
+            "<?php\nfunction ping($url) { return curl_init($url); }\n",
+        ),
+        (
+            "tools/Ping.cs",
+            "class Ping { static void Run() { new HttpClient(); } }\n",
+        ),
+        (
+            "tools/ping.swift",
+            "import Foundation\nfunc ping() { _ = URLSession.shared }\n",
+        ),
+        ("tools/ping.c", "int ping(void) { return 1; }\n"),
+        ("tools/ping.cpp", "int ping() { return 1; }\n"),
+        ("tools/Ping.java", JAVA),
+        (
+            "tools/Ping.kt",
+            "fun ping() = java.net.URL(\"https://example.org\")\n",
+        ),
+    ] {
+        let repo = service(&format!("[check]\nunsupported = \"block\"\n{RULES}"));
+        repo.write(file, contents);
+        let checked = staged(&repo);
+        assert_eq!(checked.code, 1, "{file} {checked:?}");
+        assert!(checked.out.contains(file), "{checked:?}");
+    }
+}
+
+#[test]
+fn partial_tables_report_an_advisory_for_a_missing_capability() {
+    let repo = service(RULES);
+    repo.write(
+        "tools/ping.swift",
+        "import Foundation\nfunc ping() { _ = URLSession.shared }\n",
+    );
+    let report = staged_json(&repo);
+    assert_eq!(report["exit"], 0);
+    assert_eq!(report["analysis"], "incomplete");
+    assert_eq!(report["left_out"]["by_rule"]["language"], 1);
+}

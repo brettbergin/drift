@@ -89,9 +89,8 @@ pub struct Looked<'a> {
 
 /// Each of `files` that no requirement was held in, with why: `read`
 /// are those that were read, and `out` those a check already says it
-/// left out. `tables` is whether a requirement is over a capability:
-/// only then is a file that was read, of a language with no table of
-/// effects, one nothing was held in.
+/// left out. Also report a file when the language lacks coverage
+/// for at least one capability required at that path.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn not_read(
@@ -101,7 +100,7 @@ pub fn not_read(
     languages: &Languages,
     readers: &Readers,
     left: &Left,
-    tables: bool,
+    requirements: &[crate::Requirement],
     looked: &Looked<'_>,
 ) -> Vec<(String, NotRead)> {
     let mut found = Vec::new();
@@ -126,8 +125,15 @@ pub fn not_read(
                 if !readers.reads_as(&pack.name) {
                     program.then_some(NotRead::Language)
                 } else if read.contains(path) {
-                    // Read, and held to nothing a table says.
-                    (tables && readers.doors(&pack.name).is_empty()).then_some(NotRead::Language)
+                    requirements
+                        .iter()
+                        .any(|rule| {
+                            rule.capability.as_deref().is_some_and(|capability| {
+                                !readers.covers_capability(&pack.name, capability)
+                                    && crate::policy::applies(rule, requirements, path)
+                            })
+                        })
+                        .then_some(NotRead::Language)
                 } else if (looked.len)(path)
                     .is_some_and(|len| len > crate::readers::MOST_BYTES as u64)
                 {

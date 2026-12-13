@@ -596,6 +596,17 @@ impl Readers {
             .is_some_and(|pack| self.catalogs.get(&pack.name).is_some())
     }
 
+    /// A nonempty partial table is insufficient for an unrelated rule.
+    pub(crate) fn covers_capability(&self, pack: &str, name: &str) -> bool {
+        self.catalogs.get(pack).is_some_and(|catalog| {
+            !catalog.effects.is_empty()
+                && catalog
+                    .coverage
+                    .as_ref()
+                    .is_none_or(|names| names.iter().any(|listed| listed == name))
+        })
+    }
+
     /// The doors of the pack `pack`, as its catalog has them.
     pub(crate) fn doors(&self, pack: &str) -> &[crate::Door] {
         self.catalogs
