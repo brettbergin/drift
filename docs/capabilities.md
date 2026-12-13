@@ -52,6 +52,13 @@ small set of doors its runtime gives it. drift names them:
 | `stream` | Standard output or error written |
 | `native` | Code drift cannot read (a C extension, FFI): effects unknown |
 
+In Python, `print` uses standard output by default. Explicit standard
+streams count too. A direct `io.StringIO()` destination or a simple
+assignment to one in the same block has no standard output effect.
+An unresolved destination is uncertain. `input()` reads without
+printing, while `input("Name")` writes a prompt. These distinctions
+concern the output capability only.
+
 **The boundary table.** Each language pack carries one small table,
 `packs/<language>/effects.toml`, of the runtime's doors: for Python,
 `socket.socket`, `http.client.HTTPConnection`, `open`, `os.environ`,

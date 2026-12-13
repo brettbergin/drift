@@ -913,7 +913,7 @@ fn handed_itself(text: &str, function: &Function, name: &str) -> bool {
 
 /// What a file says, for judging whose a name is.
 pub(crate) struct Written<'a> {
-    pub local_targets: &'a [(Range<usize>, String)],
+    pub layout: &'a crate::Layout,
     pub functions: &'a [Function],
     pub imports: &'a [Import],
     pub text: &'a str,
@@ -925,7 +925,8 @@ pub(crate) struct Written<'a> {
 
 impl Written<'_> {
     fn local_target(&self, name: &str, at: usize) -> bool {
-        self.local_targets
+        self.layout
+            .local_targets
             .iter()
             .any(|(scope, local)| local == name && scope.contains(&at))
     }
@@ -1519,6 +1520,14 @@ impl Doors {
             let Some(mut hit) = hit else {
                 continue;
             };
+            if hit.door.effect == "stream" && matches!(hit.module.as_str(), "" | "builtins") {
+                use crate::python_output::Output;
+                match written.layout.python_output.get(&at) {
+                    Some(Output::Silent) => continue,
+                    Some(Output::Unknown) => hit.sure = false,
+                    None => {}
+                }
+            }
             // Which of reading and writing it is, where what it is
             // handed says.
             let effect = hit.door.mode.as_ref().and_then(|mode| {
