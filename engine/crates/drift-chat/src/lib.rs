@@ -30,13 +30,16 @@ pub struct Context {
     pub text: String,
 }
 
-/// Exact request. Credentials, transport headers and parameters are
+/// Exact request. Credentials and transport headers are
 /// deliberately absent. No Debug implementation prints the prompt.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     /// Selected service.
     pub provider: String,
+    /// The reviewed loopback destination for Local only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_port: Option<std::num::NonZeroU16>,
     /// Selected, advertised model.
     pub model: String,
     /// Interaction mode.
@@ -99,6 +102,10 @@ pub enum Failure {
     Rate,
     /// Connection unavailable.
     Offline,
+    /// Unable to reach the local inference server.
+    LocalOffline,
+    /// A local server requested credentials.
+    LocalAuth,
     /// No complete response.
     Interrupted,
     /// Request cancelled.
@@ -120,6 +127,8 @@ impl Failure {
             Self::Auth => "Sign in again or replace the provider key.",
             Self::Rate => "Rate limit reached. Wait before retrying.",
             Self::Offline => "Provider unavailable. Check connectivity or continue locally.",
+            Self::LocalOffline => "Start your local model server on 127.0.0.1 and check the port.",
+            Self::LocalAuth => "Local requires a server that accepts requests without an API key.",
             Self::Interrupted => "Response interrupted. Review partial output before retrying.",
             Self::Cancelled => "Request stopped.",
             Self::Model => "Select a model offered by this provider.",
@@ -178,6 +187,12 @@ pub fn review(caps: &Capabilities, req: &Request) -> Result<Preview, Failure> {
     if caps.provider != req.provider || !caps.models.contains(&req.model) {
         return Err(Failure::Model);
     }
+    if (req.provider == "local") != req.local_port.is_some() {
+        return Err(Failure::Invalid);
+    }
+    if req.local_port.is_some() && !local::local_model(&req.model) {
+        return Err(Failure::Model);
+    }
     if req.revision.is_empty()
         || req.prompt.trim().is_empty()
         || req.files.len() > 16
@@ -203,7 +218,7 @@ pub fn review(caps: &Capabilities, req: &Request) -> Result<Preview, Failure> {
         .iter()
         .map(|f| f.path.as_str())
         .collect::<Vec<_>>();
-    let summary = format!(
+    let mut summary = format!(
         "{} / {} · {:?} · {} · {} bytes · files {:?}",
         req.provider,
         req.model,
@@ -212,6 +227,10 @@ pub fn review(caps: &Capabilities, req: &Request) -> Result<Preview, Failure> {
         data.len(),
         paths
     );
+    if let Some(port) = req.local_port {
+        summary.push('\n');
+        summary.push_str(&drift_lsp::client::local_chat_url(port));
+    }
     Ok(Preview {
         summary,
         binding: sha256::hex(&data),
@@ -280,6 +299,7 @@ pub fn run(
 }
 
 pub mod copilot;
+pub mod local;
 mod process;
 
 /// The exact text to display before sending.

@@ -19,6 +19,8 @@ struct Panel {
     provider: gtk::DropDown,
     mode: gtk::DropDown,
     model: gtk::Entry,
+    port: gtk::Entry,
+    port_label: gtk::Label,
     file: gtk::Entry,
     selection: gtk::Entry,
     snapshot: RefCell<Value>,
@@ -54,6 +56,7 @@ impl Panel {
         self.provider.set_sensitive(!busy);
         self.mode.set_sensitive(!busy);
         self.model.set_sensitive(!busy);
+        self.port.set_sensitive(!busy);
         self.file.set_sensitive(!busy);
         self.source.set_sensitive(!busy);
         self.question.set_sensitive(!busy);
@@ -213,7 +216,9 @@ impl Panel {
         let provider = match self.provider.selected() {
             0 => "copilot",
             1 => "anthropic",
-            _ => "openai",
+            2 => "openai",
+            3 => "local",
+            _ => return,
         };
         let mode = if self.mode.selected() == 1 {
             self.handoff.take();
@@ -243,8 +248,11 @@ impl Panel {
         } else {
             "ask"
         };
-        let draft = json!({"provider":provider,"model":self.model.text().as_str(),"mode":mode,"handoff":*self.handoff.borrow(),
+        let mut draft = json!({"provider":provider,"model":self.model.text().as_str(),"mode":mode,"handoff":*self.handoff.borrow(),
             "path":self.file.text().as_str(),"include_source":self.source.is_active(),"prompt":self.question.text().as_str()});
+        if provider == "local" {
+            draft["port"] = json!(self.port.text().as_str());
+        }
         let folder = self.folder.clone();
         let (tx, rx) = mpsc::sync_channel::<Value>(32);
         let (control, commands) = mpsc::channel();
@@ -314,8 +322,16 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
     let panel = Rc::new(Panel {
         host: host.clone(),
         folder: folder.to_owned(),
-        provider: gtk::DropDown::from_strings(&["GitHub Copilot", "Anthropic", "OpenAI"]),
+        provider: gtk::DropDown::from_strings(&["GitHub Copilot", "Anthropic", "OpenAI", "Local"]),
         mode: gtk::DropDown::from_strings(&["Ask", "Plan", "Edit", "Agent"]),
+        port_label: gtk::Label::builder().label("Port").visible(false).build(),
+        port: gtk::Entry::builder()
+            .text("1234")
+            .width_chars(6)
+            .max_width_chars(6)
+            .visible(false)
+            .tooltip_text("127.0.0.1 only. LM Studio uses 1234 and Ollama uses 11434.")
+            .build(),
         model: gtk::Entry::builder()
             .placeholder_text("Model ID")
             .hexpand(true)
@@ -349,9 +365,15 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
         if let Some(panel) = weak.upgrade() {
             panel.clear();
             panel.model.set_text("");
-            panel
-                .status
-                .set_label("Provider changed. Select a model and new context.");
+            let local = panel.provider.selected() == 3;
+            panel.port.set_text("1234");
+            panel.port.set_visible(local);
+            panel.port_label.set_visible(local);
+            panel.status.set_label(if local {
+                "Enter the model ID from your local server on 127.0.0.1."
+            } else {
+                "Provider changed. Select a model and new context."
+            });
         }
     });
     panel
@@ -387,6 +409,9 @@ pub(crate) fn show(host: &Window) {
     row.append(&panel.mode);
     row.append(&panel.provider);
     row.append(&panel.model);
+    panel.port_label.set_mnemonic_widget(Some(&panel.port));
+    row.append(&panel.port_label);
+    row.append(&panel.port);
     body.append(&row);
     let files = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     files.append(&panel.file);
@@ -483,9 +508,15 @@ mod tests {
         let doc = engine.run("doc.new", json!({})).unwrap();
         let host = Window::new(&app, &engine, &crate::config::colors(), &doc);
         let p = controls(&host, &std::env::temp_dir());
-        for provider in 0..3 {
+        assert_eq!(p.provider.model().unwrap().n_items(), 4);
+        for provider in 0..4 {
             for mode in 0..4 {
                 p.provider.set_selected(provider);
+                assert_eq!(p.port.get_visible(), provider == 3);
+                assert_eq!(p.port.text(), "1234");
+                if provider == 3 {
+                    p.port.set_text("11434");
+                }
                 p.mode.set_selected(mode);
                 p.model.set_text("fixture");
                 p.file.set_text("one.py");
@@ -498,7 +529,7 @@ mod tests {
                 };
                 assert!(p.receive(&message));
                 assert!(p.send.is_sensitive());
-                p.provider.set_selected((provider + 1) % 3);
+                p.provider.set_selected((provider + 1) % 4);
                 assert!(!p.send.is_sensitive());
                 assert!(p.model.text().is_empty() && p.file.text().is_empty());
                 assert!(!p.source.is_active() && p.question.text().is_empty());

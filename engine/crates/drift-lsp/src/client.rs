@@ -750,6 +750,14 @@ pub enum EditorService<'a> {
     Credential(Account),
     /// System HTTPS transport. Read the private request from stdin.
     Stream,
+    /// Credential-free streaming to a fixed loopback path.
+    LocalChat(std::num::NonZeroU16),
+}
+
+/// The same destination for the consent screen and the transport.
+#[must_use]
+pub fn local_chat_url(port: std::num::NonZeroU16) -> String {
+    format!("http://127.0.0.1:{port}/v1/chat/completions")
 }
 
 fn service_command(service: EditorService<'_>) -> io::Result<Command> {
@@ -800,6 +808,34 @@ fn service_command(service: EditorService<'_>) -> io::Result<Command> {
                 cmd.args(["lookup", "application", "drift", "provider", id]);
                 cmd
             }
+        }
+        EditorService::LocalChat(port) => {
+            let mut cmd = Command::new("/usr/bin/curl");
+            cmd.env_clear()
+                .args([
+                    "-q",
+                    "--silent",
+                    "--no-buffer",
+                    "--include",
+                    "--noproxy",
+                    "*",
+                    "--proto",
+                    "=http",
+                    "--max-redirs",
+                    "0",
+                    "--connect-timeout",
+                    "3",
+                    "--max-time",
+                    "110",
+                    "--header",
+                    "Content-Type: application/json",
+                    "--header",
+                    "Accept: text/event-stream",
+                    "--data-binary",
+                    "@-",
+                ])
+                .arg(local_chat_url(port));
+            cmd
         }
         EditorService::Stream => {
             let mut cmd = Command::new("/usr/bin/curl");

@@ -47,6 +47,7 @@ impl Provider for Fake {
 fn request() -> Request {
     Request {
         provider: "scripted".into(),
+        local_port: None,
         model: "local".into(),
         mode: Mode::Ask,
         revision: "abc".into(),
@@ -159,7 +160,7 @@ fn offline_and_cancelled_streams_do_not_report_completion() {
 #[test]
 fn provider_by_mode_matrix_has_no_implicit_or_reusable_approval() {
     let stop = AtomicBool::new(false);
-    for name in ["copilot", "openai", "anthropic"] {
+    for name in ["copilot", "openai", "anthropic", "local"] {
         for mode in [Mode::Plan, Mode::Ask, Mode::Edit, Mode::Agent] {
             let mut fake = Fake {
                 calls: 0,
@@ -170,6 +171,9 @@ fn provider_by_mode_matrix_has_no_implicit_or_reusable_approval() {
             let mut req = request();
             req.mode = mode;
             req.provider = name.into();
+            if name == "local" {
+                req.local_port = std::num::NonZeroU16::new(1234);
+            }
             let preview = review(&fake.capabilities(), &req);
             if mode == Mode::Plan {
                 assert!(
@@ -191,4 +195,30 @@ fn provider_by_mode_matrix_has_no_implicit_or_reusable_approval() {
             assert_eq!(fake.calls, 1);
         }
     }
+}
+
+#[test]
+fn changing_loopback_destination_invalidates_consent() {
+    let mut fake = Fake {
+        calls: 0,
+        name: "local",
+        online: true,
+        tools: false,
+    };
+    let mut req = request();
+    req.provider = "local".into();
+    req.local_port = std::num::NonZeroU16::new(1234);
+    let approved = review(&fake.capabilities(), &req).unwrap().confirm();
+    req.local_port = std::num::NonZeroU16::new(11434);
+    assert_eq!(
+        run(
+            &mut fake,
+            &req,
+            Some(approved),
+            &AtomicBool::new(false),
+            |_| panic!()
+        ),
+        Err(Failure::Consent)
+    );
+    assert_eq!(fake.calls, 0);
 }

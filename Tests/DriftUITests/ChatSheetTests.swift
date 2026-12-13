@@ -7,11 +7,16 @@ import DriftCore
 @Suite("Chat review and cancellation")
 struct ChatSheetTests {
     @Test("Every mode discards the previous review and file context on a provider change")
-    func providers() {
+    func providers() throws {
         let sheet = ChatSheet(root: "/tmp", file: "")
-        for index in 0..<3 {
+        try #require(sheet.provider.itemTitles.contains("Local"))
+        for index in 0..<4 {
             for mode in ["Ask", "Plan", "Edit", "Agent"] {
                 sheet.provider.selectItem(at: index)
+                _ = sheet.provider.sendAction(sheet.provider.action, to: sheet.provider.target)
+                #expect(sheet.port.isHidden == (index != 3))
+                #expect(sheet.port.stringValue == "1234")
+                if index == 3 { sheet.port.stringValue = "11434" }
                 sheet.mode.selectItem(withTitle: mode)
                 sheet.model.stringValue = "private-model"
                 sheet.prompt.stringValue = "question"
@@ -21,8 +26,9 @@ struct ChatSheetTests {
                 else if mode == "Ask" { sheet.receive(["preview": "private"]) }
                 else { sheet.receive(["review": "proposal"]) }
                 #expect(sheet.sendButton.isEnabled)
-                sheet.provider.selectItem(at: (index + 1) % 3)
+                sheet.provider.selectItem(at: (index + 1) % 4)
                 _ = sheet.provider.sendAction(sheet.provider.action, to: sheet.provider.target)
+                #expect(sheet.port.stringValue == "1234")
                 #expect(!sheet.sendButton.isEnabled)
                 #expect(sheet.transcript.string.isEmpty && sheet.model.stringValue.isEmpty)
                 #expect(sheet.file.stringValue.isEmpty && sheet.prompt.stringValue.isEmpty)
