@@ -6,6 +6,21 @@ import DriftCore
 @MainActor
 @Suite("Chat review and cancellation")
 struct ChatSheetTests {
+    @Test("A repair has a new approval boundary and keeps the original review visible")
+    func agent() {
+        let sheet = ChatSheet(root: "/tmp", file: "one.py")
+        #expect(sheet.mode.itemTitles.contains("Agent"))
+        sheet.mode.selectItem(withTitle: "Agent")
+        sheet.receive(["review": "First proposal"])
+        sheet.receive(["preview": "Repair request after blocked check"])
+        #expect(sheet.sendButton.title == "Send")
+        #expect(sheet.transcript.string.contains("First proposal"))
+        sheet.receive(["review": "Correction"])
+        #expect(sheet.transcript.string.contains("blocked check"))
+        sheet.stop(nil)
+        #expect(!sheet.sendButton.isEnabled)
+    }
+
     @Test("A reviewed buffer edit survives the Swift bridge, remains unsaved and undoes")
     func reviewedBuffers() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

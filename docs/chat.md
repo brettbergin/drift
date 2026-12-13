@@ -167,3 +167,22 @@ The result lists the changed buffers. Use Undo once in each edited
 tab to revert. Disk writes remain ordinary manual saves. Check your
 whole working diff and run the staged check before committing. Other
 working changes were outside the simulated gate run.
+
+## Delegating an Agent task
+
+Agent adds a local plan and one possible repair to the Edit workflow.
+Start with Plan and switch from Ask to Agent after approval, or use
+Agent directly and inspect the generated plan in the first preview.
+Include committed source is required. Send authorizes that single
+provider call. Check authorizes the built-in Drift gate on your hunk
+selection. Apply approves just those replacements in memory. No shell
+commands, staging, automatic saves or exception grants are available.
+
+An unsuccessful gate run with blocking findings can prepare one repair
+preview. Inspect the proposed context carefully. It includes the refused
+proposal and diagnostic references, which can name other paths. Send
+requires a new decision. Repeated output, another refusal, a failed
+check, stale data or an interrupted reply ends the task unresolved.
+Review the partial transcript before closing. Stop discards pending
+approval and cancels provider streaming. An already running check can
+finish in private storage. A fresh Preview starts a separate task.

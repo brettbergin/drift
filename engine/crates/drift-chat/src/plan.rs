@@ -5,7 +5,11 @@ use drift_gate::{agent, git::Repo};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fmt::Write as _};
 
-fn create(repo: &Repo, revision: &str, draft: &Draft) -> Result<(String, String), &'static str> {
+pub(super) fn create(
+    repo: &Repo,
+    revision: &str,
+    draft: &Draft,
+) -> Result<(String, String), &'static str> {
     if draft.prompt.trim().is_empty() {
         return Err("Enter a goal for the plan.");
     }

@@ -51,7 +51,7 @@ final class ChatSheet: NSObject {
         window.title = "Ask Drift"
         window.minSize = NSSize(width: 650, height: 430)
         provider.addItems(withTitles: ["GitHub Copilot", "Anthropic", "OpenAI"])
-        mode.addItems(withTitles: ["Ask", "Plan", "Edit"])
+        mode.addItems(withTitles: ["Ask", "Plan", "Edit", "Agent"])
         model.placeholderString = "Model ID"
         model.setAccessibilityLabel("Model ID")
         file.stringValue = path
@@ -133,7 +133,7 @@ final class ChatSheet: NSObject {
     @objc func preview() {
         stop(nil)
         guard active() else { status.stringValue = "Workspace changed. Reopen Ask Drift."; return }
-        if mode.titleOfSelectedItem == "Edit" {
+        if mode.titleOfSelectedItem == "Edit" || mode.titleOfSelectedItem == "Agent" {
             guard let session, let snapshot = try? ChatBuffers(session: session, root: root, paths: file.stringValue) else {
                 status.stringValue = "Open clean, distinct UTF-8 files and preview again."
                 return
@@ -169,7 +169,9 @@ final class ChatSheet: NSObject {
 
     func receive(_ value: [String: Any]) {
         if let review = value["review"] as? String {
-            transcript.string = review
+            if mode.titleOfSelectedItem == "Agent" { append("\n" + review + "\n") }
+            else { transcript.string = review }
+            selection.stringValue = ""
             selection.isHidden = false
             selection.isEnabled = true
             window.makeFirstResponder(selection)
@@ -206,6 +208,8 @@ final class ChatSheet: NSObject {
             status.stringValue = "Plan approved locally. Preview again before sharing."
             idle()
         } else if let preview = value["preview"] as? String {
+            selection.isHidden = true
+            sendButton.title = "Send"
             append("\n\(preview)\n")
             reference = value["reference"] as? String ?? ""
             location = "\(value["path"] as? String ?? "") @ \(value["revision"] as? String ?? "")"

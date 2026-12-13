@@ -120,7 +120,12 @@ impl Panel {
 
     fn receive(&self, value: &Value) -> bool {
         if let Some(review) = value["review"].as_str() {
-            self.transcript.buffer().set_text(review);
+            if self.mode.selected() == 3 {
+                self.append(&format!("\n{review}\n"));
+            } else {
+                self.transcript.buffer().set_text(review);
+            }
+            self.selection.set_text("");
             self.selection.set_visible(true);
             self.selection.set_sensitive(true);
             self.selection.grab_focus();
@@ -170,6 +175,8 @@ impl Panel {
                 .set_label("Plan approved locally. Preview again before sharing.");
             return false;
         } else if let Some(preview) = value["preview"].as_str() {
+            self.selection.set_visible(false);
+            self.send.set_label("Send");
             self.append(&format!("\n{preview}\n\n"));
             self.reference.replace(format!(
                 "\nSnapshot {} @ {}\n{}\n",
@@ -210,7 +217,7 @@ impl Panel {
         let mode = if self.mode.selected() == 1 {
             self.handoff.take();
             "plan"
-        } else if self.mode.selected() == 2 {
+        } else if self.mode.selected() >= 2 {
             let paths = self
                 .file
                 .text()
@@ -227,7 +234,11 @@ impl Panel {
                 return;
             };
             self.snapshot.replace(snapshot);
-            "edit"
+            if self.mode.selected() == 3 {
+                "agent"
+            } else {
+                "edit"
+            }
         } else {
             "ask"
         };
@@ -319,7 +330,7 @@ pub(crate) fn show(host: &Window) {
         host: host.clone(),
         folder: folder.clone(),
         provider: gtk::DropDown::from_strings(&["GitHub Copilot", "Anthropic", "OpenAI"]),
-        mode: gtk::DropDown::from_strings(&["Ask", "Plan", "Edit"]),
+        mode: gtk::DropDown::from_strings(&["Ask", "Plan", "Edit", "Agent"]),
         model: gtk::Entry::builder()
             .placeholder_text("Model ID")
             .hexpand(true)
