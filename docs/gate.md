@@ -2171,11 +2171,14 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: brettbergin/drift/.github/actions/drift-check@v0.1.51
+      - uses: brettbergin/drift/.github/actions/drift-check@v0.1.77
 ```
 
-Put the release whose action you use where `0.1.51` is. Then make
-it required: Settings > Rules > Rulesets, a ruleset for the default
+The revision after @ picks the action. Use a revision with pin support,
+such as the one above. The action reports the checker's release in
+`version` and its source in `version-from` (`seal`, `latest` or `input`).
+
+Make the check required in Settings > Rules > Rulesets, a ruleset for the default
 branch, Require status checks to pass, and add `drift-check`.
 
 **Which drift-check runs** is the release the folder's seal records
@@ -2183,7 +2186,7 @@ branch, Require status checks to pass, and add `drift-check`.
 drift the owners sealed with and moves to another when an owner seals
 with it, in the pull request that carries the seal. Only a folder
 whose seal records none (one from before the pin, `--no-pin`, or no
-seal) gets the newest release. `version: 0.1.51` names one outright,
+seal) gets the newest release with a checker for the runner. `version: 0.1.77` names one outright,
 and a drift whose packs are not the seal's then refuses (exit 2);
 `version: latest` asks for the newest whatever the seal says.
 
@@ -2252,7 +2255,7 @@ Pinned owners, and SARIF in code scanning:
         env:
           OWNERS: ${{ secrets.DRIFT_OWNERS }}
         run: printf '%s\n' "$OWNERS" >"$RUNNER_TEMP/owners"
-      - uses: brettbergin/drift/.github/actions/drift-check@v0.1.51
+      - uses: brettbergin/drift/.github/actions/drift-check@v0.1.77
         with:
           owners: ${{ runner.temp }}/owners
           sarif-upload: true
@@ -2279,7 +2282,7 @@ Two commands after the download. `HEAD` is the commit to hold and
 ```sh
 # The release the seal records (The pin); name one where it records none.
 version=$(sed -n 's/^drift = "\(.*\)"$/\1/p' .drift/seal)
-version=${version:-0.1.51}
+version=${version:-0.1.77}
 name=drift-check-$version-linux-$(uname -m).tar.gz
 url=https://github.com/brettbergin/drift/releases/download/v$version
 curl -fsSLO "$url/$name"

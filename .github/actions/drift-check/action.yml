@@ -13,7 +13,7 @@
 #   - uses: actions/checkout@v5
 #     with:
 #       fetch-depth: 0
-#   - uses: brettbergin/drift/.github/actions/drift-check@v0.1.51
+#   - uses: brettbergin/drift/.github/actions/drift-check@v0.1.77
 #
 # The drift-check that runs is the release the folder's seal records
 # (drift = "..." in .drift/seal: docs/gate.md, The pin), so CI checks
