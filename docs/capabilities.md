@@ -68,7 +68,10 @@ are an error. A child may remove places or restrict an allowed file
 pattern to a function in it. Repeat inherited patterns exactly. Drift
 does not guess whether one arbitrary glob is a subset of another.
 Retain inherited sealed entries and any restriction on calls to
-unrecorded packages. Version 1 refuses weaker children.
+unrecorded packages. Only an explicitly overridable parent permits
+different places. See [review authority](gate.md#review-authority-for-a-capability)
+for delegated exceptions, signature thresholds and separate changes.
+The policy lookup lists explicit authorities along the chain.
 
 Where no rule applies, the command counts confirmed sites per local
 implementation. A unique leader is an advisory inference. A tie or

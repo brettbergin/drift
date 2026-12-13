@@ -4,6 +4,79 @@
 use crate::Requirement;
 use serde::{Deserialize, Serialize};
 
+/// Who may grant exceptions to a versioned capability rule.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Children must retain the parent restriction.
+    Mandatory,
+    /// Owners may let children name different implementations.
+    Overridable,
+    /// Delegates may amend this rule's allowed implementations.
+    Delegable,
+}
+
+fn one() -> usize {
+    1
+}
+
+/// Review constraints carried by the signed policy. The trusted base
+/// determines which keys can authorize a proposed revision.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Authority {
+    /// Default inheritance is mandatory when no authority is specified.
+    pub mode: Mode,
+    /// Number of distinct signing principals and keys.
+    #[serde(default = "one")]
+    pub approvals: usize,
+    /// Require policy changes to be submitted separately.
+    #[serde(default)]
+    pub separate: bool,
+    /// Exact named Ed25519 public keys, scoped to this rule.
+    #[serde(default)]
+    pub delegates: Vec<String>,
+}
+
+impl Authority {
+    pub(crate) fn validate(&self, scope: Option<&Scope>) -> Result<(), String> {
+        let Some(scope) = scope else {
+            return Err("authority requires a versioned capability rule".into());
+        };
+        if !(1..=32).contains(&self.approvals) {
+            return Err("authority approvals must be between 1 and 32".into());
+        }
+        if (self.mode == Mode::Delegable) == self.delegates.is_empty()
+            || (self.mode == Mode::Delegable && scope.root.is_empty())
+        {
+            return Err("only delegable module or directory rules name delegates".into());
+        }
+        let mut names = std::collections::BTreeSet::new();
+        let mut keys = std::collections::BTreeSet::new();
+        for entry in &self.delegates {
+            let words = entry.split_ascii_whitespace().collect::<Vec<_>>();
+            let [who, "ssh-ed25519", key] = words.as_slice() else {
+                return Err("a delegate needs an identity and an Ed25519 public key".into());
+            };
+            if entry.chars().any(char::is_control)
+                || !who
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"@._+-".contains(&b))
+                || !key.starts_with("AAAAC3NzaC1lZDI1NTE5AAAAI")
+                || key.len() != 68
+                || !key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"+/".contains(&b))
+                || !names.insert(*who)
+                || !keys.insert(*key)
+            {
+                return Err("invalid or duplicate delegate".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Order of authority for a policy carried by the repository.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
@@ -85,6 +158,12 @@ impl Scope {
                 .is_some_and(|rest| rest.starts_with('/'))
     }
 
+    /// Whether a rule at this scope governs a narrower scope.
+    #[must_use]
+    pub fn governs(&self, other: &Self) -> bool {
+        self.order() < other.order() && (self.root == other.root || self.contains(&other.root))
+    }
+
     fn order(&self) -> (Layer, usize) {
         (self.layer, self.root.len())
     }
@@ -124,7 +203,11 @@ pub(crate) fn validate(rules: &[Requirement]) -> Result<(), String> {
                         parent.only_in.iter().any(|allowed| allowed == file)
                     })
             };
-            if !child.only_in.iter().all(included)
+            let override_allowed = parent
+                .authority
+                .as_ref()
+                .is_some_and(|a| a.mode == Mode::Overridable);
+            if (!override_allowed && !child.only_in.iter().all(included))
                 || !parent.frozen.iter().all(|item| child.frozen.contains(item))
                 || (parent.no_unrecorded && !child.no_unrecorded)
                 || !parent

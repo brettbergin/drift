@@ -583,9 +583,18 @@ fn last_line(printed: &[u8]) -> String {
 ///
 /// When `ssh-keygen` cannot be run.
 pub fn signed_by(owners: &[u8], seal: &Seal) -> Result<Result<String, String>, String> {
+    verified(owners, &seal.signer, &seal.signature, &seal.message())
+}
+
+pub(crate) fn verified(
+    owners: &[u8],
+    signer: &str,
+    signature: &str,
+    message: &str,
+) -> Result<Result<String, String>, String> {
     let scratch = Private::new()?;
     let allowed = scratch.file("owners", owners)?;
-    let signature = scratch.file("seal.sig", format!("{}\n", seal.signature).as_bytes())?;
+    let signature = scratch.file("seal.sig", format!("{signature}\n").as_bytes())?;
     let (allowed, signature) = (allowed.to_string_lossy(), signature.to_string_lossy());
     let found = ssh_keygen(
         &["-Y", "find-principals", "-f", &allowed, "-s", &signature],
@@ -603,13 +612,13 @@ pub fn signed_by(owners: &[u8], seal: &Seal) -> Result<Result<String, String>, S
     }
     let who = principals
         .iter()
-        .find(|who| **who == seal.signer)
+        .find(|who| **who == signer)
         .unwrap_or(&principals[0]);
     let verified = ssh_keygen(
         &[
             "-Y", "verify", "-f", &allowed, "-I", who, "-n", NAMESPACE, "-s", &signature,
         ],
-        seal.message().as_bytes(),
+        message.as_bytes(),
     )?;
     if verified.status.success() {
         Ok(Ok(who.clone()))
@@ -643,6 +652,29 @@ impl History {
     #[must_use]
     pub fn top(&self) -> &Path {
         &self.top
+    }
+
+    fn mixed(&self, ask: &Ask<'_>, base: &str) -> Result<bool, String> {
+        let mut args = vec!["diff", "--name-only", "--no-renames", "-z"];
+        let tip;
+        match ask.tree {
+            Tree::Commit(rev) => {
+                tip = self.commit(rev).ok_or("cannot read candidate commit")?;
+                args.extend([base, &tip]);
+            }
+            Tree::Folder(root) if root != ask.folder => args.extend(["--cached", base]),
+            Tree::Folder(_) => args.push(base),
+        }
+        args.push("--");
+        let changed = self
+            .git
+            .run(&self.top, &args)
+            .map_err(|why| format!("cannot compare policy change: {why}"))?;
+        let allowed = [FLOW, ACCEPTED, OWNERS, LOCK, SEAL].map(|name| in_repo(ask.sub, name));
+        Ok(changed
+            .split(|b| *b == 0)
+            .filter(|name| !name.is_empty())
+            .any(|name| !allowed.iter().any(|p| p.as_bytes() == name)))
     }
 
     fn said(&self, args: &[&str]) -> Option<String> {
@@ -1237,7 +1269,41 @@ pub fn held(ask: &Ask<'_>) -> Result<Said, String> {
         }
     };
     let ground = ground(history.as_ref(), ask.sub, ask.anchor, ask.tip, ask.pin)?;
-    let verdict = judge(&files, &ground.trust, ground.before.as_deref())?;
+    let plan = crate::authority::plan(history.as_ref(), ask.sub, &ground, &files, None)?;
+    let trust = plan.as_ref().map(|p| Trust::Base(p.allowed.clone()));
+    let mut verdict = judge(
+        &files,
+        trust.as_ref().unwrap_or(&ground.trust),
+        ground.before.as_deref(),
+    )?;
+    if let Some(plan) = plan
+        && verdict.state == State::Sealed
+        && !plan.unchanged
+    {
+        let primary = Seal::parse(&String::from_utf8_lossy(
+            files.seal.as_deref().unwrap_or_default(),
+        ))?;
+        let counted =
+            crate::authority::approvals(&files).and_then(|rows| plan.verify(&primary, &rows));
+        let refusal = match counted {
+            Err(why) => Some(why),
+            Ok(count) if count < plan.required => Some(format!(
+                "this policy requires {} distinct approvals, found {count}",
+                plan.required
+            )),
+            _ if plan.separate
+                && let (Some(history), Some(base)) = (&history, &ground.base)
+                && history.mixed(ask, base)? =>
+            {
+                Some("policy and implementation changes require separate commits".to_string())
+            }
+            _ => None,
+        };
+        if let Some(why) = refusal {
+            verdict.state = State::NotOwner;
+            verdict.why = why;
+        }
+    }
     let mut said = Said {
         state: verdict.state,
         signer: verdict.signer,

@@ -51,6 +51,7 @@ with the change.
                        git's user.email); with --add-owner, who they are
   --add-owner FILE     add the public key in FILE as an owner, and seal
   --remove-owner NAME  take an owner out, and seal
+  --approve            add your signature to a pending policy seal
   --owners FILE        the owners that count, pinned from outside the
                        repository (or DRIFT_OWNERS), as for drift check
   --pin                seal again though nothing changed, to record this
@@ -345,6 +346,7 @@ impl Key {
 /// What was asked of `gate seal`.
 #[derive(Debug, Default)]
 struct SealOptions {
+    approve: bool,
     path: Option<PathBuf>,
     key: Option<PathBuf>,
     identity: Option<String>,
@@ -376,6 +378,7 @@ impl SealOptions {
             };
             match arg.as_str() {
                 "-h" | "--help" => options.help = true,
+                "--approve" => options.approve = true,
                 "--init" => options.init = true,
                 "--yes" | "-y" => options.yes = true,
                 "--status" => options.status = true,
@@ -399,6 +402,16 @@ impl SealOptions {
                     options.path = Some(path.into());
                 }
             }
+        }
+        if options.approve
+            && (options.init
+                || options.status
+                || options.add_owner.is_some()
+                || options.remove_owner.is_some()
+                || options.pin
+                || options.no_pin)
+        {
+            return Err("--approve adds one signature to an unchanged pending seal".into());
         }
         if options.init && (options.add_owner.is_some() || options.remove_owner.is_some()) {
             return Err("--init starts the owners; add or take out an owner after it".into());
@@ -647,7 +660,13 @@ fn seal_main(args: &[String]) -> Result<i32, String> {
             return Ok(EXIT_BLOCKED);
         }
     }
+    let required = ready.plan.as_ref().map_or(1, |p| p.required);
     let made = ready.finish()?;
+    if required > 1 {
+        println!(
+            "This policy requires {required} distinct approvals. Check the staged change and use drift gate seal --approve for each additional signer."
+        );
+    }
     println!(
         "drift gate seal: sealed by {} at {} (number {}).",
         made.signer, made.at, made.serial
@@ -666,6 +685,8 @@ fn seal_main(args: &[String]) -> Result<i32, String> {
 /// All that is settled before a seal is signed: the key, whose keys
 /// count, who signs, and what the seal is over.
 struct Ready {
+    plan: Option<crate::authority::Plan>,
+    approve: bool,
     folder: PathBuf,
     files: Files,
     key: Key,
@@ -728,7 +749,28 @@ fn prepare(
     }
 
     // Whose keys count: the signer is to be one of them.
-    let ground: Ground = seal::ground(history, sub, None, None, pin)?;
+    let mut ground: Ground = seal::ground(history, sub, None, None, pin)?;
+    let mut pin = if options.no_pin {
+        None
+    } else {
+        seal::Pin::here()
+    };
+    let plan = crate::authority::plan(
+        history,
+        sub,
+        &ground,
+        &files,
+        (!options.approve).then_some(&pin),
+    )?;
+    if let Some(plan) = &plan {
+        if matches!(ground.trust, Trust::FirstUse) {
+            return Err("establish owners in a separate commit before adding authority".into());
+        }
+        ground.trust = Trust::Base(plan.allowed.clone());
+    }
+    if options.approve && plan.as_ref().is_none_or(|p| p.unchanged || p.required < 2) {
+        return Err("there is no pending policy approval".into());
+    }
     let counted: Vec<Owner> = ground
         .trust
         .owners(&files)
@@ -746,11 +788,6 @@ fn prepare(
     let signer = signer.identity.clone();
 
     // The drift the seal is to record: this one, unless told not to.
-    let pin = if options.no_pin {
-        None
-    } else {
-        seal::Pin::here()
-    };
     if owners_new.is_none() {
         let verdict = seal::judge(&files, &ground.trust, ground.before.as_deref())?;
         // A seal that stands is made again only for its pin: one that
@@ -763,7 +800,12 @@ fn prepare(
             (None, Some(_)) => !options.pin,
             (None, None) => true,
         };
-        if verdict.state == State::Sealed && pin_stands {
+        if options.approve {
+            if verdict.state != State::Sealed {
+                return Err("the pending seal is stale or unauthorized".into());
+            }
+            pin = verdict.pin;
+        } else if verdict.state == State::Sealed && pin_stands {
             return Ok(Prepared::Already {
                 signer: verdict.signer.unwrap_or_else(|| "an owner".to_string()),
                 at: verdict.at.unwrap_or_else(|| "no time said".to_string()),
@@ -774,6 +816,8 @@ fn prepare(
     let last = seal::last_sealed(history, sub, &ground)?;
     let changes = seal::changes_since(last.as_ref().map(|(files, _, _)| files), &files);
     Ok(Prepared::Ready(Box::new(Ready {
+        plan,
+        approve: options.approve,
         folder: folder.to_path_buf(),
         files,
         key,
@@ -819,6 +863,42 @@ impl Ready {
 
     /// Signs and writes the seal, and the owners if they changed.
     fn finish(mut self) -> Result<Made, String> {
+        if self.approve {
+            let plan = self.plan.as_ref().ok_or("missing approval policy")?;
+            let raw = std::str::from_utf8(self.files.seal.as_deref().ok_or("missing seal")?)
+                .map_err(|_| "invalid seal")?;
+            let primary = Seal::parse(raw)?;
+            let mut approvals = crate::authority::approvals(&self.files)?;
+            if plan.verify(&primary, &approvals)? >= plan.required {
+                return Err("all required approvals are present".into());
+            }
+            if primary.signer == self.signer || approvals.iter().any(|a| a.signer == self.signer) {
+                return Err("duplicate signing identity".into());
+            }
+            let signature = self.key.sign(&plan.message(&primary, &self.signer))?;
+            let entry = crate::authority::Approval {
+                signer: self.signer.clone(),
+                signature,
+            };
+            let append = toml::to_string(&entry).map_err(|e| e.to_string())?;
+            approvals.push(entry);
+            plan.verify(&primary, &approvals)?;
+            if Files::in_folder(&self.folder)? != self.files {
+                return Err("the pending seal changed during review".into());
+            }
+            fs::write(
+                self.folder.join(SEAL),
+                format!("{raw}\n[[approval]]\n{append}"),
+            )
+            .map_err(|why| format!("{SEAL}: {why}"))?;
+            return Ok(Made {
+                warning: self.plain_key(),
+                signer: self.signer,
+                at: seal::now(),
+                serial: primary.serial,
+                owners_written: false,
+            });
+        }
         let number = |seal: Option<&[u8]>| {
             seal.and_then(|seal| Seal::parse(&String::from_utf8_lossy(seal)).ok())
                 .map_or(0, |seal| seal.serial)
@@ -828,6 +908,9 @@ impl Ready {
         let mut made =
             Seal::over(&self.files, serial, &self.signer, &seal::now()).pinned(self.pin.take());
         made.signature = self.key.sign(&made.message())?;
+        if let Some(plan) = &self.plan {
+            plan.verify(&made, &[])?;
+        }
         self.files.seal = Some(made.written().into_bytes());
         // Not written unless it would count: a seal that does not verify
         // is worse than none, for it looks like one.
