@@ -48,10 +48,10 @@ public enum Assertions {
         /// What the chooser calls it.
         public var title: String {
             switch self {
-            case .through: "Paths pass a mark"
-            case .everyWrite: "Every write goes through"
-            case .onlyHere: "Only here"
-            case .noPath: "No path"
+            case .through: "Must pass through"
+            case .everyWrite: "Every write passes through"
+            case .onlyHere: "Only allowed here"
+            case .noPath: "Must never reach"
             }
         }
 
@@ -61,7 +61,7 @@ public enum Assertions {
             case .through: "Every path, by calls, from these sources to these sinks passes the mark on the way."
             case .everyWrite: "Every call of these sinks, whatever reaches it, is handed what the mark made."
             case .onlyHere:
-                "Calls of this are made only in the places listed. A call anywhere else breaks it, the moment it is written."
+                "Calls of this are made only in the places listed. A call anywhere else violates it, the moment it is written."
             case .noPath: "No path, by calls, leads from these sources to these sinks."
             }
         }
@@ -150,11 +150,11 @@ public enum Assertions {
         /// What the row says after the sentence: "2 broken  ·  1 not
         /// sure  ·  3 accepted", "Holds", "Not checked yet".
         public var said: String {
-            if !unknown.isEmpty { return "It can never be broken: \(unknown.joined(separator: "; "))" }
+            if !unknown.isEmpty { return "It can never be violated: \(unknown.joined(separator: "; "))" }
             if !checked { return "Not checked yet" }
-            var parts = [broken == 0 ? "Holds" : "\(broken) broken"]
+            var parts = [broken == 0 ? "Holds" : "\(broken) violated"]
             if unsure > 0 { parts.append("\(unsure) not sure") }
-            if accepted > 0 { parts.append("\(accepted) accepted") }
+            if accepted > 0 { parts.append("\(accepted) allowed") }
             return parts.joined(separator: dot)
         }
 
@@ -248,7 +248,7 @@ public enum Assertions {
             let detail = switch state {
             case .broken: shown
             case .notSure: "\(shown)\(dot)not sure: it does not block"
-            case .accepted: "\(shown)\(dot)accepted"
+            case .accepted: "\(shown)\(dot)allowed"
             }
             return BreakRow(
                 title: title, detail: detail, file: broken.file, at: broken.at, fingerprint: fingerprint, state: state,
@@ -263,7 +263,7 @@ public enum Assertions {
     /// there are, and how many breaks drift is sure of.
     public static func sideCount(_ config: FlowConfig, checked: ArchRules.Progress?) -> String {
         let broken = checked?.requirements.reduce(0) { $0 + $1.broken } ?? 0
-        return broken > 0 ? "\(config.requirements.count) \u{b7} \(broken) broken" : "\(config.requirements.count)"
+        return broken > 0 ? "\(config.requirements.count) \u{b7} \(broken) violated" : "\(config.requirements.count)"
     }
 
     // MARK: The form
@@ -421,7 +421,7 @@ public enum Assertions {
             if name.isEmpty {
                 problems.append("Give it a name")
             } else if name != was, config.requirements.contains(where: { $0.name == name }) {
-                problems.append("Another assertion is called \"\(name)\"")
+                problems.append("Another rule is called \"\(name)\"")
             }
             switch kind {
             case .onlyHere:
@@ -632,9 +632,9 @@ public enum Assertions {
         public var said: String {
             let places = onlyIn.isEmpty ? "no place named" : onlyIn.joined(separator: ", ")
             let change = byCapability
-                ? "It is held in Capabilities: change it there."
-                : "Choose Again takes the assertion out, and its ways are offered again."
-            return "The one way is chosen: only in \(places) (\(requirement)). \(change)"
+                ? "It is enforced in Capabilities: change it there."
+                : "Choose Again takes the rule out, and its ways are offered again."
+            return "The standard way is chosen: only in \(places) (\(requirement)). \(change)"
         }
 
         /// Whether `way` is one of the places chosen.
@@ -644,7 +644,7 @@ public enum Assertions {
     }
 
     /// What a way that is the chosen one says in place of its button.
-    public static let theOneWay = "The one way"
+    public static let theOneWay = "The standard way"
 
     /// The way already chosen for `family`, by the folder's
     /// `requirements`: an Only Here over its calls, or one over the
@@ -688,7 +688,7 @@ public enum Assertions {
         /// What is said over the families: how it is getting on, or what
         /// it found.
         public var said: String {
-            if cancelled { return "The census was called off." }
+            if cancelled { return "The scan was stopped." }
             if !done {
                 // What it is doing is the engine's to say (`phase`): every
                 // file read is not yet the end of it.
@@ -756,7 +756,7 @@ public enum Assertions {
 
         /// The assertion's name.
         public var name: String {
-            requirement["name"]?.string ?? "The assertion"
+            requirement["name"]?.string ?? "The rule"
         }
 
         /// What to show before writing it.
@@ -764,19 +764,19 @@ public enum Assertions {
             let onlyIn = (requirement["only_in"]?.array ?? []).compactMap(\.string)
             let calls = requirement["calls"]?.string ?? kind
             var body = sentence(from: "", to: "", through: nil, byValue: false, calls: calls, onlyIn: onlyIn) + "."
-            if let mark, !mark.isNull { body += " The function is marked as the sanctioned way." }
+            if let mark, !mark.isNull { body += " The function is marked as the standard way." }
             if !already.isEmpty {
-                body += " This folder already has an assertion about the same calls: \(already.joined(separator: ", "))."
+                body += " This folder already has a rule about the same calls: \(already.joined(separator: ", "))."
             }
             if let problem { body += " It cannot be written: \(problem)" }
             let n = breaks.count
             let debt = n == 0
-                ? "Nothing breaks it today."
-                : "\(n == 1 ? "1 call breaks it" : "\(n) calls break it") today. \(n == 1 ? "It is" : "They are") accepted as debt in .drift/accepted.toml, so the gate blocks only what is new:"
+                ? "Nothing violates it today."
+                : "\(n == 1 ? "1 call violates it" : "\(n) calls violate it") today. \(n == 1 ? "It is allowed as an exception" : "They are allowed as exceptions") in .drift/accepted.toml, so the commit check blocks only what is new:"
             return Confirm(
                 heading: name, body: body, written: written, debt: debt, breaks: breaks.map(\.line),
                 parts: breaks.map { ConfirmBreak(what: $0.what, place: $0.place, line: $0.line) },
-                canWrite: problem == nil && !edits.isEmpty, button: n == 0 ? "Write" : "Write and Accept \(n)"
+                canWrite: problem == nil && !edits.isEmpty, button: n == 0 ? "Write" : "Write and Allow \(n)"
             )
         }
 
@@ -794,7 +794,7 @@ public enum Assertions {
 
     /// Why a break that was there when its assertion was made is
     /// accepted.
-    public static let whyBefore = "there before the assertion"
+    public static let whyBefore = "there before the rule"
 
     /// What is shown before a proposal is written, for the person to
     /// confirm.
@@ -849,20 +849,20 @@ public enum Assertions {
     /// What is said once `flow.accept` has answered.
     public static func acceptedSaid(written: Int, waitsForSeal: Bool) -> String {
         var said = switch written {
-        case 0: "Accepted already: nothing was written"
-        case 1: "1 break accepted in .drift/accepted.toml"
-        default: "\(written) breaks accepted in .drift/accepted.toml"
+        case 0: "Allowed already: nothing was written"
+        case 1: "1 violation allowed in .drift/accepted.toml"
+        default: "\(written) violations allowed in .drift/accepted.toml"
         }
-        if waitsForSeal, written > 0 { said += ". It waits for a seal: Approve in the Flow Console, or drift gate seal" }
+        if waitsForSeal, written > 0 { said += ". It waits for sign-off: Sign Off in the Flow Console, or drift gate seal" }
         return said
     }
 
     /// What is said once `flow.unaccept` has answered.
     public static func unacceptedSaid(removed: [String], waitsForSeal: Bool) -> String {
-        if removed.isEmpty { return "It was not accepted: nothing was removed" }
+        if removed.isEmpty { return "It was not an allowed exception: nothing was removed" }
         return waitsForSeal
-            ? "The break is no longer accepted. This waits for a seal"
-            : "The break is no longer accepted: the gate holds it again"
+            ? "The violation is no longer allowed. This waits for sign-off"
+            : "The violation is no longer allowed: the commit check blocks it again"
     }
 
     // MARK: Make This the Sanctioned Way
@@ -1040,7 +1040,7 @@ public enum Assertions {
                 }
             }
             guard let fingerprint = try string("fingerprint"), !fingerprint.isEmpty else {
-                throw Unreadable(description: "line \(table.line): an accepted break has no fingerprint")
+                throw Unreadable(description: "line \(table.line): an allowed exception has no fingerprint")
             }
             return AcceptedEntry(
                 fingerprint: fingerprint, requirement: try string("requirement"), by: try string("by"),
@@ -1109,7 +1109,7 @@ public enum Assertions {
             let title = switch (place, requirement) {
             case let (place?, requirement?): "\(place)\(dot)\(requirement)"
             case let (one?, nil), let (nil, one?): one
-            case (nil, nil): "Break \(entry.fingerprint)"
+            case (nil, nil): "Violation \(entry.fingerprint)"
             }
             var detail = switch (entry.by, entry.at) {
             case let (by?, at?): "\(by), \(day(at))"
@@ -1122,7 +1122,7 @@ public enum Assertions {
             } else {
                 detail += ": no reason given"
             }
-            if current == false { detail += "\(dot)no longer broken" }
+            if current == false { detail += "\(dot)no longer violated" }
             let jump = found.map { Jump(file: $0.file, line: $0.at.line, column: $0.at.column) } ?? entry.place.flatMap(parseWhere)
             return AcceptedRow(fingerprint: entry.fingerprint, title: title, detail: detail, current: current, jump: jump)
         }
@@ -1180,8 +1180,8 @@ public enum Assertions {
         public var line: String {
             let came = switch checked {
             case nil: ""
-            case 1?: "  (checked now: it breaks an assertion, or its assertions are not sealed)"
-            case _?: "  (checked now: its assertions could not be read)"
+            case 1?: "  (checked now: it violates a rule, or its rules are not signed off)"
+            case _?: "  (checked now: its rules could not be read)"
             }
             return "\(commit.prefix(12))  \(subject)\(came)"
         }
@@ -1322,17 +1322,17 @@ public enum Assertions {
         public func strip() -> GateStrip {
             let status: GateStatus
             switch self {
-            case .unknown: return GateStrip(title: "Reading how the gate stands", lines: [])
+            case .unknown: return GateStrip(title: "Reading how the commit check stands", lines: [])
             case .noRepository:
-                let said = "The gate holds commits, so it needs one. Assertions are still checked as you type."
+                let said = "The commit check runs on commits, so it needs one. Rules are still checked as you type."
                 return GateStrip(title: "This folder is not in a git repository", lines: [said], summary: said, tone: .info)
             case let .failed(why):
-                return GateStrip(title: "How the gate stands could not be read", lines: [why], summary: why, tone: .attention)
+                return GateStrip(title: "How the commit check stands could not be read", lines: [why], summary: why, tone: .attention)
             case let .status(said): status = said
             }
             guard status.installed != nil else {
-                let said = "Nothing holds a commit here. Install sets three git hooks (\(hooks)) that refuse a commit that newly breaks an assertion, whatever makes it."
-                return GateStrip(title: "The gate is not installed", lines: [said], install: "Install", summary: said, tone: .attention)
+                let said = "Nothing checks a commit here. Turn On Commit Check sets three git hooks (\(hooks)) that refuse a commit that newly violates a rule, whatever makes it."
+                return GateStrip(title: "The commit check is off", lines: [said], install: "Turn On Commit Check", summary: said, tone: .attention)
             }
             let unchecked = status.unchecked.map(\.line)
             let on = status.branch ?? "what is checked out"
@@ -1351,12 +1351,12 @@ public enum Assertions {
                     lines.append("\(hook.name): \(wrong)")
                 }
                 if status.hooksPath.away {
-                    lines.append("core.hooksPath points git at \(status.hooksDir), not where the gate was installed: git does not run its hooks.")
+                    lines.append("core.hooksPath points git at \(status.hooksDir), not where the commit check put its hooks: git does not run its hooks.")
                 }
-                let held = "Commits are not held until it is put back."
+                let held = "Commits are not checked until it is put back."
                 lines.append(held)
                 return GateStrip(
-                    title: "The gate is NOT in place", lines: lines, install: "Put It Back in Place", uninstall: true, unchecked: unchecked,
+                    title: "The commit check is NOT in place", lines: lines, install: "Put It Back in Place", uninstall: true, unchecked: unchecked,
                     summary: held, tone: .attention
                 )
             }
@@ -1365,13 +1365,13 @@ public enum Assertions {
             if unchecked.isEmpty {
                 let every = "Every commit of \(on) made since was checked."
                 return GateStrip(
-                    title: "The gate is installed", lines: [said, every] + status.packagesSaid,
+                    title: "The commit check is on", lines: [said, every] + status.packagesSaid,
                     ok: true, uninstall: true, summary: every, notices: notices, tone: .good
                 )
             }
-            let never = "Never checked on \(on): made round the gate, or brought in from elsewhere."
+            let never = "Never checked on \(on): made around the commit check, or brought in from elsewhere."
             return GateStrip(
-                title: "The gate is installed, and \(count(unchecked.count, "commit", "commits")) went round it",
+                title: "The commit check is on, and \(count(unchecked.count, "commit", "commits")) went around it",
                 lines: [said, never] + status.packagesSaid,
                 uninstall: true, unchecked: unchecked, check: status.unchecked.contains { $0.checked == nil },
                 summary: never, notices: notices, tone: .attention
@@ -1485,17 +1485,17 @@ public enum Assertions {
         public func strip() -> SealStrip {
             let status: SealStatus
             switch self {
-            case .unknown: return SealStrip(title: "Reading how the seal stands", lines: [], ok: true)
+            case .unknown: return SealStrip(title: "Reading how the sign-off stands", lines: [], ok: true)
             case let .failed(why):
                 return SealStrip(
-                    title: "How the seal stands could not be read", lines: [SealLine(text: why)], ok: false, summary: why, tone: .attention
+                    title: "How the sign-off stands could not be read", lines: [SealLine(text: why)], ok: false, summary: why, tone: .attention
                 )
             case let .status(said): status = said
             }
             switch status.state {
             case "none":
-                let said = "Whoever can change .drift/flow.toml or .drift/accepted.toml can open the gate. Start sealing, and a change to them counts only once you have signed it with your SSH key."
-                return SealStrip(title: "Not sealed", lines: [SealLine(text: said)], ok: true, start: true, summary: said, tone: .info)
+                let said = "Whoever can change .drift/flow.toml or .drift/accepted.toml can get around the commit check. Start signing off, and a change to them counts only once you have signed it with your SSH key."
+                return SealStrip(title: "Not signed off", lines: [SealLine(text: said)], ok: true, start: true, summary: said, tone: .info)
             case "sealed":
                 var lines: [SealLine] = []
                 if status.firstUse {
@@ -1503,23 +1503,23 @@ public enum Assertions {
                 }
                 if status.pinned { lines.append(SealLine(text: "The owners that count are the pinned ones.")) }
                 return SealStrip(
-                    title: "Sealed by \(status.signer ?? "an owner") at \(status.at ?? "no time said")", lines: lines, ok: true, tone: .good
+                    title: "Signed off by \(status.signer ?? "an owner") at \(status.at ?? "no time said")", lines: lines, ok: true, tone: .good
                 )
             case let state:
                 let title = switch state {
-                case "stale": "CHANGED SINCE SEAL"
-                case "unsealed": "NOT SEALED YET"
-                default: "SEALED BY NO OWNER"
+                case "stale": "CHANGED SINCE SIGN-OFF"
+                case "unsealed": "NOT SIGNED OFF YET"
+                default: "SIGNED OFF BY NO OWNER"
                 }
                 var lines: [SealLine] = []
                 if let why = status.why, !why.isEmpty {
                     lines.append(SealLine(text: why.prefix(1).uppercased() + why.dropFirst() + "."))
                 }
-                lines.append(SealLine(text: status.since.map { "What changed since the last seal by an owner (\($0.signer), \($0.at)):" }
-                    ?? "No seal by an owner is in the history before this, so all of it is new:"))
+                lines.append(SealLine(text: status.since.map { "What changed since the last sign-off by an owner (\($0.signer), \($0.at)):" }
+                    ?? "No sign-off by an owner is in the history before this, so all of it is new:"))
                 // What makes the gate hold less is read first.
                 let changes = status.changes.filter { $0.effect == "weaker" } + status.changes.filter { $0.effect != "weaker" }
-                if changes.isEmpty { lines.append(SealLine(text: "Nothing in the three files: only the seal itself.")) }
+                if changes.isEmpty { lines.append(SealLine(text: "Nothing in the three files: only the sign-off itself.")) }
                 for change in changes.prefix(changesShown) {
                     let effect = switch change.effect {
                     case "weaker": " (weaker)"
@@ -1531,9 +1531,9 @@ public enum Assertions {
                 if let more = moreChanges(changes.count) { lines.append(SealLine(text: more)) }
                 let weaker = changes.count { $0.effect == "weaker" }
                 if weaker > 0 {
-                    lines.append(SealLine(text: "\(weaker == 1 ? "1 of these makes" : "\(weaker) of these make") the gate hold less."))
+                    lines.append(SealLine(text: "\(weaker == 1 ? "1 of these makes" : "\(weaker) of these make") the commit check weaker."))
                 }
-                let waits = "This waits for a seal: until an owner approves it, the gate refuses every commit."
+                let waits = "This waits for sign-off: until an owner signs it off, the commit check refuses every commit."
                 lines.append(SealLine(text: waits))
                 return SealStrip(title: title, lines: lines, ok: false, approve: true, summary: waits, tone: .attention)
             }
@@ -1566,7 +1566,7 @@ public enum Assertions {
 
     /// What is said when there is no program to install the gate with.
     public static let noGateProgram =
-        "drift-check, the program the gate's hooks run, was not found in drift.app, and the drift command is not installed. Install drift again (make install, or Homebrew), then install the gate."
+        "drift-check, the program the commit check's hooks run, was not found in drift.app, and the drift command is not installed. Install drift again (make install, or Homebrew), then turn on the commit check."
 
     /// The program Install names in the gate's hooks. The hooks must
     /// keep working as drift updates itself, so the first of:
@@ -1596,7 +1596,7 @@ public enum Assertions {
         guard resolve(helper) != nil else { return GateProgram(path: nil, said: noGateProgram) }
         return GateProgram(
             path: helper,
-            said: "The gate's hooks run \(helper): they keep working as drift updates itself, and stop if the app is moved or deleted. Install the drift command (make install, or Homebrew) and install the gate again to have them run that."
+            said: "The commit check's hooks run \(helper): they keep working as drift updates itself, and stop if the app is moved or deleted. Install the drift command (make install, or Homebrew) and turn the commit check on again to have them run that."
         )
     }
 }

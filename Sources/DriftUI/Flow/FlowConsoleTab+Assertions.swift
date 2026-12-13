@@ -64,7 +64,7 @@ extension FlowConsoleTab {
             action: #selector(SettingsAction.fire(_:))
         )
         control.selectedSegment = all.firstIndex(of: pane) ?? 0
-        control.setAccessibilityLabel("Parts of the Assertions page")
+        control.setAccessibilityLabel("Parts of the Rules page")
         register(control, "requirements.panes")
         return control
     }
@@ -83,11 +83,11 @@ extension FlowConsoleTab {
     /// once it is asked for.
     private func assertionsPane(_ config: FlowConfig) -> [NSView] {
         var views: [NSView] = []
-        let add = button("Add an Assertion", "requirements.add") { [weak self] in self?.openForm("new", Assertions.Draft()) }
+        let add = button("Add a Rule", "requirements.add") { [weak self] in self?.openForm("new", Assertions.Draft()) }
         if config.requirements.isEmpty, formKey == nil {
             let stand = Assertions.summary([], checked: nil)
             views.append(card {
-                let find = button("Find the Ways", "census.take") { [weak self] in
+                let find = button("Standardize", "census.take") { [weak self] in
                     self?.pane = .ways
                     self?.takeCensus()
                 }
@@ -180,7 +180,7 @@ extension FlowConsoleTab {
         }
         guard open else { return views }
         if requirement.capability != nil {
-            let held = small("Held over a capability: chosen, added to, and let go of under Capabilities")
+            let held = small("Enforced over a capability: chosen, added to, and let go of under Capabilities")
             register(held, "\(key).held")
             views.append(held)
         }
@@ -200,7 +200,7 @@ extension FlowConsoleTab {
             register(go, "\(key).break.\(number)")
             var parts: [NSView] = [go]
             if let accept = broken.accept {
-                let accepts = button("Accept...", "\(key).break.\(number).accept") { [weak self] in
+                let accepts = button("Allow...", "\(key).break.\(number).accept") { [weak self] in
                     self?.accept(accept, said: "\(broken.detail): \(broken.title)")
                 }
                 accepts.controlSize = .small
@@ -209,7 +209,7 @@ extension FlowConsoleTab {
             views.append(row(parts))
         }
         if rows.count > Assertions.breaksShown {
-            let more = small("and \(rows.count - Assertions.breaksShown) more: Flow > Check Assertions lists every one")
+            let more = small("and \(rows.count - Assertions.breaksShown) more: Flow > Check Rules lists every one")
             register(more, "\(key).more")
             views.append(more)
         }
@@ -314,7 +314,7 @@ extension FlowConsoleTab {
             return [row([label(""), box]), row([label(""), smallWrapping(about, width: contentWidth - 190)])]
         }
 
-        var views: [NSView] = [heading(was == nil ? "New Assertion" : "Edit \(was ?? "")", size: 14)]
+        var views: [NSView] = [heading(was == nil ? "New Rule" : "Edit \(was ?? "")", size: 14)]
         views.append(row([label("Name"), field(draft.name, "name", width: 320) { $0.name = $1 }]))
         let kinds = NSPopUpButton(frame: .zero, pullsDown: false)
         kinds.addItems(withTitles: Assertions.Kind.allCases.map(\.title))
@@ -376,7 +376,7 @@ extension FlowConsoleTab {
             views.append(row([label(draft.onlyIn.isEmpty ? "Only in" : ""), entry, addFile]))
         }
         views.append(row([
-            label("Say where it is broken"),
+            label("Say where it is violated"),
             field(draft.message, "message", width: 320, hint: "Optional: what to use instead") { $0.message = $1 },
         ]))
         let reads = wrapping(draft.sentence)
@@ -397,7 +397,7 @@ extension FlowConsoleTab {
             buttons.append(remove)
         }
         if draft.kind == .onlyHere {
-            let preview = button("What Would This Break?", "requirement.form.preview") { [weak self] in self?.previewDraft() }
+            let preview = button("What Would This Violate?", "requirement.form.preview") { [weak self] in self?.previewDraft() }
             preview.isEnabled = !(census?.working ?? false)
             buttons.append(preview)
         }
@@ -415,7 +415,7 @@ extension FlowConsoleTab {
 
     /// What a change to the assertions adds, where the folder seals.
     private var waitsSaid: String {
-        seal.seals ? ". This waits for a seal" : ""
+        seal.seals ? ". This waits for sign-off" : ""
     }
 
     func saveDraft() {
@@ -465,7 +465,7 @@ extension FlowConsoleTab {
             return
         }
         let key = formKey
-        withCensus(saying: "Taking a census to see what it would break") { [weak self] census in
+        withCensus(saying: "Scanning to see what it would violate") { [weak self] census in
             guard let self, formKey == key else { return }
             do {
                 preview = .success(try workspace.propose(census: census, kind: calls, places: places))
@@ -480,22 +480,22 @@ extension FlowConsoleTab {
         guard let preview else { return [] }
         switch preview {
         case let .failure(error):
-            let said = wrapping("What it would break: \(error)")
+            let said = wrapping("What it would violate: \(error)")
             said.textColor = .systemOrange
             register(said, "requirement.form.preview.said")
             return [said]
         case let .success(proposal):
             if let problem = proposal.problem {
-                let said = wrapping("What it would break: \(problem)")
+                let said = wrapping("What it would violate: \(problem)")
                 said.textColor = .systemOrange
                 register(said, "requirement.form.preview.said")
                 return [said]
             }
             let n = proposal.breaks.count
-            let said = label("What it would break: " + (n == 0
+            let said = label("What it would violate: " + (n == 0
                     ? "Nothing today: every call is inside the places (\(proposal.allowed) of them)"
-                    : n == 1 ? "1 call today, which you can accept as debt once it is saved"
-                    : "\(n) calls today, which you can accept as debt once it is saved"))
+                    : n == 1 ? "1 call today, which you can allow as an exception once it is saved"
+                    : "\(n) calls today, which you can allow as an exception once it is saved"))
             register(said, "requirement.form.preview.said")
             var views: [NSView] = [said]
             for (index, broken) in proposal.breaks.prefix(Assertions.breaksShown).enumerated() {
@@ -524,17 +524,17 @@ extension FlowConsoleTab {
     }
 
     func accept(_ broken: Assertions.AcceptBreak, said: String) {
-        let body = "\(said)\n\nAn accepted break never blocks a commit. It is written to .drift/accepted.toml with your name and the reason, for whoever reads it next. Why is it accepted?"
+        let body = "\(said)\n\nAn allowed exception never blocks a commit. It is written to .drift/accepted.toml with your name and the reason, for whoever reads it next. Why is it allowed?"
         guard let why = askReason(body) else { return }
         guard !why.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            say("Not accepted: a break is accepted with a reason")
+            say("Not allowed: a violation is allowed with a reason")
             return
         }
         do {
             let answer = try workspace.accept([broken], why: why, by: who)
             message = Assertions.acceptedSaid(written: answer.written ?? 0, waitsForSeal: answer.waitsForSeal)
         } catch {
-            tell("Not accepted", "\(error)")
+            tell("Not allowed", "\(error)")
             return
         }
         reload()
@@ -572,20 +572,20 @@ extension FlowConsoleTab {
 
     private func acceptedViews(_ text: String?, checked: ArchRules.Progress?) -> [NSView] {
         let about = note(
-            "Breaks someone said are known, in .drift/accepted.toml: debt to pay down. An accepted break never blocks. "
-                + "Remove one and the gate holds it again."
+            "Violations someone said are known, in .drift/accepted.toml: exceptions to fix over time. An allowed exception never blocks. "
+                + "Remove one and the commit check blocks it again."
         )
         let entries: [Assertions.AcceptedEntry]
         do {
             entries = try Assertions.readAccepted(text ?? "")
         } catch {
-            let said = wrapping(".drift/accepted.toml cannot be read: \(error). Until it is fixed by hand, nothing is accepted.")
+            let said = wrapping(".drift/accepted.toml cannot be read: \(error). Until it is fixed by hand, nothing is allowed.")
             said.textColor = .systemOrange
             register(said, "accepted.problem")
             return [about, said]
         }
         guard !entries.isEmpty else {
-            let none = note("Nothing is accepted: every break blocks.")
+            let none = note("Nothing is allowed: every violation blocks.")
             register(none, "accepted.none")
             return [about, none]
         }
@@ -678,7 +678,7 @@ extension FlowConsoleTab {
             census = Assertions.Census(phase: "reading")
         } catch {
             censusID = nil
-            say("The census could not be taken: \(error)")
+            say("The scan could not be run: \(error)")
             return
         }
         waysAsked = [:]
@@ -757,16 +757,16 @@ extension FlowConsoleTab {
                 register(line, "census.problem.\(index)")
                 views.append(line)
             }
-            let again = button("Find Them Again", "census.take") { [weak self] in self?.takeCensus() }
+            let again = button("Scan Again", "census.take") { [weak self] in self?.takeCensus() }
             again.controlSize = .small
             views.append(again)
         } else {
             views.append(note(working
                 ? "How this folder does each thing today."
-                : "How does this folder do each thing today? A census lists every place it encrypts, hashes a password, "
-                + "opens a connection, and the rest. Choose the one way, and what is there already is accepted as "
-                + "debt, so the gate blocks only what is new."))
-            let take = button("Find the Ways", "census.take") { [weak self] in self?.takeCensus() }
+                : "How does this folder do each thing today? A scan lists every place it encrypts, hashes a password, "
+                + "opens a connection, and the rest. Choose the standard way, and what is there already is allowed as "
+                + "exceptions, so the commit check blocks only what is new."))
+            let take = button("Standardize", "census.take") { [weak self] in self?.takeCensus() }
             take.isEnabled = !working
             take.keyEquivalent = working ? "" : "\r"
             if !working { primary(take) }
@@ -842,7 +842,7 @@ extension FlowConsoleTab {
                         beside = [icon(.good), isOne]
                     }
                 } else {
-                    let choose = button("Make This the One Way", "\(key).way.\(index).choose") { [weak self] in
+                    let choose = button("Make This the Standard", "\(key).way.\(index).choose") { [weak self] in
                         self?.makeOneWay(kind: family.kind, places: [way.place])
                     }
                     choose.controlSize = .small
@@ -871,7 +871,7 @@ extension FlowConsoleTab {
     /// would break, and on the person's word writes it and accepts what
     /// breaks it today as debt.
     func makeOneWay(kind: String, places: [String]) {
-        withCensus(saying: "Taking a census to see what it would break") { [weak self] census in
+        withCensus(saying: "Scanning to see what it would violate") { [weak self] census in
             self?.propose(census: census, kind: kind, places: places)
         }
     }
@@ -881,7 +881,7 @@ extension FlowConsoleTab {
         do {
             proposal = try workspace.propose(census: census, kind: kind, places: places)
         } catch {
-            tell("It cannot be made the one way", "\(error)")
+            tell("It cannot be made the standard way", "\(error)")
             return
         }
         let confirm = proposal.confirm()
@@ -899,7 +899,7 @@ extension FlowConsoleTab {
                 let answer = try workspace.accept(accepts, why: Assertions.whyBefore, by: who)
                 said += ". " + Assertions.acceptedSaid(written: answer.written ?? 0, waitsForSeal: answer.waitsForSeal)
             } catch {
-                tell("The assertion is written, and its breaks were not accepted", "\(error)")
+                tell("The rule is written, and its violations were not allowed", "\(error)")
             }
         }
         message = said
@@ -916,7 +916,7 @@ extension FlowConsoleTab {
     /// it: a family it calls, as Make This the One Way does, or a mark
     /// of the person's words and the form to finish.
     public func sanction(file: String, function: Assertions.Function) {
-        withCensus(saying: "Looking at what \(function.last) calls, to ask what it is the one way to do") { [weak self] _ in
+        withCensus(saying: "Looking at what \(function.last) calls, to ask what it is the standard way to do") { [weak self] _ in
             self?.askWhatItIs(file: file, function: function)
         }
     }
@@ -925,9 +925,9 @@ extension FlowConsoleTab {
         guard let census else { return }
         let offered = Assertions.sanctions(census, file: file, function: function)
         let body = offered.isEmpty
-            ? "What is it the one way to do? It calls nothing the packs know as a family, so say it in your own words. The function is marked, and you say what must go through it."
-            : "What is it the one way to do? Choose what it calls, and calls of that anywhere else will break the assertion; or say it in your own words."
-        guard let answer = askSanction("Make \(function.last) the Sanctioned Way", body, offered.map(\.title)) else { return }
+            ? "What is it the standard way to do? It calls nothing the packs know as a family, so say it in your own words. The function is marked, and you say what must go through it."
+            : "What is it the standard way to do? Choose what it calls, and calls of that anywhere else will violate the rule; or say it in your own words."
+        guard let answer = askSanction("Make \(function.last) the Standard Way", body, offered.map(\.title)) else { return }
         switch answer {
         case let .family(index) where offered.indices.contains(index):
             makeOneWay(kind: offered[index].kind, places: [offered[index].place])
@@ -935,7 +935,7 @@ extension FlowConsoleTab {
             return
         case let .words(words):
             guard let own = Assertions.ownWords(file: file, function: function, words: words) else {
-                say("Not marked: say in a word or two what it is the one way to do")
+                say("Not marked: say in a word or two what it is the standard way to do")
                 return
             }
             do {
@@ -977,7 +977,7 @@ extension FlowConsoleTab {
                 return button
             }
             var sealButtons: [NSView] = []
-            if sealed.approve { sealButtons.append(action("Approve", "seal.approve", first: true) { [weak self] in self?.sealNow(starting: false) }) }
+            if sealed.approve { sealButtons.append(action("Sign Off", "seal.approve", first: true) { [weak self] in self?.sealNow(starting: false) }) }
             var gateButtons: [NSView] = []
             if let install = strip.install {
                 gateButtons.append(action(install, "gate.install", first: true) { [weak self] in self?.installGate() })
@@ -986,9 +986,9 @@ extension FlowConsoleTab {
                 gateButtons.append(action("Check Them Now", "gate.check", first: true) { [weak self] in self?.checkRound() })
             }
             if strip.uninstall {
-                gateButtons.append(action("Uninstall", "gate.uninstall") { [weak self] in self?.uninstallGate() })
+                gateButtons.append(action("Turn Off Commit Check", "gate.uninstall") { [weak self] in self?.uninstallGate() })
             }
-            if sealed.start { sealButtons.append(action("Start Sealing", "seal.start") { [weak self] in self?.sealNow(starting: true) }) }
+            if sealed.start { sealButtons.append(action("Start Signing Off", "seal.start") { [weak self] in self?.sealNow(starting: true) }) }
 
             var views: [NSView] = []
             let width = contentWidth - 250
@@ -1039,7 +1039,7 @@ extension FlowConsoleTab {
             let all = Assertions.summary(config.requirements, checked: checked())
             var go: [NSView] = []
             if goes {
-                let open = button("Open Assertions", "overview.requirements") { [weak self] in self?.show(.requirements) }
+                let open = button("Open Rules", "overview.requirements") { [weak self] in self?.show(.requirements) }
                 open.controlSize = .small
                 go.append(open)
             }
@@ -1072,7 +1072,7 @@ extension FlowConsoleTab {
     /// main thread. A later read wins over an earlier one still running.
     func readStands() {
         guard let helper else {
-            let why = "drift-check is not in this app: the gate is read by the one in drift.app (Contents/Helpers)"
+            let why = "drift-check is not in this app: the commit check is read by the one in drift.app (Contents/Helpers)"
             gate = .failed(why)
             seal = .failed(why)
             rebuild(keepScroll: true)
@@ -1097,7 +1097,7 @@ extension FlowConsoleTab {
     /// and the gate and seal read again.
     private func runGate(_ arguments: [String], saying: String, then: @escaping (Assertions.Ran, Assertions.Seal) -> Void) {
         guard let helper else {
-            tell("The gate cannot be reached", "drift-check is not in this app.")
+            tell("The commit check cannot be reached", "drift-check is not in this app.")
             return
         }
         gateBusy = true
@@ -1174,36 +1174,36 @@ extension FlowConsoleTab {
     func installGate() {
         let program = gateProgram()
         guard let path = program.path else {
-            tell("The gate cannot be installed", program.said ?? Assertions.noGateProgram)
+            tell("The commit check cannot be turned on", program.said ?? Assertions.noGateProgram)
             return
         }
-        runGate(["gate", "install", "--program", path], saying: "Installing the gate") { [weak self] ran, _ in
+        runGate(["gate", "install", "--program", path], saying: "Turning on the commit check") { [weak self] ran, _ in
             guard let self else { return }
             if ran.exit == 0 {
-                let said = "The gate is installed: a commit that newly breaks an assertion is refused here"
+                let said = "The commit check is on: a commit that newly violates a rule is refused here"
                 say(program.said.map { "\(said). \($0)" } ?? said)
             } else {
                 say("")
-                tell("The gate was not installed", ran.why)
+                tell("The commit check was not turned on", ran.why)
             }
         }
     }
 
     func uninstallGate() {
         guard confirmUninstall() else { return }
-        runGate(["gate", "uninstall"], saying: "Taking the gate out") { [weak self] ran, _ in
+        runGate(["gate", "uninstall"], saying: "Turning off the commit check") { [weak self] ran, _ in
             guard let self else { return }
             if ran.exit == 0 {
-                say("The gate is taken out: nothing holds a commit here")
+                say("The commit check is off: nothing checks a commit here")
             } else {
                 say("")
-                tell("The gate was not taken out", ran.why)
+                tell("The commit check was not turned off", ran.why)
             }
         }
     }
 
     func checkRound() {
-        runGate(["gate", "check-unchecked", "--json"], saying: "Checking the commits that went round the gate") { [weak self] ran, _ in
+        runGate(["gate", "check-unchecked", "--json"], saying: "Checking the commits that went around the commit check") { [weak self] ran, _ in
             guard let self else { return }
             guard let checked = Assertions.checkedRound(ran) else {
                 say("")
@@ -1224,7 +1224,7 @@ extension FlowConsoleTab {
         arguments.append("--yes")
         let owners = workspace.path(of: ".drift/owners")
         let hadOwners = FileManager.default.fileExists(atPath: owners)
-        let saying = starting ? "Starting to seal: your key may ask for you" : "Sealing: your key may ask for you"
+        let saying = starting ? "Starting to sign off: your key may ask for you" : "Signing off: your key may ask for you"
         runGate(arguments, saying: saying) { [weak self] ran, after in
             guard let self else { return }
             // The words come from the seal as it now stands.
@@ -1232,7 +1232,7 @@ extension FlowConsoleTab {
             switch Assertions.sealed(ran, starting: starting, after: after, owners: wrote) {
             case let .done(said, warning):
                 say(said)
-                if let warning { tell("Sealed, with a key that asks nothing", warning) }
+                if let warning { tell("Signed off, with a key that asks nothing", warning) }
             case let .failed(heading, body):
                 say("")
                 tell(heading, body)
@@ -1270,9 +1270,9 @@ extension FlowConsoleTab {
 
     static func confirmUninstall() -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Uninstall the Gate?"
-        alert.informativeText = "Its three hooks are taken out, and any that were there before are put back. Commits here are no longer held to the assertions. The ledger of what was checked stays."
-        alert.addButton(withTitle: "Uninstall").hasDestructiveAction = true
+        alert.messageText = "Turn Off the Commit Check?"
+        alert.informativeText = "Its three hooks are taken out, and any that were there before are put back. Commits here are no longer held to the rules. The ledger of what was checked stays."
+        alert.addButton(withTitle: "Turn Off").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
     }

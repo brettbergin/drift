@@ -6,7 +6,7 @@ import Testing
 /// they are written (docs/commands.md, docs/gate.md). The same tests as
 /// drift for Linux's (`linux/crates/drift-shell/src/assertions/tests.rs`),
 /// so that both shells say the same.
-@Suite("Assertions")
+@Suite("Rules")
 struct AssertionsTests {
     private static func decode<T: Decodable>(_ text: String, as _: T.Type = T.self) throws -> T {
         let decoder = JSONDecoder()
@@ -145,10 +145,10 @@ struct AssertionsTests {
             == "No path from request to nothing named")
         #expect(Assertions.sentence(from: "", to: "", through: nil, byValue: false, calls: "cipher", onlyIn: [])
             == "Calls of cipher are made only in no place named")
-        #expect(Assertions.Kind.allCases.map(\.title) == ["Paths pass a mark", "Every write goes through", "Only here", "No path"])
+        #expect(Assertions.Kind.allCases.map(\.title) == ["Must pass through", "Every write passes through", "Only allowed here", "Must never reach"])
     }
 
-    @Test("A row counts broken, not sure and accepted")
+    @Test("A row counts violated, not sure and allowed")
     func aRowCountsBrokenNotSureAndAccepted() throws {
         let config = try Self.config()
         let checked = try Self.checked()
@@ -156,7 +156,7 @@ struct AssertionsTests {
         #expect(Assertions.standing(only, checked: nil).said == "Not checked yet")
         let stands = Assertions.standing(only, checked: checked)
         #expect(stands.broken == 2 && stands.unsure == 0 && stands.accepted == 1)
-        #expect(stands.said == "2 broken  \u{b7}  1 accepted")
+        #expect(stands.said == "2 violated  \u{b7}  1 allowed")
         #expect(!stands.holds)
         let every = try Self.requirement(#"{"name": "Every write is encrypted", "to": "datastore"}"#)
         let everyStands = Assertions.standing(every, checked: checked)
@@ -165,13 +165,13 @@ struct AssertionsTests {
         #expect(Assertions.standing(config.requirements[0], checked: checked).said == "Holds")
         var never = config.requirements[0]
         never.unknown = ["no mark is called auth"]
-        #expect(Assertions.standing(never, checked: checked).said == "It can never be broken: no mark is called auth")
+        #expect(Assertions.standing(never, checked: checked).said == "It can never be violated: no mark is called auth")
         // The side counts what drift is sure of and nobody accepted.
         #expect(Assertions.sideCount(config, checked: nil) == "2")
-        #expect(Assertions.sideCount(config, checked: checked) == "2 \u{b7} 2 broken")
+        #expect(Assertions.sideCount(config, checked: checked) == "2 \u{b7} 2 violated")
     }
 
-    @Test("Breaks are listed broken first, and only those can be accepted")
+    @Test("Violations are listed violated first, and only those can be allowed")
     func breaksAreListedBrokenFirst() throws {
         let checked = try Self.checked()
         let rows = Assertions.breakRows(checked, name: "One way to encrypt")
@@ -183,7 +183,7 @@ struct AssertionsTests {
         #expect(try Self.json(rows[0].accept) == .object([
             "fingerprint": .string("1fa5"), "requirement": .string("One way to encrypt"), "where": .string("billing/export.py:6"),
         ]))
-        #expect(rows[2].detail == "legacy/sync.py:6  \u{b7}  accepted")
+        #expect(rows[2].detail == "legacy/sync.py:6  \u{b7}  allowed")
         #expect(rows[2].accept == nil)
         // Where the assertion has a message of its own, what is called
         // is still said.
@@ -200,15 +200,15 @@ struct AssertionsTests {
         #expect(Assertions.breakRows(nil, name: "One way to encrypt").isEmpty)
     }
 
-    @Test("What is accepted or not sure is not news, and does not count")
+    @Test("What is allowed or not sure is not news, and does not count")
     func acceptedAndUnsureAreNotNews() throws {
         let checked = try Self.checked()
         // Two of the four are breaks the gate would block on.
         #expect(ArchRules.newlyBroken(checked, before: nil).count == 2)
-        #expect(ArchRules.news(checked, before: nil) == "Breaks One way to encrypt: billing/export.py:6 (and 1 more)")
-        #expect(ArchRules.standing(of: checked, requires: true, waiting: false) == "1 of 3 assertions are broken, in 2 places.")
-        #expect(ArchRules.standing(of: "One way to encrypt", in: checked) == "2 calls break it")
-        #expect(ArchRules.summary(of: checked) == "1 assertion broken: One way to encrypt")
+        #expect(ArchRules.news(checked, before: nil) == "Violates One way to encrypt: billing/export.py:6 (and 1 more)")
+        #expect(ArchRules.standing(of: checked, requires: true, waiting: false) == "1 of 3 rules are violated, in 2 places.")
+        #expect(ArchRules.standing(of: "One way to encrypt", in: checked) == "2 calls violate it")
+        #expect(ArchRules.summary(of: checked) == "1 rule violated: One way to encrypt")
         // The list leaves out what is accepted, and says what it is not
         // sure of.
         let rows = ArchRules.rows(of: checked)
@@ -222,7 +222,7 @@ struct AssertionsTests {
         // gone.
         var after = checked
         after.broken.removeAll { $0.blocks }
-        #expect(ArchRules.news(after, before: checked) == "No assertion is broken now")
+        #expect(ArchRules.news(after, before: checked) == "No rule is violated now")
     }
 
     // MARK: The form
@@ -249,7 +249,7 @@ struct AssertionsTests {
         #expect(Assertions.familyTitle("auth") == nil)
     }
 
-    @Test("A new assertion is by value, and each kind writes only what it says")
+    @Test("A new rule is by value, and each kind writes only what it says")
     func eachKindWritesOnlyWhatItSays() throws {
         let config = try Self.config()
         var draft = Assertions.Draft()
@@ -325,9 +325,9 @@ struct AssertionsTests {
         var draft = Assertions.Draft(config.requirements[0])
         #expect(!draft.byValue)
         #expect(draft.problems(config, was: "Logins are checked").isEmpty)
-        #expect(draft.problems(config, was: nil) == ["Another assertion is called \"Logins are checked\""])
+        #expect(draft.problems(config, was: nil) == ["Another rule is called \"Logins are checked\""])
         draft.name = "One way to encrypt"
-        #expect(draft.problems(config, was: "Logins are checked") == ["Another assertion is called \"One way to encrypt\""])
+        #expect(draft.problems(config, was: "Logins are checked") == ["Another rule is called \"One way to encrypt\""])
         // An Only Here opens as one, and a missing from is every write.
         let only = Assertions.Draft(config.requirements[1])
         #expect(only.kind == .onlyHere)
@@ -396,7 +396,7 @@ struct AssertionsTests {
         """)
     }
 
-    @Test("The census lists each family and each way")
+    @Test("The scan lists each family and each way")
     func theCensusListsEachFamilyAndEachWay() throws {
         let census = try Self.census()
         #expect(census.said == "2 families found in 13 files. 1 is done more than one way. 1 test file left out.")
@@ -446,22 +446,22 @@ struct AssertionsTests {
         """)
     }
 
-    @Test("A proposal shows what it writes, and the debt it accepts")
+    @Test("A proposal shows what it writes, and the exceptions it allows")
     func aProposalShowsWhatItWritesAndTheDebt() throws {
         let proposal = try Self.proposal()
         let confirm = proposal.confirm()
         #expect(confirm.heading == "One way to encrypt")
-        #expect(confirm.body == "Calls of cipher are made only in app/security/crypto.py::seal. The function is marked as the sanctioned way.")
+        #expect(confirm.body == "Calls of cipher are made only in app/security/crypto.py::seal. The function is marked as the standard way.")
         #expect(confirm.written == "[[require]]\nname = \"One way to encrypt\"\n")
-        #expect(confirm.debt == "2 calls break it today. They are accepted as debt in .drift/accepted.toml, so the gate blocks only what is new:")
+        #expect(confirm.debt == "2 calls violate it today. They are allowed as exceptions in .drift/accepted.toml, so the commit check blocks only what is new:")
         #expect(confirm.breaks == ["billing/export.py:6  Fernet  in export_rows", "legacy/sync.py:6  AES.new  at the top of the file"])
         #expect(confirm.canWrite)
-        #expect(confirm.button == "Write and Accept 2")
+        #expect(confirm.button == "Write and Allow 2")
         // What flow.accept is handed, after flow.config_edit took the
         // edits.
         #expect(try Self.json(Assertions.AcceptArguments(workspace: 3, breaks: proposal.accepts(), why: Assertions.whyBefore, by: " Ada "))
             == .object([
-                "workspace": .number(3), "why": .string("there before the assertion"), "by": .string("Ada"),
+                "workspace": .number(3), "why": .string("there before the rule"), "by": .string("Ada"),
                 "breaks": .array([
                     .object(["fingerprint": .string("1fa52a4e3eedb1bf"), "requirement": .string("One way to encrypt"),
                              "where": .string("billing/export.py:6")]),
@@ -475,9 +475,9 @@ struct AssertionsTests {
         clean.mark = nil
         clean.already = ["Ciphers stay put"]
         let cleanConfirm = clean.confirm()
-        #expect(cleanConfirm.debt == "Nothing breaks it today.")
+        #expect(cleanConfirm.debt == "Nothing violates it today.")
         #expect(cleanConfirm.button == "Write")
-        #expect(cleanConfirm.body.hasSuffix("This folder already has an assertion about the same calls: Ciphers stay put."))
+        #expect(cleanConfirm.body.hasSuffix("This folder already has a rule about the same calls: Ciphers stay put."))
         var refused = proposal
         refused.problem = "line 3: the file is not TOML"
         let refusedConfirm = refused.confirm()
@@ -485,15 +485,15 @@ struct AssertionsTests {
         #expect(refusedConfirm.body.hasSuffix("It cannot be written: line 3: the file is not TOML"))
     }
 
-    @Test("Who accepts is git's name, or the login")
+    @Test("Who allows is git's name, or the login")
     func whoAccepts() {
         #expect(Assertions.who(gitName: "Ada Lovelace", login: "ada") == "Ada Lovelace")
         #expect(Assertions.who(gitName: "  ", login: "ada") == "ada")
         #expect(Assertions.who(gitName: nil, login: nil) == "someone")
-        #expect(Assertions.acceptedSaid(written: 2, waitsForSeal: false) == "2 breaks accepted in .drift/accepted.toml")
+        #expect(Assertions.acceptedSaid(written: 2, waitsForSeal: false) == "2 violations allowed in .drift/accepted.toml")
         #expect(Assertions.acceptedSaid(written: 1, waitsForSeal: true)
-            == "1 break accepted in .drift/accepted.toml. It waits for a seal: Approve in the Flow Console, or drift gate seal")
-        #expect(Assertions.acceptedSaid(written: 0, waitsForSeal: true) == "Accepted already: nothing was written")
+            == "1 violation allowed in .drift/accepted.toml. It waits for sign-off: Sign Off in the Flow Console, or drift gate seal")
+        #expect(Assertions.acceptedSaid(written: 0, waitsForSeal: true) == "Allowed already: nothing was written")
     }
 
     // MARK: Make This the Sanctioned Way
@@ -505,7 +505,7 @@ struct AssertionsTests {
         )
     }
 
-    @Test("The sanctioned way is the function the caret is in")
+    @Test("The standard way is the function the caret is in")
     func theSanctionedWayIsTheFunctionTheCaretIsIn() {
         let symbols = [
             Self.symbol("KEY", "constant", 0, (2, 3)),
@@ -566,7 +566,7 @@ struct AssertionsTests {
 
     // MARK: Accepted breaks
 
-    @Test("Accepted breaks say who, when, why, and where")
+    @Test("Allowed violations say who, when, why, and where")
     func acceptedBreaksSayWhoWhenWhyAndWhere() throws {
         let entries = [
             Assertions.AcceptedEntry(
@@ -588,10 +588,10 @@ struct AssertionsTests {
         #expect(rows[0].current == true)
         #expect(rows[0].jump == Assertions.Jump(file: "legacy/sync.py", line: 5, column: 11))
         #expect(rows[1].title == "db.py:2  \u{b7}  Logins are checked")
-        #expect(rows[1].detail == "Ada, 2026-12-01: search is public  \u{b7}  no longer broken")
+        #expect(rows[1].detail == "Ada, 2026-12-01: search is public  \u{b7}  no longer violated")
         #expect(rows[1].jump == Assertions.Jump(file: "db.py", line: 1, column: 0))
-        #expect(rows[2].title == "Break bare")
-        #expect(rows[2].detail == "Nobody named: no reason given  \u{b7}  no longer broken")
+        #expect(rows[2].title == "Violation bare")
+        #expect(rows[2].detail == "Nobody named: no reason given  \u{b7}  no longer violated")
         #expect(rows[2].jump == nil)
         // Before any check nothing is said to be gone.
         let unchecked = Assertions.acceptedRows(entries, checked: nil)
@@ -600,7 +600,7 @@ struct AssertionsTests {
         #expect(unchecked[0].detail == "Ada, 2026-12-01: search is public")
     }
 
-    @Test("The folder's accepted breaks are read from its file as TOML, comments and all")
+    @Test("The folder's allowed exceptions are read from its file as TOML, comments and all")
     func acceptedFileIsRead() throws {
         let read = try Assertions.readAccepted("""
         # Breaks that were there before.
@@ -641,12 +641,12 @@ struct AssertionsTests {
         .status(try decode(text))
     }
 
-    @Test("The gate strip says each state")
+    @Test("The commit check strip says each state")
     func theGateStripSaysEachState() throws {
         let none = Assertions.Gate.noRepository.strip()
         #expect(none.title == "This folder is not in a git repository")
         #expect(none.install == nil && !none.uninstall && !none.ok)
-        #expect(Assertions.Gate.unknown.strip().title == "Reading how the gate stands")
+        #expect(Assertions.Gate.unknown.strip().title == "Reading how the commit check stands")
         #expect(Assertions.Gate.failed("git is not installed").strip().lines == ["git is not installed"])
 
         let missing = [Self.hook("pre-commit", "missing", false), Self.hook("reference-transaction", "missing", false), Self.hook("pre-push", "missing", false)]
@@ -655,8 +655,8 @@ struct AssertionsTests {
          "hooks_dir": "/r/.git/hooks", "hooks_path": {"set": null, "away": false},
          "hooks": [\(missing.joined(separator: ","))], "branch": "main", "unchecked": [], "checked_now": [], "ledger": 0}
         """).strip()
-        #expect(not.title == "The gate is not installed")
-        #expect(not.install == "Install")
+        #expect(not.title == "The commit check is off")
+        #expect(not.install == "Turn On Commit Check")
         #expect(!not.uninstall && !not.ok)
         #expect(not.lines[0].contains("pre-commit, reference-transaction and pre-push"))
 
@@ -668,7 +668,7 @@ struct AssertionsTests {
          "hooks_dir": "/r/.git/hooks", "hooks_path": {"set": null, "away": false},
          "hooks": [\(good)], "branch": "main", "unchecked": [], "checked_now": [], "ledger": 4}
         """).strip()
-        #expect(placed.title == "The gate is installed")
+        #expect(placed.title == "The commit check is on")
         #expect(placed.lines == [
             "pre-commit, reference-transaction and pre-push are drift's, and their program is there.",
             "Every commit of main made since was checked.",
@@ -684,11 +684,11 @@ struct AssertionsTests {
           {"commit": "aaaabbbbccccdddd0000", "subject": "more", "checked": 1}],
          "checked_now": [], "ledger": 4}
         """).strip()
-        #expect(round.title == "The gate is installed, and 2 commits went round it")
-        #expect(round.lines[1] == "Never checked on what is checked out: made round the gate, or brought in from elsewhere.")
+        #expect(round.title == "The commit check is on, and 2 commits went around it")
+        #expect(round.lines[1] == "Never checked on what is checked out: made around the commit check, or brought in from elsewhere.")
         #expect(round.unchecked == [
             "3f0c2a9b81d4  skip the login",
-            "aaaabbbbcccc  more  (checked now: it breaks an assertion, or its assertions are not sealed)",
+            "aaaabbbbcccc  more  (checked now: it violates a rule, or its rules are not signed off)",
         ])
         #expect(round.check && !round.ok && round.uninstall)
 
@@ -699,18 +699,18 @@ struct AssertionsTests {
                    \(Self.hook("pre-push", "drift", true))],
          "branch": "main", "unchecked": [], "checked_now": [], "ledger": 4}
         """).strip()
-        #expect(broken.title == "The gate is NOT in place")
+        #expect(broken.title == "The commit check is NOT in place")
         #expect(broken.lines == [
             "pre-commit: its program /usr/bin/drift-check is gone",
             "reference-transaction: there, and not drift's",
-            "core.hooksPath points git at /r/hooks, not where the gate was installed: git does not run its hooks.",
-            "Commits are not held until it is put back.",
+            "core.hooksPath points git at /r/hooks, not where the commit check put its hooks: git does not run its hooks.",
+            "Commits are not checked until it is put back.",
         ])
         #expect(broken.install == "Put It Back in Place")
         #expect(broken.uninstall)
     }
 
-    @Test("The gate strip says what the manifests list unrecorded, and what waits for a confirmation")
+    @Test("The commit check strip says what the manifests list unrecorded, and what waits for a confirmation")
     func theGateStripSaysNewPackages() throws {
         let good = [Self.hook("pre-commit", "drift", true), Self.hook("reference-transaction", "drift", true), Self.hook("pre-push", "drift", true)]
             .joined(separator: ",")
@@ -743,14 +743,14 @@ struct AssertionsTests {
         .status(try decode(text))
     }
 
-    @Test("The seal strip says each state, with what is weaker first")
+    @Test("The sign-off strip says each state, with what is weaker first")
     func theSealStripSaysEachState() throws {
         let none = try Self.seal("""
         {"state": "none", "signer": null, "at": null, "serial": null, "blocks": false, "why": null, "files": [],
          "changes": [], "since": null, "first_use": false, "pinned": false, "how": "drift gate seal --init"}
         """)
         let noneStrip = none.strip()
-        #expect(noneStrip.title == "Not sealed")
+        #expect(noneStrip.title == "Not signed off")
         #expect(noneStrip.start && !noneStrip.approve && noneStrip.ok)
         #expect(!none.waits)
 
@@ -758,7 +758,7 @@ struct AssertionsTests {
         {"state": "sealed", "signer": "ada@example.com", "at": "2026-12-09T10:00:00Z", "serial": 3, "blocks": false,
          "why": null, "files": [], "changes": [], "since": null, "first_use": true, "pinned": false, "how": "drift gate seal"}
         """).strip()
-        #expect(sealed.title == "Sealed by ada@example.com at 2026-12-09T10:00:00Z")
+        #expect(sealed.title == "Signed off by ada@example.com at 2026-12-09T10:00:00Z")
         #expect(sealed.ok && !sealed.approve && !sealed.start)
         #expect(sealed.lines[0].text.hasPrefix("The owners were first set here"))
 
@@ -777,27 +777,27 @@ struct AssertionsTests {
         """)
         #expect(stale.waits)
         let staleStrip = stale.strip()
-        #expect(staleStrip.title == "CHANGED SINCE SEAL")
+        #expect(staleStrip.title == "CHANGED SINCE SIGN-OFF")
         #expect(staleStrip.approve && !staleStrip.start && !staleStrip.ok)
         #expect(staleStrip.lines.map { "\($0.weaker ? "!" : " ") \($0.text)" } == [
             "  .drift/flow.toml changed since the seal (by ada@example.com, 2026-12-09T10:00:00Z).",
-            "  What changed since the last seal by an owner (ada@example.com, 2026-12-09T10:00:00Z):",
+            "  What changed since the last sign-off by an owner (ada@example.com, 2026-12-09T10:00:00Z):",
             "! .drift/accepted.toml: break 1fa5 of \"One way to encrypt\" at billing/export.py:6 accepted by Ada: there before the assertion (weaker)",
             "! .drift/flow.toml: requirement \"Logins are checked\" taken out (weaker)",
             "  .drift/flow.toml: a comment changed",
             "  .drift/flow.toml: requirement \"One way to encrypt\" added (stronger)",
-            "  2 of these make the gate hold less.",
-            "  This waits for a seal: until an owner approves it, the gate refuses every commit.",
+            "  2 of these make the commit check weaker.",
+            "  This waits for sign-off: until an owner signs it off, the commit check refuses every commit.",
         ])
 
         let unsealed = try Self.seal(#"{"state": "unsealed", "why": "there is no .drift/seal", "changes": [], "since": null}"#).strip()
-        #expect(unsealed.title == "NOT SEALED YET")
+        #expect(unsealed.title == "NOT SIGNED OFF YET")
         #expect(unsealed.lines[0].text == "There is no .drift/seal.")
-        #expect(unsealed.lines[1].text == "No seal by an owner is in the history before this, so all of it is new:")
-        #expect(unsealed.lines[2].text == "Nothing in the three files: only the seal itself.")
-        #expect(try Self.seal(#"{"state": "not_owner", "why": "x"}"#).strip().title == "SEALED BY NO OWNER")
+        #expect(unsealed.lines[1].text == "No sign-off by an owner is in the history before this, so all of it is new:")
+        #expect(unsealed.lines[2].text == "Nothing in the three files: only the sign-off itself.")
+        #expect(try Self.seal(#"{"state": "not_owner", "why": "x"}"#).strip().title == "SIGNED OFF BY NO OWNER")
         let failed = Assertions.Seal.failed("ssh-keygen could not be run").strip()
-        #expect(failed.title == "How the seal stands could not be read")
+        #expect(failed.title == "How the sign-off stands could not be read")
         #expect(!failed.approve && !failed.start)
     }
 
@@ -808,11 +808,11 @@ struct AssertionsTests {
         #expect(Assertions.sealFailed("no key", starting: true).hasSuffix("    drift gate seal --init"))
     }
 
-    @Test("Taking a break back says whether it waits for a seal")
+    @Test("Taking a violation back says whether it waits for sign-off")
     func takingABreakBack() {
-        #expect(Assertions.unacceptedSaid(removed: ["abc"], waitsForSeal: false) == "The break is no longer accepted: the gate holds it again")
-        #expect(Assertions.unacceptedSaid(removed: ["abc"], waitsForSeal: true) == "The break is no longer accepted. This waits for a seal")
-        #expect(Assertions.unacceptedSaid(removed: [], waitsForSeal: true) == "It was not accepted: nothing was removed")
+        #expect(Assertions.unacceptedSaid(removed: ["abc"], waitsForSeal: false) == "The violation is no longer allowed: the commit check blocks it again")
+        #expect(Assertions.unacceptedSaid(removed: ["abc"], waitsForSeal: true) == "The violation is no longer allowed. This waits for sign-off")
+        #expect(Assertions.unacceptedSaid(removed: [], waitsForSeal: true) == "It was not an allowed exception: nothing was removed")
     }
 
     // MARK: The program the gate's hooks run, on a Mac
@@ -841,7 +841,7 @@ struct AssertionsTests {
         #expect(other.path == helper)
         // With no launcher, the app's own program, said: it stays while
         // the app is where it is, and is updated in place.
-        #expect(other.said == "The gate's hooks run \(helper): they keep working as drift updates itself, and stop if the app is moved or deleted. Install the drift command (make install, or Homebrew) and install the gate again to have them run that.")
+        #expect(other.said == "The commit check's hooks run \(helper): they keep working as drift updates itself, and stop if the app is moved or deleted. Install the drift command (make install, or Homebrew) and turn the commit check on again to have them run that.")
         // Nothing at all.
         let none = Assertions.gateProgram(app: app, home: "/Users/ada", searchPath: nil, resolve: { _ in nil })
         #expect(none.path == nil)
@@ -850,7 +850,7 @@ struct AssertionsTests {
 
     // MARK: Through drift-check, and the engine
 
-    @Test("The gate's program is read by its exit and its JSON: no repository, failed, or as it stands")
+    @Test("The commit check's program is read by its exit and its JSON: no repository, failed, or as it stands")
     func gateAndSealAreReadFromTheProgram() throws {
         let none = Assertions.Ran(
             exit: 2, out: #"{"schema": 1, "drift": "0.1.51", "repository": null, "problem": "no checkout", "ok": false, "in_place": false, "installed": null, "hooks": [], "unchecked": [], "exit": 2}"#,
@@ -859,40 +859,40 @@ struct AssertionsTests {
         #expect(Assertions.gate(none) == .noRepository)
         #expect(Assertions.gate(Assertions.Ran(exit: 2, out: "", err: "git is not installed\n")) == .failed("git is not installed"))
         let placed = Assertions.gate(Assertions.Ran(exit: 1, out: #"{"ok": false, "in_place": false, "installed": null, "repository": "/r"}"#, err: ""))
-        #expect(placed.strip().title == "The gate is not installed")
+        #expect(placed.strip().title == "The commit check is off")
         #expect(Assertions.seal(Assertions.Ran(exit: 2, out: "", err: "ssh-keygen could not be run")) == .failed("ssh-keygen could not be run"))
         #expect(Assertions.seal(Assertions.Ran(exit: 1, out: #"{"state": "stale"}"#, err: "")).waits)
     }
 
-    @Test("Sealing from the window says who sealed, what to commit, a plain key, or what to run instead")
+    @Test("Signing off from the window says who signed off, what to commit, a plain key, or what to run instead")
     func sealingSays() throws {
         let after = try Self.seal(#"{"state": "sealed", "signer": "ada@example.com", "at": "2026-12-09T10:00:00Z", "serial": 4}"#)
-        #expect(Assertions.sealed(Assertions.Ran(exit: 0, out: "drift gate seal: sealed\n", err: ""), starting: false, after: after, owners: false)
-            == .done(said: "Sealed by ada@example.com (number 4). Commit .drift/seal with the change it seals", warning: nil))
+        #expect(Assertions.sealed(Assertions.Ran(exit: 0, out: "drift gate seal: signed off\n", err: ""), starting: false, after: after, owners: false)
+            == .done(said: "Signed off by ada@example.com (number 4). Commit .drift/seal with the change it signs off", warning: nil))
         #expect(Assertions.sealed(
             Assertions.Ran(exit: 0, out: "", err: "drift gate seal: warning: the key has no passphrase\n"), starting: true, after: after, owners: true
         ) == .done(
-            said: "Sealed by ada@example.com (number 4). Commit .drift/seal and .drift/owners with the change it seals",
+            said: "Signed off by ada@example.com (number 4). Commit .drift/seal and .drift/owners with the change it signs off",
             warning: "the key has no passphrase"
         ))
         #expect(Assertions.sealed(
             Assertions.Ran(exit: 0, out: "drift gate seal: already sealed by ada@example.com (2026-12-09T10:00:00Z); nothing changed since.\n", err: ""),
             starting: false, after: after, owners: false
-        ) == .done(said: "Already sealed by ada@example.com (2026-12-09T10:00:00Z): nothing changed since", warning: nil))
+        ) == .done(said: "Already signed off by ada@example.com (2026-12-09T10:00:00Z): nothing changed since", warning: nil))
         #expect(Assertions.sealed(Assertions.Ran(exit: 2, out: "", err: "incorrect passphrase"), starting: true, after: after, owners: false)
-            == .failed(heading: "Sealing was not started", body: Assertions.sealFailed("incorrect passphrase", starting: true)))
+            == .failed(heading: "Signing off was not started", body: Assertions.sealFailed("incorrect passphrase", starting: true)))
         let round = Assertions.checkedRound(Assertions.Ran(exit: 1, out: """
         {"ok": false, "in_place": true, "installed": {}, "unchecked": [
           {"commit": "3f0c2a9b81d4e6770000", "subject": "skip the login", "checked": 1, "said": "Logins are checked: broken at db.py:2"},
           {"commit": "aaaabbbbccccdddd0000", "subject": "fine", "checked": 0}]}
         """, err: ""))
-        #expect(round?.said == "1 of the commits that went round the gate do not pass")
+        #expect(round?.said == "1 of the commits that went around the commit check do not pass")
         #expect(round?.failing == ["Commit 3f0c2a9b81d4  skip the login\nLogins are checked: broken at db.py:2"])
         #expect(Assertions.checkedRound(Assertions.Ran(exit: 0, out: #"{"unchecked": []}"#, err: ""))?.said
-            == "Every commit that went round the gate passes, and is entered")
+            == "Every commit that went around the commit check passes, and is entered")
     }
 
-    @Test("A census, a way made the one way, its debt accepted and taken back, through the engine")
+    @Test("A scan, a way made the standard way, its exceptions allowed and taken back, through the engine")
     func adoptingThroughTheEngine() throws {
         let crypto = "from cryptography.fernet import Fernet\n\nKEY = b'k'\n\n\ndef seal(data):\n    return Fernet(KEY).encrypt(data)\n"
         let export = "from cryptography.fernet import Fernet\n\n\ndef export_rows(key, rows):\n    return Fernet(key).encrypt(rows)\n"
@@ -908,7 +908,7 @@ struct AssertionsTests {
         let seal = try #require(cipher.ways.first { $0.function == "seal" })
         let proposal = try workspace.propose(census: census, kind: "cipher", places: [seal.place])
         #expect(proposal.breaks.map(\.file) == ["billing/export.py"])
-        #expect(proposal.confirm().button == "Write and Accept 1")
+        #expect(proposal.confirm().button == "Write and Allow 1")
         try workspace.editFlowConfig(proposal.edits.map(FlowConfig.Edit.raw))
         #expect(try workspace.flowConfig().requirements.first?.kind == .onlyHere)
         let accepted = try workspace.accept(proposal.accepts(), why: Assertions.whyBefore, by: "Ada")
@@ -921,35 +921,35 @@ struct AssertionsTests {
         let removed = try workspace.unaccept(entries.map(\.fingerprint))
         #expect(removed.removed == entries.map(\.fingerprint))
         #expect(Assertions.unacceptedSaid(removed: removed.removed ?? [], waitsForSeal: removed.waitsForSeal)
-            == "The break is no longer accepted: the gate holds it again")
+            == "The violation is no longer allowed: the commit check blocks it again")
         withExtendedLifetime(folder) {}
     }
 
     // MARK: The page
 
-    @Test("The top of the page says how the assertions stand, all together")
+    @Test("The top of the page says how the rules stand, all together")
     func theSummarySaysHowTheAssertionsStand() throws {
         let config = try Self.config()
         let checked = try Self.checked()
         let none = Assertions.summary([], checked: checked)
-        #expect(none.tone == .info && none.title == "Nothing is asserted yet")
-        #expect(Assertions.summary(config.requirements, checked: nil) == Assertions.Stand(tone: .unknown, title: "2 assertions, not checked yet"))
+        #expect(none.tone == .info && none.title == "No rules yet")
+        #expect(Assertions.summary(config.requirements, checked: nil) == Assertions.Stand(tone: .unknown, title: "2 rules, not checked yet"))
         let broken = Assertions.summary(config.requirements, checked: checked)
         #expect(broken.tone == .attention)
-        #expect(broken.title == "1 of 2 assertions broken, in 2 places")
-        #expect(Assertions.summary([config.requirements[0]], checked: checked) == Assertions.Stand(tone: .good, title: "The assertion holds"))
+        #expect(broken.title == "1 of 2 rules violated, in 2 places")
+        #expect(Assertions.summary([config.requirements[0]], checked: checked) == Assertions.Stand(tone: .good, title: "The rule holds"))
         let every = try Self.requirement(#"{"name": "Every write is encrypted", "to": "datastore"}"#)
         let holding = Assertions.summary([config.requirements[0], every], checked: checked)
-        #expect(holding.tone == .good && holding.title == "All 2 assertions hold")
+        #expect(holding.tone == .good && holding.title == "All 2 rules hold")
         #expect(holding.detail == "1 not sure, which never blocks")
     }
 
     @Test("The page has three parts, each tab with how many it lists")
     func thePageHasThreeParts() {
-        #expect(Assertions.Pane.allCases.map(\.title) == ["Assertions", "Accepted Breaks", "Find the Ways"])
-        #expect(Assertions.Pane.accepted.tab(3) == "Accepted Breaks (3)")
-        #expect(Assertions.Pane.accepted.tab(0) == "Accepted Breaks")
-        #expect(Assertions.Pane.ways.tab(nil) == "Find the Ways")
+        #expect(Assertions.Pane.allCases.map(\.title) == ["Rules", "Allowed Exceptions", "Standardize"])
+        #expect(Assertions.Pane.accepted.tab(3) == "Allowed Exceptions (3)")
+        #expect(Assertions.Pane.accepted.tab(0) == "Allowed Exceptions")
+        #expect(Assertions.Pane.ways.tab(nil) == "Standardize")
     }
 
     @Test("A row opens by itself only when there is something to do about it")
@@ -991,15 +991,15 @@ struct AssertionsTests {
         #expect(unsealed.tone == .info && unsealed.summary == unsealed.lines[0].text && unsealed.details.isEmpty)
         let stale = try Self.seal(#"{"state": "stale", "why": "flow.toml changed", "changes": [{"file": "flow.toml", "effect": "weaker", "said": "an assertion was removed"}], "since": null}"#).strip()
         #expect(stale.tone == .attention)
-        #expect(stale.summary == "This waits for a seal: until an owner approves it, the gate refuses every commit.")
+        #expect(stale.summary == "This waits for sign-off: until an owner signs it off, the commit check refuses every commit.")
         #expect(stale.details.count == stale.lines.count - 1 && stale.details.contains { $0.weaker })
     }
 
-    @Test("The button that opens a row says how many breaks are under it")
+    @Test("The button that opens a row says how many violations are under it")
     func whatIsUnderARow() {
         #expect(Assertions.underSaid(0) == "More")
-        #expect(Assertions.underSaid(1) == "1 break")
-        #expect(Assertions.underSaid(12) == "12 breaks")
+        #expect(Assertions.underSaid(1) == "1 violation")
+        #expect(Assertions.underSaid(12) == "12 violations")
     }
 
     @Test("A family whose way is chosen says so, and which way; one with none chosen offers each")
@@ -1015,7 +1015,7 @@ struct AssertionsTests {
         let chosen = try #require(Assertions.chosen(family, requirements: [elsewhere, one]))
         #expect(chosen.requirement == "One way to encrypt" && !chosen.byCapability)
         #expect(chosen.isChosen(seal) && !chosen.isChosen(other))
-        #expect(chosen.said.hasPrefix("The one way is chosen: only in app/security/crypto.py::seal (One way to encrypt)."))
+        #expect(chosen.said.hasPrefix("The standard way is chosen: only in app/security/crypto.py::seal (One way to encrypt)."))
         // Held as the capability it is read as: chosen too, and changed there.
         var read = family
         read.capability = "encryption"

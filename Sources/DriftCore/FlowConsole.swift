@@ -26,7 +26,7 @@ public enum FlowConsole {
             switch self {
             case .overview: "Overview"
             case .rules: "Sources & Sinks"
-            case .requirements: "Assertions"
+            case .requirements: "Rules"
             case .capabilities: "Capabilities"
             case .reviews: "Reviews"
             case .look: "Look"
@@ -65,7 +65,7 @@ public enum FlowConsole {
             return "\(on)"
         case .requirements:
             guard !config.requirements.isEmpty else { return nil }
-            if let broken, broken > 0 { return "\(config.requirements.count) \u{b7} \(broken) broken" }
+            if let broken, broken > 0 { return "\(config.requirements.count) \u{b7} \(broken) violated" }
             return "\(config.requirements.count)"
         case .capabilities:
             return CapabilitiesConsole.sideCount(config)
@@ -105,13 +105,13 @@ public enum FlowConsole {
             lines.append("No look has been made yet: Flow > Find Flows")
         }
         if config.requirements.isEmpty {
-            lines.append("Assertions: none, nothing is asserted of this folder yet")
+            lines.append("Rules: none, this folder has no rules yet")
         } else {
-            var standing = "Assertions: \(config.requirements.count)"
+            var standing = "Rules: \(config.requirements.count)"
             switch broken {
             case nil: standing += ", not checked yet"
             case 0?: standing += ", all holding"
-            case let broken?: standing += ", broken in \(plural(broken, "place"))"
+            case let broken?: standing += ", violated in \(plural(broken, "place"))"
             }
             let unknown = config.requirements.count { !$0.unknown.isEmpty }
             if unknown > 0 { standing += ", \(unknown) naming what no rule is" }
@@ -238,10 +238,10 @@ public enum FlowConsole {
     /// A name for a new requirement that none has yet.
     public static func newRequirementName(in config: FlowConfig) -> String {
         let taken = Set(config.requirements.map(\.name))
-        if !taken.contains("New requirement") { return "New requirement" }
+        if !taken.contains("New rule") { return "New rule" }
         var number = 2
-        while taken.contains("New requirement \(number)") { number += 1 }
-        return "New requirement \(number)"
+        while taken.contains("New rule \(number)") { number += 1 }
+        return "New rule \(number)"
     }
 
     /// How many paths break the requirement called `name`, as `found`

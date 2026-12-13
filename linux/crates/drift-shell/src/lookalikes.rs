@@ -145,7 +145,7 @@ pub fn looks_like(capability: &Capability) -> Option<LooksLike> {
         return None;
     }
     let mut heading = format!(
-        "Looks like the sanctioned way: {}",
+        "Looks like the standard way: {}",
         count(lookalikes.len() as u64, "function", "functions")
     );
     if capability.lookalikes_more > 0 {
@@ -195,9 +195,9 @@ pub fn dismiss_edit(capability: &str, place: &str) -> Value {
 #[must_use]
 pub fn decided_said(confirmed: bool, lookalike: &str, capability: &str) -> String {
     if confirmed {
-        format!("{lookalike} is a way of {capability} now, pointed at. Taking the census again")
+        format!("{lookalike} is a way of {capability} now, pointed at. Scanning again")
     } else {
-        format!("{lookalike} is not suggested for {capability} again. Taking the census again")
+        format!("{lookalike} is not suggested for {capability} again. Scanning again")
     }
 }
 
@@ -444,7 +444,7 @@ impl Pointed {
             fits.push(format!("Already named by {}", self.named_by.join(", ")));
         }
         Offer {
-            heading: format!("Make {name} the Sanctioned Way"),
+            heading: format!("Make {name} the Standard Way"),
             looks: looks.join(DOT),
             lookalikes_heading,
             lookalikes,
@@ -491,20 +491,20 @@ pub fn defined_said(answer: &Value) -> String {
     let text = |key: &str| answer.get(key).and_then(Value::as_str).unwrap_or_default();
     let (place, capability) = (text("place"), text("capability"));
     let mut said = match text("did") {
-        "sanctioned" => format!("{place} is the sanctioned way of {capability}"),
+        "sanctioned" => format!("{place} is the standard way of {capability}"),
         "defined" => format!(
-            "{place} is the sanctioned way of {capability}, a capability of the folder's own, by its fingerprint {}",
+            "{place} is the standard way of {capability}, a capability of the folder's own, by its fingerprint {}",
             text("fingerprint")
         ),
         "pointed" => format!("{place} is pointed at in {capability}, which the folder had"),
-        _ => format!("{place} is the sanctioned way of {capability}"),
+        _ => format!("{place} is the standard way of {capability}"),
     };
     if answer.get("written").and_then(Value::as_bool) == Some(false) {
         said.push_str(". It was so already");
     }
-    said.push_str(". Nothing is held yet: Make This the One Way in Capabilities holds it");
+    said.push_str(". Nothing is enforced yet: Make This the Standard in Capabilities enforces it");
     if answer.get("waits_for_seal").and_then(Value::as_bool) == Some(true) {
-        said.push_str(". It waits for a seal");
+        said.push_str(". It waits for sign-off");
     }
     said
 }

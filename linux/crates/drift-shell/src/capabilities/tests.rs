@@ -119,7 +119,7 @@ fn a_census_under_way_says_what_it_is_doing() {
             .starts_with("Counting the ways: 120 files read")
     );
     census.cancelled = true;
-    assert_eq!(census.said(), "The census was called off.");
+    assert_eq!(census.said(), "The scan was stopped.");
 }
 
 #[test]
@@ -235,12 +235,12 @@ fn a_capability_is_held_by_a_requirement_over_it_and_says_its_debt() {
         {"name": "Logins are checked", "from": "request", "to": "sql", "through": "auth",
          "only_in": [], "unknown": []},
     ]));
-    assert_eq!(side_count(&config), "1 held");
+    assert_eq!(side_count(&config), "1 enforced");
     assert_eq!(held("http", &config, None), None);
     let unchecked = held("config", &config, None).unwrap();
     assert_eq!(
         unchecked.said(),
-        "Held: only in shop/settings.py::setting. Not checked yet"
+        "Enforced: only in shop/settings.py::setting. Not checked yet"
     );
     let checked: arch::Progress = serde_json::from_value(json!({
         "done": true,
@@ -252,7 +252,7 @@ fn a_capability_is_held_by_a_requirement_over_it_and_says_its_debt() {
     let held = held("config", &config, Some(&checked)).unwrap();
     assert_eq!(
         held.said(),
-        "Held: only in shop/settings.py::setting. 3 accepted as debt, 1 broken, 2 not sure"
+        "Enforced: only in shop/settings.py::setting. 3 allowed as exceptions, 1 violated, 2 not sure"
     );
     assert_eq!(
         config.requirements[0].sentence(),
@@ -260,7 +260,7 @@ fn a_capability_is_held_by_a_requirement_over_it_and_says_its_debt() {
     );
     assert_eq!(
         arch::standing_of(&checked.requirements[0]),
-        "1 call breaks it"
+        "1 call violates it"
     );
 }
 
@@ -306,11 +306,11 @@ fn choosing_says_what_it_writes_and_splits_what_it_breaks_into_debt_and_not_sure
     assert!(confirm.written.starts_with("[[require]]"));
     assert_eq!(
         confirm.blocking,
-        "Will be accepted as debt: 2 calls break it today that would block. Each is written to .drift/accepted.toml, so the gate blocks only what is new."
+        "Will be allowed as exceptions: 2 calls violate it today that would block. Each is written to .drift/accepted.toml, so the commit check blocks only what is new."
     );
     assert_eq!(
         confirm.not_sure,
-        "Said, not blocking: 1 call drift is not sure of. It is accepted too, so a lock written later does not make it new."
+        "Said, not blocking: 1 call drift is not sure of. It is allowed too, so a lock written later does not make it new."
     );
     assert_eq!(
         confirm.files,
@@ -323,7 +323,7 @@ fn choosing_says_what_it_writes_and_splits_what_it_breaks_into_debt_and_not_sure
         confirm.lock,
         ["fakehttp 1.2.3: fakehttp.post, fakehttp.get"]
     );
-    assert_eq!(confirm.button, "Write and Accept 3");
+    assert_eq!(confirm.button, "Write and Allow 3");
     let proposal = proposal();
     assert_eq!(
         proposal.blocking[0].line(),
@@ -341,7 +341,7 @@ fn choosing_says_what_it_writes_and_splits_what_it_breaks_into_debt_and_not_sure
     assert_eq!(confirm.button, "Write");
     assert_eq!(
         confirm.blocking,
-        "Nothing that would block breaks it today."
+        "Nothing that would block violates it today."
     );
     assert_eq!(confirm.not_sure, "");
     assert!(
@@ -359,7 +359,7 @@ fn what_promoting_and_demoting_did_is_said() {
             "wrote": {"flow": true, "lock": true, "accepted": 3},
             "waits_for_seal": true,
         })),
-        "one way to call out over HTTP is written, 3 calls accepted as debt, and the lock records what its packages do. It waits for a seal: Approve it under Assertions"
+        "one way to call out over HTTP is written, 3 calls allowed as exceptions, and the lock records what its packages do. It waits for sign-off: Sign Off under Rules"
     );
     assert_eq!(
         promoted_said(&json!({"requirement": {"name": "one way to hash"},
@@ -373,7 +373,7 @@ fn what_promoting_and_demoting_did_is_said() {
                              "orphaned": [{"fingerprint": "a", "where": "x.py:1"}],
                              "waits_for_seal": false})
         ),
-        "one way to call out over HTTP is taken out. 1 entry it accepted is orphaned in .drift/accepted.toml: nothing breaks by it now, to take out under Accepted Breaks"
+        "one way to call out over HTTP is taken out. 1 entry it allowed is orphaned in .drift/accepted.toml: nothing is violated by it now, to take out under Allowed Exceptions"
     );
 }
 
@@ -429,7 +429,7 @@ fn packages_say_how_each_is_known_and_what_wants_doing() {
     }));
     assert_eq!(
         heading,
-        "The lock is written: 2 packages. It waits for a seal, as any change to .drift does"
+        "The lock is written: 2 packages. It waits for sign-off, as any change to .drift does"
     );
     assert_eq!(
         lines,
@@ -620,7 +620,7 @@ fn a_package_the_lock_records_waits_for_a_person_to_confirm_it() {
                     "confirmed": ["env", "net.http"], "written": true, "waits_for_seal": true}),
             true
         ),
-        "fakehttp: confirmed env, net.http. Its calls that reach them block from now on where they break a requirement. It waits for a seal, as any change to .drift does"
+        "fakehttp: confirmed env, net.http. Its calls that reach them block from now on where they violate a rule. It waits for sign-off, as any change to .drift does"
     );
     assert_eq!(
         confirmation_said(
@@ -682,7 +682,7 @@ fn what_the_manifests_list_unrecorded_is_listed_and_recorded_as_reaching_nothing
             "written": true, "waits_for_seal": true,
             "lines": ["left-pad is added, declared to reach nothing"],
         })),
-        "left-pad is recorded in the lock as reaching nothing. It waits for a seal, as any change to .drift does"
+        "left-pad is recorded in the lock as reaching nothing. It waits for sign-off, as any change to .drift does"
     );
     // Nothing listed unrecorded: no list.
     assert!(Packages::default().not_recorded.is_empty());

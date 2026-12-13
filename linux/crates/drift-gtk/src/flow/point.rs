@@ -45,7 +45,7 @@ pub(super) fn point_here(window: &Window) {
         return;
     };
     let Some(file) = file_here(window, &root) else {
-        window.say("The sanctioned way is a function of the folder's: this file is not in it");
+        window.say("The standard way is a function of the folder's: this file is not in it");
         return;
     };
     let (line, column) = editor.caret();
@@ -82,8 +82,7 @@ fn point(window: &Window, args: Value) {
     }
     // A census is under way: asked after until it is done, then the
     // same place is pointed at in it.
-    window
-        .say("Taking a census of the folder's capabilities, to say what is like this function...");
+    window.say("Scanning the folder's capabilities, to say what is like this function...");
     let census = pointed.capabilities;
     let mut again = args;
     if let Some(args) = again.as_object_mut() {
@@ -99,7 +98,7 @@ fn point(window: &Window, args: Value) {
         match polled {
             Ok(polled) if polled.get("done").and_then(Value::as_bool) == Some(true) => {
                 if polled.get("cancelled").and_then(Value::as_bool) == Some(true) {
-                    this.say("The census was called off");
+                    this.say("The scan was stopped");
                 } else {
                     point(&this, again.clone());
                 }
@@ -107,10 +106,7 @@ fn point(window: &Window, args: Value) {
             }
             Ok(_) => glib::ControlFlow::Continue,
             Err(failure) => {
-                this.say(&format!(
-                    "The census could not be taken: {}",
-                    failure.message
-                ));
+                this.say(&format!("The scan could not be run: {}", failure.message));
                 glib::ControlFlow::Break
             }
         }
@@ -178,7 +174,7 @@ fn offer(window: &Window, pointed: &Pointed) {
     // A capability of its own, named in words.
     let named = gtk::Entry::new();
     named.set_placeholder_text(Some(
-        "What it is the one way to do, in words: money rounding",
+        "What it is the standard way to do, in words: money rounding",
     ));
     named.set_activates_default(true);
     let hint = line(
@@ -191,8 +187,14 @@ fn offer(window: &Window, pointed: &Pointed) {
     alert.set_extra_child(Some(&column));
     let mut responses: Vec<(String, String)> = vec![("cancel".into(), "Cancel".into())];
     if let Some(fit) = &offer.fit {
-        responses.push(("hold".into(), format!("Hold {} to It...", fit.called())));
-        responses.push(("sanction".into(), format!("Sanction in {}", fit.called())));
+        responses.push((
+            "hold".into(),
+            format!("Enforce as the Only Way of {}...", fit.called()),
+        ));
+        responses.push((
+            "sanction".into(),
+            format!("Add as a Standard Way of {}", fit.called()),
+        ));
     }
     responses.push(("new".into(), "Make a Capability of It".into()));
     let pairs: Vec<(&str, &str)> = responses
@@ -234,7 +236,7 @@ fn offer(window: &Window, pointed: &Pointed) {
         "new" => {
             let words = named_field.text().to_string();
             let Some(name) = lookalikes::name_of(&words) else {
-                this.say("Not written: say in a word or two what it is the one way to do");
+                this.say("Not written: say in a word or two what it is the standard way to do");
                 return;
             };
             let title = {

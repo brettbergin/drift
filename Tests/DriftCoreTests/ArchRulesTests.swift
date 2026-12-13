@@ -38,7 +38,7 @@ struct ArchRulesTests {
         return try check.poll()
     }
 
-    @Test("What breaks a requirement is read whole: where, what is said, and the path")
+    @Test("What violates a rule is read whole: where, what is said, and the path")
     func breaking() throws {
         let folder = try ScratchFolder(["app.py": app, "store/db.py": db, ".drift/flow.toml": rules])
         let found = try checked(open(folder))
@@ -54,7 +54,7 @@ struct ArchRulesTests {
         #expect(broken.at.start == TextPosition(line: 1, column: 4))
         #expect(broken.said == "Logins are checked: Flask request data at app.py:7 reaches here by calls, passing no auth")
         #expect(broken.path.steps.map(\.place) == ["app.py:7", "app.py:8", "store/db.py:2"])
-        #expect(ArchRules.summary(of: found) == "1 assertion broken: Logins are checked")
+        #expect(ArchRules.summary(of: found) == "1 rule violated: Logins are checked")
     }
 
     @Test("A folder that requires nothing is checked at once, and nothing is said")
@@ -82,7 +82,7 @@ struct ArchRulesTests {
         #expect(workspace.flowRules().contains("[[mark]]\nname = \"check_user (marked auth)\"\nkind = \"auth\""))
     }
 
-    @Test("A requirement is said in a few words")
+    @Test("A rule is said in a few words")
     func requirementSaid() {
         #expect(ArchRules.Requirement(name: "x", from: "request", to: "sql", through: "auth", broken: 0).said
             == "Paths from request to sql pass auth")
@@ -98,7 +98,7 @@ struct ArchRulesTests {
         #expect(!ArchRules.requires(in: ""))
     }
 
-    @Test("What breaks a rule now and did not before is told apart, by requirement and path")
+    @Test("What violates a rule now and did not before is told apart, by rule and path")
     func newlyBroken() throws {
         let folder = try ScratchFolder(["app.py": app, "store/db.py": db, ".drift/flow.toml": rules])
         let found = try checked(open(folder))
@@ -110,7 +110,7 @@ struct ArchRulesTests {
         #expect(ArchRules.newlyBroken(none, before: found).isEmpty)
     }
 
-    @Test("What is broken is listed, each going to where it is")
+    @Test("What is violated is listed, each going to where it is")
     func listed() throws {
         let folder = try ScratchFolder(["app.py": app, "store/db.py": db, ".drift/flow.toml": rules])
         let found = try checked(open(folder))

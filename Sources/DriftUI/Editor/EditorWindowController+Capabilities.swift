@@ -253,11 +253,11 @@ extension EditorWindowController {
     /// the folder's own.
     @objc public func pointCapability(_: Any?) {
         guard let workspace else {
-            say("The sanctioned way is a folder's: open one, or a file in one")
+            say("The standard way is a folder's: open one, or a file in one")
             return
         }
         guard let file = fileInFolder(workspace) else {
-            say("The sanctioned way is a function of the folder's: this file is not in it")
+            say("The standard way is a function of the folder's: this file is not in it")
             return
         }
         guard let caret = try? editorDocument.info().caret else {
@@ -284,7 +284,7 @@ extension EditorWindowController {
             offer(pointed, in: workspace)
             return
         }
-        say("Taking a census of the folder's capabilities, to say what is like this function...")
+        say("Scanning the folder's capabilities, to say what is like this function...")
         capabilityAsking.pointing = arguments.of(census: pointed.capabilities)
         capabilityAsking.pointFolder = workspace.root
         if capabilityAsking.pointTimer == nil {
@@ -313,13 +313,13 @@ extension EditorWindowController {
             polled = try workspace.pollCapabilities(CapabilitiesConsole.PollArguments(capabilities: census, limit: 1))
         } catch {
             stopPointing()
-            say("The census could not be taken: \(error)")
+            say("The scan could not be run: \(error)")
             return
         }
         guard polled.done else { return }
         stopPointing()
         if polled.cancelled {
-            say("The census was called off")
+            say("The scan was stopped")
         } else {
             point(again, in: workspace)
         }
@@ -367,7 +367,7 @@ extension EditorWindowController {
         hint.textColor = .secondaryLabelColor
         parts.append(hint)
         let named = NSTextField(string: "")
-        named.placeholderString = "What it is the one way to do, in words: money rounding"
+        named.placeholderString = "What it is the standard way to do, in words: money rounding"
         named.widthAnchor.constraint(equalToConstant: width).isActive = true
         parts.append(named)
         let stack = NSStackView(views: parts)
@@ -379,9 +379,9 @@ extension EditorWindowController {
         alert.accessoryView = stack
         var choices: [PointChoice] = []
         if let fit = offer.fit {
-            alert.addButton(withTitle: "Sanction in \(fit.called)")
+            alert.addButton(withTitle: "Add as a Standard Way of \(fit.called)")
             choices.append(.sanction(fit))
-            alert.addButton(withTitle: "Hold \(fit.called) to It...")
+            alert.addButton(withTitle: "Enforce as the Only Way of \(fit.called)...")
             choices.append(.hold(fit))
         }
         alert.addButton(withTitle: "Make a Capability of It")
@@ -404,7 +404,7 @@ extension EditorWindowController {
         case .new:
             let words = named.stringValue
             guard let name = CapabilitiesConsole.nameOf(words) else {
-                say("Not written: say in a word or two what it is the one way to do")
+                say("Not written: say in a word or two what it is the standard way to do")
                 return
             }
             define(

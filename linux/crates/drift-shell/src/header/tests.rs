@@ -51,7 +51,7 @@ fn a_tree_that_breaks_nothing_new_passes() {
     assert_eq!(light.label, "passes");
     assert_eq!(
         light.tip,
-        "Every assertion holds: a commit of the working tree would pass the gate"
+        "Every rule holds: a commit of the working tree would pass the commit check"
     );
 }
 
@@ -87,7 +87,7 @@ fn assertions_that_are_not_sealed_refuse_a_commit_too() {
     assert_eq!(
         gate_now,
         Gate::Refused(vec![Reason {
-            said: "Not sealed: the assertions changed since they were sealed (drift gate seal)"
+            said: "Not signed off: the assertions changed since they were sealed (drift gate seal)"
                 .to_owned(),
             file: Some(".drift/flow.toml".to_owned()),
             line: None,
@@ -127,7 +127,7 @@ fn a_check_that_could_not_be_made_says_why() {
     assert_eq!(gate_now.light().label, "can't check");
     assert_eq!(
         gate_now.light().tip,
-        "The gate could not check this folder: drift check: .drift/flow.toml: expected `=`"
+        "The commit check could not check this folder: drift check: .drift/flow.toml: expected `=`"
     );
     assert_eq!(
         gate(0, "not json", ""),
@@ -142,7 +142,7 @@ fn while_it_is_checking_the_light_says_so() {
         Light {
             tone: Tone::Quiet,
             label: "checking".to_owned(),
-            tip: "The gate is checking the working tree".to_owned(),
+            tip: "The commit check is checking the working tree".to_owned(),
         }
     );
 }

@@ -113,7 +113,7 @@ fn said(again: &Value, exit: i64) -> String {
     };
     if exit == 0 {
         return format!(
-            "Checked again now, reading nothing kept: {commit} ({covers}) breaks nothing new since {since}."
+            "Checked again now, reading nothing kept: {commit} ({covers}) violates nothing new since {since}."
         );
     }
     let ledger = if again["ledger_said_checked"].as_bool() == Some(true) {

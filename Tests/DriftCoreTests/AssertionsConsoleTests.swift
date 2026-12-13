@@ -5,7 +5,7 @@ import Testing
 /// What the Assertions console shows of a large folder: the same tests
 /// as drift for Linux's (`linux/crates/drift-shell/src/assertions/tests.rs`),
 /// so that both shells say the same.
-@Suite("Assertions console")
+@Suite("Rules console")
 struct AssertionsConsoleTests {
     private static func decode<T: Decodable>(_ text: String, as _: T.Type = T.self) throws -> T {
         let decoder = JSONDecoder()
@@ -22,7 +22,7 @@ struct AssertionsConsoleTests {
         Assertions.soft(text).replacingOccurrences(of: String(Assertions.softBreak), with: "|")
     }
 
-    @Test("A place breaks at its separators and nowhere inside a name")
+    @Test("A place violations at its separators and nowhere inside a name")
     func aPlaceBreaksAtItsSeparators() {
         let place = "lib/gitlab/encryption/db_key_base_lockbox_keys.rb::Gitlab.Encryption.DbKeyBaseLockboxKeys.db_key_base_lockbox"
         let soft = Assertions.soft(place)
@@ -86,7 +86,7 @@ struct AssertionsConsoleTests {
         #expect(old.said == "Fernet")
     }
 
-    @Test("A census says what it is doing by the engine's phase")
+    @Test("A scan says what it is doing by the engine's phase")
     func aCensusSaysWhatItIsDoing() {
         var census = Assertions.Census(phase: "reading")
         #expect(census.working)
@@ -104,7 +104,7 @@ struct AssertionsConsoleTests {
         #expect(census.said.hasPrefix("No family"))
         let off = Assertions.Census(done: true, cancelled: true, phase: "cancelled")
         #expect(!off.working)
-        #expect(off.said == "The census was called off.")
+        #expect(off.said == "The scan was stopped.")
     }
 
     @Test("A long list is shown a part at a time")
@@ -148,7 +148,7 @@ struct AssertionsConsoleTests {
         #expect(checks.wants(accepted))
     }
 
-    @Test("Sealing and installing ask for no check")
+    @Test("Signing off and installing ask for no check")
     func sealingAndInstallingAskForNoCheck() {
         #expect(Assertions.checkedFile("flow.toml"))
         #expect(Assertions.checkedFile("accepted.toml"))
@@ -168,8 +168,8 @@ struct AssertionsConsoleTests {
 
     @Test("What is under way is said")
     func whatIsUnderWayIsSaid() {
-        #expect(Assertions.checkingSaid(nil) == "Checking the assertions...")
+        #expect(Assertions.checkingSaid(nil) == "Checking the rules...")
         let progress = ArchRules.Progress(done: false, files: 15031, read: 9000, requirements: [])
-        #expect(Assertions.checkingSaid(progress) == "Checking the assertions: 9000 of 15031 files read...")
+        #expect(Assertions.checkingSaid(progress) == "Checking the rules: 9000 of 15031 files read...")
     }
 }

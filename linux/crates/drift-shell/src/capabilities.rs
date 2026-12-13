@@ -135,7 +135,7 @@ pub fn side_count(config: &Config) -> String {
     if held == 0 {
         String::new()
     } else {
-        format!("{held} held")
+        format!("{held} enforced")
     }
 }
 
@@ -164,7 +164,7 @@ impl Held {
     /// broken".
     #[must_use]
     pub fn said(&self) -> String {
-        let mut said = format!("Held: only in {}", self.only_in.join(", "));
+        let mut said = format!("Enforced: only in {}", self.only_in.join(", "));
         if self.no_unrecorded {
             said.push_str(", every package recorded in the lock");
         }
@@ -172,9 +172,9 @@ impl Held {
             said.push_str(". Not checked yet");
             return said;
         }
-        let mut counts = vec![format!("{} accepted as debt", self.accepted)];
+        let mut counts = vec![format!("{} allowed as exceptions", self.accepted)];
         if self.broken > 0 {
-            counts.push(format!("{} broken", self.broken));
+            counts.push(format!("{} violated", self.broken));
         }
         if self.uncertain > 0 {
             counts.push(format!("{} not sure", self.uncertain));
@@ -186,7 +186,7 @@ impl Held {
 }
 
 /// What is said of a capability no requirement holds.
-pub const NOT_HELD: &str = "Not held: nothing stops another way";
+pub const NOT_HELD: &str = "Not enforced: nothing stops another way";
 
 /// How the capability `name` is held, if a requirement of the folder's
 /// holds it: by `config`'s rules, counted by `checked`, the last check.
@@ -477,7 +477,7 @@ impl Way {
             parts.push(users);
         }
         if self.sanctioned {
-            parts.insert(0, "the sanctioned way".to_owned());
+            parts.insert(0, "the standard way".to_owned());
         }
         parts.join(DOT)
     }
@@ -806,7 +806,7 @@ impl Census {
     #[must_use]
     pub fn said(&self) -> String {
         if self.cancelled {
-            return "The census was called off.".to_owned();
+            return "The scan was stopped.".to_owned();
         }
         if !self.done {
             return match self.phase.as_str() {
@@ -972,7 +972,7 @@ impl Proposal {
         self.requirement
             .get("name")
             .and_then(Value::as_str)
-            .unwrap_or("The requirement")
+            .unwrap_or("The rule")
             .to_owned()
     }
 
@@ -1016,18 +1016,18 @@ impl Proposal {
         let blocking = self.blocking.len() as u64;
         let not_sure = self.not_sure.len() as u64;
         let blocking_said = if blocking == 0 {
-            "Nothing that would block breaks it today.".to_owned()
+            "Nothing that would block violates it today.".to_owned()
         } else {
             format!(
-                "Will be accepted as debt: {} today that would block. Each is written to .drift/accepted.toml, so the gate blocks only what is new.",
-                count(blocking, "call breaks it", "calls break it")
+                "Will be allowed as exceptions: {} today that would block. Each is written to .drift/accepted.toml, so the commit check blocks only what is new.",
+                count(blocking, "call violates it", "calls violate it")
             )
         };
         let not_sure_said = if not_sure == 0 {
             String::new()
         } else {
             format!(
-                "Said, not blocking: {} drift is not sure of. {} accepted too, so a lock written later does not make {} new.",
+                "Said, not blocking: {} drift is not sure of. {} allowed too, so a lock written later does not make {} new.",
                 count(not_sure, "call", "calls"),
                 if not_sure == 1 { "It is" } else { "They are" },
                 if not_sure == 1 { "it" } else { "them" }
@@ -1075,7 +1075,7 @@ impl Proposal {
             button: if accepted == 0 {
                 "Write".to_owned()
             } else {
-                format!("Write and Accept {accepted}")
+                format!("Write and Allow {accepted}")
             },
         }
     }
@@ -1089,13 +1089,13 @@ pub fn promoted_said(answer: &Value) -> String {
         .get("requirement")
         .and_then(|requirement| requirement.get("name"))
         .and_then(Value::as_str)
-        .unwrap_or("The requirement");
+        .unwrap_or("The rule");
     let wrote = answer.get("wrote").cloned().unwrap_or(Value::Null);
     let accepted = wrote.get("accepted").and_then(Value::as_u64).unwrap_or(0);
     let mut said = format!("{name} is written");
     if accepted > 0 {
         said.push_str(&format!(
-            ", {} accepted as debt",
+            ", {} allowed as exceptions",
             count(accepted, "call", "calls")
         ));
     }
@@ -1103,7 +1103,7 @@ pub fn promoted_said(answer: &Value) -> String {
         said.push_str(", and the lock records what its packages do");
     }
     if answer.get("waits_for_seal").and_then(Value::as_bool) == Some(true) {
-        said.push_str(". It waits for a seal: Approve it under Assertions");
+        said.push_str(". It waits for sign-off: Sign Off under Rules");
     }
     said
 }
@@ -1124,20 +1124,20 @@ pub fn demoted_said(answer: &Value) -> String {
         .and_then(Value::as_array)
         .map_or(0, Vec::len) as u64;
     let mut said = if removed.is_empty() {
-        "Nothing held it".to_owned()
+        "Nothing enforced it".to_owned()
     } else {
         format!("{} is taken out", removed.join(", "))
     };
     if orphaned > 0 {
         said.push_str(&format!(
-            ". {} it accepted {} orphaned in .drift/accepted.toml: nothing breaks by {} now, to take out under Accepted Breaks",
+            ". {} it allowed {} orphaned in .drift/accepted.toml: nothing is violated by {} now, to take out under Allowed Exceptions",
             count(orphaned, "entry", "entries"),
             if orphaned == 1 { "is" } else { "are" },
             if orphaned == 1 { "it" } else { "them" }
         ));
     }
     if answer.get("waits_for_seal").and_then(Value::as_bool) == Some(true) {
-        said.push_str(". It waits for a seal");
+        said.push_str(". It waits for sign-off");
     }
     said
 }
@@ -1331,7 +1331,7 @@ pub fn confirmation_said(answer: &Value, confirm: bool) -> String {
     let them = if changed.len() == 1 { "it" } else { "them" };
     let mut said = if confirm {
         format!(
-            "{package}: confirmed {}. Its calls that reach {them} block from now on where they break a requirement",
+            "{package}: confirmed {}. Its calls that reach {them} block from now on where they violate a rule",
             changed.join(", ")
         )
     } else {
@@ -1341,7 +1341,7 @@ pub fn confirmation_said(answer: &Value, confirm: bool) -> String {
         )
     };
     if answer.get("waits_for_seal").and_then(Value::as_bool) == Some(true) {
-        said.push_str(". It waits for a seal, as any change to .drift does");
+        said.push_str(". It waits for sign-off, as any change to .drift does");
     }
     said
 }
@@ -1459,7 +1459,7 @@ pub fn record_said(answer: &Value) -> String {
         if names.len() == 1 { "is" } else { "are" }
     );
     if answer.get("waits_for_seal").and_then(Value::as_bool) == Some(true) {
-        said.push_str(". It waits for a seal, as any change to .drift does");
+        said.push_str(". It waits for sign-off, as any change to .drift does");
     }
     said
 }
@@ -1586,7 +1586,7 @@ pub fn lock_said(answer: &Value) -> (String, Vec<String>) {
     let differs = answer.get("differs").and_then(Value::as_bool) == Some(true);
     let heading = if written {
         format!(
-            "The lock is written: {}. It waits for a seal, as any change to .drift does",
+            "The lock is written: {}. It waits for sign-off, as any change to .drift does",
             count(packages, "package", "packages")
         )
     } else if differs {

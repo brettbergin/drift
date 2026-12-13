@@ -55,9 +55,9 @@ extension FlowConsoleTab {
     /// section says it itself.
     static func about(_ section: FlowConsole.Section) -> String? {
         switch section {
-        case .overview: "How this folder's rules, assertions and gate stand."
+        case .overview: "How this folder's sources and sinks, rules and commit check stand."
         case .requirements:
-            "What must stay true of this folder, checked as you type and at every commit. The gate refuses a commit that newly breaks one."
+            "What must stay true of this folder, checked as you type and at every commit. The commit check refuses a commit that newly violates one."
         default: nil
         }
     }

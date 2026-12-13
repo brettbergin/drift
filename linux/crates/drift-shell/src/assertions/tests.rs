@@ -163,10 +163,10 @@ fn every_kind_reads_as_a_sentence() {
     assert_eq!(
         Kind::ALL.map(Kind::title),
         [
-            "Paths pass a mark",
-            "Every write goes through",
-            "Only here",
-            "No path"
+            "Must pass through",
+            "Every write passes through",
+            "Only allowed here",
+            "Must never reach"
         ]
     );
 }
@@ -179,7 +179,7 @@ fn a_row_counts_broken_not_sure_and_accepted() {
     assert_eq!(standing(only, None).said(), "Not checked yet");
     let stands = standing(only, Some(&checked));
     assert_eq!((stands.broken, stands.unsure, stands.accepted), (2, 0, 1));
-    assert_eq!(stands.said(), "2 broken  \u{b7}  1 accepted");
+    assert_eq!(stands.said(), "2 violated  \u{b7}  1 allowed");
     assert!(!stands.holds());
     let every = requirement(json!({"name": "Every write is encrypted", "to": "datastore"}));
     let stands = standing(&every, Some(&checked));
@@ -193,11 +193,11 @@ fn a_row_counts_broken_not_sure_and_accepted() {
     never.unknown = vec!["no mark is called auth".to_owned()];
     assert_eq!(
         standing(&never, Some(&checked)).said(),
-        "It can never be broken: no mark is called auth"
+        "It can never be violated: no mark is called auth"
     );
     // The side counts what drift is sure of and nobody accepted.
     assert_eq!(side_count(&config, None), "2");
-    assert_eq!(side_count(&config, Some(&checked)), "2 \u{b7} 2 broken");
+    assert_eq!(side_count(&config, Some(&checked)), "2 \u{b7} 2 violated");
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn breaks_are_listed_broken_first_and_only_those_can_be_accepted() {
                     "where": "billing/export.py:6"})
         )
     );
-    assert_eq!(rows[2].detail, "legacy/sync.py:6  \u{b7}  accepted");
+    assert_eq!(rows[2].detail, "legacy/sync.py:6  \u{b7}  allowed");
     assert_eq!(rows[2].accept, None);
     // Where the assertion has a message of its own, what is called is
     // still said.
@@ -254,19 +254,19 @@ fn what_is_accepted_or_not_sure_is_not_news_and_does_not_count() {
     assert_eq!(arch::newly_broken(&checked, None).len(), 2);
     assert_eq!(
         arch::news(&checked, None).as_deref(),
-        Some("Breaks One way to encrypt: billing/export.py:6 (and 1 more)")
+        Some("Violates One way to encrypt: billing/export.py:6 (and 1 more)")
     );
     assert_eq!(
         arch::standing(&checked),
-        "1 of 3 assertions are broken, in 2 places."
+        "1 of 3 rules are violated, in 2 places."
     );
     assert_eq!(
         arch::standing_of(&checked.requirements[0]),
-        "2 calls break it"
+        "2 calls violate it"
     );
     assert_eq!(
         arch::summary(&checked).as_deref(),
-        Some("1 assertion broken: One way to encrypt")
+        Some("1 rule violated: One way to encrypt")
     );
     // The list leaves out what is accepted, and says what it is not sure of.
     let rows = arch::rows(&checked);
@@ -290,7 +290,7 @@ fn what_is_accepted_or_not_sure_is_not_news_and_does_not_count() {
     after.broken.retain(|broken| !broken.blocks());
     assert_eq!(
         arch::news(&after, Some(&checked)).as_deref(),
-        Some("No assertion is broken now")
+        Some("No rule is violated now")
     );
 }
 
@@ -418,12 +418,12 @@ fn the_form_refuses_what_the_engine_would() {
     );
     assert_eq!(
         draft.problems(&config, None),
-        ["Another assertion is called \"Logins are checked\""]
+        ["Another rule is called \"Logins are checked\""]
     );
     draft.name = "One way to encrypt".to_owned();
     assert_eq!(
         draft.problems(&config, Some("Logins are checked")),
-        ["Another assertion is called \"One way to encrypt\""]
+        ["Another rule is called \"One way to encrypt\""]
     );
     // An Only Here opens as one, and a missing from is every write.
     let only = Draft::of(&config.requirements[1]);
@@ -598,7 +598,7 @@ fn a_proposal_shows_what_it_writes_and_the_debt_it_accepts() {
     assert_eq!(confirm.heading, "One way to encrypt");
     assert_eq!(
         confirm.body,
-        "Calls of cipher are made only in app/security/crypto.py::seal. The function is marked as the sanctioned way."
+        "Calls of cipher are made only in app/security/crypto.py::seal. The function is marked as the standard way."
     );
     assert_eq!(
         confirm.written,
@@ -606,7 +606,7 @@ fn a_proposal_shows_what_it_writes_and_the_debt_it_accepts() {
     );
     assert_eq!(
         confirm.debt,
-        "2 calls break it today. They are accepted as debt in .drift/accepted.toml, so the gate blocks only what is new:"
+        "2 calls violate it today. They are allowed as exceptions in .drift/accepted.toml, so the commit check blocks only what is new:"
     );
     assert_eq!(
         confirm.breaks,
@@ -616,11 +616,11 @@ fn a_proposal_shows_what_it_writes_and_the_debt_it_accepts() {
         ]
     );
     assert!(confirm.can_write);
-    assert_eq!(confirm.button, "Write and Accept 2");
+    assert_eq!(confirm.button, "Write and Allow 2");
     // What flow.accept is handed, after flow.config_edit took the edits.
     assert_eq!(
         accept_args(3, proposal.accepts(), WHY_BEFORE, " Ada "),
-        json!({"workspace": 3, "why": "there before the assertion", "by": "Ada", "breaks": [
+        json!({"workspace": 3, "why": "there before the rule", "by": "Ada", "breaks": [
             {"fingerprint": "1fa52a4e3eedb1bf", "requirement": "One way to encrypt",
              "where": "billing/export.py:6"},
             {"fingerprint": "fd1c27e87a1da07f", "requirement": "One way to encrypt",
@@ -632,12 +632,12 @@ fn a_proposal_shows_what_it_writes_and_the_debt_it_accepts() {
     clean.mark = None;
     clean.already = vec!["Ciphers stay put".to_owned()];
     let confirm = clean.confirm();
-    assert_eq!(confirm.debt, "Nothing breaks it today.");
+    assert_eq!(confirm.debt, "Nothing violates it today.");
     assert_eq!(confirm.button, "Write");
     assert!(
-        confirm.body.ends_with(
-            "This folder already has an assertion about the same calls: Ciphers stay put."
-        )
+        confirm
+            .body
+            .ends_with("This folder already has a rule about the same calls: Ciphers stay put.")
     );
     let mut refused = proposal;
     refused.problem = Some("line 3: the file is not TOML".to_owned());
@@ -657,15 +657,15 @@ fn who_accepts_is_gits_name_or_the_login() {
     assert_eq!(who(None, None), "someone");
     assert_eq!(
         accepted_said(&json!({"written": 2, "waits_for_seal": false})),
-        "2 breaks accepted in .drift/accepted.toml"
+        "2 violations allowed in .drift/accepted.toml"
     );
     assert_eq!(
         accepted_said(&json!({"written": 1, "waits_for_seal": true})),
-        "1 break accepted in .drift/accepted.toml. It waits for a seal: Approve in the Flow Console, or drift gate seal"
+        "1 violation allowed in .drift/accepted.toml. It waits for sign-off: Sign Off in the Flow Console, or drift gate seal"
     );
     assert_eq!(
         accepted_said(&json!({"written": 0, "waits_for_seal": true})),
-        "Accepted already: nothing was written"
+        "Allowed already: nothing was written"
     );
 }
 
@@ -781,7 +781,7 @@ fn accepted_breaks_say_who_when_why_and_where() {
         {"fingerprint": "gone", "requirement": "Logins are checked", "by": "Ada",
          "at": "2026-12-01T09:30:00Z", "why": "search is public", "where": "db.py:2"},
         {"fingerprint": "fd1c", "requirement": "One way to encrypt", "by": "Ada",
-         "at": "2026-12-09T10:00:00Z", "why": "there before the assertion", "where": "legacy/sync.py:9"},
+         "at": "2026-12-09T10:00:00Z", "why": "there before the rule", "where": "legacy/sync.py:9"},
         {"fingerprint": "bare", "requirement": null, "by": null, "at": null, "why": null, "where": null},
     ]))
     .unwrap();
@@ -793,22 +793,19 @@ fn accepted_breaks_say_who_when_why_and_where() {
         rows[0].title,
         "legacy/sync.py:6  \u{b7}  One way to encrypt"
     );
-    assert_eq!(
-        rows[0].detail,
-        "Ada, 2026-12-09: there before the assertion"
-    );
+    assert_eq!(rows[0].detail, "Ada, 2026-12-09: there before the rule");
     assert_eq!(rows[0].current, Some(true));
     assert_eq!(rows[0].jump, Some(("legacy/sync.py".into(), 5, 11)));
     assert_eq!(rows[1].title, "db.py:2  \u{b7}  Logins are checked");
     assert_eq!(
         rows[1].detail,
-        "Ada, 2026-12-01: search is public  \u{b7}  no longer broken"
+        "Ada, 2026-12-01: search is public  \u{b7}  no longer violated"
     );
     assert_eq!(rows[1].jump, Some(("db.py".into(), 1, 0)));
-    assert_eq!(rows[2].title, "Break bare");
+    assert_eq!(rows[2].title, "Violation bare");
     assert_eq!(
         rows[2].detail,
-        "Nobody named: no reason given  \u{b7}  no longer broken"
+        "Nobody named: no reason given  \u{b7}  no longer violated"
     );
     assert_eq!(rows[2].jump, None);
     // Before any check nothing is said to be gone.
@@ -832,7 +829,10 @@ fn the_gate_strip_says_each_state() {
     let none = Gate::NoRepository.strip();
     assert_eq!(none.title, "This folder is not in a git repository");
     assert!(none.install.is_none() && !none.uninstall && !none.ok);
-    assert_eq!(Gate::Unknown.strip().title, "Reading how the gate stands");
+    assert_eq!(
+        Gate::Unknown.strip().title,
+        "Reading how the commit check stands"
+    );
     assert_eq!(
         Gate::Failed("git is not installed".into()).strip().lines,
         ["git is not installed"]
@@ -849,8 +849,8 @@ fn the_gate_strip_says_each_state() {
         "hooks": hooks, "branch": "main", "unchecked": [], "checked_now": [], "ledger": 0}),
     )
     .strip();
-    assert_eq!(not.title, "The gate is not installed");
-    assert_eq!(not.install, Some("Install"));
+    assert_eq!(not.title, "The commit check is off");
+    assert_eq!(not.install, Some("Turn On Commit Check"));
     assert!(!not.uninstall && !not.ok);
     assert!(not.lines[0].contains("pre-commit, reference-transaction and pre-push"));
 
@@ -864,7 +864,7 @@ fn the_gate_strip_says_each_state() {
         "hooks_dir": "/r/.git/hooks", "hooks_path": {"set": null, "away": false},
         "hooks": good, "branch": "main", "unchecked": [], "checked_now": [], "ledger": 4}))
     .strip();
-    assert_eq!(placed.title, "The gate is installed");
+    assert_eq!(placed.title, "The commit check is on");
     assert_eq!(
         placed.lines,
         [
@@ -886,17 +886,17 @@ fn the_gate_strip_says_each_state() {
     .strip();
     assert_eq!(
         round.title,
-        "The gate is installed, and 2 commits went round it"
+        "The commit check is on, and 2 commits went around it"
     );
     assert_eq!(
         round.lines[1],
-        "Never checked on what is checked out: made round the gate, or brought in from elsewhere."
+        "Never checked on what is checked out: made around the commit check, or brought in from elsewhere."
     );
     assert_eq!(
         round.unchecked,
         [
             "3f0c2a9b81d4  skip the login",
-            "aaaabbbbcccc  more  (checked now: it breaks an assertion, or its assertions are not sealed)"
+            "aaaabbbbcccc  more  (checked now: it violates a rule, or its rules are not signed off)"
         ]
     );
     assert!(round.check && !round.ok && round.uninstall);
@@ -909,14 +909,14 @@ fn the_gate_strip_says_each_state() {
         "branch": "main", "unchecked": [], "checked_now": [], "ledger": 4}),
     )
     .strip();
-    assert_eq!(broken.title, "The gate is NOT in place");
+    assert_eq!(broken.title, "The commit check is NOT in place");
     assert_eq!(
         broken.lines,
         [
             "pre-commit: its program /usr/bin/drift-check is gone",
             "reference-transaction: there, and not drift's",
-            "core.hooksPath points git at /r/hooks, not where the gate was installed: git does not run its hooks.",
-            "Commits are not held until it is put back."
+            "core.hooksPath points git at /r/hooks, not where the commit check put its hooks: git does not run its hooks.",
+            "Commits are not checked until it is put back."
         ]
     );
     assert_eq!(broken.install, Some("Put It Back in Place"));
@@ -935,7 +935,7 @@ fn the_seal_strip_says_each_state_with_what_is_weaker_first() {
         "first_use": false, "pinned": false, "how": "drift gate seal --init"}),
     );
     let strip = none.strip();
-    assert_eq!(strip.title, "Not sealed");
+    assert_eq!(strip.title, "Not signed off");
     assert!(strip.start && !strip.approve && strip.ok);
     assert!(!none.waits());
 
@@ -945,7 +945,7 @@ fn the_seal_strip_says_each_state_with_what_is_weaker_first() {
     let strip = sealed.strip();
     assert_eq!(
         strip.title,
-        "Sealed by ada@example.com at 2026-12-09T10:00:00Z"
+        "Signed off by ada@example.com at 2026-12-09T10:00:00Z"
     );
     assert!(strip.ok && !strip.approve && !strip.start);
     assert!(
@@ -968,7 +968,7 @@ fn the_seal_strip_says_each_state_with_what_is_weaker_first() {
         "first_use": false, "pinned": false, "how": "drift gate seal"}));
     assert!(stale.waits());
     let strip = stale.strip();
-    assert_eq!(strip.title, "CHANGED SINCE SEAL");
+    assert_eq!(strip.title, "CHANGED SINCE SIGN-OFF");
     assert!(strip.approve && !strip.start && !strip.ok);
     let texts: Vec<(&str, bool)> = strip
         .lines
@@ -983,7 +983,7 @@ fn the_seal_strip_says_each_state_with_what_is_weaker_first() {
                 false
             ),
             (
-                "What changed since the last seal by an owner (ada@example.com, 2026-12-09T10:00:00Z):",
+                "What changed since the last sign-off by an owner (ada@example.com, 2026-12-09T10:00:00Z):",
                 false
             ),
             (
@@ -999,9 +999,9 @@ fn the_seal_strip_says_each_state_with_what_is_weaker_first() {
                 ".drift/flow.toml: requirement \"One way to encrypt\" added (stronger)",
                 false
             ),
-            ("2 of these make the gate hold less.", false),
+            ("2 of these make the commit check weaker.", false),
             (
-                "This waits for a seal: until an owner approves it, the gate refuses every commit.",
+                "This waits for sign-off: until an owner signs it off, the commit check refuses every commit.",
                 false
             ),
         ]
@@ -1012,24 +1012,24 @@ fn the_seal_strip_says_each_state_with_what_is_weaker_first() {
         "since": null}),
     )
     .strip();
-    assert_eq!(unsealed.title, "NOT SEALED YET");
+    assert_eq!(unsealed.title, "NOT SIGNED OFF YET");
     assert_eq!(unsealed.lines[0].text, "There is no .drift/seal.");
     assert_eq!(
         unsealed.lines[1].text,
-        "No seal by an owner is in the history before this, so all of it is new:"
+        "No sign-off by an owner is in the history before this, so all of it is new:"
     );
     assert_eq!(
         unsealed.lines[2].text,
-        "Nothing in the three files: only the seal itself."
+        "Nothing in the three files: only the sign-off itself."
     );
     assert_eq!(
         seal(json!({"state": "not_owner", "why": "x"}))
             .strip()
             .title,
-        "SEALED BY NO OWNER"
+        "SIGNED OFF BY NO OWNER"
     );
     let failed = Seal::Failed("ssh-keygen could not be run".into()).strip();
-    assert_eq!(failed.title, "How the seal stands could not be read");
+    assert_eq!(failed.title, "How the sign-off stands could not be read");
     assert!(!failed.approve && !failed.start);
 }
 
@@ -1104,15 +1104,15 @@ fn install_in_a_flatpak_is_refused_in_the_words_the_command_line_uses() {
 fn taking_a_break_back_says_whether_it_waits_for_a_seal() {
     assert_eq!(
         unaccepted_said(&json!({"removed": ["abc"], "waits_for_seal": false})),
-        "The break is no longer accepted: the gate holds it again"
+        "The violation is no longer allowed: the commit check blocks it again"
     );
     assert_eq!(
         unaccepted_said(&json!({"removed": ["abc"], "waits_for_seal": true})),
-        "The break is no longer accepted. This waits for a seal"
+        "The violation is no longer allowed. This waits for sign-off"
     );
     assert_eq!(
         unaccepted_said(&json!({"removed": [], "waits_for_seal": true})),
-        "It was not accepted: nothing was removed"
+        "It was not an allowed exception: nothing was removed"
     );
 }
 
@@ -1253,7 +1253,7 @@ fn a_census_says_what_it_is_doing_by_the_engines_phase() {
         ..Census::default()
     };
     assert!(!off.working());
-    assert_eq!(off.said(), "The census was called off.");
+    assert_eq!(off.said(), "The scan was stopped.");
     // An engine with no phase is read by its counts, as before.
     let old = Census {
         files: 40,
@@ -1384,7 +1384,7 @@ fn sealing_and_installing_ask_for_no_check() {
 #[test]
 fn what_is_under_way_is_said_and_its_button_waits() {
     // A check under way is said on the section, with how far it has read.
-    assert_eq!(checking_said(None), "Checking the assertions...");
+    assert_eq!(checking_said(None), "Checking the rules...");
     let progress = arch::Progress {
         files: 15_031,
         read: 9_000,
@@ -1392,7 +1392,7 @@ fn what_is_under_way_is_said_and_its_button_waits() {
     };
     assert_eq!(
         checking_said(Some(&progress)),
-        "Checking the assertions: 9000 of 15031 files read..."
+        "Checking the rules: 9000 of 15031 files read..."
     );
 }
 
@@ -1544,42 +1544,42 @@ fn the_summary_says_how_the_assertions_stand() {
     let checked = checked();
     let none = summary(&[], Some(&checked));
     assert_eq!(none.tone, Tone::Info);
-    assert_eq!(none.title, "Nothing is asserted yet");
+    assert_eq!(none.title, "No rules yet");
     assert_eq!(
         none.detail.as_deref(),
         Some(
-            "Find the ways this folder does each thing today and choose one, or add an assertion of your own."
+            "Find the ways this folder does each thing today and choose one, or add a rule of your own."
         )
     );
     assert_eq!(
         summary(&config.requirements, None),
         Stand {
             tone: Tone::Unknown,
-            title: "2 assertions, not checked yet".to_owned(),
+            title: "2 rules, not checked yet".to_owned(),
             detail: None
         }
     );
     let broken = summary(&config.requirements, Some(&checked));
     assert_eq!(broken.tone, Tone::Attention);
-    assert_eq!(broken.title, "1 of 2 assertions broken, in 2 places");
+    assert_eq!(broken.title, "1 of 2 rules violated, in 2 places");
     assert_eq!(
         broken.detail.as_deref(),
         Some(
-            "The gate refuses a commit that adds a break. Fix each, or accept it as debt with a reason."
+            "The commit check refuses a commit that adds a violation. Fix each, or allow it as an exception with a reason."
         )
     );
     assert_eq!(
         summary(&config.requirements[..1], Some(&checked)),
         Stand {
             tone: Tone::Good,
-            title: "The assertion holds".to_owned(),
+            title: "The rule holds".to_owned(),
             detail: None
         }
     );
     let every = requirement(json!({"name": "Every write is encrypted", "to": "datastore"}));
     let holding = summary(&[config.requirements[0].clone(), every], Some(&checked));
     assert_eq!(holding.tone, Tone::Good);
-    assert_eq!(holding.title, "All 2 assertions hold");
+    assert_eq!(holding.title, "All 2 rules hold");
     assert_eq!(
         holding.detail.as_deref(),
         Some("1 not sure, which never blocks")
@@ -1590,11 +1590,11 @@ fn the_summary_says_how_the_assertions_stand() {
 fn the_page_has_three_parts() {
     assert_eq!(
         Pane::ALL.map(Pane::title),
-        ["Assertions", "Accepted Breaks", "Find the Ways"]
+        ["Rules", "Allowed Exceptions", "Standardize"]
     );
-    assert_eq!(Pane::Accepted.tab(Some(3)), "Accepted Breaks (3)");
-    assert_eq!(Pane::Accepted.tab(Some(0)), "Accepted Breaks");
-    assert_eq!(Pane::Ways.tab(None), "Find the Ways");
+    assert_eq!(Pane::Accepted.tab(Some(3)), "Allowed Exceptions (3)");
+    assert_eq!(Pane::Accepted.tab(Some(0)), "Allowed Exceptions");
+    assert_eq!(Pane::Ways.tab(None), "Standardize");
 }
 
 #[test]
@@ -1671,7 +1671,9 @@ fn each_strip_has_a_summary() {
     assert_eq!(stale.tone, Tone::Attention);
     assert_eq!(
         stale.summary.as_deref(),
-        Some("This waits for a seal: until an owner approves it, the gate refuses every commit.")
+        Some(
+            "This waits for sign-off: until an owner signs it off, the commit check refuses every commit."
+        )
     );
     assert_eq!(stale.details().len(), stale.lines.len() - 1);
     assert!(stale.details().iter().any(|line| line.weaker));
@@ -1715,7 +1717,7 @@ fn a_family_whose_way_is_chosen_does_not_offer_it_again() {
     assert!(!found.by_capability);
     assert!(found.is_chosen(seal) && !found.is_chosen(other));
     assert!(found.said().starts_with(
-        "The one way is chosen: only in app/security/crypto.py::seal (One way to encrypt)."
+        "The standard way is chosen: only in app/security/crypto.py::seal (One way to encrypt)."
     ));
     // Held as the capability it is read as: chosen too, and changed there.
     let mut read = family.clone();

@@ -143,7 +143,7 @@ struct FlowConsoleTests {
         #expect(own.symbols == flask.symbols)
     }
 
-    @Test("Rules and requirements are added, changed, and taken out")
+    @Test("Rules and rules are added, changed, and taken out")
     func rulesAndRequirements() throws {
         let (workspace, folder) = try open(["app.py": "x = 1\n", ".drift/flow.toml": Self.rules])
         var config = try workspace.flowConfig()
@@ -279,25 +279,25 @@ struct FlowConsoleTests {
         #expect(FlowConsole.strays(try workspace.flowConfig()) == ["No such rule"])
     }
 
-    @Test("A requirement is said as a sentence")
+    @Test("A rule is said as a sentence")
     func sentence() {
         #expect(FlowConsole.sentence(FlowConfig.Requirement(name: "n", from: "request", to: "sql", through: "auth"))
             == "Paths from request to sql pass auth")
         #expect(FlowConsole.sentence(FlowConfig.Requirement(name: "n", from: "*", to: "command")) == "No path from any source to command")
     }
 
-    @Test("New names are ones no rule or requirement has yet")
+    @Test("New names are ones no source, sink or rule has yet")
     func names() throws {
         var config = try Self.decode(Self.answer)
         #expect(FlowConsole.newName(.source, in: config) == "New source")
         config.rules.append(Self.rule("New source", .source, from: "folder"))
         config.rules.append(Self.rule("New source 2", .source, from: "folder"))
         #expect(FlowConsole.newName(.source, in: config) == "New source 3")
-        #expect(FlowConsole.newRequirementName(in: config) == "New requirement 2")
+        #expect(FlowConsole.newRequirementName(in: config) == "New rule 2")
         #expect(FlowConsole.symbols(from: " a, b.c ,, *.d ") == ["a", "b.c", "*.d"])
     }
 
-    @Test("A requirement's ends are chosen from the kinds and names of the rules in force, and anything")
+    @Test("A rule's ends are chosen from the kinds and names of the rules in force, and anything")
     func choices() throws {
         let config = try Self.decode(Self.answer)
         #expect(FlowConsole.choices(.source, in: config) == ["*", "request", "Flask request data"])
@@ -305,18 +305,18 @@ struct FlowConsoleTests {
         #expect(FlowConsole.choices(.mark, in: config) == ["*"])
     }
 
-    @Test("The side counts the rules in force, the requirements and what breaks them, and the reviews")
+    @Test("The side counts the rules in force, the rules and what violates them, and the reviews")
     func counts() throws {
         let config = try Self.decode(Self.answer)
         #expect(FlowConsole.count(of: .rules, in: config) == "2")
         #expect(FlowConsole.count(of: .requirements, in: config) == "1")
-        #expect(FlowConsole.count(of: .requirements, in: config, broken: 3) == "1 · 3 broken")
+        #expect(FlowConsole.count(of: .requirements, in: config, broken: 3) == "1 · 3 violated")
         #expect(FlowConsole.count(of: .reviews, in: config) == "3")
         #expect(FlowConsole.count(of: .overview, in: config) == nil)
         #expect(FlowConsole.count(of: .look, in: config) == nil)
     }
 
-    @Test("The overview says the file, the languages, the rules, the last look, the requirements, and the reviews")
+    @Test("The overview says the file, the languages, the rules, the last look, the rules, and the reviews")
     func overview() throws {
         let config = try Self.decode(Self.answer)
         #expect(FlowConsole.overview(config, found: nil, broken: nil) == [
@@ -324,14 +324,14 @@ struct FlowConsoleTests {
             "Languages: python",
             "Rules: 2 on, 1 off, 0 of this folder's own",
             "No look has been made yet: Flow > Find Flows",
-            "Assertions: 1, not checked yet, 1 naming what no rule is",
+            "Rules: 1, not checked yet, 1 naming what no rule is",
             "Reviewed: 2 fine, 1 to fix",
             "Tests are left out",
         ])
         let found = Flow.Progress(done: true, cancelled: false, files: 4, read: 4, paths: [], truncated: true, problems: [], testsLeftOut: 2)
         let lines = FlowConsole.overview(config, found: found, broken: 0)
         #expect(lines[3] == "Last look: 0 paths in 4 files, 2 test files left out, stopped at a bound")
-        #expect(lines[4] == "Assertions: 1, all holding, 1 naming what no rule is")
+        #expect(lines[4] == "Rules: 1, all holding, 1 naming what no rule is")
     }
 
     @Test("Bounds are kept between the least and the most each may be")
@@ -381,7 +381,7 @@ struct FlowConsoleTests {
       {"as": "sink", "name": "Template rendering", "kind": "template", "framework": null, "language": "python",
        "symbols": ["render"], "query": null, "defined": null, "from": "pack", "on": false, "overridden": false, "argument": null, "builds": false}
      ],
-     "requirements": [{"name": "New requirement", "from": "request", "to": "sql", "through": "auth", "message": null, "unknown": ["auth"]}],
+     "requirements": [{"name": "New rule", "from": "request", "to": "sql", "through": "auth", "message": null, "unknown": ["auth"]}],
      "reviews": {"fine": 2, "fix": 1, "problem": null},
      "reviews_path": "/f/.drift/flow-reviews.toml", "problems": []}
     """

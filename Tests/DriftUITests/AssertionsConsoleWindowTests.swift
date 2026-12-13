@@ -9,7 +9,7 @@ import Testing
 /// This the Sanctioned Way..., and the gate installed and taken out
 /// through drift-check, in a repository of the test's own.
 @MainActor
-@Suite("Assertions in the Flow Console")
+@Suite("Rules in the Flow Console")
 struct AssertionsConsoleWindowTests {
     private final class Kept {
         var folders: [FlowFolder] = []
@@ -38,7 +38,7 @@ struct AssertionsConsoleWindowTests {
         console.confirmProposal = { _ in Issue.record("asked to confirm, which no test said to expect"); return false }
         console.askReason = { _ in Issue.record("asked for a reason, which no test said to expect"); return nil }
         console.confirmUninstall = { Issue.record("asked to uninstall, which no test said to expect"); return false }
-        console.askSanction = { _, _, _ in Issue.record("asked what it is the one way to do, which no test said to expect"); return nil }
+        console.askSanction = { _, _, _ in Issue.record("asked what it is the standard way to do, which no test said to expect"); return nil }
         return console
     }
 
@@ -69,7 +69,7 @@ struct AssertionsConsoleWindowTests {
         _ = popup.sendAction(popup.action, to: popup.target)
     }
 
-    @Test("An assertion is written with the form, what it would break shown first; its break is accepted with a reason, and taken back")
+    @Test("A rule is written with the form, what it would violate shown first; its violation is allowed with a reason, and taken back")
     func formAndAccepting() throws {
         let (controller, folder) = try window()
         let console = try console(controller)
@@ -87,19 +87,19 @@ struct AssertionsConsoleWindowTests {
 
         try click(console, "requirement.form.preview")
         try console.finishCensus()
-        #expect(text(console, "requirement.form.preview.said") == "What it would break: 1 call today, which you can accept as debt once it is saved")
+        #expect(text(console, "requirement.form.preview.said") == "What it would violate: 1 call today, which you can allow as an exception once it is saved")
         #expect((console.control("requirement.form.preview.0") as? ClickLabel)?.stringValue.hasPrefix("billing/export.py:5") == true)
 
         try click(console, "requirement.form.save")
         #expect(folder.read(".drift/flow.toml").contains("calls = \"cipher\""))
         #expect(console.message == "Encryption has one way is written")
         try settle(controller)
-        #expect(text(console, "requirement.0.standing") == "1 broken")
+        #expect(text(console, "requirement.0.standing") == "1 violated")
 
-        // Accepting asks why; with no reason, nothing is accepted.
+        // Accepting asks why; with no reason, nothing is allowed.
         console.askReason = { _ in "  " }
         try click(console, "requirement.0.break.0.accept")
-        #expect(console.message == "Not accepted: a break is accepted with a reason")
+        #expect(console.message == "Not allowed: a violation is allowed with a reason")
         #expect(folder.read(".drift/accepted.toml").isEmpty)
         var asked = ""
         console.askReason = { body in
@@ -107,24 +107,24 @@ struct AssertionsConsoleWindowTests {
             return "the export is rewritten next month"
         }
         try click(console, "requirement.0.break.0.accept")
-        #expect(asked.hasSuffix("Why is it accepted?"))
+        #expect(asked.hasSuffix("Why is it allowed?"))
         #expect(folder.read(".drift/accepted.toml").contains("the export is rewritten next month"))
         try settle(controller)
-        #expect(text(console, "requirement.0.standing") == "Holds\(Assertions.dot)1 accepted")
+        #expect(text(console, "requirement.0.standing") == "Holds\(Assertions.dot)1 allowed")
         console.show(pane: .accepted)
         #expect(text(console, "accepted.0.detail")?.contains("the export is rewritten next month") == true)
 
         // Taken back, the gate holds it again.
         try click(console, "accepted.0.remove")
-        #expect(console.message == "The break is no longer accepted: the gate holds it again")
+        #expect(console.message == "The violation is no longer allowed: the commit check blocks it again")
         try settle(controller)
-        #expect(text(console, "accepted.none") == "Nothing is accepted: every break blocks.")
+        #expect(text(console, "accepted.none") == "Nothing is allowed: every violation blocks.")
         console.show(pane: .assertions)
-        #expect(text(console, "requirement.0.standing") == "1 broken")
+        #expect(text(console, "requirement.0.standing") == "1 violated")
         #expect(kept.told == [])
     }
 
-    @Test("A census lists each way the folder does a thing; one made the one way writes the assertion, and accepts what breaks it as debt")
+    @Test("A scan lists each way the folder does a thing; one made the standard way writes the rule, and allows what violates it as an exception")
     func census() throws {
         let (controller, folder) = try window()
         let console = try console(controller)
@@ -139,13 +139,13 @@ struct AssertionsConsoleWindowTests {
             return true
         }
         try click(console, "census.\(family).way.\(way).choose")
-        #expect(asked?.button == "Write and Accept 1")
+        #expect(asked?.button == "Write and Allow 1")
         let rules = folder.read(".drift/flow.toml")
         #expect(rules.contains("[[require]]") && rules.contains("calls = \"cipher\"") && rules.contains("kind = \"sanctioned\""))
         #expect(folder.read(".drift/accepted.toml").contains(Assertions.whyBefore))
-        #expect(console.message == "One way to encrypt is written. 1 break accepted in .drift/accepted.toml")
+        #expect(console.message == "One way to encrypt is written. 1 violation allowed in .drift/accepted.toml")
         try settle(controller)
-        #expect(text(console, "requirement.0.standing") == "Holds\(Assertions.dot)1 accepted")
+        #expect(text(console, "requirement.0.standing") == "Holds\(Assertions.dot)1 allowed")
         #expect(kept.told == [])
         // The way chosen is said as chosen, and no way of its family is offered again.
         console.show(pane: .ways)
@@ -161,7 +161,7 @@ struct AssertionsConsoleWindowTests {
         #expect(console.control("census.\(family).way.\(way).choose") != nil)
     }
 
-    @Test("Make This the Sanctioned Way... in words of one's own marks the function, and opens the form to finish; none is guessed")
+    @Test("Make This the Standard Way... in words of one's own marks the function, and opens the form to finish; none is guessed")
     func sanctionInOwnWords() throws {
         let (controller, folder) = try window(["app/auth.py": "def check(user):\n    return user.ok\n"])
         let console = try console(controller)
@@ -169,7 +169,7 @@ struct AssertionsConsoleWindowTests {
         controller.goTo(TextPosition(line: 1, column: 4))
         var offered: [String] = ["?"]
         console.askSanction = { heading, _, titles in
-            #expect(heading == "Make check the Sanctioned Way")
+            #expect(heading == "Make check the Standard Way")
             offered = titles
             return .words("check the login")
         }
@@ -184,7 +184,7 @@ struct AssertionsConsoleWindowTests {
         #expect(console.control("requirement.form.save") != nil)
     }
 
-    @Test("Make This the Sanctioned Way... needs a function at the caret, in a folder")
+    @Test("Make This the Standard Way... needs a function at the caret, in a folder")
     func sanctionNeedsAFunction() throws {
         let (controller, _) = try window(["app/auth.py": "x = 1\n"])
         controller.openFile("app/auth.py")
@@ -206,7 +206,7 @@ struct AssertionsConsoleWindowTests {
          "GIT_AUTHOR_EMAIL": "ada@example.com", "GIT_COMMITTER_NAME": "Ada", "GIT_COMMITTER_EMAIL": "ada@example.com"]
     }
 
-    @Test("Gate Status: the gate is read, installed and taken out through drift-check, off the main thread")
+    @Test("Commit Check Status: the commit check is read, installed and taken out through drift-check, off the main thread")
     func gate() throws {
         let (controller, folder) = try window(["app/auth.py": "def check(user):\n    return user.ok\n"])
         let root = folder.top.path
@@ -228,15 +228,15 @@ struct AssertionsConsoleWindowTests {
         console.gateProgram = { Assertions.GateProgram(path: program, said: nil) }
         console.readStands()
         console.finishGateWork()
-        #expect(text(console, "gate.title")?.hasSuffix("The gate is not installed") == true)
-        #expect(text(console, "seal.title")?.hasSuffix("Not sealed") == true)
+        #expect(text(console, "gate.title")?.hasSuffix("The commit check is off") == true)
+        #expect(text(console, "seal.title")?.hasSuffix("Not signed off") == true)
 
         try click(console, "gate.install")
-        #expect(console.message == "Installing the gate")
+        #expect(console.message == "Turning on the commit check")
         console.finishGateWork()
         #expect(kept.told == [])
-        #expect(console.message == "The gate is installed: a commit that newly breaks an assertion is refused here")
-        #expect(text(console, "gate.title")?.hasSuffix("The gate is installed") == true)
+        #expect(console.message == "The commit check is on: a commit that newly violates a rule is refused here")
+        #expect(text(console, "gate.title")?.hasSuffix("The commit check is on") == true)
         #expect(FileManager.default.fileExists(atPath: root + "/.git/hooks/pre-commit"))
         // What it says in a sentence shows; the rest waits under Details.
         #expect(text(console, "gate.summary") == "Every commit of main made since was checked.")
@@ -251,12 +251,12 @@ struct AssertionsConsoleWindowTests {
         }
         try click(console, "gate.uninstall")
         #expect(asked)
-        #expect(text(console, "gate.title")?.hasSuffix("The gate is installed") == true)
+        #expect(text(console, "gate.title")?.hasSuffix("The commit check is on") == true)
         console.confirmUninstall = { true }
         try click(console, "gate.uninstall")
         console.finishGateWork()
-        #expect(console.message == "The gate is taken out: nothing holds a commit here")
-        #expect(text(console, "gate.title")?.hasSuffix("The gate is not installed") == true)
+        #expect(console.message == "The commit check is off: nothing checks a commit here")
+        #expect(text(console, "gate.title")?.hasSuffix("The commit check is off") == true)
     }
 
     @Test("Outside a repository the strip says so, and offers nothing to install")
@@ -278,14 +278,14 @@ struct AssertionsConsoleWindowTests {
         return (0 ..< control.segmentCount).map { control.label(forSegment: $0) ?? "" }
     }
 
-    @Test("The page opens on how things stand and its three parts; with nothing asserted it offers Find the Ways and Add an Assertion")
+    @Test("The page opens on how things stand and its three parts; with nothing asserted it offers Standardize and Add a Rule")
     func thePageOpensOnHowThingsStand() throws {
         let (controller, _) = try window()
         let console = try console(controller)
         #expect(console.pane == .assertions)
-        #expect(text(console, "stand.assertions.title") == "Nothing is asserted yet")
+        #expect(text(console, "stand.assertions.title") == "No rules yet")
         #expect(console.control("gate.title") != nil && console.control("seal.title") != nil)
-        #expect(try parts(console) == ["Assertions", "Accepted Breaks", "Find the Ways"])
+        #expect(try parts(console) == ["Rules", "Allowed Exceptions", "Standardize"])
         // The census and the accepted are not drawn until asked for.
         #expect(console.control("census.said") == nil && console.control("accepted.none") == nil)
         #expect(console.control("requirements.add") != nil)
@@ -294,19 +294,19 @@ struct AssertionsConsoleWindowTests {
         try click(console, "census.take")
         #expect(console.pane == .ways)
         try console.finishCensus()
-        #expect(try parts(console).last?.hasPrefix("Find the Ways (") == true)
+        #expect(try parts(console).last?.hasPrefix("Standardize (") == true)
         console.show(pane: .accepted)
-        #expect(text(console, "accepted.none") == "Nothing is accepted: every break blocks.")
+        #expect(text(console, "accepted.none") == "Nothing is allowed: every violation blocks.")
         #expect(console.control("census.take") == nil)
         // The Overview says the same of how things stand.
         console.show(.overview)
-        #expect(text(console, "stand.assertions.title") == "Nothing is asserted yet")
+        #expect(text(console, "stand.assertions.title") == "No rules yet")
         try click(console, "overview.requirements")
         #expect(console.section == .requirements && console.pane == .accepted)
         #expect(kept.told == [])
     }
 
-    @Test("A way made the one way shows its assertion: a row that holds, its accepted breaks under it on asking")
+    @Test("A way made the standard way shows its rule: a row that holds, its allowed exceptions under it on asking")
     func anAssertionThatHoldsIsARow() throws {
         let (controller, _) = try window()
         let console = try console(controller)
@@ -319,11 +319,11 @@ struct AssertionsConsoleWindowTests {
         // Where the assertion just written is.
         #expect(console.pane == .assertions)
         try settle(controller)
-        #expect(try parts(console) == ["Assertions (1)", "Accepted Breaks (1)", "Find the Ways (\(console.census?.families.count ?? 0))"])
-        #expect(text(console, "stand.assertions.title") == "The assertion holds")
+        #expect(try parts(console) == ["Rules (1)", "Allowed Exceptions (1)", "Standardize (\(console.census?.families.count ?? 0))"])
+        #expect(text(console, "stand.assertions.title") == "The rule holds")
         #expect(text(console, "requirement.0.name") == "One way to encrypt")
         #expect(console.control("requirement.0.break.0") == nil)
-        #expect((console.control("requirement.0.toggle") as? NSButton)?.title.hasSuffix("1 break") == true)
+        #expect((console.control("requirement.0.toggle") as? NSButton)?.title.hasSuffix("1 violation") == true)
         try click(console, "requirement.0.toggle")
         #expect((console.control("requirement.0.break.0") as? ClickLabel)?.stringValue.contains(Assertions.soft("billing/export.py:5")) == true)
         try click(console, "requirement.0.toggle")
@@ -368,7 +368,7 @@ struct AssertionsConsoleWindowTests {
         view.subviews.reduce(view is NSButton ? 1 : 0) { $0 + buttons(in: $1) }
     }
 
-    @Test("A census of hundreds of ways is shown ten at a time, with more on asking, and drawn once")
+    @Test("A scan of hundreds of ways is shown ten at a time, with more on asking, and drawn once")
     func aLargeCensus() throws {
         let (controller, _) = try many(240)
         let console = try console(controller)
@@ -398,7 +398,7 @@ struct AssertionsConsoleWindowTests {
         #expect(kept.told == [])
     }
 
-    @Test("Hundreds of breaks made debt at once are listed a part at a time")
+    @Test("Hundreds of violations made exceptions at once are listed a part at a time")
     func manyBreaksAccepted() throws {
         let (controller, folder) = try many(120)
         let console = try console(controller)
@@ -411,7 +411,7 @@ struct AssertionsConsoleWindowTests {
             return true
         }
         try click(console, "census.\(family).way.0.choose")
-        #expect(asked?.button == "Write and Accept 119")
+        #expect(asked?.button == "Write and Allow 119")
         #expect(asked?.parts.count == 119)
         #expect(asked?.parts.first.map { $0.what.hasPrefix("Fernet  in seal") && $0.place.hasPrefix("app/part") } == true)
         #expect(folder.read(".drift/accepted.toml").contains(Assertions.whyBefore))
@@ -429,7 +429,7 @@ struct AssertionsConsoleWindowTests {
         try click(console, "requirement.0.toggle")
         #expect(console.control("requirement.0.break.49") != nil)
         #expect(console.control("requirement.0.break.50") == nil)
-        #expect(text(console, "requirement.0.more") == "and 69 more: Flow > Check Assertions lists every one")
+        #expect(text(console, "requirement.0.more") == "and 69 more: Flow > Check Rules lists every one")
         #expect(buttons(in: console.view) < 120)
         #expect(kept.told == [])
     }

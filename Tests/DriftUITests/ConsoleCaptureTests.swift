@@ -87,7 +87,7 @@ struct ConsoleCaptures {
         try #require(ran.exit == 0, "git \(arguments): \(ran.err)")
     }
 
-    @Test("Every page of the console, the Assertions page with its form closed and open")
+    @Test("Every page of the console, the Rules page with its form closed and open")
     func pages() throws {
         let folder = try FlowFolder([
             "src/command_center/chat.py": Self.chat, "src/command_center/api/series.py": Self.series,

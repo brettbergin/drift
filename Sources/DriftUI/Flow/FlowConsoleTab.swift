@@ -138,7 +138,7 @@ public final class FlowConsoleTab: PaneTab {
     /// stand-in in tests.
     var tell: (_ heading: String, _ body: String) -> Void = { heading, body in FlowConsoleTab.alert(heading, body) }
     var confirmProposal: (Assertions.Confirm) -> Bool = { FlowConsoleTab.confirm($0) }
-    var askReason: (_ body: String) -> String? = { FlowConsoleTab.ask("Accept This Break", $0, placeholder: "search is public", button: "Accept") }
+    var askReason: (_ body: String) -> String? = { FlowConsoleTab.ask("Allow This Violation", $0, placeholder: "search is public", button: "Allow") }
     var confirmUninstall: () -> Bool = { FlowConsoleTab.confirmUninstall() }
     var chooseFile: ([String]) -> String? = { FlowConsoleTab.choose($0) }
     var askSanction: (_ heading: String, _ body: String, _ titles: [String]) -> FlowConsoleTab.SanctionAnswer? = {

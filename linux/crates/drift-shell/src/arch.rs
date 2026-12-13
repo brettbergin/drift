@@ -227,7 +227,7 @@ impl CapabilityBreak {
             ),
         };
         let uses = if self.unrecorded_package.is_some() {
-            "run drift capabilities sync, and seal what it writes".to_owned()
+            "run drift capabilities sync, and sign off what it writes".to_owned()
         } else {
             self.uses
                 .iter()
@@ -320,9 +320,9 @@ pub fn summary(progress: &Progress) -> Option<String> {
         .collect();
     let first = broken.first()?;
     let count = if broken.len() == 1 {
-        "1 assertion broken".to_owned()
+        "1 rule violated".to_owned()
     } else {
-        format!("{} assertions broken", broken.len())
+        format!("{} rules violated", broken.len())
     };
     Some(format!("{count}: {}", first.name))
 }
@@ -341,19 +341,15 @@ pub fn standing(progress: &Progress) -> String {
     }
     if broken.is_empty() {
         return if all == 1 {
-            "The 1 assertion holds: nothing breaks it.".to_owned()
+            "The 1 rule holds: nothing violates it.".to_owned()
         } else {
-            format!("All {all} assertions hold: nothing breaks one.")
+            format!("All {all} rules hold: nothing violates one.")
         };
     }
     format!(
-        "{} of {all} {} broken, in {places} {}.",
+        "{} of {all} {} violated, in {places} {}.",
         broken.len(),
-        if all == 1 {
-            "assertion is"
-        } else {
-            "assertions are"
-        },
+        if all == 1 { "rule is" } else { "rules are" },
         if places == 1 { "place" } else { "places" }
     )
 }
@@ -362,8 +358,8 @@ pub fn standing(progress: &Progress) -> String {
 pub fn standing_of(requirement: &Requirement) -> String {
     match requirement.broken {
         0 => "holds".to_owned(),
-        1 => format!("1 {} breaks it", requirement.breaks(false)),
-        many => format!("{many} {} break it", requirement.breaks(true)),
+        1 => format!("1 {} violates it", requirement.breaks(false)),
+        many => format!("{many} {} violate it", requirement.breaks(true)),
     }
 }
 
@@ -399,7 +395,7 @@ pub fn news(progress: &Progress, before: Option<&Progress>) -> Option<String> {
             many => format!(" (and {} more)", many - 1),
         };
         return Some(format!(
-            "Breaks {}: {}:{}{more}",
+            "Violates {}: {}:{}{more}",
             first.requirement,
             first.file,
             first.at.line + 1
@@ -407,7 +403,7 @@ pub fn news(progress: &Progress, before: Option<&Progress>) -> Option<String> {
     }
     let blocks = |progress: &Progress| progress.broken.iter().any(Broken::blocks);
     let had = before.is_some_and(blocks);
-    (had && !blocks(progress)).then(|| "No assertion is broken now".to_owned())
+    (had && !blocks(progress)).then(|| "No rule is violated now".to_owned())
 }
 
 /// A row of the list of what is broken.
@@ -528,17 +524,14 @@ mod tests {
         );
         assert_eq!(
             summary(&checked).as_deref(),
-            Some("1 assertion broken: Logins are checked")
+            Some("1 rule violated: Logins are checked")
         );
-        assert_eq!(
-            standing(&checked),
-            "1 of 2 assertions are broken, in 1 place."
-        );
+        assert_eq!(standing(&checked), "1 of 2 rules are violated, in 1 place.");
         assert_eq!(standing_of(&checked.requirements[1]), "holds");
         assert_eq!(summary(&progress(vec![])), None);
         assert_eq!(
             standing(&progress(vec![])),
-            "All 2 assertions hold: nothing breaks one."
+            "All 2 rules hold: nothing violates one."
         );
     }
 
@@ -552,12 +545,12 @@ mod tests {
         assert_eq!(newly_broken(&now, Some(&before)).len(), 1);
         assert_eq!(
             news(&now, Some(&before)).as_deref(),
-            Some("Breaks Logins are checked: store/db.py:2")
+            Some("Violates Logins are checked: store/db.py:2")
         );
         assert_eq!(news(&before, Some(&before)), None);
         assert_eq!(
             news(&progress(vec![]), Some(&before)).as_deref(),
-            Some("No assertion is broken now")
+            Some("No rule is violated now")
         );
     }
 

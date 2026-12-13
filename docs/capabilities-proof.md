@@ -622,7 +622,7 @@ What changed, each with its test:
 - **A second not-sure use in one function is new.** The collision
   was in a requirement with no `from` (every write of a sink): two
   writes drift cannot tell of in one function had one fingerprint.
-  Each after the first now has its turn, as Only Here's calls and a
+  Each after the first now has its turn, as Only Allowed Here's calls and a
   capability's breaks have; every blocking fingerprint is as it was,
   and accepted debt still matches (drift-gate `tests/families.rs`,
   `make gate-e2e`). A capability's not-sure breaks already had their

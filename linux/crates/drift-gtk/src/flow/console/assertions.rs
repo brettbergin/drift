@@ -285,24 +285,20 @@ impl Console {
         let program = match assertions::gate_install_program(gate_program(), sandboxed) {
             Ok(program) => program,
             Err(why) => {
-                self.tell("The gate cannot be installed", why);
+                self.tell("The commit check cannot be turned on", why);
                 return;
             }
         };
         self.work(
-            "Installing the gate",
+            "Turning on the commit check",
             move |root| {
-                drift_gate::install::install_at(
-                    root,
-                    &program,
-                    drift_gate::install::Missing::Block,
-                )
+                drift_gate::install::install_at(root, &program, drift_gate::install::Missing::Block)
             },
             |console, done| match done {
                 Ok(_) => console.say(
-                    "The gate is installed: a commit that newly breaks an assertion is refused here",
+                    "The commit check is on: a commit that newly violates a rule is refused here",
                 ),
-                Err(why) => console.tell("The gate was not installed", &why),
+                Err(why) => console.tell("The commit check was not turned on", &why),
             },
         );
     }
@@ -312,12 +308,12 @@ impl Console {
             return;
         };
         let alert = adw::AlertDialog::new(
-            Some("Uninstall the Gate?"),
+            Some("Turn Off the Commit Check?"),
             Some(
-                "Its three hooks are taken out, and any that were there before are put back. Commits here are no longer held to the assertions. The ledger of what was checked stays.",
+                "Its three hooks are taken out, and any that were there before are put back. Commits here are no longer held to the rules. The ledger of what was checked stays.",
             ),
         );
-        alert.add_responses(&[("cancel", "Cancel"), ("ok", "Uninstall")]);
+        alert.add_responses(&[("cancel", "Cancel"), ("ok", "Turn Off")]);
         alert.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
         alert.set_default_response(Some("cancel"));
         alert.set_close_response("cancel");
@@ -330,11 +326,11 @@ impl Console {
                 return;
             }
             console.work(
-                "Taking the gate out",
+                "Turning off the commit check",
                 drift_gate::install::uninstall_at,
                 |console, done| match done {
-                    Ok(_) => console.say("The gate is taken out: nothing holds a commit here"),
-                    Err(why) => console.tell("The gate was not taken out", &why),
+                    Ok(_) => console.say("The commit check is off: nothing checks a commit here"),
+                    Err(why) => console.tell("The commit check was not turned off", &why),
                 },
             );
         });
@@ -345,7 +341,7 @@ impl Console {
     /// against the one before it, and what passes is entered.
     fn check_unchecked(self: &Rc<Self>) {
         self.work(
-            "Checking the commits that went round the gate",
+            "Checking the commits that went around the commit check",
             drift_gate::status::check_unchecked,
             |console, done| match done {
                 Err(why) => console.tell("The commits could not be checked", &why),
@@ -364,10 +360,12 @@ impl Console {
                         })
                         .collect();
                     if said.is_empty() {
-                        console.say("Every commit that went round the gate passes, and is entered");
+                        console.say(
+                            "Every commit that went around the commit check passes, and is entered",
+                        );
                     } else {
                         console.say(&format!(
-                            "{} of the commits that went round the gate do not pass",
+                            "{} of the commits that went around the commit check do not pass",
                             said.len()
                         ));
                         console.tell_long("What the check said", &said.join("\n"));
@@ -401,9 +399,9 @@ impl Console {
     pub(super) fn seal(self: &Rc<Self>, starting: bool) {
         self.work(
             if starting {
-                "Starting to seal: your key may ask for you"
+                "Starting to sign off: your key may ask for you"
             } else {
-                "Sealing: your key may ask for you"
+                "Signing off: your key may ask for you"
             },
             move |root| {
                 drift_gate::sealing::seal_folder(
@@ -417,12 +415,12 @@ impl Console {
             move |console, done| match done {
                 Ok(drift_gate::sealing::Sealed::Already { signer, at }) => {
                     console.say(&format!(
-                        "Already sealed by {signer} ({at}): nothing changed since"
+                        "Already signed off by {signer} ({at}): nothing changed since"
                     ));
                 }
                 Ok(drift_gate::sealing::Sealed::Made(made)) => {
                     console.say(&format!(
-                        "Sealed by {} (number {}). Commit .drift/seal{} with the change it seals",
+                        "Signed off by {} (number {}). Commit .drift/seal{} with the change it signs off",
                         made.signer,
                         made.serial,
                         if made.owners_written {
@@ -432,14 +430,14 @@ impl Console {
                         }
                     ));
                     if let Some(warning) = made.warning {
-                        console.tell("Sealed, with a key that asks nothing", &warning);
+                        console.tell("Signed off, with a key that asks nothing", &warning);
                     }
                 }
                 Err(why) => console.tell(
                     if starting {
-                        "Sealing was not started"
+                        "Signing off was not started"
                     } else {
-                        "Not sealed"
+                        "Not signed off"
                     },
                     &assertions::seal_failed(&why, starting),
                 ),
@@ -683,7 +681,7 @@ impl Console {
             return;
         }
         let group = adw::PreferencesGroup::new();
-        group.set_title("Add an Assertion");
+        group.set_title("Add a Rule");
         group.set_description(Some(
             "Paths pass a mark, every write goes through one, calls are made only here, or there is no path",
         ));
@@ -695,7 +693,7 @@ impl Console {
 
     /// Asks for the form that adds an assertion.
     fn add_button(self: &Rc<Self>) -> gtk::Button {
-        let add = gtk::Button::with_label("Add an Assertion");
+        let add = gtk::Button::with_label("Add a Rule");
         add.set_valign(gtk::Align::Center);
         let weak = Rc::downgrade(self);
         add.connect_clicked(move |_| {
@@ -720,7 +718,7 @@ impl Console {
         let group = adw::PreferencesGroup::new();
         group.set_title("This Folder's");
         group.set_description(Some(
-            "What must stay true of this folder, held to as the code is typed and at every commit. What breaks one is underlined where it is. A break drift is not sure of is said, and never blocks.",
+            "What must stay true of this folder, held to as the code is typed and at every commit. What violates one is underlined where it is. A violation drift is not sure of is said, and never blocks.",
         ));
         if !adding {
             group.set_header_suffix(Some(&self.add_button()));
@@ -757,7 +755,7 @@ impl Console {
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         buttons.set_halign(gtk::Align::Center);
         buttons.set_margin_top(6);
-        let find = gtk::Button::with_label("Find the Ways");
+        let find = gtk::Button::with_label("Standardize");
         // A census is taken if there is none: one under way or done
         // is what its part shows.
         let taken = self
@@ -890,7 +888,7 @@ impl Console {
         if breaks.is_empty() && !editing {
             let none = lines_row(
                 if checked.is_some() {
-                    "Nothing breaks it"
+                    "Nothing violates it"
                 } else {
                     "Not checked yet"
                 },
@@ -963,7 +961,7 @@ impl Console {
         head.says(&gate.title, gate.summary.as_deref());
         head.widget().add_css_class("drift-gate");
         head.widget().set_tooltip_text(Some(
-            "The gate refuses a commit that newly breaks an assertion, whatever makes it.",
+            "The commit check refuses a commit that newly violates a rule, whatever makes it.",
         ));
         // Neither mark is due until what is not pushed is checked again.
         head.prefix(&tone_mark(
@@ -980,7 +978,11 @@ impl Console {
                 ));
             }
             if gate.uninstall {
-                buttons.push(does("Uninstall", false, Console::uninstall_gate));
+                buttons.push(does(
+                    "Turn Off Commit Check",
+                    false,
+                    Console::uninstall_gate,
+                ));
             }
             if let Some(label) = gate.install {
                 buttons.push(does(label, next == Next::Install, Console::install_gate));
@@ -1019,18 +1021,20 @@ impl Console {
         head.says(&seal.title, seal.summary.as_deref());
         head.widget().add_css_class("drift-seal");
         head.widget().set_tooltip_text(Some(
-            "The seal is your signature over the assertions: a change to them counts only once you approve it.",
+            "The sign-off is your signature over the rules: a change to them counts only once you sign it off.",
         ));
         head.prefix(&tone_mark(seal.tone, matches!(stands.seal, Seal::Unknown)));
         if acts {
             let mut buttons = Vec::new();
             if seal.approve {
-                buttons.push(does("Approve", next == Next::Approve, |console| {
+                buttons.push(does("Sign Off", next == Next::Approve, |console| {
                     console.seal(false);
                 }));
             }
             if seal.start {
-                buttons.push(does("Start Sealing", false, |console| console.seal(true)));
+                buttons.push(does("Start Signing Off", false, |console| {
+                    console.seal(true)
+                }));
             }
             head.suffixes(&buttons);
             if let Head::Opens(row) = &head {
@@ -1383,7 +1387,7 @@ impl Console {
         }
 
         let message = adw::EntryRow::new();
-        message.set_title("What to say where it is broken (optional)");
+        message.set_title("What to say where it is violated (optional)");
         message.set_text(&draft.message);
         let s = store.clone();
         message.connect_changed(move |row| {
@@ -1414,7 +1418,7 @@ impl Console {
             actions.add_suffix(&remove);
         }
         if draft.kind == Kind::OnlyHere {
-            let preview = button("What Would This Break?", false);
+            let preview = button("What Would This Violate?", false);
             // It takes a census: not while one is under way.
             preview.set_sensitive(
                 !self
@@ -1473,7 +1477,7 @@ impl Console {
     /// What is said after a change where the folder seals.
     fn waits_said(&self) -> &'static str {
         if self.seals() {
-            ". This waits for a seal"
+            ". This waits for sign-off"
         } else {
             ""
         }
@@ -1594,7 +1598,7 @@ impl Console {
         }
         let weak = Rc::downgrade(self);
         let key = key.to_owned();
-        window.say("Taking a census to see what it would break");
+        window.say("Scanning to see what it would violate");
         adopt::take_census(
             &window,
             Some(Box::new(move |window, _| {
@@ -1611,19 +1615,23 @@ impl Console {
     fn preview_rows(self: &Rc<Self>, preview: &Preview) -> Vec<adw::PreferencesRow> {
         let plain = |title: &str, subtitle: &str| lines_row(title, &[subtitle], None, None);
         let proposal = match preview {
-            Err(why) => return vec![plain("What it would break", why)],
+            Err(why) => return vec![plain("What it would violate", why)],
             Ok(proposal) => proposal,
         };
         let n = proposal.breaks.len();
         let mut rows = vec![plain(
-            "What it would break",
+            "What it would violate",
             &match n {
                 0 => format!(
                     "Nothing today: every call is inside the places ({} of them)",
                     proposal.allowed
                 ),
-                1 => "1 call today, which you can accept as debt once it is saved".to_owned(),
-                n => format!("{n} calls today, which you can accept as debt once it is saved"),
+                1 => {
+                    "1 call today, which you can allow as an exception once it is saved".to_owned()
+                }
+                n => {
+                    format!("{n} calls today, which you can allow as an exception once it is saved")
+                }
             },
         )];
         let root = self.root();
@@ -1674,7 +1682,7 @@ impl Console {
                     image.add_css_class("dim-label");
                 }
                 let take = broken.accept.clone().map(|accept| {
-                    let take = button("Accept...", false);
+                    let take = button("Allow...", false);
                     let weak = self.window.clone();
                     let what = format!("{}: {}", broken.detail, broken.title);
                     take.connect_clicked(move |_| {
@@ -1703,7 +1711,7 @@ impl Console {
             .collect();
         if left > 0 {
             rows.push(lines_row(
-                &format!("and {left} more: Flow > Check Assertions lists every one"),
+                &format!("and {left} more: Flow > Check Rules lists every one"),
                 &[],
                 None,
                 None,
@@ -1723,18 +1731,18 @@ impl Console {
         let census = window.as_ref().and_then(adopt::census);
         let working = census.as_ref().is_some_and(assertions::Census::working);
         let group = adw::PreferencesGroup::new();
-        group.set_title("Find the Ways");
+        group.set_title("Standardize");
         group.set_description(Some(&esc(&match &census {
-            None => "How does this folder do each thing today? A census lists every place it encrypts, hashes a password, opens a connection, and the rest. Choose the one way, and what is there already is accepted as debt, so the gate blocks only what is new.".to_owned(),
+            None => "How does this folder do each thing today? A scan lists every place it encrypts, hashes a password, opens a connection, and the rest. Choose the standard way, and what is there already is allowed as an exception, so the commit check blocks only what is new.".to_owned(),
             // What it is doing is said beside a spinner, below.
             Some(census) if census.working() => "How this folder does each thing today.".to_owned(),
             Some(census) => census.said(),
         })));
         // The one marked button of the page is at its top.
         let take = if census.is_some() {
-            button("Find Them Again", false)
+            button("Scan Again", false)
         } else {
-            let take = gtk::Button::with_label("Find the Ways");
+            let take = gtk::Button::with_label("Standardize");
             take.set_valign(gtk::Align::Center);
             take
         };
@@ -1823,7 +1831,7 @@ impl Console {
                 // Offered only while no way of the family is chosen.
                 let beside: Option<gtk::Widget> = match &chosen {
                     None => {
-                        let choose = button("Make This the One Way", false);
+                        let choose = button("Make This the Standard", false);
                         let weak = self.window.clone();
                         let (kind, place) = (family.kind.clone(), way.place.clone());
                         choose.connect_clicked(move |_| {
@@ -1919,9 +1927,14 @@ impl Console {
     fn accepted(self: &Rc<Self>, page: &Page, checked: Option<&arch::Progress>) {
         let stands = self.stands.borrow();
         let group = adw::PreferencesGroup::new();
-        group.set_title("Accepted Breaks");
+        group.set_title("Allowed Exceptions");
         if stands.accepted.is_empty() && stands.problem.is_none() {
-            let none = lines_row("Nothing is accepted: every break blocks.", &[], None, None);
+            let none = lines_row(
+                "Nothing is allowed: every violation blocks.",
+                &[],
+                None,
+                None,
+            );
             none.add_css_class("dim-label");
             group.add(&none);
             page.add(&group);
@@ -1929,9 +1942,9 @@ impl Console {
         }
         group.set_description(Some(&esc(&match &stands.problem {
             Some(problem) => format!(
-                ".drift/accepted.toml cannot be read: {problem}. Until it is fixed by hand, nothing is accepted."
+                ".drift/accepted.toml cannot be read: {problem}. Until it is fixed by hand, nothing is allowed."
             ),
-            None => "Breaks someone said are known, in .drift/accepted.toml: debt to pay down. An accepted break never blocks. Remove one and the gate holds it again.".to_owned(),
+            None => "Violations someone said are known, in .drift/accepted.toml: exceptions to fix over time. An allowed exception never blocks. Remove one and the commit check blocks it again.".to_owned(),
         })));
         let root = self.root();
         let rows = assertions::accepted_rows(&stands.accepted, checked);

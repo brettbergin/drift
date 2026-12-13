@@ -19,7 +19,7 @@
 
 #![allow(
     missing_docs,
-    reason = "the fields are the engine's and the gate's answers, described in docs/commands.md and docs/gate.md"
+    reason = "the fields are the engine's and the commit check's answers, described in docs/commands.md and docs/gate.md"
 )]
 
 use serde::Deserialize;
@@ -69,10 +69,10 @@ impl Kind {
     #[must_use]
     pub fn title(self) -> &'static str {
         match self {
-            Kind::Through => "Paths pass a mark",
-            Kind::EveryWrite => "Every write goes through",
-            Kind::OnlyHere => "Only here",
-            Kind::NoPath => "No path",
+            Kind::Through => "Must pass through",
+            Kind::EveryWrite => "Every write passes through",
+            Kind::OnlyHere => "Only allowed here",
+            Kind::NoPath => "Must never reach",
         }
     }
 
@@ -87,7 +87,7 @@ impl Kind {
                 "Every call of these sinks, whatever reaches it, is handed what the mark made."
             }
             Kind::OnlyHere => {
-                "Calls of this are made only in the places listed. A call anywhere else breaks it, the moment it is written."
+                "Calls of this are made only in the places listed. A call anywhere else violates it, the moment it is written."
             }
             Kind::NoPath => "No path, by calls, leads from these sources to these sinks.",
         }
@@ -226,7 +226,7 @@ impl Standing {
     #[must_use]
     pub fn said(&self) -> String {
         if !self.unknown.is_empty() {
-            return format!("It can never be broken: {}", self.unknown.join("; "));
+            return format!("It can never be violated: {}", self.unknown.join("; "));
         }
         if !self.checked {
             return "Not checked yet".to_owned();
@@ -234,13 +234,13 @@ impl Standing {
         let mut parts = vec![if self.broken == 0 {
             "Holds".to_owned()
         } else {
-            format!("{} broken", self.broken)
+            format!("{} violated", self.broken)
         }];
         if self.unsure > 0 {
             parts.push(format!("{} not sure", self.unsure));
         }
         if self.accepted > 0 {
-            parts.push(format!("{} accepted", self.accepted));
+            parts.push(format!("{} allowed", self.accepted));
         }
         parts.join(DOT)
     }
@@ -353,7 +353,7 @@ pub fn break_rows(checked: Option<&arch::Progress>, name: &str) -> Vec<BreakRow>
                             BreakState::NotSure => {
                                 format!("{shown}{DOT}not sure: it does not block")
                             }
-                            BreakState::Accepted => format!("{shown}{DOT}accepted"),
+                            BreakState::Accepted => format!("{shown}{DOT}allowed"),
                         },
                         file: broken.file.clone(),
                         at: broken.at,
@@ -386,7 +386,7 @@ pub fn side_count(config: &Config, checked: Option<&arch::Progress>) -> String {
         progress.requirements.iter().map(|found| found.broken).sum()
     });
     if broken > 0 {
-        format!("{} \u{b7} {broken} broken", config.requirements.len())
+        format!("{} \u{b7} {broken} violated", config.requirements.len())
     } else {
         config.requirements.len().to_string()
     }
@@ -605,7 +605,7 @@ impl Draft {
                 .iter()
                 .any(|requirement| requirement.name == name)
         {
-            problems.push(format!("Another assertion is called \"{name}\""));
+            problems.push(format!("Another rule is called \"{name}\""));
         }
         let empty = |text: &str| text.trim().is_empty();
         match self.kind {
@@ -881,10 +881,10 @@ pub fn reread(name: &str) -> Reread {
 pub fn checking_said(progress: Option<&arch::Progress>) -> String {
     match progress {
         Some(progress) if progress.files > 0 && !progress.done => format!(
-            "Checking the assertions: {} of {} files read...",
+            "Checking the rules: {} of {} files read...",
             progress.read, progress.files
         ),
-        _ => "Checking the assertions...".to_owned(),
+        _ => "Checking the rules...".to_owned(),
     }
 }
 
@@ -918,14 +918,14 @@ pub fn summary(requirements: &[Requirement], checked: Option<&arch::Progress>) -
     if all == 0 {
         return Stand {
             tone: Tone::Info,
-            title: "Nothing is asserted yet".to_owned(),
+            title: "No rules yet".to_owned(),
             detail: Some(
-                "Find the ways this folder does each thing today and choose one, or add an assertion of your own."
+                "Find the ways this folder does each thing today and choose one, or add a rule of your own."
                     .to_owned(),
             ),
         };
     }
-    let named = count(all, "assertion", "assertions");
+    let named = count(all, "rule", "rules");
     if checked.is_none() {
         return Stand {
             tone: Tone::Unknown,
@@ -945,11 +945,11 @@ pub fn summary(requirements: &[Requirement], checked: Option<&arch::Progress>) -
         return Stand {
             tone: Tone::Attention,
             title: format!(
-                "{which} of {named} broken, in {}",
+                "{which} of {named} violated, in {}",
                 count(broken, "place", "places")
             ),
             detail: Some(
-                "The gate refuses a commit that adds a break. Fix each, or accept it as debt with a reason."
+                "The commit check refuses a commit that adds a violation. Fix each, or allow it as an exception with a reason."
                     .to_owned(),
             ),
         };
@@ -957,8 +957,8 @@ pub fn summary(requirements: &[Requirement], checked: Option<&arch::Progress>) -
     let mut details = Vec::new();
     if accepted > 0 {
         details.push(format!(
-            "{} to pay down",
-            count(accepted, "accepted break", "accepted breaks")
+            "{} to fix over time",
+            count(accepted, "allowed exception", "allowed exceptions")
         ));
     }
     if unsure > 0 {
@@ -970,9 +970,9 @@ pub fn summary(requirements: &[Requirement], checked: Option<&arch::Progress>) -
     Stand {
         tone: Tone::Good,
         title: if all == 1 {
-            "The assertion holds".to_owned()
+            "The rule holds".to_owned()
         } else {
-            format!("All {all} assertions hold")
+            format!("All {all} rules hold")
         },
         detail: (!details.is_empty()).then(|| details.join(DOT)),
     }
@@ -996,9 +996,9 @@ impl Pane {
     #[must_use]
     pub fn title(self) -> &'static str {
         match self {
-            Pane::Assertions => "Assertions",
-            Pane::Accepted => "Accepted Breaks",
-            Pane::Ways => "Find the Ways",
+            Pane::Assertions => "Rules",
+            Pane::Accepted => "Allowed Exceptions",
+            Pane::Ways => "Standardize",
         }
     }
 
@@ -1229,12 +1229,12 @@ impl Chosen {
             self.only_in.join(", ")
         };
         let change = if self.by_capability {
-            "It is held in Capabilities: change it there."
+            "It is enforced in Capabilities: change it there."
         } else {
-            "Choose Again takes the assertion out, and its ways are offered again."
+            "Choose Again takes the rule out, and its ways are offered again."
         };
         format!(
-            "The one way is chosen: only in {places} ({}). {change}",
+            "The standard way is chosen: only in {places} ({}). {change}",
             self.requirement
         )
     }
@@ -1247,7 +1247,7 @@ impl Chosen {
 }
 
 /// What a way that is the chosen one says in place of its button.
-pub const THE_ONE_WAY: &str = "The one way";
+pub const THE_ONE_WAY: &str = "The standard way";
 
 /// The way already chosen for `family`, by the folder's
 /// `requirements`: an Only Here over its calls, or one over the
@@ -1384,7 +1384,7 @@ impl Census {
     #[must_use]
     pub fn said(&self) -> String {
         if self.cancelled {
-            return "The census was called off.".to_owned();
+            return "The scan was stopped.".to_owned();
         }
         if !self.done {
             // What it is doing is the engine's to say (`phase`): every
@@ -1525,7 +1525,7 @@ pub struct Proposal {
 }
 
 /// Why a break that was there when its assertion was made is accepted.
-pub const WHY_BEFORE: &str = "there before the assertion";
+pub const WHY_BEFORE: &str = "there before the rule";
 
 /// What is shown before a proposal is written, for the person to confirm.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1553,7 +1553,7 @@ impl Proposal {
         self.requirement
             .get("name")
             .and_then(Value::as_str)
-            .unwrap_or("The assertion")
+            .unwrap_or("The rule")
             .to_owned()
     }
 
@@ -1575,11 +1575,11 @@ impl Proposal {
             .unwrap_or(&self.kind);
         let mut body = format!("{}.", sentence("", "", None, false, Some(calls), &only_in));
         if self.mark.is_some() {
-            body.push_str(" The function is marked as the sanctioned way.");
+            body.push_str(" The function is marked as the standard way.");
         }
         if !self.already.is_empty() {
             body.push_str(&format!(
-                " This folder already has an assertion about the same calls: {}.",
+                " This folder already has a rule about the same calls: {}.",
                 self.already.join(", ")
             ));
         }
@@ -1588,16 +1588,20 @@ impl Proposal {
         }
         let n = self.breaks.len() as u64;
         let debt = if n == 0 {
-            "Nothing breaks it today.".to_owned()
+            "Nothing violates it today.".to_owned()
         } else {
             format!(
-                "{} today. {} accepted as debt in .drift/accepted.toml, so the gate blocks only what is new:",
+                "{} today. {} in .drift/accepted.toml, so the commit check blocks only what is new:",
                 if n == 1 {
-                    "1 call breaks it".to_owned()
+                    "1 call violates it".to_owned()
                 } else {
-                    format!("{n} calls break it")
+                    format!("{n} calls violate it")
                 },
-                if n == 1 { "It is" } else { "They are" }
+                if n == 1 {
+                    "It is allowed as an exception"
+                } else {
+                    "They are allowed as exceptions"
+                }
             )
         };
         Confirm {
@@ -1610,7 +1614,7 @@ impl Proposal {
             button: if n == 0 {
                 "Write".to_owned()
             } else {
-                format!("Write and Accept {n}")
+                format!("Write and Allow {n}")
             },
         }
     }
@@ -1664,12 +1668,12 @@ pub fn accepted_said(answer: &Value) -> String {
     let written = answer.get("written").and_then(Value::as_u64).unwrap_or(0);
     let waits = answer.get("waits_for_seal").and_then(Value::as_bool) == Some(true);
     let mut said = match written {
-        0 => "Accepted already: nothing was written".to_owned(),
-        1 => "1 break accepted in .drift/accepted.toml".to_owned(),
-        n => format!("{n} breaks accepted in .drift/accepted.toml"),
+        0 => "Allowed already: nothing was written".to_owned(),
+        1 => "1 violation allowed in .drift/accepted.toml".to_owned(),
+        n => format!("{n} violations allowed in .drift/accepted.toml"),
     };
     if waits && written > 0 {
-        said.push_str(". It waits for a seal: Approve in the Flow Console, or drift gate seal");
+        said.push_str(". It waits for sign-off: Sign Off in the Flow Console, or drift gate seal");
     }
     said
 }
@@ -1683,9 +1687,9 @@ pub fn unaccepted_said(answer: &Value) -> &'static str {
         .is_some_and(|removed| !removed.is_empty());
     let waits = answer.get("waits_for_seal").and_then(Value::as_bool) == Some(true);
     match (removed, waits) {
-        (false, _) => "It was not accepted: nothing was removed",
-        (true, true) => "The break is no longer accepted. This waits for a seal",
-        (true, false) => "The break is no longer accepted: the gate holds it again",
+        (false, _) => "It was not an allowed exception: nothing was removed",
+        (true, true) => "The violation is no longer allowed. This waits for sign-off",
+        (true, false) => "The violation is no longer allowed: the commit check blocks it again",
     }
 }
 
@@ -1910,7 +1914,7 @@ pub fn accepted_rows(
             let title = match (place.as_deref(), requirement.as_deref()) {
                 (Some(place), Some(requirement)) => format!("{place}{DOT}{requirement}"),
                 (Some(one), None) | (None, Some(one)) => one.to_owned(),
-                (None, None) => format!("Break {}", entry.fingerprint),
+                (None, None) => format!("Violation {}", entry.fingerprint),
             };
             let mut detail = match (entry.by.as_deref(), entry.at.as_deref()) {
                 (Some(by), Some(at)) => format!("{by}, {}", day(at)),
@@ -1923,7 +1927,7 @@ pub fn accepted_rows(
                 _ => detail.push_str(": no reason given"),
             }
             if current == Some(false) {
-                detail.push_str(&format!("{DOT}no longer broken"));
+                detail.push_str(&format!("{DOT}no longer violated"));
             }
             AcceptedRow {
                 fingerprint: entry.fingerprint.clone(),
@@ -1977,8 +1981,8 @@ impl Unchecked {
         let short: String = self.commit.chars().take(12).collect();
         let came = match self.checked {
             None => "",
-            Some(1) => "  (checked now: it breaks an assertion, or its assertions are not sealed)",
-            Some(_) => "  (checked now: its assertions could not be read)",
+            Some(1) => "  (checked now: it violates a rule, or its rules are not signed off)",
+            Some(_) => "  (checked now: its rules could not be read)",
         };
         format!("{short}  {}{came}", self.subject)
     }
@@ -2159,9 +2163,9 @@ impl Gate {
             tone: Tone::Unknown,
         };
         let status = match self {
-            Gate::Unknown => return plain("Reading how the gate stands", Vec::new()),
+            Gate::Unknown => return plain("Reading how the commit check stands", Vec::new()),
             Gate::NoRepository => {
-                let said = "The gate holds commits, so it needs one. Assertions are still checked as you type."
+                let said = "The commit check runs on commits, so it needs one. Rules are still checked as you type."
                     .to_owned();
                 return GateStrip {
                     summary: Some(said.clone()),
@@ -2173,20 +2177,23 @@ impl Gate {
                 return GateStrip {
                     summary: Some(why.clone()),
                     tone: Tone::Attention,
-                    ..plain("How the gate stands could not be read", vec![why.clone()])
+                    ..plain(
+                        "How the commit check stands could not be read",
+                        vec![why.clone()],
+                    )
                 };
             }
             Gate::Status(status) => status,
         };
         if status.installed.is_none() {
             let said = format!(
-                "Nothing holds a commit here. Install sets three git hooks ({HOOKS}) that refuse a commit that newly breaks an assertion, whatever makes it."
+                "Nothing checks a commit here. Turn On Commit Check sets three git hooks ({HOOKS}) that refuse a commit that newly violates a rule, whatever makes it."
             );
             return GateStrip {
-                install: Some("Install"),
+                install: Some("Turn On Commit Check"),
                 summary: Some(said.clone()),
                 tone: Tone::Attention,
-                ..plain("The gate is not installed", vec![said])
+                ..plain("The commit check is off", vec![said])
             };
         }
         let unchecked: Vec<String> = status.unchecked.iter().map(Unchecked::line).collect();
@@ -2212,14 +2219,14 @@ impl Gate {
             }
             if status.hooks_path.away {
                 lines.push(format!(
-                    "core.hooksPath points git at {}, not where the gate was installed: git does not run its hooks.",
+                    "core.hooksPath points git at {}, not where the commit check put its hooks: git does not run its hooks.",
                     status.hooks_dir
                 ));
             }
-            let held = "Commits are not held until it is put back.".to_owned();
+            let held = "Commits are not checked until it is put back.".to_owned();
             lines.push(held.clone());
             return GateStrip {
-                title: "The gate is NOT in place".to_owned(),
+                title: "The commit check is NOT in place".to_owned(),
                 lines,
                 ok: false,
                 install: Some("Put It Back in Place"),
@@ -2238,7 +2245,7 @@ impl Gate {
             let mut lines = vec![hooks, every.clone()];
             lines.extend(status.packages_said());
             return GateStrip {
-                title: "The gate is installed".to_owned(),
+                title: "The commit check is on".to_owned(),
                 lines,
                 ok: true,
                 install: None,
@@ -2250,13 +2257,14 @@ impl Gate {
                 tone: Tone::Good,
             };
         }
-        let never =
-            format!("Never checked on {on}: made round the gate, or brought in from elsewhere.");
+        let never = format!(
+            "Never checked on {on}: made around the commit check, or brought in from elsewhere."
+        );
         let mut lines = vec![hooks, never.clone()];
         lines.extend(status.packages_said());
         GateStrip {
             title: format!(
-                "The gate is installed, and {} went round it",
+                "The commit check is on, and {} went around it",
                 count(unchecked.len() as u64, "commit", "commits")
             ),
             lines,
@@ -2389,7 +2397,7 @@ impl Seal {
         let status = match self {
             Seal::Unknown => {
                 return SealStrip {
-                    title: "Reading how the seal stands".to_owned(),
+                    title: "Reading how the sign-off stands".to_owned(),
                     lines: Vec::new(),
                     ok: true,
                     approve: false,
@@ -2400,7 +2408,7 @@ impl Seal {
             }
             Seal::Failed(why) => {
                 return SealStrip {
-                    title: "How the seal stands could not be read".to_owned(),
+                    title: "How the sign-off stands could not be read".to_owned(),
                     lines: vec![line(why.clone())],
                     ok: false,
                     approve: false,
@@ -2420,10 +2428,10 @@ impl Seal {
         };
         match status.state.as_str() {
             "none" => {
-                let said = "Whoever can change .drift/flow.toml or .drift/accepted.toml can open the gate. Start sealing, and a change to them counts only once you have signed it with your SSH key."
+                let said = "Whoever can change .drift/flow.toml or .drift/accepted.toml can get around the commit check. Start signing off, and a change to them counts only once you have signed it with your SSH key."
                     .to_owned();
                 SealStrip {
-                    title: "Not sealed".to_owned(),
+                    title: "Not signed off".to_owned(),
                     lines: vec![line(said.clone())],
                     ok: true,
                     approve: false,
@@ -2447,7 +2455,7 @@ impl Seal {
                 }
                 SealStrip {
                     title: format!(
-                        "Sealed by {}",
+                        "Signed off by {}",
                         who(status.signer.as_deref(), status.at.as_deref())
                     ),
                     lines,
@@ -2460,9 +2468,9 @@ impl Seal {
             }
             state => {
                 let title = match state {
-                    "stale" => "CHANGED SINCE SEAL",
-                    "unsealed" => "NOT SEALED YET",
-                    _ => "SEALED BY NO OWNER",
+                    "stale" => "CHANGED SINCE SIGN-OFF",
+                    "unsealed" => "NOT SIGNED OFF YET",
+                    _ => "SIGNED OFF BY NO OWNER",
                 };
                 let mut lines = Vec::new();
                 if let Some(why) = status.why.as_deref().filter(|why| !why.is_empty()) {
@@ -2474,11 +2482,11 @@ impl Seal {
                 }
                 lines.push(line(match &status.since {
                     Some(since) => format!(
-                        "What changed since the last seal by an owner ({}, {}):",
+                        "What changed since the last sign-off by an owner ({}, {}):",
                         since.signer, since.at
                     ),
                     None => {
-                        "No seal by an owner is in the history before this, so all of it is new:"
+                        "No sign-off by an owner is in the history before this, so all of it is new:"
                             .to_owned()
                     }
                 }));
@@ -2487,7 +2495,7 @@ impl Seal {
                 changes.sort_by_key(|change| change.effect != "weaker");
                 if changes.is_empty() {
                     lines.push(line(
-                        "Nothing in the three files: only the seal itself.".to_owned(),
+                        "Nothing in the three files: only the sign-off itself.".to_owned(),
                     ));
                 }
                 for change in &changes {
@@ -2512,7 +2520,7 @@ impl Seal {
                     .count() as u64;
                 if weaker > 0 {
                     lines.push(line(format!(
-                        "{} the gate hold less.",
+                        "{} the commit check weaker.",
                         if weaker == 1 {
                             "1 of these makes".to_owned()
                         } else {
@@ -2520,7 +2528,7 @@ impl Seal {
                         }
                     )));
                 }
-                let waits = "This waits for a seal: until an owner approves it, the gate refuses every commit."
+                let waits = "This waits for sign-off: until an owner signs it off, the commit check refuses every commit."
                     .to_owned();
                 lines.push(line(waits.clone()));
                 SealStrip {
@@ -2601,7 +2609,7 @@ pub fn gate_install_program(
 }
 
 /// What is said when there is no `drift-check` to install the gate with.
-pub const NO_GATE_PROGRAM: &str = "drift-check, the program the gate's hooks run, was not found beside drift or on the search path. Install it (it comes with drift's releases), or build it in a checkout: cd engine && cargo build --release -p drift-gate";
+pub const NO_GATE_PROGRAM: &str = "drift-check, the program the commit check's hooks run, was not found beside drift or on the search path. Install it (it comes with drift's releases), or build it in a checkout: cd engine && cargo build --release -p drift-gate";
 
 #[cfg(test)]
 mod tests;

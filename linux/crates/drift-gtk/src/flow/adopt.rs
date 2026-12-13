@@ -94,7 +94,7 @@ fn done(window: &Window) -> Option<u64> {
 /// `then` once it is done.
 pub(crate) fn take_census(window: &Window, then: Option<Then>) {
     let Some((workspace, _)) = folder(window) else {
-        window.say("A census is of a folder: open one, or a file in one");
+        window.say("A scan is of a folder: open one, or a file in one");
         return;
     };
     let flows = window.flows();
@@ -110,7 +110,7 @@ pub(crate) fn take_census(window: &Window, then: Option<Then>) {
             state.adopt.then.extend(then);
         }
         Err(failure) => {
-            window.say(&format!("The census could not be taken: {failure}"));
+            window.say(&format!("The scan could not be run: {failure}"));
             return;
         }
     }
@@ -173,7 +173,7 @@ fn poll(window: &Window) -> bool {
         return true;
     }
     for problem in &found.problems {
-        crate::log::problem("a census has a problem", problem);
+        crate::log::problem("a scan has a problem", problem);
     }
     let then: Vec<Then> = std::mem::take(&mut flows.state.borrow_mut().adopt.then);
     super::console_follows(window);
@@ -189,7 +189,7 @@ fn poll(window: &Window) -> bool {
 /// What choosing `places` for the family `kind` would write and break,
 /// by the census that is done. Nothing is written.
 pub(crate) fn propose(window: &Window, kind: &str, places: &[String]) -> Result<Proposal, String> {
-    let census = done(window).ok_or("The census is not done yet")?;
+    let census = done(window).ok_or("The scan is not done yet")?;
     let answer = window
         .engine()
         .run(
@@ -211,7 +211,7 @@ pub(crate) fn propose(window: &Window, kind: &str, places: &[String]) -> Result<
 pub(crate) fn propose_and_confirm(window: &Window, kind: &str, places: &[String]) {
     match propose(window, kind, places) {
         Ok(proposal) => confirm(window, proposal),
-        Err(why) => tell(window, "It cannot be made the one way", &why),
+        Err(why) => tell(window, "It cannot be made the standard way", &why),
     }
 }
 
@@ -375,7 +375,7 @@ fn write(window: &Window, proposal: &Proposal) {
             Err(failure) => {
                 tell(
                     window,
-                    "The assertion is written, and its breaks were not accepted",
+                    "The rule is written, and its violations were not allowed",
                     &failure.message,
                 );
             }
@@ -404,16 +404,16 @@ pub(crate) fn accept_asking(window: &Window, breaks: Vec<Value>, what: &str) {
     let this = window.clone();
     super::ask_text(
         window,
-        "Accept This Break",
+        "Allow This Violation",
         &format!(
-            "{what}\n\nAn accepted break never blocks a commit. It is written to .drift/accepted.toml with your name and the reason, for whoever reads it next. Why is it accepted?"
+            "{what}\n\nAn allowed exception never blocks a commit. It is written to .drift/accepted.toml with your name and the reason, for whoever reads it next. Why is it allowed?"
         ),
         "search is public",
-        "Accept",
+        "Allow",
         move |why| {
             let why = why.trim().to_owned();
             if why.is_empty() {
-                this.say("Not accepted: a break is accepted with a reason");
+                this.say("Not allowed: a violation is allowed with a reason");
                 return;
             }
             let Some((workspace, root)) = folder(&this) else {
@@ -427,7 +427,7 @@ pub(crate) fn accept_asking(window: &Window, breaks: Vec<Value>, what: &str) {
                     this.say(&assertions::accepted_said(&answer));
                     changed(&this);
                 }
-                Err(failure) => tell(&this, "Not accepted", &failure.message),
+                Err(failure) => tell(&this, "Not allowed", &failure.message),
             }
         },
     );
@@ -473,7 +473,7 @@ pub(super) fn function_here(window: &Window, root: &Path) -> Option<(String, Fun
 /// has said which families it calls.
 pub(super) fn sanction(window: &Window) {
     let Some((_, root)) = folder(window) else {
-        window.say("The sanctioned way is a folder's: open one, or a file in one");
+        window.say("The standard way is a folder's: open one, or a file in one");
         return;
     };
     let Some((file, function)) = function_here(window, &root) else {
@@ -481,7 +481,7 @@ pub(super) fn sanction(window: &Window) {
         return;
     };
     window.say(&format!(
-        "Looking at what {} calls, to ask what it is the one way to do",
+        "Looking at what {} calls, to ask what it is the standard way to do",
         function.name
     ));
     take_census(
@@ -499,11 +499,11 @@ fn ask_what(window: &Window, file: &str, function: &Function) {
         .map(|census| assertions::sanctions(&census, file, function))
         .unwrap_or_default();
     let alert = adw::AlertDialog::new(
-        Some(&format!("Make {} the Sanctioned Way", function.name)),
+        Some(&format!("Make {} the Standard Way", function.name)),
         Some(if offered.is_empty() {
-            "What is it the one way to do? It calls nothing the packs know as a family, so say it in your own words. The function is marked, and you say what must go through it."
+            "What is it the standard way to do? It calls nothing the packs know as a family, so say it in your own words. The function is marked, and you say what must go through it."
         } else {
-            "What is it the one way to do? Choose what it calls, and calls of that anywhere else will break the assertion; or say it in your own words."
+            "What is it the standard way to do? Choose what it calls, and calls of that anywhere else will violate the rule; or say it in your own words."
         }),
     );
     let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -561,7 +561,7 @@ fn ask_what(window: &Window, file: &str, function: &Function) {
 /// assertion itself is the person's to finish: none is guessed.
 fn mark_in_words(window: &Window, file: &str, function: &Function, words: &str) {
     let Some(own) = assertions::own_words(file, function, words) else {
-        window.say("Not marked: say in a word or two what it is the one way to do");
+        window.say("Not marked: say in a word or two what it is the standard way to do");
         return;
     };
     let Some((workspace, _)) = folder(window) else {

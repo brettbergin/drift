@@ -1079,7 +1079,7 @@ fn mark_check(window: &Window) {
     ask_text(
         window,
         &format!("Mark {name} as a Check"),
-        "What calls of it are for, in a word: auth, sanitize. A requirement's through names it.",
+        "What calls of it are for, in a word: auth, sanitize. A rule's through names it.",
         "auth",
         "Mark",
         move |kind| {
@@ -1384,7 +1384,7 @@ fn check(window: &Window, listing: bool) {
     };
     let Some((workspace, root)) = folder else {
         if listing {
-            window.say("Assertions are a folder's: open one, or a file in one");
+            window.say("Rules are a folder's: open one, or a file in one");
         }
         return;
     };
@@ -1440,7 +1440,7 @@ fn check(window: &Window, listing: bool) {
         }
         Err(failure) => {
             flows.state.borrow_mut().rechecks.forget();
-            window.say(&format!("The assertions could not be checked: {failure}"));
+            window.say(&format!("The rules could not be checked: {failure}"));
             return;
         }
     }
@@ -1515,7 +1515,7 @@ fn poll_check(window: &Window) -> bool {
         return false;
     }
     for problem in &progress.problems {
-        crate::log::problem("an assertion has a problem", problem);
+        crate::log::problem("a rule has a problem", problem);
     }
     let before = flows.state.borrow_mut().checked.take();
     if let Some(news) = arch::news(&progress, before.as_ref()) {
@@ -1572,7 +1572,7 @@ fn list_broken(window: &Window, progress: &arch::Progress) {
     picker::present(
         &window.window,
         picker::Source {
-            placeholder: "What breaks an assertion",
+            placeholder: "What violates a rule",
             search: Box::new(move |typed| {
                 let typed = typed.to_lowercase();
                 let fits: Vec<usize> = (0..items.len())

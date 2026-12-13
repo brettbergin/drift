@@ -132,7 +132,7 @@ struct HeaderWindowTests {
         #expect(menu.items[0].state == .on)
     }
 
-    @Test("The light: green while nothing new is broken, red with a count when a commit would be refused, each reason opening where it is")
+    @Test("The light: green while nothing new is violated, red with a count when a commit would be refused, each reason opening where it is")
     func light() throws {
         let (controller, folder) = try window { folder in
             try folder.write("app/security/crypto.py", Self.crypto)
@@ -161,7 +161,7 @@ struct HeaderWindowTests {
         #expect(menu.items.first?.title == "A commit of the working tree would be refused, for 1 thing: click to see it")
         let reason = try #require(menu.items.first { $0.title.hasPrefix("app/billing/export.py:5") })
         #expect(reason.isEnabled)
-        #expect(menu.items.suffix(2).map(\.title) == ["Check Again", "Gate Status"])
+        #expect(menu.items.suffix(2).map(\.title) == ["Check Again", "Commit Check Status"])
         controller.goToGateReason(reason)
         #expect(controller.currentTab.path == folder.path("app/billing/export.py"))
         #expect(try controller.editorDocument.info().caret.line == 4)
@@ -173,7 +173,7 @@ struct HeaderWindowTests {
         #expect(controller.gateChecked == .passes)
     }
 
-    @Test("A folder that asserts nothing has a quiet light")
+    @Test("A folder that has no rules has a quiet light")
     func nothingAsserted() throws {
         let (controller, folder) = try window()
         try gate(controller, folder)

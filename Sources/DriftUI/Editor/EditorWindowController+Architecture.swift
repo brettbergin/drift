@@ -74,7 +74,7 @@ extension EditorWindowController {
         do {
             archCheck = try workspace.checkArchitecture()
         } catch {
-            say("The assertions could not be checked: \(error)")
+            say("The rules could not be checked: \(error)")
             return false
         }
         if archFolder !== workspace { archFound = nil }
@@ -128,7 +128,7 @@ extension EditorWindowController {
             say(first.said)
         } else if ArchRules.blocks(before), !ArchRules.blocks(progress) {
             // An accepted break, or one drift is not sure of, is not news.
-            say("No assertion is broken now")
+            say("No rule is violated now")
         } else if progress.problems != (before?.problems ?? []), let problem = progress.problems.first {
             say(problem)
         }
@@ -204,9 +204,9 @@ extension EditorWindowController {
 
     private func listBrokenRules(_ progress: ArchRules.Progress) {
         let empty = progress.requirements.isEmpty
-            ? (progress.problems.first ?? "This folder has no assertions: [[require]] in .drift/flow.toml")
-            : "No assertion is broken now"
-        showList(brokenRuleItems(progress), placeholder: "Assertions broken: Return goes there", emptyMessage: empty)
+            ? (progress.problems.first ?? "This folder has no rules: [[require]] in .drift/flow.toml")
+            : "No rule is violated now"
+        showList(brokenRuleItems(progress), placeholder: "Rules violated: Return goes there", emptyMessage: empty)
     }
 
     /// Checks the folder's architecture rules now, and lists what
@@ -228,7 +228,7 @@ extension EditorWindowController {
         let model = PaletteModel { [weak self] typed in
             let kind = typed.trimmingCharacters(in: .whitespaces)
             guard !kind.isEmpty else { return [] }
-            let item = PaletteItem(title: "Mark \(name) as \(kind)", detail: "a requirement's through = \"\(kind)\" is passed by calls of it") {
+            let item = PaletteItem(title: "Mark \(name) as \(kind)", detail: "a rule's through = \"\(kind)\" is passed by calls of it") {
                 self?.mark(name, as: kind, in: workspace)
             }
             return [PaletteModel.Result(item: item, positions: [])]

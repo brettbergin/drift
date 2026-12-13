@@ -375,7 +375,7 @@ impl Section {
         match self {
             Section::Overview => "Overview",
             Section::Rules => "Sources & Sinks",
-            Section::Requirements => "Assertions",
+            Section::Requirements => "Rules",
             Section::Capabilities => "Capabilities",
             Section::Reviews => "Reviews",
             Section::Look => "Look",
@@ -632,7 +632,7 @@ pub fn new_name(config: &Config, what: &str) -> String {
 #[must_use]
 pub fn new_requirement_name(config: &Config) -> String {
     let taken = |name: &str| config.requirements.iter().any(|r| r.name == name);
-    let base = "New requirement";
+    let base = "New rule";
     if !taken(base) {
         return base.to_owned();
     }
@@ -845,7 +845,7 @@ mod tests {
         assert_eq!(names(" a, ,b ,c"), ["a", "b", "c"]);
         let config = config();
         assert_eq!(new_name(&config, "sink"), "New sink");
-        assert_eq!(new_requirement_name(&config), "New requirement");
+        assert_eq!(new_requirement_name(&config), "New rule");
     }
 
     #[test]

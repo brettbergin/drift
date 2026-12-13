@@ -148,7 +148,7 @@ public enum CapabilitiesConsole {
     /// held to one way, if any is.
     public static func sideCount(_ config: FlowConfig) -> String? {
         let held = config.requirements.count { $0.capability != nil }
-        return held == 0 ? nil : "\(held) held"
+        return held == 0 ? nil : "\(held) enforced"
     }
 
     // MARK: Whether a capability is held
@@ -172,18 +172,18 @@ public enum CapabilitiesConsole {
         /// "Held: only in app/settings.py::setting. 3 accepted as debt,
         /// 1 broken".
         public var said: String {
-            var said = "Held: only in \(onlyIn.joined(separator: ", "))"
+            var said = "Enforced: only in \(onlyIn.joined(separator: ", "))"
             if noUnrecorded { said += ", every package recorded in the lock" }
             guard checked else { return said + ". Not checked yet" }
-            var counts = ["\(accepted) accepted as debt"]
-            if broken > 0 { counts.append("\(broken) broken") }
+            var counts = ["\(accepted) allowed as exceptions"]
+            if broken > 0 { counts.append("\(broken) violated") }
             if uncertain > 0 { counts.append("\(uncertain) not sure") }
             return said + ". " + counts.joined(separator: ", ")
         }
     }
 
     /// What is said of a capability no requirement holds.
-    public static let notHeld = "Not held: nothing stops another way"
+    public static let notHeld = "Not enforced: nothing stops another way"
 
     /// How the capability `name` is held, if a requirement of the
     /// folder's holds it: by `config`'s rules, counted by `checked`, the
@@ -437,7 +437,7 @@ public enum CapabilitiesConsole {
             if !pointed { parts.append(callersSaid) }
             let users = usersSaid
             if !users.isEmpty { parts.append(users) }
-            if sanctioned { parts.insert("the sanctioned way", at: 0) }
+            if sanctioned { parts.insert("the standard way", at: 0) }
             return parts.joined(separator: CapabilitiesConsole.dot)
         }
 
@@ -751,7 +751,7 @@ public enum CapabilitiesConsole {
 
         /// How it is getting on, or what it found.
         public var said: String {
-            if cancelled { return "The census was called off." }
+            if cancelled { return "The scan was stopped." }
             if !done {
                 switch phase {
                 case "packages": return "Reading the packages the folder imports..."
@@ -929,7 +929,7 @@ public enum CapabilitiesConsole {
         }
 
         /// The requirement's name.
-        public var name: String { requirement["name"]?.string ?? "The requirement" }
+        public var name: String { requirement["name"]?.string ?? "The rule" }
 
         var onlyIn: [String] { (requirement["only_in"]?.array ?? []).compactMap(\.string) }
 
@@ -943,11 +943,11 @@ public enum CapabilitiesConsole {
             let blocking = self.blocking.count
             let notSure = self.notSure.count
             let blockingSaid = blocking == 0
-                ? "Nothing that would block breaks it today."
-                : "Will be accepted as debt: \(count(blocking, "call breaks it", "calls break it")) today that would block. Each is written to .drift/accepted.toml, so the gate blocks only what is new."
+                ? "Nothing that would block violates it today."
+                : "Will be allowed as exceptions: \(count(blocking, "call violates it", "calls violate it")) today that would block. Each is written to .drift/accepted.toml, so the commit check blocks only what is new."
             let notSureSaid = notSure == 0
                 ? ""
-                : "Said, not blocking: \(count(notSure, "call", "calls")) drift is not sure of. \(notSure == 1 ? "It is" : "They are") accepted too, so a lock written later does not make \(notSure == 1 ? "it" : "them") new."
+                : "Said, not blocking: \(count(notSure, "call", "calls")) drift is not sure of. \(notSure == 1 ? "It is" : "They are") allowed too, so a lock written later does not make \(notSure == 1 ? "it" : "them") new."
             let files = self.files.map { file in
                 file.notSure > 0 ? "\(file.file): \(file.blocking) blocking, \(file.notSure) not sure" : "\(file.file): \(file.blocking) blocking"
             }
@@ -962,7 +962,7 @@ public enum CapabilitiesConsole {
                 }
             return Confirm(
                 heading: name, body: body, written: written, blocking: blockingSaid, notSure: notSureSaid, files: files,
-                lock: lock, button: accepted == 0 ? "Write" : "Write and Accept \(accepted)", breaks: breaks
+                lock: lock, button: accepted == 0 ? "Write" : "Write and Allow \(accepted)", breaks: breaks
             )
         }
     }
@@ -970,13 +970,13 @@ public enum CapabilitiesConsole {
     /// What is said once a choice is written (`flow.capabilities_promote`'s
     /// answer).
     public static func promotedSaid(_ answer: JSONValue) -> String {
-        let name = answer["requirement"]?["name"]?.string ?? "The requirement"
+        let name = answer["requirement"]?["name"]?.string ?? "The rule"
         let wrote = answer["wrote"]
         let accepted = Int(wrote?["accepted"]?.unsigned ?? 0)
         var said = "\(name) is written"
-        if accepted > 0 { said += ", \(count(accepted, "call", "calls")) accepted as debt" }
+        if accepted > 0 { said += ", \(count(accepted, "call", "calls")) allowed as exceptions" }
         if wrote?["lock"]?.bool == true { said += ", and the lock records what its packages do" }
-        if answer["waits_for_seal"]?.bool == true { said += ". It waits for a seal: Approve it under Assertions" }
+        if answer["waits_for_seal"]?.bool == true { said += ". It waits for sign-off: Sign Off under Rules" }
         return said
     }
 
@@ -990,12 +990,12 @@ public enum CapabilitiesConsole {
     public static func demotedSaid(_ answer: JSONValue) -> String {
         let removed = (answer["removed"]?.array ?? []).compactMap(\.string)
         let orphaned = answer["orphaned"]?.array?.count ?? 0
-        var said = removed.isEmpty ? "Nothing held it" : "\(removed.joined(separator: ", ")) is taken out"
+        var said = removed.isEmpty ? "Nothing enforced it" : "\(removed.joined(separator: ", ")) is taken out"
         if orphaned > 0 {
-            said += ". \(count(orphaned, "entry", "entries")) it accepted \(orphaned == 1 ? "is" : "are") orphaned in "
-                + ".drift/accepted.toml: nothing breaks by \(orphaned == 1 ? "it" : "them") now, to take out under Accepted Breaks"
+            said += ". \(count(orphaned, "entry", "entries")) it allowed \(orphaned == 1 ? "is" : "are") orphaned in "
+                + ".drift/accepted.toml: nothing is violated by \(orphaned == 1 ? "it" : "them") now, to take out under Allowed Exceptions"
         }
-        if waitsForSeal(answer) { said += ". It waits for a seal" }
+        if waitsForSeal(answer) { said += ". It waits for sign-off" }
         return said
     }
 
@@ -1151,9 +1151,9 @@ public enum CapabilitiesConsole {
         }
         let them = changed.count == 1 ? "it" : "them"
         var said = confirm
-            ? "\(package): confirmed \(changed.joined(separator: ", ")). Its calls that reach \(them) block from now on where they break a requirement"
+            ? "\(package): confirmed \(changed.joined(separator: ", ")). Its calls that reach \(them) block from now on where they violate a rule"
             : "\(package): took back \(changed.joined(separator: ", ")). Its calls that reach \(them) are said from now on, and do not block"
-        if answer["waits_for_seal"]?.bool == true { said += ". It waits for a seal, as any change to .drift does" }
+        if answer["waits_for_seal"]?.bool == true { said += ". It waits for sign-off, as any change to .drift does" }
         return said
     }
 
@@ -1353,7 +1353,7 @@ public enum CapabilitiesConsole {
     public static func recordSaid(_ answer: JSONValue) -> String {
         let names = (answer["recorded"]?.array ?? []).compactMap { $0["name"]?.string }
         var said = "\(names.joined(separator: ", ")) \(names.count == 1 ? "is" : "are") recorded in the lock as reaching nothing"
-        if answer["waits_for_seal"]?.bool == true { said += ". It waits for a seal, as any change to .drift does" }
+        if answer["waits_for_seal"]?.bool == true { said += ". It waits for sign-off, as any change to .drift does" }
         return said
     }
 
@@ -1363,7 +1363,7 @@ public enum CapabilitiesConsole {
         let lines = (answer["changes"]?["lines"]?.array ?? []).compactMap(\.string)
         let packages = Int(answer["packages"]?.unsigned ?? 0)
         let heading = if answer["written"]?.bool == true {
-            "The lock is written: \(count(packages, "package", "packages")). It waits for a seal, as any change to .drift does"
+            "The lock is written: \(count(packages, "package", "packages")). It waits for sign-off, as any change to .drift does"
         } else if answer["differs"]?.bool == true {
             "Recording would change the lock (\(count(packages, "package", "packages")) in it)"
         } else {
@@ -1606,7 +1606,7 @@ public enum CapabilitiesConsole {
     /// none.
     public static func looksLike(_ capability: Capability) -> LooksLike? {
         guard !capability.lookalikes.isEmpty else { return nil }
-        var heading = "Looks like the sanctioned way: \(count(capability.lookalikes.count, "function", "functions"))"
+        var heading = "Looks like the standard way: \(count(capability.lookalikes.count, "function", "functions"))"
         if capability.lookalikesMore > 0 { heading += " and \(capability.lookalikesMore) more" }
         return LooksLike(heading: heading, note: suggestionsOnly, lookalikes: capability.lookalikes)
     }
@@ -1635,8 +1635,8 @@ public enum CapabilitiesConsole {
     /// What is said once one is confirmed or dismissed.
     public static func decidedSaid(confirmed: Bool, lookalike: String, capability: String) -> String {
         confirmed
-            ? "\(lookalike) is a way of \(capability) now, pointed at. Taking the census again"
-            : "\(lookalike) is not suggested for \(capability) again. Taking the census again"
+            ? "\(lookalike) is a way of \(capability) now, pointed at. Scanning again"
+            : "\(lookalike) is not suggested for \(capability) again. Scanning again"
     }
 
     // MARK: Unclaimed packages
@@ -1809,15 +1809,15 @@ public enum CapabilitiesConsole {
 
     /// What is said once one is claimed or dismissed.
     public static func packageDecidedSaid(claimed: String?, package: String) -> String {
-        if let claimed { return "\(package) is claimed for \(claimed): its calls carry it now. Taking the census again" }
-        return "\(package) is not suggested again. Taking the census again"
+        if let claimed { return "\(package) is claimed for \(claimed): its calls carry it now. Scanning again" }
+        return "\(package) is not suggested again. Scanning again"
     }
 
     // MARK: Packages waiting for a confirmation
 
     /// What is said under the list.
     public static let reviewNote =
-        "Packages drift read to reach what a requirement holds, that no person confirmed in .drift/effects.lock: their calls are said, and never block until a person confirms them. Confirm what you vouch for; what the lock does not record yet is synced first (drift capabilities sync)."
+        "Packages drift read to reach what a rule holds, that no person confirmed in .drift/effects.lock: their calls are said, and never block until a person confirms them. Confirm what you vouch for; what the lock does not record yet is synced first (drift capabilities sync)."
 
     /// An effect of a package waiting for a confirmation.
     public struct ReviewEffect: Decodable, Equatable, Sendable {
@@ -2153,7 +2153,7 @@ public enum CapabilitiesConsole {
             }
             if !namedBy.isEmpty { fits.append("Already named by \(namedBy.joined(separator: ", "))") }
             return Offer(
-                heading: "Make \(name) the Sanctioned Way", looks: looks.joined(separator: CapabilitiesConsole.dot),
+                heading: "Make \(name) the Standard Way", looks: looks.joined(separator: CapabilitiesConsole.dot),
                 lookalikesHeading: lookalikesHeading, lookalikes: lookalikes, fits: fits, fit: fit,
                 name: CapabilitiesConsole.nameOf(name) ?? ""
             )
@@ -2252,13 +2252,13 @@ public enum CapabilitiesConsole {
         let capability = text("capability")
         var said = switch text("did") {
         case "defined":
-            "\(place) is the sanctioned way of \(capability), a capability of the folder's own, by its fingerprint \(text("fingerprint"))"
+            "\(place) is the standard way of \(capability), a capability of the folder's own, by its fingerprint \(text("fingerprint"))"
         case "pointed": "\(place) is pointed at in \(capability), which the folder had"
-        default: "\(place) is the sanctioned way of \(capability)"
+        default: "\(place) is the standard way of \(capability)"
         }
         if answer["written"]?.bool == false { said += ". It was so already" }
-        said += ". Nothing is held yet: Make This the One Way in Capabilities holds it"
-        if waitsForSeal(answer) { said += ". It waits for a seal" }
+        said += ". Nothing is enforced yet: Make This the Standard in Capabilities enforces it"
+        if waitsForSeal(answer) { said += ". It waits for sign-off" }
         return said
     }
 }
@@ -2370,7 +2370,7 @@ extension ArchRules {
             let breaks = unrecordedPackage.map { "unrecorded package \($0): .drift/effects.lock does not say what it does" }
                 ?? "\(capability) (\(title)): \(shown) \(done), outside \(onlyIn.joined(separator: ", "))"
             let uses = unrecordedPackage != nil
-                ? "run drift capabilities sync, and seal what it writes"
+                ? "run drift capabilities sync, and sign off what it writes"
                 : self.uses.map(\.lineSaid).joined(separator: "; or ")
             var lines = ["breaks: \(breaks)", "why:    \(why)"]
             if !uses.isEmpty { lines.append("use:    \(uses)") }
