@@ -527,6 +527,7 @@ fn way(files: &[File], map: &Map, gathered: &Gathered) -> Way {
             continue;
         }
         if matches!(target.resolved, Resolved::Name { .. })
+            && !map.hidden(from.file, call)
             && anothers(call, &files[from.file], file, function)
         {
             continue;

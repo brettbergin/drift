@@ -891,7 +891,8 @@ pub fn summaries(files: &[File], known: &[Known], bounds: &Bounds) -> Summaries 
             // that it is another's, or a door.
             if matches!(target.resolved, Resolved::Name { .. })
                 && (doors[from.file].binary_search(&call.bytes.start).is_ok()
-                    || census::anothers(call, from_file, to_file, function))
+                    || (!map.hidden(from.file, call)
+                        && census::anothers(call, from_file, to_file, function)))
             {
                 continue;
             }
