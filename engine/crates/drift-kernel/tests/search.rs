@@ -1805,3 +1805,27 @@ fn existing_extended_attributes_survive_save_replace_and_undo() {
     run(&mut engine, "search.undo", json!({"undo":done["undo"]}));
     check("saved old");
 }
+
+#[test]
+fn save_replace_and_undo_preserve_a_near_limit_basename() {
+    let name = "a".repeat(250);
+    let tree = Tree::new(&[(&name, "abc")]);
+    let mut engine = Engine::new();
+    let doc = run(&mut engine, "doc.open", json!({"path":tree.0.join(&name)}))["id"].clone();
+    run(&mut engine, "edit.insert", json!({"doc":doc, "text":"X"}));
+    run(&mut engine, "doc.save", json!({"doc":doc}));
+    assert_eq!(tree.read(&name), "Xabc");
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let done = run(
+        &mut engine,
+        "search.replace",
+        json!({"workspace":workspace, "pattern":"abc", "replacement":"xyz"}),
+    );
+    assert_eq!(done["files"], json!([name]));
+    assert_eq!(tree.read(&name), "Xxyz");
+    let undone = run(&mut engine, "search.undo", json!({"undo":done["undo"]}));
+    assert_eq!(undone["files"], json!([name]));
+    assert_eq!(tree.read(&name), "Xabc");
+    assert_eq!(fs::read_dir(&tree.0).unwrap().count(), 1);
+}
