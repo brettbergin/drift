@@ -77,15 +77,33 @@ fn review_selected_hunks_and_check_the_combined_result() {
              {path:"one.py",old:"z=0",new:"print(2)"},
              {path:"two.py",old:"pass",new:"y=3"}
           ]);
-          return {on(n,f){events[n]=f},async sendAndWait(){
-            events["assistant.message_delta"]({data:{deltaContent:content}});
-            return {data:{content}};
+          return {on(n,f){events[n]=f},async sendAndWait({prompt}){
+            const text=prompt.includes("agent-repair") && prompt.includes("Repair request") ? content.replace("print(2)","z=2") : content;
+            events["assistant.message_delta"]({data:{deltaContent:text}});
+            if (prompt.includes("agent-interrupt")) return undefined; return {data:{content:text}};
           }};
        }
     }"#,
     )
     .unwrap();
-    for action in ["reject", "partial", "block", "stale"] {
+    for action in [
+        "agent-reject",
+        "agent-stop",
+        "agent-interrupt",
+        "agent-check-fail",
+        "agent-repair",
+        "agent-repeat",
+        "agent-stale",
+        "reject",
+        "partial",
+        "block",
+        "stale",
+    ] {
+        fs::write(root.join("two.py"), "pass\nz=0\n").unwrap();
+        let profile = root.join(".config/drift/agent.toml");
+        fs::create_dir_all(profile.parent().unwrap()).unwrap();
+        fs::write(&profile, "").unwrap();
+        let agent = action.starts_with("agent-");
         let mut process = command(env!("CARGO_BIN_EXE_drift-chat"))
             .env("TMPDIR", std::env::temp_dir())
             .env("DRIFT_PACKS", checkout.join("packs"))
@@ -101,11 +119,21 @@ fn review_selected_hunks_and_check_the_combined_result() {
             reader.read_line(&mut line).unwrap();
             serde_json::from_str::<Value>(&line).unwrap()
         };
-        writeln!(input,"{}",json!({"mode":"edit","provider":"copilot","model":"fixture","path":"one.py, two.py","include_source":true,"prompt":"Update values"})).unwrap();
+        writeln!(input,"{}",json!({"mode":if agent{"agent"}else{"edit"},"provider":"copilot","model":"fixture","path":"one.py, two.py","include_source":true,"prompt":action})).unwrap();
         let preview = next(&mut read);
         assert!(preview["preview"].is_string(), "{preview}");
+        if agent {
+            assert!(preview["preview"].as_str().unwrap().contains("1. one.py"));
+            assert!(preview["preview"].as_str().unwrap().contains("drift check"));
+            assert!(preview["preview"].as_str().unwrap().contains("permission"));
+        }
         writeln!(input, "send").unwrap();
         let reply = next(&mut read);
+        if action == "agent-interrupt" {
+            assert!(reply["error"].is_string() && reply["review"].is_null());
+            assert!(!process.wait().unwrap().success());
+            continue;
+        }
         assert!(
             reply["review"]
                 .as_str()
@@ -114,7 +142,37 @@ fn review_selected_hunks_and_check_the_combined_result() {
                     && v.contains("+ x=1")),
             "{reply}"
         );
-        if action == "reject" {
+        if action == "agent-check-fail" {
+            fs::write(&profile, "check='deny'\n").unwrap();
+            writeln!(input, "{}", json!({"approve":"1"})).unwrap();
+            let answer = next(&mut read);
+            assert!(answer["error"].is_string() && answer["edits"].is_null());
+        } else if ["agent-repair", "agent-repeat", "agent-stop"].contains(&action) {
+            writeln!(input, "{}", json!({"approve":"F1 F2"})).unwrap();
+            let repair = next(&mut read);
+            assert!(
+                repair["preview"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("Repair request") && s.contains("logging")),
+                "{repair}"
+            );
+            if action == "agent-stop" {
+                writeln!(input, "stop").unwrap();
+            } else {
+                writeln!(input, "send").unwrap();
+                let reply = next(&mut read);
+                if action == "agent-repeat" {
+                    assert!(reply["error"].is_string() && reply["review"].is_null());
+                } else {
+                    assert!(reply["review"].as_str().unwrap().contains("z=2"));
+                    writeln!(input, "{}", json!({"approve":"F1 F2"})).unwrap();
+                    assert!(next(&mut read)["checked"].is_string());
+                    writeln!(input, "apply").unwrap();
+                    let result = next(&mut read);
+                    assert_eq!(result["edits"][0]["after"], "x=1\nz=2\n", "{result}");
+                }
+            }
+        } else if action.ends_with("reject") {
             writeln!(input, "stop").unwrap();
         } else {
             writeln!(
@@ -131,7 +189,7 @@ fn review_selected_hunks_and_check_the_combined_result() {
                 );
             } else {
                 assert!(report["checked"].is_string(), "{report}");
-                if action == "stale" {
+                if action.ends_with("stale") {
                     fs::write(root.join("two.py"), "local\n").unwrap();
                 }
                 writeln!(input, "apply").unwrap();
@@ -145,7 +203,10 @@ fn review_selected_hunks_and_check_the_combined_result() {
             }
         }
         drop(input);
-        assert_eq!(process.wait().unwrap().success(), action == "partial");
+        assert_eq!(
+            process.wait().unwrap().success(),
+            action == "partial" || action == "agent-repair"
+        );
         assert_eq!(
             fs::read_to_string(root.join("one.py")).unwrap(),
             "pass\nz=0\n"

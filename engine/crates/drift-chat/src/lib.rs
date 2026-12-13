@@ -293,7 +293,7 @@ pub fn prompt(req: &Request) -> Result<String, Failure> {
     {
         return Err(Failure::Model);
     }
-    let instruction = if req.mode == Mode::Edit {
+    let instruction = if matches!(req.mode, Mode::Edit | Mode::Agent) {
         " Return only a JSON array of objects with exactly path, old and new string fields. Each old must be unique nonempty exact source text. Use separate nonoverlapping edits. Keep existing line endings."
     } else {
         ""

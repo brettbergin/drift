@@ -108,6 +108,11 @@ fn select(files: &Files, hunks: &[Hunk], choice: &str) -> Result<Files, String> 
     Ok(output)
 }
 
+pub(super) enum Outcome {
+    Applied,
+    Blocked(String),
+}
+
 pub(super) fn review(
     repo: &Repo,
     revision: &str,
@@ -115,9 +120,11 @@ pub(super) fn review(
     response: &str,
     rx: &Receiver<String>,
     stop: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<Outcome, String> {
     let (hunks, diff) = parse(files, response)?;
-    emit(&json!({"review":diff}));
+    emit(
+        &json!({"review":format!("Send approved. Proposed replacements\n{diff}\nCheck runs the local gate on your selection. Apply requires a separate decision.")}),
+    );
     let next = || rx.recv().map_err(|_| STOP);
     let decision: Value = serde_json::from_str(&next()?).map_err(|_| STOP)?;
     let selected = decision["approve"].as_str().ok_or(STOP)?;
@@ -163,13 +170,13 @@ pub(super) fn review(
         .map_err(|_| "Check unavailable or incomplete. Nothing applied.")?;
     active()?;
     if report["passed"] != true {
-        return Err(format!(
+        return Ok(Outcome::Blocked(format!(
             "Blocked. No changes applied.\n{}",
             report["findings"]
-        ));
+        )));
     }
     emit(
-        &json!({"checked":format!("Checked selection {selected:?} together on HEAD. Remaining findings (up to 100)\n{}\nApply in open buffers only?",report["findings"])}),
+        &json!({"checked":format!("Check permission granted. Local gate passed selection {selected:?} together on HEAD. Remaining findings (up to 100)\n{}\nApply in open buffers only?",report["findings"])}),
     );
     if next()?.trim() != "apply" {
         return Err(STOP.into());
@@ -185,5 +192,5 @@ pub(super) fn review(
     }
     active()?;
     emit(&json!({"edits":changes}));
-    Ok(())
+    Ok(Outcome::Applied)
 }
