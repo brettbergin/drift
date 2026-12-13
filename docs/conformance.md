@@ -42,3 +42,14 @@ Inspect the diff, explain changes in the PR and rerun without that
 variable. Keep unsupported languages in the table until their tests
 pass. The follow-up issues #287 through #296 cover language-specific
 aliases, bindings and dispatch outside the common controls.
+
+## Ruby
+
+The Ruby control assigns a hash to ENV in a module. A bare lookup
+inside that body uses the local constant. Explicit ::ENV and a
+lookup outside the body still read the process environment. An
+unknown initializer makes the lookup uncertain. These controls
+cover direct assignments in a class or module body. Reopening a
+class in another file and runtime constant mutation remain outside
+the fixture. The effects_ruby and mentions tests also exercise a
+local helper and public_send with a literal or variable method name.

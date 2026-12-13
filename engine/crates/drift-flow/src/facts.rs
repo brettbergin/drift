@@ -1192,6 +1192,7 @@ impl Reader {
             layout.said = Some(layout::Said::new(&whole));
         }
         if self.ruby {
+            layout.ruby_environment = layout::ruby_environment(syntax, text);
             layout.sent = layout::sent(&whole, calls);
             layout::extended(&whole, &mut layout.spaces);
         }

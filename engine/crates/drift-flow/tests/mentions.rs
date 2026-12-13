@@ -916,3 +916,16 @@ fn ruby_a_door_said_from_the_top_is_one_place() {
         ["lib/a.rb:2 ENV call blocks"]
     );
 }
+
+#[test]
+fn dispatch_by_a_variable_names_no_definite_ruby_method() {
+    assert_eq!(
+        ruby("def load(uri, method)\n  Net::HTTP.public_send(method, uri)\nend\n"),
+        ["lib/a.rb:2 Net::HTTP holder not sure"]
+    );
+    assert_eq!(
+        ruby("def load(uri)\n  Net::HTTP.public_send(:get, uri)\nend\n"),
+        ["lib/a.rb:2 Net::HTTP.get door blocks"]
+    );
+    assert!(ruby("def load(client, uri)\n  client.public_send(:get, uri)\nend\n").is_empty());
+}

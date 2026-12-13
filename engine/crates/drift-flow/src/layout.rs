@@ -60,6 +60,9 @@ pub struct Space {
 /// Where a file's names are.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layout {
+    /// Ruby constant bindings, in source order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) ruby_environment: Vec<Environment>,
     /// Calls with a nonstandard or uncertain Python output destination.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(crate) python_output: std::collections::BTreeMap<usize, crate::python_output::Output>,
@@ -237,4 +240,66 @@ pub(crate) fn python_bindings(
         }
     }
     scopes
+}
+
+/// An ENV assignment directly inside a Ruby class or module binds a
+/// constant in that body. Keep its assignment and later bare reads
+/// separate from explicit lookups starting at the top (::ENV).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Environment {
+    pub(crate) binding: Range<usize>,
+    pub(crate) scope: Range<usize>,
+    /// A literal hash is local. An explicit alias is the global object.
+    /// A value obtained by other means is unresolved.
+    pub(crate) global: Option<bool>,
+}
+
+pub(crate) fn ruby_environment(
+    syntax: &drift_syntax::Syntax,
+    text: &drift_rope::Rope,
+) -> Vec<Environment> {
+    let Some(tree) = syntax.tree() else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    let mut cursor = tree.walk();
+    'walk: loop {
+        let assignment = cursor.node();
+        if assignment.kind() == "assignment"
+            && let Some(body) = assignment.parent()
+            && body.kind() == "body_statement"
+            && body
+                .parent()
+                .is_some_and(|node| matches!(node.kind(), "module" | "class"))
+            && let Some(left) = assignment.child_by_field_name("left")
+            && left.kind() == "constant"
+            && text.slice_to_string(left.byte_range()) == "ENV"
+            && let Some(right) = assignment.child_by_field_name("right")
+        {
+            let global = match right.kind() {
+                "hash" => Some(false),
+                "scope_resolution" if text.slice_to_string(right.byte_range()) == "::ENV" => {
+                    Some(true)
+                }
+                _ => None,
+            };
+            entries.push(Environment {
+                binding: left.byte_range(),
+                scope: assignment.end_byte()..body.end_byte(),
+                global,
+            });
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                continue 'walk;
+            }
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+        }
+    }
+    entries
 }

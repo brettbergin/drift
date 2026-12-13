@@ -349,3 +349,45 @@ e = Digest::SHA2.new(256)
         ]
     );
 }
+
+#[test]
+fn a_local_environment_constant_is_local_only_in_its_lexical_body() {
+    let source = "module Local\n  ENV = {}\n  def self.local\n    ENV['KEY']\n  end\n  ::ENV['REAL']\nend\nENV['OUTSIDE']\n";
+    assert_eq!(found(source), ["6 env :ENV use", "8 env :ENV use"]);
+    assert_eq!(
+        found("class Worker\n  ENV = {}\n  def read\n    ENV.fetch('KEY')\n  end\nend\n"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        found("module Text\n  EXAMPLE = 'ENV = {}'\n  ENV['MODE']\nend\n"),
+        ["3 env :ENV use"]
+    );
+}
+
+#[test]
+fn local_helpers_do_not_hide_explicit_runtime_calls() {
+    assert_eq!(
+        found("def puts(msg)\n  msg\nend\nputs('text')\n"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        found("module Settings\n  ENV = {}\n  def self.read\n    ::ENV.fetch('KEY')\n  end\nend\n"),
+        ["4 env :ENV use"]
+    );
+}
+
+#[test]
+fn an_alias_of_the_global_environment_is_still_an_environment_read() {
+    assert_eq!(
+        found("module Example\n  SETTINGS = ::ENV\n  SETTINGS['PORT']\nend\n"),
+        ["2 env :ENV use"]
+    );
+    assert_eq!(
+        found("module Example\n  ENV = ::ENV\n  ENV['PORT']\nend\n"),
+        ["2 env :ENV use", "3 env :ENV use"]
+    );
+    assert_eq!(
+        found("module Example\n  ENV = choose_source()\n  ENV['PORT']\nend\n"),
+        ["3 env :ENV use unsure"]
+    );
+}

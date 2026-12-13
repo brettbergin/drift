@@ -1371,7 +1371,12 @@ impl Doors {
             }
             Whose::Unbound => {
                 let hit = self.global_hit(chain, kind)?;
-                if written.is_some_and(|written| written.made_here(head, at)) {
+                // Ruby constant bindings are read from the tree below. A
+                // string mentioning an assignment cannot hide a global.
+                let ruby_env = self.told == Told::Receivers
+                    && head == "ENV"
+                    && matches!(kind, Kind::Use { .. });
+                if !ruby_env && written.is_some_and(|written| written.made_here(head, at)) {
                     return None;
                 }
                 Some(hit)
@@ -1565,6 +1570,22 @@ impl Doors {
             };
             if hit.door.unsure {
                 hit.sure = false;
+            }
+            if hit.name == "ENV"
+                && used.written == "ENV"
+                && written.text.get(used.bytes.clone()) == Some("ENV")
+                && !written
+                    .text
+                    .get(..used.bytes.start)
+                    .is_some_and(|before| before.ends_with("::"))
+                && let Some(binding) = written.layout.ruby_environment.iter().rev().find(|entry| {
+                    entry.binding == used.bytes || entry.scope.contains(&used.bytes.start)
+                })
+            {
+                if binding.binding == used.bytes || binding.global == Some(false) {
+                    continue;
+                }
+                hit.sure &= binding.global == Some(true);
             }
             // As much of it as names the door, where that can be
             // told: what is written has no space in it.
