@@ -512,7 +512,7 @@ pub(crate) fn reload(document: &mut Document) -> Result<(), CommandError> {
 
 /// Refuses, as `loading`, to do to a document what cannot be done
 /// while it holds only its file's first lines.
-fn still_loading(document: &Document, done: &str) -> Result<(), CommandError> {
+pub(crate) fn still_loading(document: &Document, done: &str) -> Result<(), CommandError> {
     match &document.load {
         None => Ok(()),
         Some(Load::Running(_)) => Err(CommandError::new(

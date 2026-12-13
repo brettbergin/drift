@@ -1829,3 +1829,33 @@ fn save_replace_and_undo_preserve_a_near_limit_basename() {
     assert_eq!(tree.read(&name), "Xabc");
     assert_eq!(fs::read_dir(&tree.0).unwrap().count(), 1);
 }
+
+#[test]
+fn loading_replacement_is_refused_until_the_buffer_is_writable() {
+    for all in [true, false] {
+        let tree = Tree::new(&[("a", "ABC\n")]);
+        let mut e = Engine::new();
+        let info = run(
+            &mut e,
+            "doc.open",
+            json!({"path":tree.0.join("a"),"behind_from":1}),
+        );
+        assert!(!info["loading"].is_null());
+        let doc = &info["id"];
+        let args = json!({"doc":doc,"pattern":"ABC","replacement":"DEF","all":all});
+        run(&mut e, "find.next", json!({"doc":doc,"pattern":"ABC"}));
+        assert_eq!(refused(&mut e, "find.replace", args.clone()), "loading");
+        assert_eq!(run(&mut e, "doc.info", json!({"doc":doc}))["dirty"], false);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while run(&mut e, "doc.loading", json!({"doc":doc}))["loading"] == true {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        run(&mut e, "find.next", json!({"doc":doc,"pattern":"ABC"}));
+        let result = run(&mut e, "find.replace", args);
+        assert_eq!(result["replaced"], 1);
+        assert_eq!(result["changed"], true);
+        run(&mut e, "doc.save", json!({"doc":doc}));
+        assert_eq!(tree.read("a"), "DEF\n");
+    }
+}
