@@ -1,0 +1,54 @@
+drift Source-Available License 1.0
+
+Copyright (c) 2026 Brett Bergin and the respective contributors.
+
+Scope
+
+These terms apply to the original drift source code, documentation,
+engine, command-line tools, native apps and release artifacts distributed
+with this license, including modified versions ("drift"). Separately
+licensed material keeps its own terms. See THIRD_PARTY_NOTICES.txt and
+the notices accompanying individual components.
+
+Free use
+
+Each copyright holder grants you a nonexclusive, worldwide, royalty-free
+license under their copyright to read, run, copy, build and modify drift
+for personal use and for your organization's internal use, including
+commercial development, testing and continuous integration. You may let
+employees and contractors do so on your organization's behalf under
+these terms.
+
+You may sell or distribute work you create or check with drift. Using
+drift as a development tool places no license obligations on that work
+unless you include drift itself in it.
+
+Sharing
+
+You may share drift, including your changes, in source or binary form
+at no charge under this license. Include this license and all applicable
+copyright and third-party notices, identify your changes and keep the
+same permissions and restrictions on the drift portions. Do not imply
+that the original authors endorse your version.
+
+Separate agreement
+
+You need a separate written agreement from the relevant rights holders
+to sell, resell or license drift for a fee, to embed or bundle drift in a
+commercial product, or to provide drift's functionality to others as a
+paid hosted service. This includes charging for access as part of a paid
+plan. Running drift internally on a commercial product, including in a
+hosted CI environment, is free under the grant above.
+
+Contact the repository owner at https://github.com/brettbergin/drift
+to discuss these uses. All rights outside the grants above are reserved.
+This license does not limit rights you have under applicable law.
+
+Warranty and liability
+
+To the extent permitted by law, drift is provided "as is", without
+warranty of any kind, express or implied, including merchantability,
+fitness for a particular purpose and noninfringement. To the extent
+permitted by law the authors and copyright holders will not be liable
+for any claim, damages or other liability arising from or in connection
+with drift or its use, whether in contract, tort or otherwise.

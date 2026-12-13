@@ -258,3 +258,33 @@ fn drift_check_says_the_digest_of_the_packs_it_would_check_with() {
     assert_eq!(ran.out, "", "{ran:?}");
     assert!(ran.err.contains("no language packs"), "{ran:?}");
 }
+
+#[test]
+fn the_installed_checker_and_the_package_share_the_repository_license() {
+    let repo = Repo::new();
+    let prefix = repo.beside("licensed");
+    let packs = as_linux_installs(&prefix);
+    let share = packs.parent().unwrap();
+    let checker = share.join("../../bin/drift-check");
+    for args in [vec!["--license"], vec!["check", "--license"]] {
+        let result = Command::new(&checker)
+            .args(&args)
+            .current_dir(&prefix)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let license = fs::read(checkout().join("LICENSE")).unwrap();
+        assert!(!license.is_empty());
+        assert_eq!(result.stdout, license);
+        assert_eq!(fs::read(share.join("LICENSE")).unwrap(), license);
+    }
+    let notices = "THIRD_PARTY_NOTICES.txt";
+    assert_eq!(
+        fs::read(share.join(notices)).unwrap(),
+        fs::read(checkout().join(notices)).unwrap()
+    );
+}
