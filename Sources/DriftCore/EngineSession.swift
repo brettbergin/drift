@@ -595,3 +595,28 @@ public struct CommandInfo: Decodable, Equatable, Sendable {
     public let name: String
     public let title: String
 }
+
+
+/// Confine each timer to its caller's run loop (the main loop in the app,
+/// a test thread for standalone sessions). The target captures the client
+/// weakly and goes away when the client invalidates the timer.
+final class EnginePoll: NSObject {
+    private let owner = Thread.current
+    private let pump: () -> Void
+
+    private init(pump: @escaping () -> Void) {
+        self.pump = pump
+    }
+
+    @objc private func tick(_ timer: Timer) {
+        precondition(Thread.current === owner)
+        pump()
+    }
+
+    static func schedule(every interval: TimeInterval, pump: @escaping () -> Void) -> Timer {
+        let timer = Timer(timeInterval: interval, target: EnginePoll(pump: pump),
+                          selector: #selector(tick(_:)), userInfo: nil, repeats: true)
+        RunLoop.current.add(timer, forMode: .default)
+        return timer
+    }
+}

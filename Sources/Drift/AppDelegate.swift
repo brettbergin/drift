@@ -716,7 +716,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// language servers once it is known. An app started from the Dock
     /// is given a search path with nothing a person installed on it.
     private func findLanguageServers() {
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let folders = ShellPath.ask()
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {

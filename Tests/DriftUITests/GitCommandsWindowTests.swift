@@ -462,7 +462,7 @@ struct GitCommandsWindowTests {
 
     @Test("A branch that follows nothing is pushed to one of its name, which it then follows")
     func pushingANewBranch() throws {
-        let (controller, folder) = try window { folder in
+        let (controller, _) = try window { folder in
             try origin(folder)
             try folder.git("switch", "-q", "-c", "topic")
             try folder.write("a.txt", "a, on topic\n")

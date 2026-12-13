@@ -242,7 +242,8 @@ struct EditorThemeTests {
         var appearance = Appearance()
         appearance.dark = try scheme(background: "#0a0a0a", foreground: "#cdd6f4")
         appearance.unfocusedSplitOpacity = 0.85
-        appearance.splitDividerColor = try #require(RGBColor(hex: "#5c5c5c"))
+        let divider = try #require(RGBColor(hex: "#5c5c5c"))
+        appearance.splitDividerColor = divider
         let theme = EditorTheme(appearance: appearance, dark: true)
         #expect(theme.unfocusedOpacity == 0.85)
         #expect(hex(theme.divider) == "#5c5c5c")

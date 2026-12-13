@@ -652,7 +652,7 @@ public final class Git {
     /// Pumps on a timer for as long as anything asked is unanswered.
     public func listen(every interval: TimeInterval = 0.05) {
         guard timer == nil, hasWork else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+        timer = EnginePoll.schedule(every: interval) { [weak self] in
             guard let self else { return }
             _ = try? pump()
             if !hasWork { stopListening() }
