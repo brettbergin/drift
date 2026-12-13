@@ -79,7 +79,11 @@ impl Review {
     }
 }
 
-pub(crate) fn personal() -> Result<PathBuf, &'static str> {
+/// The personal profile used by local integrations.
+///
+/// # Errors
+/// Cannot identify an absolute configuration directory.
+pub fn personal() -> Result<PathBuf, &'static str> {
     let home = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)

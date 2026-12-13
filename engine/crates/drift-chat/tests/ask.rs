@@ -1,0 +1,86 @@
+//! End-to-end consent boundary using a disposable repository and no keys.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead as _, BufReader, Write as _},
+    process::{Command, Stdio},
+};
+
+#[test]
+fn preview_is_scoped_and_a_changed_revision_cannot_be_sent() {
+    let private = drift_gate::seal::Private::new().unwrap();
+    let marker = private.file("note", b"").unwrap();
+    let root = marker.parent().unwrap();
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(args)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", root)
+            .current_dir(root)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    git(&["init", "-q"]);
+    fs::write(root.join("sample.py"), "print(4)\n").unwrap();
+    fs::write(root.join("ignored.py"), "sensitive\n").unwrap();
+    git(&["add", "sample.py", "ignored.py"]);
+    let commit = || {
+        git(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qam",
+            "one",
+        ])
+    };
+    commit();
+    let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut process = Command::new(env!("CARGO_BIN_EXE_drift-chat"))
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("TMPDIR", std::env::temp_dir())
+        .env("DRIFT_PACKS", checkout.join("packs"))
+        .env("DRIFT_GRAMMARS", checkout.join("build/grammars"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut reader = BufReader::new(process.stdout.take().unwrap());
+    let draft = json!({"provider":"anthropic","model":"test","mode":"ask","path":"sample.py","prompt":"explain","include_source":false});
+    writeln!(input, "{draft}").unwrap();
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let reply: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(reply["reference"], "print(4)\n");
+    let preview = reply["preview"].as_str().unwrap();
+    assert!(
+        preview.contains("sample.py")
+            && preview.contains("anthropic")
+            && preview.contains("policy")
+    );
+    assert!(!preview.contains("print(4)") && !line.contains("sensitive"));
+    fs::write(root.join("sample.py"), "pass\n").unwrap();
+    commit();
+    writeln!(input, "send").unwrap();
+    line.clear();
+    reader.read_line(&mut line).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap()["error"],
+        "Context changed. Preview again."
+    );
+    drop(input);
+    assert!(!process.wait().unwrap().success());
+    assert_eq!(
+        fs::read_to_string(root.join("sample.py")).unwrap(),
+        "pass\n"
+    );
+}

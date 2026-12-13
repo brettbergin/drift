@@ -189,6 +189,7 @@ pub fn install(window: &Window) {
             console.show(drift_shell::flow_console::Section::Rules);
         }
     });
+    add("flow.chat", crate::chat::show);
     add("flow.console", Window::open_console);
     add("flow.reaches_here", |window| {
         ask_here(window, What::Reaches)

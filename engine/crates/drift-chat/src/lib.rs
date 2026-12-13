@@ -279,7 +279,11 @@ pub fn run(
 pub mod copilot;
 mod process;
 
-fn prompt(req: &Request) -> Result<String, Failure> {
+/// The exact text to display before sending.
+///
+/// # Errors
+/// Invalid model identifier or context.
+pub fn prompt(req: &Request) -> Result<String, Failure> {
     if req.model.is_empty()
         || req.model.len() > 128
         || !req

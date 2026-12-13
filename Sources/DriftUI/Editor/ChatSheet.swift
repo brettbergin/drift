@@ -1,0 +1,196 @@
+import AppKit
+import DriftCore
+
+extension EditorWindowController {
+    @objc public func showChat(_ sender: Any?) {
+        guard let parent = window, let root = workspace?.root else {
+            say("Open a Git repository before asking a question.")
+            return
+        }
+        let current = currentTab.path ?? ""
+        let relative = current.hasPrefix(root + "/") ? String(current.dropFirst(root.count + 1)) : ""
+        let sheet = ChatSheet(root: root, file: relative)
+        sheet.active = { [weak self] in self?.workspace?.root == root }
+        parent.beginSheet(sheet.window) { _ in sheet.stop(nil) }
+    }
+}
+
+@MainActor
+final class ChatSheet: NSObject {
+    let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 680, height: 555),
+                         styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    let provider = NSPopUpButton()
+    let mode = NSPopUpButton()
+    let model = NSTextField()
+    let file = NSTextField()
+    let source = NSButton(checkboxWithTitle: "Include committed source", target: nil, action: nil)
+    let prompt = NSTextField()
+    let transcript = NSTextView()
+    let status = NSTextField(labelWithString: "Preview the context before sending.")
+    let root: String
+    var active: () -> Bool = { true }
+    private var exchange: ChatExchange?
+    private var reference = ""
+    private var location = ""
+    let sendButton = NSButton(title: "Send", target: nil, action: nil)
+    private let referenceButton = NSButton(title: "View file", target: nil, action: nil)
+
+    private let helper: URL
+
+    init(root: String, file path: String, helper: URL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/drift-chat")) {
+        self.helper = helper
+        self.root = root
+        super.init()
+        window.title = "Ask Drift"
+        window.minSize = NSSize(width: 650, height: 430)
+        provider.addItems(withTitles: ["GitHub Copilot", "Anthropic", "OpenAI"])
+        mode.addItems(withTitles: ["Ask"])
+        model.placeholderString = "Model ID"
+        model.setAccessibilityLabel("Model ID")
+        file.stringValue = path
+        file.placeholderString = "Tracked path, or leave empty for no files"
+        file.setAccessibilityLabel("Repository file")
+        prompt.placeholderString = "Ask a question about this project"
+        prompt.setAccessibilityLabel("Question")
+        prompt.target = self
+        prompt.action = #selector(preview)
+        transcript.isEditable = false
+        transcript.isRichText = false
+        transcript.isSelectable = true
+        transcript.isVerticallyResizable = true
+        transcript.autoresizingMask = [.width]
+        transcript.textContainer?.widthTracksTextView = true
+        transcript.textContainerInset = NSSize(width: 10, height: 10)
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.documentView = transcript
+        scroll.borderType = .bezelBorder
+        let heading = NSTextField(labelWithString: root)
+        heading.lineBreakMode = .byTruncatingMiddle
+        heading.font = .boldSystemFont(ofSize: 13)
+        status.lineBreakMode = .byTruncatingTail
+        status.textColor = .secondaryLabelColor
+        let row = NSStackView(views: [mode, provider, model])
+        let paths = NSStackView(views: [file, source])
+        let dismiss = NSButton(title: "Close", target: self, action: #selector(close))
+        dismiss.keyEquivalent = "\u{1b}"
+        sendButton.target = self
+        sendButton.action = #selector(send)
+        referenceButton.target = self
+        referenceButton.action = #selector(showReference)
+        let controls = NSStackView(views: [
+            dismiss, NSButton(title: "Clear", target: self, action: #selector(clear)),
+            referenceButton, NSView(), NSButton(title: "Stop", target: self, action: #selector(stop)),
+            NSButton(title: "Retry", target: self, action: #selector(preview)),
+            NSButton(title: "Preview", target: self, action: #selector(preview)), sendButton
+        ])
+        let stack = NSStackView(views: [heading, row, paths, scroll, status, prompt, controls])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        guard let content = window.contentView else { return }
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -18)
+        ])
+        for view in stack.arrangedSubviews { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        window.initialFirstResponder = prompt
+        referenceButton.isEnabled = false
+        idle()
+    }
+
+    private func idle() {
+        exchange = nil
+        sendButton.isEnabled = false
+        for field: NSControl in [file, prompt, provider, mode, model, source] { field.isEnabled = true }
+    }
+
+    private func append(_ text: String) {
+        transcript.textStorage?.append(NSAttributedString(string: text, attributes: [
+            .foregroundColor: NSColor.textColor, .font: NSFont.systemFont(ofSize: 13)
+        ]))
+        transcript.scrollToEndOfDocument(nil)
+    }
+
+    @objc func preview() {
+        stop(nil)
+        guard active() else { status.stringValue = "Workspace changed. Reopen Ask Drift."; return }
+        let run = ChatExchange()
+        exchange = run
+        referenceButton.isEnabled = false
+        let draft: [String: Any] = [
+            "provider": ["copilot", "anthropic", "openai"][provider.indexOfSelectedItem],
+            "mode": "ask", "model": model.stringValue, "path": file.stringValue,
+            "include_source": source.state == .on, "prompt": prompt.stringValue
+        ]
+        status.stringValue = "Reading local policy..."
+        for field: NSControl in [file, prompt, provider, mode, model, source] { field.isEnabled = false }
+        do {
+            try run.start(helper: helper, root: root, draft: draft) { [weak self, weak run] value in
+                guard let self, let run, self.exchange === run else { return }
+                guard self.active() else { self.clear(); return }
+                self.receive(value)
+            }
+        } catch {
+            status.stringValue = "The chat helper is unavailable."
+            idle()
+        }
+    }
+
+    func receive(_ value: [String: Any]) {
+        if let preview = value["preview"] as? String {
+            append("\n\(preview)\n")
+            reference = value["reference"] as? String ?? ""
+            location = "\(value["path"] as? String ?? "") @ \(value["revision"] as? String ?? "")"
+            referenceButton.isEnabled = !(value["path"] as? String ?? "").isEmpty
+            status.stringValue = "Review above. Send shares this turn with \(provider.titleOfSelectedItem ?? "")."
+            sendButton.isEnabled = true
+        } else if let error = value["error"] as? String {
+            status.stringValue = error
+            idle()
+        } else if let event = value["event"] as? [String: Any], let text = event["text"] as? String {
+            append(text)
+        } else if value["event"] as? String == "done" {
+            status.stringValue = "Finished. Only the next preview is sent on a new turn."
+            idle()
+        }
+    }
+
+    @objc func send() {
+        guard active(), sendButton.isEnabled else { clear(); return }
+        sendButton.isEnabled = false
+        status.stringValue = "Waiting for \(provider.titleOfSelectedItem ?? "")..."
+        append("\n")
+        exchange?.send()
+    }
+
+    @objc func stop(_ sender: Any?) {
+        exchange?.stop()
+        idle()
+        status.stringValue = "Stopped."
+    }
+
+    @objc func clear() {
+        stop(nil)
+        prompt.stringValue = ""
+        reference = ""
+        location = ""
+        referenceButton.isEnabled = false
+        source.state = .off
+        transcript.string = ""
+        status.stringValue = "Cleared."
+    }
+
+    @objc private func showReference() {
+        append("\nSnapshot · \(location)\n\(reference)\n")
+    }
+
+    @objc private func close() {
+        clear()
+        window.sheetParent?.endSheet(window)
+    }
+}

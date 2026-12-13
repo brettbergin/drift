@@ -72,6 +72,7 @@ mkdir -p "$APP/Contents/Helpers"
 cp "$BIN/drift-updater" "$APP/Contents/Helpers/drift-updater"
 cp "$BIN/drift-wait" "$APP/Contents/Helpers/drift-wait"
 cp "$BIN/drift-ctl" "$APP/Contents/Helpers/drift-ctl"
+cp "engine/target/$CONFIG/drift-chat" "$APP/Contents/Helpers/drift-chat"
 cp "engine/target/$CONFIG/drift-check" "$APP/Contents/Helpers/drift-check"
 
 # The language packs (data: tables and queries; Scripts/packs.sh says
@@ -153,6 +154,7 @@ done
 "${SIGN[@]}" "$APP/Contents/Helpers/drift-updater" >/dev/null
 "${SIGN[@]}" "$APP/Contents/Helpers/drift-wait" >/dev/null
 "${SIGN[@]}" "$APP/Contents/Helpers/drift-ctl" >/dev/null
+"${SIGN[@]}" "$APP/Contents/Helpers/drift-chat" >/dev/null
 "${SIGN[@]}" "$APP/Contents/Helpers/drift-check" >/dev/null
 "${SIGN[@]}" "$APP" >/dev/null
 # Every binary in it, and the engine linked into it, for that macOS.

@@ -27,7 +27,8 @@
 //!   does not look at who that is), as JSON, and as SARIF.
 
 pub mod accepted;
-mod agent;
+/// Scoped read-only evidence for local integrations.
+pub mod agent;
 mod agent_hook;
 mod authority;
 mod baseline;
