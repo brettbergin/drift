@@ -544,6 +544,34 @@ pub fn replace_existing(target: &Path, bytes: &[u8]) -> io::Result<()> {
     replace_file(target, bytes, Some(&fs::metadata(target)?))
 }
 
+/// Copy the extended attributes macOS supports, including Finder tags,
+/// to the open sibling. Copy neither data nor unrelated file flags.
+#[cfg(target_os = "macos")]
+fn copy_attributes(target: &Path, sibling: &File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    // macOS <copyfile.h>. The optional state is opaque and unused.
+    const COPYFILE_XATTR: u32 = 1 << 2;
+    unsafe extern "C" {
+        fn fcopyfile(from: i32, to: i32, state: *mut std::ffi::c_void, flags: u32) -> i32;
+    }
+    let source = File::open(target)?;
+    // SAFETY: both descriptors stay open throughout the synchronous call.
+    // A null state requests the system's default copy behavior.
+    let result = unsafe {
+        fcopyfile(
+            source.as_raw_fd(),
+            sibling.as_raw_fd(),
+            std::ptr::null_mut(),
+            COPYFILE_XATTR,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 /// Write beside the target and rename. Only clean up a name we created.
 fn replace_file(target: &Path, bytes: &[u8], existing: Option<&Metadata>) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -573,6 +601,13 @@ fn replace_file(target: &Path, bytes: &[u8], existing: Option<&Metadata>) -> io:
         let written = (|| {
             file.write_all(bytes)?;
             if let Some(metadata) = existing {
+                // A metadata copy error must abort before rename, even
+                // for permission failures. The in-place fallback in save
+                // is only for a directory that prevents creating a sibling.
+                #[cfg(target_os = "macos")]
+                copy_attributes(target, &file).map_err(|error| {
+                    io::Error::other(format!("could not preserve extended attributes: {error}"))
+                })?;
                 file.set_permissions(metadata.permissions())?;
             }
             file.sync_all()?;

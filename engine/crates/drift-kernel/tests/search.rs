@@ -1752,3 +1752,56 @@ fn replace_through_alias_reloads_the_clean_target_and_skips_dirty_undo() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn existing_extended_attributes_survive_save_replace_and_undo() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    let tree = Tree::new(&[("notes", "old")]);
+    let path = tree.0.join("notes");
+    let key = "com.example.drift.notes";
+    let xattr = |args: &[&str]| {
+        let output = Command::new("/usr/bin/xattr")
+            .args(args)
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    xattr(&["-w", key, "Blue"]);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    let check = |expected: &str| {
+        assert_eq!(tree.read("notes"), expected);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert_eq!(xattr(&["-p", key]), b"Blue\n");
+    };
+    check("old");
+    let mut engine = Engine::new();
+    let ws = tree.open(&mut engine);
+    let doc = run(&mut engine, "doc.open", json!({"path":path}));
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view":doc["view"],"text":"saved "}),
+    );
+    run(&mut engine, "doc.save", json!({"view":doc["view"]}));
+    check("saved old");
+    let done = run(
+        &mut engine,
+        "search.replace",
+        json!({"workspace":ws,"pattern":"old","replacement":"new"}),
+    );
+    assert_eq!(done["files"], json!(["notes"]));
+    check("saved new");
+    run(&mut engine, "search.undo", json!({"undo":done["undo"]}));
+    check("saved old");
+}
