@@ -402,3 +402,23 @@ fn a_link_to_a_file_left_alone_is_left_alone_too() {
     assert!(done.files.is_empty());
     assert_eq!(done.skipped, ["b.txt"], "named once");
 }
+
+#[test]
+fn replace_and_undo_leave_preexisting_temporary_names_alone() {
+    let tree = Tree::new(&[("notes", "old"), ("other", "unrelated")]);
+    let ws = tree.open();
+    ws.wait_indexed();
+    let sibling = tree
+        .path()
+        .join(format!(".notes.drift-{}", std::process::id()));
+    std::os::unix::fs::symlink("other", &sibling).unwrap();
+    let done = ws
+        .replace(replacing("old", "new"), None, &HashSet::new())
+        .unwrap();
+    assert_eq!(done.files, ["notes"]);
+    assert_eq!(read(&tree, "other"), "unrelated");
+    assert!(sibling.is_symlink());
+    assert_eq!(ws.restore(&done.undo, &HashSet::new()).files, ["notes"]);
+    assert_eq!(read(&tree, "other"), "unrelated");
+    assert!(sibling.is_symlink());
+}

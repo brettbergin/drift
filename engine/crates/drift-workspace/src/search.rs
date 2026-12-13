@@ -923,17 +923,7 @@ fn target_of(path: &Path) -> PathBuf {
 /// Through a symbolic link, the file it names is written and the link
 /// stays a link.
 fn write_over(path: &Path, text: &[u8]) -> std::io::Result<()> {
-    let path = &target_of(path);
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let beside = path.with_file_name(format!(".{name}.drift-{}", std::process::id()));
-    let permissions = fs::metadata(path)?.permissions();
-    let written = fs::write(&beside, text)
-        .and_then(|()| fs::set_permissions(&beside, permissions))
-        .and_then(|()| fs::rename(&beside, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&beside);
-    }
-    written
+    drift_buffer::file::replace_existing(&target_of(path), text)
 }
 
 /// Replaces every match of `query` in `files`, paths from `root`, with

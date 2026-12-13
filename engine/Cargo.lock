@@ -162,6 +162,7 @@ dependencies = [
 name = "drift-workspace"
 version = "0.1.72"
 dependencies = [
+ "drift-buffer",
  "ignore",
  "memchr",
  "regex",
