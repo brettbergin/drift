@@ -283,7 +283,9 @@ fn what_is_not_text_is_not_searched() {
     std::fs::write(tree.path().join("latin.txt"), b"caf\xe9 needle\n").unwrap();
     let hits = found(&tree.open(), literal("needle"));
     assert_eq!(places(&hits), vec!["a.txt:1:0:6", "latin.txt:1:5:6"]);
-    assert_eq!(hits[1].hits[0].text, "caf\u{fffd} needle");
+    assert_eq!(hits[1].hits[0].text, "café needle");
+    let accented = found(&tree.open(), literal("café"));
+    assert_eq!(places(&accented), vec!["latin.txt:1:0:4"]);
 }
 
 #[test]
@@ -445,4 +447,38 @@ fn hits_know_nothing_they_were_not_asked_for() {
     let hits = found(&tree.open(), literal("needle"));
     let hit: &Hit = &hits[0].hits[0];
     assert_eq!(hit.replaced, None, "no replacement was asked for");
+}
+
+#[test]
+fn an_unmatched_file_replaced_with_the_same_timestamp_can_now_match() {
+    let tree = Tree::new(&[("a", "old")]);
+    let ws = tree.open();
+    ws.wait_indexed();
+    let search = ws.search(literal("new")).unwrap();
+    search.wait();
+    let path = tree.path().join("a");
+    let when = std::fs::metadata(&path).unwrap().modified().unwrap();
+    tree.write("b", "new");
+    let b = tree.path().join("b");
+    std::fs::File::options()
+        .write(true)
+        .open(&b)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    std::fs::rename(&b, &path).unwrap();
+    assert_eq!(search.unmatched_changed(&HashMap::new()), ["a"]);
+}
+
+#[test]
+fn utf16_search_decodes_both_orders_before_testing_for_binary_data() {
+    let tree = Tree::new(&[("be", ""), ("le", "")]);
+    std::fs::write(tree.path().join("le"), b"\xff\xfeaabb").unwrap();
+    std::fs::write(tree.path().join("be"), b"\xfe\xff\0xaa").unwrap();
+    let ws = tree.open();
+    assert!(found(&ws, literal("aa")).is_empty());
+    assert_eq!(
+        places(&found(&ws, literal("慡"))),
+        vec!["be:1:1:1", "le:1:0:1"]
+    );
 }

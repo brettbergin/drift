@@ -331,6 +331,7 @@ struct LanguageServerWindowTests {
         let folder = try ServedFolder(script: finding(twoProblems), files: ["a.demo": text])
         let controller = try folder.window()
         var theme = EditorTheme.standard
+        theme.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
         theme.background = .black
         theme.text = .white
         theme.currentLine = .clear

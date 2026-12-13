@@ -387,7 +387,9 @@ impl Repo {
     /// Runs git with `args` and then `paths`, as paths and nothing
     /// else.
     fn run_on(&self, args: &[&str], paths: &[&str]) -> Done<Vec<u8>> {
-        let mut all = args.to_vec();
+        // The separator ends options, but git still expands pathspecs.
+        let mut all = vec!["--literal-pathspecs"];
+        all.extend_from_slice(args);
         all.push("--");
         all.extend_from_slice(paths);
         self.run(&all)
@@ -1229,13 +1231,12 @@ impl Repo {
         if let Some(message) = message {
             args.extend(["-m", message]);
         }
-        if !paths.is_empty() {
-            // A path that matches nothing is an error to git; one
-            // with nothing changed in it is not, and stashes nothing.
-            args.push("--");
-            args.extend(paths.iter().map(String::as_str));
+        if paths.is_empty() {
+            self.run(&args)?;
+        } else {
+            let names: Vec<_> = paths.iter().map(String::as_str).collect();
+            self.run_on(&args, &names)?;
         }
-        self.run(&args)?;
         Ok(self.newest_stash() != before)
     }
 

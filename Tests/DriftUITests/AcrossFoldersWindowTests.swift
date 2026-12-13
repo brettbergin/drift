@@ -263,6 +263,49 @@ struct AcrossFoldersWindowTests {
         ])
     }
 
+    @Test("A stale preview refuses Replace All and cannot move exclusions onto other hits")
+    func stalePreview() throws {
+        let pair = try pair()
+        let controller = try window(on: pair)
+        let panel = controller.searchPanel
+        look(for: "needle", in: controller)
+        type("pin", into: panel.replaceField, of: controller)
+        controller.search.finish()
+        let index = try #require(rows(controller).firstIndex(of: "    2: // needle again"))
+        panel.list.toggleLeftOut(index)
+        let changed = "// intro\nfn needle() {}\n// needle again\n"
+        try changed.write(toFile: pair.beta + "/lib.rs", atomically: true, encoding: .utf8)
+        try "// new needle\n".write(toFile: pair.beta + "/server.rs", atomically: true, encoding: .utf8)
+        var asked = false
+        controller.search.confirm = { _ in asked = true; return true }
+        panel.replaceAllButton.performClick(nil)
+        #expect(!asked)
+        #expect(try read(pair.beta + "/lib.rs") == changed)
+        #expect(try read(pair.beta + "/server.rs") == "// new needle\n")
+        controller.search.start()
+        controller.search.finish()
+        #expect(controller.search.results.leftOut.isEmpty)
+    }
+
+    @Test("Changes while the question is open invalidate the entire confirmation")
+    func changedWhileConfirming() throws {
+        let pair = try pair()
+        let controller = try window(on: pair)
+        let panel = controller.searchPanel
+        look(for: "needle", in: controller)
+        type("pin", into: panel.replaceField, of: controller)
+        controller.search.finish()
+        let original = try read(pair.beta + "/lib.rs")
+        let added = pair.beta + "/server.rs"
+        controller.search.confirm = { _ in
+            try? "// new needle\n".write(toFile: added, atomically: true, encoding: .utf8)
+            return true
+        }
+        panel.replaceAllButton.performClick(nil)
+        #expect(try read(added) == "// new needle\n")
+        #expect(try read(pair.beta + "/lib.rs") == original)
+    }
+
     // MARK: Run Task
 
     @Test("Run Task lists every folder's tasks, named with their folders, and each runs in its own folder")

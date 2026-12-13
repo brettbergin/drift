@@ -144,6 +144,9 @@ pub struct TextEdit {
 /// The changes to one file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileEdit {
+    /// The version of the open document the edits were written for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
     /// The file.
     pub path: String,
     /// What changes in it, each placed in the text as it is before
@@ -196,6 +199,9 @@ pub struct FileOperation {
 /// Changes across files: a rename, a fix.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceEdit {
+    /// The originating server, filled in by the engine for versioned edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<u64>,
     /// The files whose text changes, in the order to change them. A
     /// file is here twice if something is done to a file of its name
     /// between two lots of changes.
@@ -537,24 +543,31 @@ pub fn workspace_edit(answer: &Value) -> WorkspaceEdit {
     // For each path something has been done to the file of, the first
     // of `files` that is changes to the file as it is after that.
     let mut since: HashMap<String, usize> = HashMap::new();
-    let add =
-        |edit: &mut WorkspaceEdit, since: &HashMap<String, usize>, uri: &Value, edits: &Value| {
-            let Some(path) = path_of(uri) else {
-                edit.unsupported.push(format!("edit {}", named(uri)));
-                return;
-            };
-            let edits = text_edits(edits);
-            let from = since.get(&path).copied().unwrap_or(0);
-            match edit
-                .files
-                .iter_mut()
-                .skip(from)
-                .find(|file| file.path == path)
-            {
-                Some(file) => file.edits.extend(edits),
-                None => edit.files.push(FileEdit { path, edits }),
-            }
+    let add = |edit: &mut WorkspaceEdit,
+               since: &HashMap<String, usize>,
+               uri: &Value,
+               version: Option<i64>,
+               edits: &Value| {
+        let Some(path) = path_of(uri) else {
+            edit.unsupported.push(format!("edit {}", named(uri)));
+            return;
         };
+        let edits = text_edits(edits);
+        let from = since.get(&path).copied().unwrap_or(0);
+        match edit
+            .files
+            .iter_mut()
+            .skip(from)
+            .find(|file| file.path == path && file.version == version)
+        {
+            Some(file) => file.edits.extend(edits),
+            None => edit.files.push(FileEdit {
+                path,
+                version,
+                edits,
+            }),
+        }
+    };
     if let Some(changes) = answer["documentChanges"].as_array() {
         for change in changes {
             match change["kind"].as_str() {
@@ -574,13 +587,14 @@ pub fn workspace_edit(answer: &Value) -> WorkspaceEdit {
                     &mut edit,
                     &since,
                     &change["textDocument"]["uri"],
+                    change["textDocument"]["version"].as_i64(),
                     &change["edits"],
                 ),
             }
         }
     } else if let Some(changes) = answer["changes"].as_object() {
         for (uri, edits) in changes {
-            add(&mut edit, &since, &Value::String(uri.clone()), edits);
+            add(&mut edit, &since, &Value::String(uri.clone()), None, edits);
         }
         // A table has no order worth keeping.
         edit.files.sort_by(|a, b| a.path.cmp(&b.path));

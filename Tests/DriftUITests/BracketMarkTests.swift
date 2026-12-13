@@ -17,6 +17,7 @@ struct BracketMarkTests {
     /// black, every role white.
     private func theme() -> EditorTheme {
         var theme = EditorTheme.standard
+        theme.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
         theme.background = .black
         theme.text = .white
         theme.currentLine = .clear

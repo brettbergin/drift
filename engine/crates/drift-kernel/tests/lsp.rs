@@ -3039,3 +3039,104 @@ fn a_server_with_no_settings_is_started_with_no_options() {
     let started = project.sent_of("initialize", 1);
     assert!(started[0]["params"].get("initializationOptions").is_none());
 }
+
+#[test]
+fn server_edits_must_match_the_version_shown_to_the_sender() {
+    for (version, allowed) in [(json!(1), false), (json!(2), true), (Value::Null, true)] {
+        let project = Project::new(
+            json!({
+                "capabilities":{"hoverProvider":true,"executeCommandProvider":{"commands":["demo.fix"]}},
+                "replies":{"textDocument/hover":{"result":null},"workspace/executeCommand":{"result":null}},
+                "after":{"workspace/executeCommand":[{"request":"workspace/applyEdit","params":{
+                    "edit":{"documentChanges":[{"textDocument":{"uri":"$root/a.demo","version":version},"edits":[{"range":range(0,0,0,3),"newText":"const"}]}]}
+                }}]},
+            }),
+            &[("a.demo", A)],
+        );
+        let (mut engine, _) = project.engine();
+        let (doc, view) = project.open(&mut engine, "a.demo");
+        run(
+            &mut engine,
+            "edit.insert",
+            json!({"view":view,"text":"// new\n"}),
+        );
+        let h = run(&mut engine, "lsp.hover", json!({"view":view}));
+        answer(&mut engine, &h);
+        let change = project
+            .log()
+            .into_iter()
+            .find(|m| m["method"] == "textDocument/didChange")
+            .unwrap();
+        assert_eq!(change["params"]["textDocument"]["version"], 2);
+        let before = text_of(&mut engine, doc);
+        let server = run(&mut engine, "lsp.status", json!({}))["servers"][0]["id"].clone();
+        run(
+            &mut engine,
+            "lsp.execute",
+            json!({"server":server,"command":"demo.fix"}),
+        );
+        events_until(&mut engine, |event| event["type"] == "edited");
+        let sent = project.sent(|m| m["result"].get("applied").is_some());
+        let told = sent
+            .iter()
+            .find(|m| m["result"].get("applied").is_some())
+            .unwrap();
+        assert_eq!(told["result"]["applied"], allowed, "{told}");
+        if allowed {
+            assert_eq!(
+                text_of(&mut engine, doc),
+                before.replacen("// ", "const", 1)
+            );
+        } else {
+            assert_eq!(text_of(&mut engine, doc), before);
+            assert!(
+                told["result"]["failureReason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("version")
+            );
+        }
+    }
+}
+
+#[test]
+fn delayed_confirmation_rechecks_the_version_before_any_operation() {
+    let project = Project::new(
+        json!({
+            "capabilities": {"executeCommandProvider": {"commands": ["demo.tidy"]}},
+            "replies": {"workspace/executeCommand": {"result": null}},
+            "after": {"workspace/executeCommand": [{"request": "workspace/applyEdit", "params": {
+                "label": "tidy",
+                "edit": {"documentChanges": [
+                    {"textDocument": {"uri": "$root/a.demo","version":1}, "edits": [{"range": range(0, 0, 0, 3), "newText": "const"}]},
+                    {"kind": "delete", "uri": "$root/b.demo"},
+                ]},
+            }}]},
+        }),
+        &[("a.demo", A), ("b.demo", "other\n")],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    let server = run(&mut engine, "lsp.status", json!({}))["servers"][0]["id"].clone();
+    run(
+        &mut engine,
+        "lsp.execute",
+        json!({"server": server, "command": "demo.tidy"}),
+    );
+    let events = events_until(&mut engine, |event| event["type"] == "edit_asked");
+    let asked = events.last().unwrap();
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view":view,"text":"// new\n"}),
+    );
+    let before = text_of(&mut engine, doc);
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        json!({"edit":asked["edit"],"confirmed":true}),
+    );
+    assert!(!applied["failed"].as_array().unwrap().is_empty());
+    assert_eq!(text_of(&mut engine, doc), before);
+    assert!(Path::new(&project.path("b.demo")).exists());
+}
