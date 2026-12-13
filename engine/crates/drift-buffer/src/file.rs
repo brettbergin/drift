@@ -11,7 +11,7 @@
 //!   temporary file beside the target, which then replaces it in one
 //!   rename.
 //! - **A file changed by something else is noticed**, by comparing its
-//!   size and modification time with a [`FileStamp`] taken when drift last
+//!   identity, size and modification time with a [`FileStamp`] taken when drift last
 //!   read or wrote it.
 //!
 //! Inside drift, text always uses `\n`. A file that uses CR LF throughout
@@ -20,7 +20,7 @@
 
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -75,9 +75,11 @@ pub struct Decoded {
     pub is_binary: bool,
 }
 
-/// A file's size and modification time at one moment.
+/// A file's identity, size and modification time at one moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileStamp {
+    device: u64,
+    inode: u64,
     len: u64,
     modified: Option<SystemTime>,
 }
@@ -85,6 +87,8 @@ pub struct FileStamp {
 impl FileStamp {
     fn of(metadata: &Metadata) -> Self {
         Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
             len: metadata.len(),
             modified: metadata.modified().ok(),
         }
@@ -94,7 +98,7 @@ impl FileStamp {
 /// What has happened to a file since a [`FileStamp`] was taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiskState {
-    /// Same size and modification time.
+    /// Same identity, size and modification time.
     Unchanged,
     /// Something wrote to it.
     Changed,

@@ -1071,7 +1071,7 @@ const ALL: &[Described] = &[
             opt(
                 "path",
                 STRING,
-                "Where to save it. Left out, the file it has.",
+                "An explicit Save As destination, allowing replacement. Left out, saves to its own file and refuses as `disk_changed` if it changed on disk.",
             ),
         ],
         result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.",

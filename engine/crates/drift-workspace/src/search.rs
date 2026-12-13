@@ -17,6 +17,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::hash::{DefaultHasher, Hasher};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -132,7 +133,7 @@ fn digest(bytes: &[u8]) -> u64 {
 
 /// A stamp of the file at `path`, from `root`: if it is in `unsaved`
 /// (text not saved, by path from the root), a digest of that text;
-/// otherwise its length and when it was last changed on disk, or that
+/// otherwise its identity, length and when it was last changed on disk, or that
 /// it is gone. Never 0, which stands for a file not searched.
 fn stamp(root: &Path, path: &str, unsaved: &HashMap<String, String>) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -144,6 +145,8 @@ fn stamp(root: &Path, path: &str, unsaved: &HashMap<String, String>) -> u64 {
         None => match fs::metadata(root.join(path)) {
             Ok(meta) => {
                 hasher.write_u8(2);
+                hasher.write_u64(meta.dev());
+                hasher.write_u64(meta.ino());
                 hasher.write_u64(meta.len());
                 if let Ok(when) = meta.modified()
                     && let Ok(since) = when.duration_since(std::time::UNIX_EPOCH)
@@ -793,7 +796,7 @@ impl Search {
     }
 
     /// The files it searched and found nothing in that are not as they
-    /// were when it searched them: changed on disk (in length or in
+    /// were when it searched them: changed on disk (in identity, length or in
     /// when they were last written), gone, or, for those in `unsaved`
     /// (text not saved, by path from the root, as for a [`Query`]),
     /// changed in the editor. One of them may match now; the pattern is
