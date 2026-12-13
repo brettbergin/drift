@@ -1500,3 +1500,95 @@ fn the_start_or_end_of_everything_in_a_document_over_64_mb_is_still_too_large() 
         "too_large"
     );
 }
+
+// MARK: Windows line endings and a byte order mark
+
+/// How many matches of `pattern`, a regular expression, Find counts in
+/// the file at `path` of `tree`, opened as a document.
+fn find_counts(engine: &mut Engine, tree: &Tree, path: &str, pattern: &str) -> Value {
+    let opened = run(engine, "doc.open", json!({"path": tree.0.join(path)}));
+    let found = run(
+        engine,
+        "find.next",
+        json!({"view": opened["view"], "pattern": pattern, "regex": true, "case_sensitive": true}),
+    );
+    found["count"].clone()
+}
+
+#[test]
+fn find_and_replace_in_files_agree_on_where_a_line_starts_and_ends() {
+    // (the file, what is looked for, what it becomes, how many there
+    // are, and the file afterwards)
+    let cases: [(&str, &str, &str, u64, &str); 6] = [
+        ("test\r\ntest\r\n", "test$", "ok", 2, "ok\r\nok\r\n"),
+        ("test\ntest\n", "test$", "ok", 2, "ok\nok\n"),
+        ("\u{feff}abc\n", "^abc", "x", 1, "\u{feff}x\n"),
+        ("abc\n", "^abc", "x", 1, "x\n"),
+        ("aa\r\nbb\r\n", "(.+)$", "|", 2, "|\r\n|\r\n"),
+        ("aa\r\nbb\r\n", r"[\n]", "|", 2, "aa|bb|"),
+    ];
+    for (text, pattern, replacement, count, after) in cases {
+        let tree = Tree::new(&[("a.txt", text)]);
+        let mut engine = Engine::new();
+        let workspace = tree.open(&mut engine);
+        assert_eq!(
+            find_counts(&mut engine, &tree, "a.txt", pattern),
+            json!(count),
+            "Find, {pattern:?} in {text:?}"
+        );
+        let found = search(
+            &mut engine,
+            json!({"workspace": workspace, "pattern": pattern, "regex": true, "case_sensitive": true}),
+        );
+        assert_eq!(found["matches"], json!(count), "{pattern:?} in {text:?}");
+        let done = run(
+            &mut engine,
+            "search.replace",
+            json!({"workspace": workspace, "pattern": pattern, "regex": true, "case_sensitive": true, "replacement": replacement}),
+        );
+        assert_eq!(
+            done["replacements"],
+            json!(count),
+            "{pattern:?} in {text:?}"
+        );
+        assert_eq!(
+            fs::read(tree.0.join("a.txt")).unwrap(),
+            after.as_bytes(),
+            "{pattern:?} in {text:?}"
+        );
+        run(&mut engine, "search.undo", json!({"undo": done["undo"]}));
+        assert_eq!(
+            fs::read(tree.0.join("a.txt")).unwrap(),
+            text.as_bytes(),
+            "undone, {pattern:?} in {text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_replace_in_files_across_lines_keeps_windows_line_endings() {
+    let tree = Tree::new(&[("a.txt", "aaa\r\nbbb\r\n")]);
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let done = run(
+        &mut engine,
+        "search.replace",
+        json!({"workspace": workspace, "pattern": "aaa\nbbb", "case_sensitive": true, "replacement": "xx\nyy"}),
+    );
+    assert_eq!(done["replacements"], json!(1));
+    assert_eq!(fs::read(tree.0.join("a.txt")).unwrap(), b"xx\r\nyy\r\n");
+    // Opened, it is still a file with Windows line endings.
+    let opened = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": tree.0.join("a.txt")}),
+    );
+    let text = run(
+        &mut engine,
+        "doc.text",
+        json!({"view": opened["view"], "start": 0, "end": 100}),
+    );
+    assert_eq!(text, json!("xx\nyy\n"));
+    run(&mut engine, "search.undo", json!({"undo": done["undo"]}));
+    assert_eq!(fs::read(tree.0.join("a.txt")).unwrap(), b"aaa\r\nbbb\r\n");
+}

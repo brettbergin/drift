@@ -446,3 +446,127 @@ fn hits_know_nothing_they_were_not_asked_for() {
     let hit: &Hit = &hits[0].hits[0];
     assert_eq!(hit.replaced, None, "no replacement was asked for");
 }
+
+// MARK: Windows line endings and a byte order mark
+
+/// What `query` would make of each match, as a search shows it.
+fn previews(files: &[FileHits]) -> Vec<String> {
+    files
+        .iter()
+        .flat_map(|file| file.hits.iter())
+        .map(|hit| hit.replaced.clone().expect("a replacement was asked for"))
+        .collect()
+}
+
+fn pattern(pattern: &str, with: &str) -> Query {
+    Query {
+        regex: true,
+        replacement: Some(with.to_string()),
+        ..literal(pattern)
+    }
+}
+
+#[test]
+fn the_end_of_a_line_is_before_a_windows_line_end() {
+    let tree = Tree::new(&[
+        ("unix.txt", "test\ntest\n"),
+        ("windows.txt", "test\r\ntest\r\n"),
+    ]);
+    let hits = found(&tree.open(), pattern("test$", "ok"));
+    assert_eq!(
+        places(&hits),
+        vec![
+            "unix.txt:1:0:4",
+            "unix.txt:2:0:4",
+            "windows.txt:1:0:4",
+            "windows.txt:2:0:4"
+        ]
+    );
+    assert_eq!(previews(&hits), vec!["ok"; 4]);
+    // A dot stops where the line is seen to stop.
+    let tree = Tree::new(&[("windows.txt", "aa\r\nbb\r\n")]);
+    let hits = found(&tree.open(), pattern("(.+)$", "<$1>"));
+    assert_eq!(
+        places(&hits),
+        vec!["windows.txt:1:0:2", "windows.txt:2:0:2"]
+    );
+    assert_eq!(previews(&hits), vec!["<aa>", "<bb>"]);
+    assert_eq!(hits[0].hits[0].text, "aa");
+}
+
+#[test]
+fn the_start_of_a_file_is_after_its_byte_order_mark() {
+    let tree = Tree::new(&[
+        ("marked.txt", "\u{feff}abc abc\nabc\n"),
+        ("plain.txt", "abc abc\nabc\n"),
+    ]);
+    let hits = found(&tree.open(), pattern("^abc", "x"));
+    assert_eq!(
+        places(&hits),
+        vec![
+            "marked.txt:1:0:3",
+            "marked.txt:2:0:3",
+            "plain.txt:1:0:3",
+            "plain.txt:2:0:3"
+        ]
+    );
+    assert_eq!(previews(&hits), vec!["x"; 4]);
+    // The mark is not part of the line shown, or of where on it a
+    // match is.
+    assert_eq!(hits[0].hits[0].text, "abc abc");
+    assert_eq!(hits[0].hits[0].text_column, 0);
+    let hits = found(&tree.open(), literal("abc"));
+    assert_eq!(
+        places(&hits)[..3],
+        ["marked.txt:1:0:3", "marked.txt:1:4:3", "marked.txt:2:0:3"]
+    );
+}
+
+#[test]
+fn a_line_end_in_a_class_is_found_once_for_each_line_end() {
+    let tree = Tree::new(&[
+        ("both.txt", "aa\r\nbb\ncc\n"),
+        ("unix.txt", "aa\nbb\n"),
+        ("windows.txt", "aa\r\nbb\r\n"),
+    ]);
+    for class in [r"[\n]", r"\n", r"[\n\t]"] {
+        let hits = found(&tree.open(), pattern(class, "|"));
+        assert_eq!(
+            places(&hits),
+            vec![
+                "both.txt:1:2:0",
+                "both.txt:2:2:0",
+                "both.txt:3:2:0",
+                "unix.txt:1:2:0",
+                "unix.txt:2:2:0",
+                "windows.txt:1:2:0",
+                "windows.txt:2:2:0"
+            ],
+            "{class}"
+        );
+        assert_eq!(previews(&hits), vec!["|"; 7]);
+    }
+    // One that leaves a line end out takes no half of one either.
+    let hits = found(&tree.open(), pattern(r"[^\n]+", "|"));
+    assert_eq!(
+        places(&hits),
+        vec![
+            "both.txt:1:0:2",
+            "both.txt:2:0:2",
+            "both.txt:3:0:2",
+            "unix.txt:1:0:2",
+            "unix.txt:2:0:2",
+            "windows.txt:1:0:2",
+            "windows.txt:2:0:2"
+        ]
+    );
+}
+
+#[test]
+fn a_preview_across_lines_is_what_the_replace_writes_but_for_the_kind_of_line_end() {
+    let tree = Tree::new(&[("windows.txt", "aaa\r\nbbb\r\n")]);
+    let hits = found(&tree.open(), pattern(r"(\w+)\n(\w+)", "$2\n$1"));
+    assert_eq!(places(&hits), vec!["windows.txt:1:0:3"]);
+    assert_eq!(hits[0].hits[0].end, Some((1, 3)));
+    assert_eq!(previews(&hits), vec!["bbb\naaa"]);
+}
