@@ -1785,6 +1785,23 @@ fn a_family_whose_way_is_chosen_does_not_offer_it_again() {
 }
 
 #[test]
+fn tied_calls_have_no_arbitrary_winner() {
+    let mut f: Family = serde_json::from_str(
+        r#"{"kind":"hash","title":"Hashing","calls":3,"uses":3,
+         "callees":[{"callee":"a","calls":1},{"callee":"b","calls":1},{"callee":"c","calls":1}]}"#,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        assert!(f.summary().ends_with("3 calls tied at 1 each"));
+        assert_eq!(callees_by_calls(&f)[0].callee, f.callees[0].callee);
+        f.callees.reverse();
+    }
+    f.callees[0].calls = 3;
+    f.calls = 5;
+    assert!(f.summary().ends_with("mostly a"));
+}
+
+#[test]
 fn a_family_shut_says_itself_in_a_line_and_open_lists_what_it_calls() {
     let mut family: Family = serde_json::from_str(
         r#"{"kind": "hash", "title": "Hashing", "calls": 26, "uses": 26, "capability": "hashing",
@@ -1798,7 +1815,7 @@ fn a_family_shut_says_itself_in_a_line_and_open_lists_what_it_calls() {
     // Shut: the counts and the call made most, on one line.
     assert_eq!(
         family.summary(),
-        "0 ways, 26 uses  \u{b7}  mostly Digest::SHA256.hexdigest"
+        "0 ways, 26 uses  \u{b7}  most frequent Digest::SHA256.hexdigest"
     );
     assert_eq!(
         family.read_as().as_deref(),

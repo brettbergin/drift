@@ -57,6 +57,22 @@ struct AssertionsConsoleTests {
         #expect(ways[1].fileSaid == "legacy/sync.py")
     }
 
+    @Test("Tied calls have no arbitrary winner and a majority must exceed half")
+    func tiedCalls() throws {
+        var family: Assertions.Family = try Self.decode("""
+        {"kind":"hash","title":"Hashing","calls":3,"uses":3,"ways":[],"libraries":[],
+         "callees":[{"callee":"a","calls":1},{"callee":"b","calls":1},{"callee":"c","calls":1}]}
+        """)
+        for _ in 0..<2 {
+            #expect(family.summary.hasSuffix("3 calls tied at 1 each"))
+            #expect(family.calleesByCalls == family.callees)
+            family.callees.reverse()
+        }
+        family.callees[0].calls = 3
+        family.calls = 5
+        #expect(family.summary.hasSuffix("mostly a"))
+    }
+
     @Test("A family shut says itself in one line; open, what it calls is listed most called first, a few at a time")
     func aFamilyIsSummedAndWhatItCallsListed() throws {
         let family: Assertions.Family = try Self.decode("""
@@ -67,7 +83,7 @@ struct AssertionsConsoleTests {
                      {"callee": "f", "calls": 1}, {"callee": "g", "calls": 7}]}
         """)
         // Shut: the counts and the call made most, on one line.
-        #expect(family.summary == "0 ways, 26 uses\(Assertions.dot)mostly Digest::SHA256.hexdigest")
+        #expect(family.summary == "0 ways, 26 uses\(Assertions.dot)most frequent Digest::SHA256.hexdigest")
         #expect(family.readAs == "Read as the capability hashing")
         // Open: the most called first, those called as often in the engine's order.
         let top = Assertions.calleeRows(family, all: false)
