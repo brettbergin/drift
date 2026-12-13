@@ -30,6 +30,7 @@ final class ChatSheet: NSObject {
     let root: String
     var active: () -> Bool = { true }
     private var exchange: ChatExchange?
+    private var handoff: [String: Any]?
     private var reference = ""
     private var location = ""
     let sendButton = NSButton(title: "Send", target: nil, action: nil)
@@ -44,11 +45,11 @@ final class ChatSheet: NSObject {
         window.title = "Ask Drift"
         window.minSize = NSSize(width: 650, height: 430)
         provider.addItems(withTitles: ["GitHub Copilot", "Anthropic", "OpenAI"])
-        mode.addItems(withTitles: ["Ask"])
+        mode.addItems(withTitles: ["Ask", "Plan"])
         model.placeholderString = "Model ID"
         model.setAccessibilityLabel("Model ID")
         file.stringValue = path
-        file.placeholderString = "Tracked path, or leave empty for no files"
+        file.placeholderString = "Tracked paths, separated by commas"
         file.setAccessibilityLabel("Repository file")
         prompt.placeholderString = "Ask a question about this project"
         prompt.setAccessibilityLabel("Question")
@@ -105,6 +106,8 @@ final class ChatSheet: NSObject {
 
     private func idle() {
         exchange = nil
+        transcript.isEditable = false
+        sendButton.title = "Send"
         sendButton.isEnabled = false
         for field: NSControl in [file, prompt, provider, mode, model, source] { field.isEnabled = true }
     }
@@ -122,11 +125,16 @@ final class ChatSheet: NSObject {
         let run = ChatExchange()
         exchange = run
         referenceButton.isEnabled = false
-        let draft: [String: Any] = [
+        var draft: [String: Any] = [
             "provider": ["copilot", "anthropic", "openai"][provider.indexOfSelectedItem],
-            "mode": "ask", "model": model.stringValue, "path": file.stringValue,
+            "mode": mode.titleOfSelectedItem?.lowercased() ?? "ask", "model": model.stringValue, "path": file.stringValue,
             "include_source": source.state == .on, "prompt": prompt.stringValue
         ]
+        if mode.titleOfSelectedItem == "Plan" {
+            handoff = nil
+        } else if let handoff {
+            draft["handoff"] = handoff
+        }
         status.stringValue = "Reading local policy..."
         for field: NSControl in [file, prompt, provider, mode, model, source] { field.isEnabled = false }
         do {
@@ -142,7 +150,21 @@ final class ChatSheet: NSObject {
     }
 
     func receive(_ value: [String: Any]) {
-        if let preview = value["preview"] as? String {
+        if let plan = value["plan"] as? String {
+            transcript.string = plan
+            transcript.isEditable = true
+            sendButton.isEnabled = true
+            sendButton.title = "Approve"
+            status.stringValue = "Local plan. Edit the steps, then approve for review or stop to reject."
+        } else if let text = value["handoff"] as? String {
+            handoff = value
+            transcript.string = text
+            mode.selectItem(withTitle: "Ask")
+            prompt.stringValue = "Review the approved plan."
+            source.state = .off
+            status.stringValue = "Plan approved locally. Preview again before sharing."
+            idle()
+        } else if let preview = value["preview"] as? String {
             append("\n\(preview)\n")
             reference = value["reference"] as? String ?? ""
             location = "\(value["path"] as? String ?? "") @ \(value["revision"] as? String ?? "")"
@@ -163,6 +185,12 @@ final class ChatSheet: NSObject {
     @objc func send() {
         guard active(), sendButton.isEnabled else { clear(); return }
         sendButton.isEnabled = false
+        if transcript.isEditable {
+            transcript.isEditable = false
+            status.stringValue = "Checking the plan revision..."
+            exchange?.approve(transcript.string)
+            return
+        }
         status.stringValue = "Waiting for \(provider.titleOfSelectedItem ?? "")..."
         append("\n")
         exchange?.send()
@@ -176,6 +204,7 @@ final class ChatSheet: NSObject {
 
     @objc func clear() {
         stop(nil)
+        handoff = nil
         prompt.stringValue = ""
         reference = ""
         location = ""

@@ -5,6 +5,23 @@ import Testing
 @MainActor
 @Suite("Chat review and cancellation")
 struct ChatSheetTests {
+    @Test("Plans are editable and handoff still requires another preview")
+    func plans() {
+        let sheet = ChatSheet(root: "/tmp", file: "one.py, two.py")
+        #expect(sheet.mode.itemTitles.contains("Plan"))
+        sheet.mode.selectItem(withTitle: "Plan")
+        sheet.receive(["plan": "1. Review one.py", "revision": "abc"])
+        #expect(sheet.transcript.isEditable)
+        #expect(sheet.sendButton.title == "Approve")
+        sheet.receive(["handoff": "revised instructions", "scope": "one.py, two.py", "revision": "abc", "policy": "def"])
+        #expect(!sheet.transcript.isEditable)
+        #expect(sheet.mode.titleOfSelectedItem == "Ask")
+        #expect(!sheet.sendButton.isEnabled)
+        #expect(sheet.transcript.string.contains("revised instructions"))
+        sheet.clear()
+        #expect(sheet.transcript.string.isEmpty)
+    }
+
     @Test("A fresh preview is required after stop, clear or a workspace change")
     func previewScope() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

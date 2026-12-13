@@ -27,7 +27,8 @@ struct Panel {
     view: gtk::Button,
     status: gtk::Label,
     reference: RefCell<String>,
-    input: RefCell<Option<Sender<&'static str>>>,
+    input: RefCell<Option<Sender<String>>>,
+    handoff: RefCell<Value>,
     generation: Cell<u64>,
 }
 
@@ -40,6 +41,8 @@ impl Panel {
     }
 
     fn busy(&self, busy: bool) {
+        self.transcript.set_editable(false);
+        self.send.set_label("Send");
         self.send.set_sensitive(false);
         self.provider.set_sensitive(!busy);
         self.mode.set_sensitive(!busy);
@@ -52,7 +55,7 @@ impl Panel {
     fn stop(&self) {
         self.generation.set(self.generation.get() + 1);
         if let Some(input) = self.input.take() {
-            let _ = input.send("stop");
+            let _ = input.send("stop".to_owned());
         }
         self.busy(false);
         self.status.set_label("Stopped.");
@@ -60,6 +63,7 @@ impl Panel {
 
     fn clear(&self) {
         self.stop();
+        self.handoff.take();
         self.question.set_text("");
         self.reference.borrow_mut().clear();
         self.view.set_sensitive(false);
@@ -74,14 +78,41 @@ impl Panel {
             return;
         }
         self.send.set_sensitive(false);
+        if self.transcript.is_editable() {
+            self.transcript.set_editable(false);
+            let buffer = self.transcript.buffer();
+            let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
+            if let Some(input) = self.input.borrow().as_ref() {
+                let _ = input.send(json!({"approve":text.as_str()}).to_string());
+            }
+            self.status.set_label("Checking the plan revision...");
+            return;
+        }
         self.status.set_label("Waiting for provider...");
         if let Some(input) = self.input.borrow().as_ref() {
-            let _ = input.send("send");
+            let _ = input.send("send".to_owned());
         }
     }
 
     fn receive(&self, value: &Value) -> bool {
-        if let Some(preview) = value["preview"].as_str() {
+        if let Some(plan) = value["plan"].as_str() {
+            self.transcript.buffer().set_text(plan);
+            self.transcript.set_editable(true);
+            self.send.set_label("Approve");
+            self.send.set_sensitive(true);
+            self.status.set_label(
+                "Local plan. Edit the steps, then approve for review or stop to reject.",
+            );
+        } else if let Some(text) = value["handoff"].as_str() {
+            self.handoff.replace(value.clone());
+            self.transcript.buffer().set_text(text);
+            self.mode.set_selected(0);
+            self.question.set_text("Review the approved plan.");
+            self.source.set_active(false);
+            self.status
+                .set_label("Plan approved locally. Preview again before sharing.");
+            return false;
+        } else if let Some(preview) = value["preview"].as_str() {
             self.append(&format!("\n{preview}\n\n"));
             self.reference.replace(format!(
                 "\nSnapshot {} @ {}\n{}\n",
@@ -117,7 +148,13 @@ impl Panel {
             1 => "anthropic",
             _ => "openai",
         };
-        let draft = json!({"provider":provider,"model":self.model.text().as_str(),"mode":"ask",
+        let mode = if self.mode.selected() == 1 {
+            self.handoff.take();
+            "plan"
+        } else {
+            "ask"
+        };
+        let draft = json!({"provider":provider,"model":self.model.text().as_str(),"mode":mode,"handoff":*self.handoff.borrow(),
             "path":self.file.text().as_str(),"include_source":self.source.is_active(),"prompt":self.question.text().as_str()});
         let folder = self.folder.clone();
         let (tx, rx) = mpsc::sync_channel::<Value>(32);
@@ -205,13 +242,13 @@ pub(crate) fn show(host: &Window) {
         host: host.clone(),
         folder: folder.clone(),
         provider: gtk::DropDown::from_strings(&["GitHub Copilot", "Anthropic", "OpenAI"]),
-        mode: gtk::DropDown::from_strings(&["Ask"]),
+        mode: gtk::DropDown::from_strings(&["Ask", "Plan"]),
         model: gtk::Entry::builder()
             .placeholder_text("Model ID")
             .hexpand(true)
             .build(),
         file: gtk::Entry::builder()
-            .placeholder_text("Tracked path, or leave empty for no files")
+            .placeholder_text("Tracked paths, separated by commas")
             .hexpand(true)
             .build(),
         question: gtk::Entry::builder()
@@ -227,6 +264,7 @@ pub(crate) fn show(host: &Window) {
         status: gtk::Label::new(Some("Preview the context before sending.")),
         reference: RefCell::default(),
         input: RefCell::default(),
+        handoff: RefCell::default(),
         generation: Cell::new(0),
     });
     if let Some(path) = host.front_path()

@@ -128,3 +128,17 @@ Provider access is optional. The editable checkout, saved settings and
 gate work without the helper, an account or a network connection.
 Sandboxed distributions may lack access to the system credential
 store, SDK or curl. An unavailable transport stops the exchange.
+
+## Planning locally
+
+Select Plan and enter a goal and one to eight distinct tracked paths
+separated by commas. Choose Preview to build a local checklist in path
+order using the effective committed rules, available example paths and
+verification commands. Check the assumptions, add missing callers and
+edit the steps in the transcript. Stop rejects the plan. Approve carries
+the edited text into Ask with source sharing off. Preview and Send still
+require separate decisions. Clear removes the plan.
+
+Planning uses no provider, runs no proposed commands and cannot modify
+the files. A changed HEAD, path list or policy ID requires a new review.
+Working changes and unsaved buffers are outside this committed snapshot.
