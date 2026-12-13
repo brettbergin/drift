@@ -274,6 +274,21 @@ struct TreeFilesTests {
         #expect(scratch.read("src/core/lib.rs") == "lib\n")
     }
 
+    @Test("A move cannot replace an ancestor of the source, even through a link")
+    func moveOverAncestor() throws {
+        let scratch = try Scratch(["A/A": "keep", "A/sibling": "also"])
+        try FileManager.default.createSymbolicLink(atPath: scratch.root + "/alias", withDestinationPath: "A")
+        let files = scratch.files
+        for path in ["A/A", "alias/A"] {
+            for replace in [false, true] {
+                #expect(problem { _ = try files.move(path, into: "", replacing: replace) } == .intoItself(path))
+                #expect(scratch.trashed.isEmpty)
+                #expect(scratch.read("A/A") == "keep")
+                #expect(scratch.read("A/sibling") == "also")
+            }
+        }
+    }
+
     @Test("A move onto a file of the same name is asked about, and what was there goes to the Trash")
     func moveOntoAnother() throws {
         let scratch = try Scratch(["a.txt": "new\n", "docs/a.txt": "old\n"])

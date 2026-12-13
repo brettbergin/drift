@@ -287,12 +287,13 @@ public final class FolderSearchController {
 
     /// Looks for what the panel now asks for, from the start.
     public func start() {
-        stop()
-        // Asked again for the same thing (what it would become is all
-        // that changed, or the files may have): what was left out of a
-        // replace still is.
         let wanted = wanted()
-        let leftOut = wanted.map { Self.sameSearch(query, $0) } == true ? results.leftOut : []
+        // Keep exclusions when only the replacement changed, and only
+        // while the files that put those hits there are still current.
+        let keep = !results.leftOut.isEmpty && wanted.map { Self.sameSearch(query, $0) } == true
+            && !results.isStale && staleness()?.files.isEmpty == true
+        let leftOut = keep ? results.leftOut : []
+        stop()
         var fresh = isAcrossFolders ? SearchResults(folders: folderNames) : SearchResults()
         fresh.leaveOut(leftOut)
         panel.list.results = fresh
@@ -443,6 +444,21 @@ public final class FolderSearchController {
         across = nil
     }
 
+    /// Revalidate before asking and again after the modal prompt.
+    private func currentPreview() -> Bool {
+        guard results.isDone, !results.isTruncated else {
+            panel.summaryLabel.stringValue = "Narrow the search to preview every replacement"
+            return false
+        }
+        guard let (files, elsewhere) = staleness() else {
+            panel.notice = .stale
+            return false
+        }
+        panel.list.results.markStale(files, elsewhere: elsewhere)
+        panel.notice = results.isStale ? .stale : .none
+        return !results.isStale
+    }
+
     /// Replaces every match with what the replace field holds: says how
     /// much would change, asks, writes the files, and says what
     /// happened.
@@ -450,15 +466,19 @@ public final class FolderSearchController {
         guard let workspace, var wanted = wanted() else { return }
         wanted.replacement = panel.replaceField.stringValue
         // All of it, before asking: the question says how much.
-        if query != wanted { start() }
+        if !Self.sameSearch(query, wanted) { start() }
         finish()
         // Nothing found, or all of it left out: nothing to do.
-        guard results.matchCount > 0, results.replaceCount > 0 else { return }
+        guard results.matchCount > 0, results.replaceCount > 0,
+              let preview = search?.id ?? across?.id, currentPreview() else { return }
+        let leftOut = results.leftOut
         remember()
         let question = results.replaceQuestion(pattern: wanted.pattern, replacement: wanted.replacement ?? "")
-        guard confirm(question) else { return }
+        guard confirm(question), preview == (search?.id ?? across?.id),
+              results.leftOut == leftOut, Self.sameSearch(self.wanted(), wanted),
+              panel.replaceField.stringValue == wanted.replacement, currentPreview() else { return }
         do {
-            let outcome = try replace(wanted, in: workspace)
+            let outcome = try replace(wanted, in: workspace, preview: preview)
             stop()
             // What was listed is no longer there to find.
             panel.list.results = SearchResults()
@@ -492,16 +512,16 @@ public final class FolderSearchController {
     /// folder's replace is its own to undo; a folder that cannot be
     /// written to stops the rest, and what was written before it can
     /// still be put back.
-    private func replace(_ wanted: SearchQuery, in workspace: Workspace) throws(EngineError) -> Replaced {
+    private func replace(_ wanted: SearchQuery, in workspace: Workspace, preview: UInt64) throws(EngineError) -> Replaced {
         guard isAcrossFolders else {
-            let outcome = try workspace.replace(wanted, leaving: results.leaving)
+            let outcome = try workspace.replace(wanted, leaving: results.leaving, search: preview)
             return Replaced(whole: outcome, undos: outcome.undo.map { [$0] } ?? [])
         }
         let names = folderNames
         var each: [(String, ReplaceOutcome)] = []
         for (index, folder) in folders.enumerated() {
             do {
-                each.append((names[index], try folder.replace(wanted, leaving: results.leaving(folder: index))))
+                each.append((names[index], try folder.replace(wanted, leaving: results.leaving(folder: index), search: preview)))
             } catch {
                 lastUndos = each.compactMap(\.1.undo)
                 throw error

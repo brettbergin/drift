@@ -188,10 +188,11 @@ const SPOT: &[Param] = &[
 
 /// An edit across files, as a server's answer is handed over.
 const EDIT: &[Param] = &[
+    opt("server", NUMBER, "The originating server for versioned edits."),
     req(
         "files",
         ARRAY,
-        "The files that change, each with its `path` and its `edits`.",
+        "The files that change, each with its `path`, `edits` and optional document `version`. A stale version refuses the whole edit.",
     )
     .items(OBJECT),
     opt(
@@ -1071,7 +1072,7 @@ const ALL: &[Described] = &[
             opt(
                 "path",
                 STRING,
-                "Where to save it. Left out, the file it has. A file that another open document has, by whatever name, is refused as `open_elsewhere` before anything is written: a file is held by one document at most.",
+                "An explicit Save As destination, allowing replacement, except of a file that another open document has, by whatever name: that is refused as `open_elsewhere` before anything is written, since a file is held by one document at most. Left out, saves to its own file and refuses as `disk_changed` if it changed on disk.",
             ),
         ],
         result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.",
@@ -4646,6 +4647,7 @@ const ALL: &[Described] = &[
                 NUMBER,
                 "The open folder, by the number `workspace.open` gave it.",
             ),
+            opt("search", NUMBER, "A completed preview of this query, including one across folders. Changes only its matching files and reports changed files as conflicts."),
             req("pattern", STRING, "What to look for."),
             opt(
                 "regex",

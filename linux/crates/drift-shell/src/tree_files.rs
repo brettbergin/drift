@@ -504,6 +504,18 @@ impl TreeFiles {
         if to == path {
             return Ok(None);
         }
+        // Reject before offering Replace: clearing an ancestor would
+        // trash the source as well. Check aliases of its parent too.
+        let destination = self.whole(&to);
+        if is_inside(path, &to)
+            || (destination.is_dir()
+                && self
+                    .whole(folder_of(path))
+                    .canonicalize()?
+                    .starts_with(destination.canonicalize()?))
+        {
+            return Err(Problem::IntoItself(path.to_owned()));
+        }
         if !self.same_file(path, &to) {
             self.clear(&to, replacing)?;
         }
@@ -740,6 +752,25 @@ mod tests {
         );
         assert_eq!(files.new_file("../x", None), Err(Problem::Outside));
         assert!(scratch.0.join("untitled folder/a.txt").is_file());
+    }
+
+    #[test]
+    fn moving_over_an_ancestor_never_calls_trash() {
+        let scratch = Scratch::new("ancestor");
+        fs::create_dir(scratch.0.join("A")).unwrap();
+        fs::write(scratch.0.join("A/A"), "keep").unwrap();
+        fs::write(scratch.0.join("A/sibling"), "also").unwrap();
+        std::os::unix::fs::symlink("A", scratch.0.join("alias")).unwrap();
+        let (files, trashed) = files(&scratch.0);
+        for path in ["A/A", "alias/A"] {
+            for replace in [true, false] {
+                let result = files.move_into(path, "", replace);
+                assert!(trashed.borrow().is_empty());
+                assert_eq!(result, Err(Problem::IntoItself(path.to_string())));
+                assert_eq!(fs::read(scratch.0.join("A/A")).unwrap(), b"keep");
+                assert_eq!(fs::read(scratch.0.join("A/sibling")).unwrap(), b"also");
+            }
+        }
     }
 
     #[test]
