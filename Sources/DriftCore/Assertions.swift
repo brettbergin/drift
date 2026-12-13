@@ -617,6 +617,50 @@ public enum Assertions {
         }
     }
 
+    /// The way already chosen for a family: the assertion that holds its
+    /// calls to some places.
+    public struct Chosen: Equatable, Hashable, Sendable {
+        /// The assertion's name: "One way to encrypt".
+        public var requirement: String
+        public var onlyIn: [String]
+        /// Whether it is one over the capability the family is read as,
+        /// which Capabilities changes, not an Only Here of its own.
+        public var byCapability: Bool
+
+        /// "The one way is chosen: only in app/crypto.py::seal (One way
+        /// to encrypt)", and where to change it.
+        public var said: String {
+            let places = onlyIn.isEmpty ? "no place named" : onlyIn.joined(separator: ", ")
+            let change = byCapability
+                ? "It is held in Capabilities: change it there."
+                : "Choose Again takes the assertion out, and its ways are offered again."
+            return "The one way is chosen: only in \(places) (\(requirement)). \(change)"
+        }
+
+        /// Whether `way` is one of the places chosen.
+        public func isChosen(_ way: Way) -> Bool {
+            onlyIn.contains(way.place)
+        }
+    }
+
+    /// What a way that is the chosen one says in place of its button.
+    public static let theOneWay = "The one way"
+
+    /// The way already chosen for `family`, by the folder's
+    /// `requirements`: an Only Here over its calls, or one over the
+    /// capability it is read as. Nil while none is: then each way is
+    /// offered.
+    public static func chosen(_ family: Family, requirements: [FlowConfig.Requirement]) -> Chosen? {
+        if let own = requirements.first(where: { $0.calls == family.kind && !$0.onlyIn.isEmpty }) {
+            return Chosen(requirement: own.name, onlyIn: own.onlyIn, byCapability: false)
+        }
+        if let capability = family.capability,
+           let over = requirements.first(where: { $0.capability == capability && !$0.onlyIn.isEmpty }) {
+            return Chosen(requirement: over.name, onlyIn: over.onlyIn, byCapability: true)
+        }
+        return nil
+    }
+
     /// What `flow.census_poll` says.
     public struct Census: Decodable, Equatable, Sendable {
         public var done = false

@@ -31,8 +31,10 @@ extension FlowConsoleTab {
             if let census, census.done, !census.cancelled {
                 // Each family a part of its own: Show More draws only its own.
                 for (number, family) in census.families.enumerated() {
-                    let key: [AnyHashable] = [censusDrawn, folded.contains(family.kind), waysAsked[family.kind] ?? 0]
-                    views += part("census.\(number)", key: key) { [card { familyViews(family, number: number) }] }
+                    // A way chosen is not offered again: the family is drawn by what holds it.
+                    let chosen = Assertions.chosen(family, requirements: config.requirements)
+                    let key: [AnyHashable] = [censusDrawn, folded.contains(family.kind), waysAsked[family.kind] ?? 0, chosen]
+                    views += part("census.\(number)", key: key) { [card { familyViews(family, number: number, chosen: chosen) }] }
                 }
             }
         }
@@ -789,7 +791,7 @@ extension FlowConsoleTab {
     }
 
     /// A family of the census, and as many of its ways as are asked for.
-    private func familyViews(_ family: Assertions.Family, number: Int) -> [NSView] {
+    private func familyViews(_ family: Assertions.Family, number: Int, chosen: Assertions.Chosen?) -> [NSView] {
         var views: [NSView] = []
         let width = contentWidth - 200
         do {
@@ -806,6 +808,18 @@ extension FlowConsoleTab {
             register(counts, "\(key).counts")
             views.append(row([title, counts]))
             guard open else { return views }
+            if let chosen {
+                let said = smallWrapping(Assertions.soft(chosen.said), width: width)
+                register(said, "\(key).chosen")
+                var again: [NSView] = []
+                if !chosen.byCapability {
+                    let stop = button("Choose Again", "\(key).chosen.stop") { [weak self] in self?.removeAssertion(chosen.requirement) }
+                    stop.controlSize = .small
+                    again.append(stop)
+                }
+                views.append(spread([row([icon(.good), said])], again))
+                views.append(separator())
+            }
             let paged = Assertions.paged(family.ways.count, asked: waysAsked[family.kind] ?? 0)
             for (index, way) in family.ways.prefix(paged.shown).enumerated() {
                 let go = ClickLabel(Assertions.soft(way.name), wraps: true, width: width - 60) { [weak self] in
@@ -819,12 +833,23 @@ extension FlowConsoleTab {
                 register(file, "\(key).way.\(index).file")
                 let detail = smallWrapping(Assertions.soft(way.detail), width: width - 60)
                 register(detail, "\(key).way.\(index).detail")
-                let choose = button("Make This the One Way", "\(key).way.\(index).choose") { [weak self] in
-                    self?.makeOneWay(kind: family.kind, places: [way.place])
+                // Offered only while no way of the family is chosen.
+                var beside: [NSView] = []
+                if let chosen {
+                    if chosen.isChosen(way) {
+                        let isOne = small(Assertions.theOneWay)
+                        register(isOne, "\(key).way.\(index).is")
+                        beside = [icon(.good), isOne]
+                    }
+                } else {
+                    let choose = button("Make This the One Way", "\(key).way.\(index).choose") { [weak self] in
+                        self?.makeOneWay(kind: family.kind, places: [way.place])
+                    }
+                    choose.controlSize = .small
+                    beside = [choose]
                 }
-                choose.controlSize = .small
                 if index > 0 { views.append(separator()) }
-                views.append(spread([column([go, file, detail])], [choose]))
+                views.append(spread([column([go, file, detail])], beside))
             }
             if let more = paged.more {
                 views.append(self.more(more, "\(key).more") { [weak self] in self?.waysAsked[family.kind, default: 0] += 1 })

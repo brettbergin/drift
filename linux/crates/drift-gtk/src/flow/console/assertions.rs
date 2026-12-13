@@ -564,6 +564,14 @@ impl Console {
                                 census.families.len(),
                             )
                         }),
+                        // A way chosen since is not offered again.
+                        found.as_ref().map(|census| {
+                            census
+                                .families
+                                .iter()
+                                .map(|family| assertions::chosen(family, &config.requirements))
+                                .collect::<Vec<_>>()
+                        }),
                         open,
                         more,
                     ))),
@@ -587,7 +595,7 @@ impl Console {
             "checking" => self.checking(page),
             "adding" => self.adding(page, config),
             "theirs" => self.theirs(page, config, checked),
-            "census" => self.census(page),
+            "census" => self.census(page, config),
             "accepted" => self.accepted(page, checked),
             _ => {}
         }
@@ -1710,7 +1718,7 @@ impl Console {
     /// a time, and "Make This the One Way" on each way. A family's
     /// ways are shown the most called first and a part at a time: a
     /// window lays out every row it is given.
-    fn census(self: &Rc<Self>, page: &Page) {
+    fn census(self: &Rc<Self>, page: &Page, config: &Config) {
         let window = self.window.upgrade();
         let census = window.as_ref().and_then(adopt::census);
         let working = census.as_ref().is_some_and(assertions::Census::working);
@@ -1785,22 +1793,66 @@ impl Console {
                 family.ways.len(),
                 self.more.borrow().get(&key).copied().unwrap_or(0),
             );
+            // A way chosen is not offered again: the family says which
+            // it is, and how to choose another.
+            let chosen = assertions::chosen(family, &config.requirements);
+            if let Some(chosen) = &chosen {
+                let said = adw::ActionRow::new();
+                said.set_title(&esc(&assertions::soft(&chosen.said())));
+                said.set_title_lines(4);
+                said.add_prefix(&gtk::Image::from_icon_name("emblem-ok-symbolic"));
+                if !chosen.by_capability {
+                    let again = button("Choose Again", false);
+                    let weak = Rc::downgrade(self);
+                    let name = chosen.requirement.clone();
+                    again.connect_clicked(move |_| {
+                        if let Some(console) = weak.upgrade()
+                            && console.apply(
+                                vec![flow_console::unrequire(&name)],
+                                &format!("{name} is taken out{}", console.waits_said()),
+                            )
+                        {
+                            console.read_stands();
+                        }
+                    });
+                    said.add_suffix(&again);
+                }
+                row.add_row(&said);
+            }
             for way in family.ways.iter().take(paged.shown) {
-                let choose = button("Make This the One Way", false);
-                let weak = self.window.clone();
-                let (kind, place) = (family.kind.clone(), way.place.clone());
-                choose.connect_clicked(move |_| {
-                    if let Some(window) = weak.upgrade() {
-                        adopt::propose_and_confirm(&window, &kind, std::slice::from_ref(&place));
+                // Offered only while no way of the family is chosen.
+                let beside: Option<gtk::Widget> = match &chosen {
+                    None => {
+                        let choose = button("Make This the One Way", false);
+                        let weak = self.window.clone();
+                        let (kind, place) = (family.kind.clone(), way.place.clone());
+                        choose.connect_clicked(move |_| {
+                            if let Some(window) = weak.upgrade() {
+                                adopt::propose_and_confirm(
+                                    &window,
+                                    &kind,
+                                    std::slice::from_ref(&place),
+                                );
+                            }
+                        });
+                        Some(choose.upcast())
                     }
-                });
+                    Some(chosen) if chosen.is_chosen(way) => {
+                        let is = gtk::Label::new(Some(assertions::THE_ONE_WAY));
+                        is.add_css_class("success");
+                        is.add_css_class("caption");
+                        is.set_valign(gtk::Align::Center);
+                        Some(is.upcast())
+                    }
+                    Some(_) => None,
+                };
                 // The function first, which is what is chosen; its
                 // file under it; then who calls it and what it calls.
                 let line = lines_row(
                     &way.name(),
                     &[way.file_said(), &way.detail()],
                     None,
-                    Some(choose.upcast_ref()),
+                    beside.as_ref(),
                 );
                 if !way.caller_sites.is_empty() {
                     let callers: Vec<String> = way

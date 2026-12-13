@@ -147,6 +147,18 @@ struct AssertionsConsoleWindowTests {
         try settle(controller)
         #expect(text(console, "requirement.0.standing") == "Holds\(Assertions.dot)1 accepted")
         #expect(kept.told == [])
+        // The way chosen is said as chosen, and no way of its family is offered again.
+        console.show(pane: .ways)
+        #expect(text(console, "census.\(family).chosen")?.contains("One way to encrypt") == true)
+        #expect(text(console, "census.\(family).way.\(way).is") == Assertions.theOneWay)
+        for index in 0 ..< 5 {
+            #expect(console.control("census.\(family).way.\(index).choose") == nil)
+        }
+        // Taken out, its ways are offered again.
+        try click(console, "census.\(family).chosen.stop")
+        #expect(!folder.read(".drift/flow.toml").contains("calls = \"cipher\""))
+        #expect(console.control("census.\(family).chosen") == nil)
+        #expect(console.control("census.\(family).way.\(way).choose") != nil)
     }
 
     @Test("Make This the Sanctioned Way... in words of one's own marks the function, and opens the form to finish; none is guessed")

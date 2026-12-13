@@ -1676,3 +1676,57 @@ fn each_strip_has_a_summary() {
     assert_eq!(stale.details().len(), stale.lines.len() - 1);
     assert!(stale.details().iter().any(|line| line.weaker));
 }
+
+#[test]
+fn a_family_whose_way_is_chosen_does_not_offer_it_again() {
+    let census = census();
+    let family = census
+        .families
+        .iter()
+        .find(|family| family.kind == "cipher")
+        .unwrap();
+    let seal = family
+        .ways
+        .iter()
+        .find(|way| way.function.as_deref() == Some("seal"))
+        .unwrap();
+    let other = family
+        .ways
+        .iter()
+        .find(|way| way.function.as_deref() != Some("seal"))
+        .unwrap();
+    assert_eq!(chosen(family, &[]), None);
+    // An assertion about something else chooses nothing here.
+    let elsewhere = Requirement {
+        name: "One way to hash".to_owned(),
+        calls: Some("hash".to_owned()),
+        only_in: vec![seal.place.clone()],
+        ..Requirement::default()
+    };
+    assert_eq!(chosen(family, std::slice::from_ref(&elsewhere)), None);
+    let one = Requirement {
+        name: "One way to encrypt".to_owned(),
+        calls: Some("cipher".to_owned()),
+        only_in: vec![seal.place.clone()],
+        ..Requirement::default()
+    };
+    let found = chosen(family, &[elsewhere, one]).unwrap();
+    assert_eq!(found.requirement, "One way to encrypt");
+    assert!(!found.by_capability);
+    assert!(found.is_chosen(seal) && !found.is_chosen(other));
+    assert!(found.said().starts_with(
+        "The one way is chosen: only in app/security/crypto.py::seal (One way to encrypt)."
+    ));
+    // Held as the capability it is read as: chosen too, and changed there.
+    let mut read = family.clone();
+    read.capability = Some("encryption".to_owned());
+    let over = Requirement {
+        name: "one way to encrypt".to_owned(),
+        capability: Some("encryption".to_owned()),
+        only_in: vec![seal.place.clone()],
+        ..Requirement::default()
+    };
+    let held = chosen(&read, std::slice::from_ref(&over)).unwrap();
+    assert!(held.by_capability && held.is_chosen(seal));
+    assert_eq!(chosen(family, &[over]), None);
+}

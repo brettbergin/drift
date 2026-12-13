@@ -1206,6 +1206,75 @@ impl Way {
     }
 }
 
+/// The way already chosen for a family: the assertion that holds its
+/// calls to some places.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Chosen {
+    /// The assertion's name: "One way to encrypt".
+    pub requirement: String,
+    pub only_in: Vec<String>,
+    /// Whether it is one over the capability the family is read as,
+    /// which Capabilities changes, not an Only Here of its own.
+    pub by_capability: bool,
+}
+
+impl Chosen {
+    /// "The one way is chosen: only in app/crypto.py::seal (One way to
+    /// encrypt)", and where to change it.
+    #[must_use]
+    pub fn said(&self) -> String {
+        let places = if self.only_in.is_empty() {
+            "no place named".to_owned()
+        } else {
+            self.only_in.join(", ")
+        };
+        let change = if self.by_capability {
+            "It is held in Capabilities: change it there."
+        } else {
+            "Choose Again takes the assertion out, and its ways are offered again."
+        };
+        format!(
+            "The one way is chosen: only in {places} ({}). {change}",
+            self.requirement
+        )
+    }
+
+    /// Whether `way` is one of the places chosen.
+    #[must_use]
+    pub fn is_chosen(&self, way: &Way) -> bool {
+        self.only_in.contains(&way.place)
+    }
+}
+
+/// What a way that is the chosen one says in place of its button.
+pub const THE_ONE_WAY: &str = "The one way";
+
+/// The way already chosen for `family`, by the folder's
+/// `requirements`: an Only Here over its calls, or one over the
+/// capability it is read as. None while none is: then each way is
+/// offered.
+#[must_use]
+pub fn chosen(family: &Family, requirements: &[Requirement]) -> Option<Chosen> {
+    let named = |requirement: &Requirement, by_capability| Chosen {
+        requirement: requirement.name.clone(),
+        only_in: requirement.only_in.clone(),
+        by_capability,
+    };
+    if let Some(own) = requirements.iter().find(|requirement| {
+        requirement.calls.as_deref() == Some(family.kind.as_str())
+            && !requirement.only_in.is_empty()
+    }) {
+        return Some(named(own, false));
+    }
+    let capability = family.capability.as_deref()?;
+    requirements
+        .iter()
+        .find(|requirement| {
+            requirement.capability.as_deref() == Some(capability) && !requirement.only_in.is_empty()
+        })
+        .map(|over| named(over, true))
+}
+
 /// How a folder does one thing today: every way.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Family {

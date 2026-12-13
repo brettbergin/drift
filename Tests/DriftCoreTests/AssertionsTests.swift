@@ -1001,4 +1001,27 @@ struct AssertionsTests {
         #expect(Assertions.underSaid(1) == "1 break")
         #expect(Assertions.underSaid(12) == "12 breaks")
     }
+
+    @Test("A family whose way is chosen says so, and which way; one with none chosen offers each")
+    func aChosenWayIsNotOfferedAgain() throws {
+        let family = try #require(try Self.census().families.first { $0.kind == "cipher" })
+        let seal = try #require(family.ways.first { $0.function == "seal" })
+        let other = try #require(family.ways.first { $0.function != "seal" })
+        #expect(Assertions.chosen(family, requirements: []) == nil)
+        // An assertion about something else chooses nothing here.
+        let elsewhere = FlowConfig.Requirement(name: "One way to hash", from: "", to: "", calls: "hash", onlyIn: [seal.place])
+        #expect(Assertions.chosen(family, requirements: [elsewhere]) == nil)
+        let one = FlowConfig.Requirement(name: "One way to encrypt", from: "", to: "", calls: "cipher", onlyIn: [seal.place])
+        let chosen = try #require(Assertions.chosen(family, requirements: [elsewhere, one]))
+        #expect(chosen.requirement == "One way to encrypt" && !chosen.byCapability)
+        #expect(chosen.isChosen(seal) && !chosen.isChosen(other))
+        #expect(chosen.said.hasPrefix("The one way is chosen: only in app/security/crypto.py::seal (One way to encrypt)."))
+        // Held as the capability it is read as: chosen too, and changed there.
+        var read = family
+        read.capability = "encryption"
+        let over = FlowConfig.Requirement(name: "one way to encrypt", from: "", to: "", onlyIn: [seal.place], capability: "encryption")
+        let held = try #require(Assertions.chosen(read, requirements: [over]))
+        #expect(held.byCapability && held.isChosen(seal))
+        #expect(Assertions.chosen(family, requirements: [over]) == nil)
+    }
 }
