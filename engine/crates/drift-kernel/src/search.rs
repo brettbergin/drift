@@ -1084,6 +1084,7 @@ fn find_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     } = parse(args)?;
     let pattern = wanted.compile()?;
     let (document, view) = engine.target(&target)?;
+    crate::commands::still_loading(document, "edited")?;
     document.buffer.set_current_view(view);
     let looked = Looked::at(document, &wanted, &pattern)?;
     let matches = matches_in(document, &pattern, &looked, within);
