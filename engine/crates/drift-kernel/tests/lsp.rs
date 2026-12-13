@@ -3382,3 +3382,87 @@ fn delayed_confirmation_rechecks_the_version_before_any_operation() {
     assert_eq!(text_of(&mut engine, doc), before);
     assert!(Path::new(&project.path("b.demo")).exists());
 }
+
+#[test]
+fn nested_module_roots_stop_at_the_open_folder_and_close_with_it() {
+    let project = Project::new(
+        json!({"after": {"textDocument/didOpen": [
+            {"request": "workspace/workspaceFolders", "params": null}
+        ]}}),
+        &[
+            ("outer/go.work", ""),
+            ("outer/workhorse/go.mod", ""),
+            ("outer/workhorse/internal/a.demo", A),
+            ("outer/workhorse/b.demo", A),
+            ("outer/c.demo", A),
+            ("other/d.demo", A),
+        ],
+    );
+    fs::write(project.top.join("go.mod"), "").unwrap();
+    project.write_pack_with(
+        &format!(
+            "[{:?}, {:?}]",
+            FAKE,
+            project.top.join("script.json").to_string_lossy()
+        ),
+        r#"root_markers = ["go.work", "go.mod"]"#,
+    );
+    let (mut engine, workspace) = project.engine();
+    let (doc, _) = project.open(&mut engine, "outer/workhorse/internal/a.demo");
+    let opened = run(&mut engine, "lsp.open", json!({"doc": doc}));
+    let module = "outer/workhorse";
+    assert_eq!(opened["server"]["root"], project.path(module), "{opened}");
+    events_until(&mut engine, is_running);
+    let init = project.sent_of("initialize", 1);
+    let folders = json!([{"uri": project.uri(module), "name": "workhorse"}]);
+    assert_eq!(init[0]["params"]["rootUri"], project.uri(module));
+    assert_eq!(init[0]["params"]["workspaceFolders"], folders);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        run(&mut engine, "lsp.poll", json!({}));
+        if let Some(answer) = project
+            .log()
+            .into_iter()
+            .find(|message| message.get("method").is_none())
+        {
+            assert_eq!(answer["result"], folders);
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "workspace folders never supplied"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    // Each fake writes to the same log. Wait for each to finish
+    // opening its document before starting the next.
+    for (file, root, count) in [
+        ("outer/workhorse/b.demo", module, 2),
+        ("outer/c.demo", "outer", 3),
+        ("other/d.demo", "", 4),
+    ] {
+        let (doc, _) = project.open(&mut engine, file);
+        let shown = run(&mut engine, "lsp.open", json!({"doc": doc}));
+        assert_eq!(
+            shown["server"]["root"],
+            project.path(root).trim_end_matches('/')
+        );
+        if root != module {
+            events_until(&mut engine, |event| {
+                is_running(event) && event["id"] == shown["server"]["id"]
+            });
+        }
+        assert_eq!(
+            project.sent_of("textDocument/didOpen", count).len(),
+            count,
+            "{file}"
+        );
+    }
+    assert_eq!(project.sent_of("initialize", 3).len(), 3);
+    run(
+        &mut engine,
+        "workspace.close",
+        json!({"workspace": workspace}),
+    );
+    assert_eq!(project.sent_of("exit", 3).len(), 3);
+}

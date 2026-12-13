@@ -709,3 +709,42 @@ fn the_typescript_server_says_what_is_wrong() {
     };
     real.check_wrong(1, 11, "undefined_name");
 }
+
+#[test]
+fn gopls_finds_definitions_and_hover_in_a_nested_module() {
+    let file = "workhorse/internal/artifacts/entry.go";
+    let helper = "workhorse/internal/artifacts/helper.go";
+    let Some(mut real) = Real::open(
+        &[
+            (
+                "workhorse/go.mod",
+                "module example.com/workhorse\n\ngo 1.22\n",
+            ),
+            (
+                file,
+                "package artifacts\n\nfunc entry() int { return total() }\n",
+            ),
+            (
+                helper,
+                "package artifacts\n\nfunc total() int { return 42 }\n",
+            ),
+        ],
+        file,
+    ) else {
+        return;
+    };
+    let opened = run(&mut real.engine, "lsp.open", json!({"doc":real.doc}));
+    assert_eq!(opened["server"]["root"], json!(real.top.join("workhorse")));
+    real.check_hover("total", 0, "total");
+    let (line, column) = real.place("total", 0);
+    let defined = real.ask_until(
+        "lsp.definition",
+        &json!({"view": real.view, "line": line, "column": column}),
+        |result| {
+            result["locations"]
+                .as_array()
+                .is_some_and(|found| !found.is_empty())
+        },
+    );
+    assert_eq!(real.listed(&defined), vec![(helper.to_owned(), 2, 5)]);
+}
