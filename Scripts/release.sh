@@ -114,6 +114,10 @@ if [[ $NOTARIZE == 1 ]]; then
 fi
 
 ditto -c -k --keepParent "$OUT/drift.app" "$ZIP"
+# The zip that ships carries the packs Linux and the gate's tarball do,
+# or a seal made on one would be refused by the other (docs/gate.md, The
+# pin): read with the app's own drift-check.
+Scripts/pack-check.sh "$OUT/drift.app/Contents/Helpers/drift-check" "$ZIP"
 SIGNATURE="$(swift Scripts/sign-update.swift keychain-sign "$ZIP")"
 ARCHIVE="https://github.com/$REPO/releases/download/v$VERSION/drift-$VERSION.zip"
 if [[ -f $NOTES ]]; then
