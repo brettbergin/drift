@@ -24,6 +24,9 @@ final class ChatSheet: NSObject {
     let provider = NSPopUpButton()
     let mode = NSPopUpButton()
     let model = NSTextField()
+    let port = NSTextField(string: "1234")
+    private let portLabel = NSTextField(labelWithString: "Port")
+    private let providerIDs = ["copilot", "anthropic", "openai", "local"]
     let file = NSTextField()
     let source = NSButton(checkboxWithTitle: "Include committed source", target: nil, action: nil)
     let prompt = NSTextField()
@@ -50,7 +53,7 @@ final class ChatSheet: NSObject {
         super.init()
         window.title = "Ask Drift"
         window.minSize = NSSize(width: 650, height: 430)
-        provider.addItems(withTitles: ["GitHub Copilot", "Anthropic", "OpenAI"])
+        provider.addItems(withTitles: ["GitHub Copilot", "Anthropic", "OpenAI", "Local"])
         provider.target = self
         provider.action = #selector(changeProvider)
         mode.addItems(withTitles: ["Ask", "Plan", "Edit", "Agent"])
@@ -79,7 +82,12 @@ final class ChatSheet: NSObject {
         heading.font = .boldSystemFont(ofSize: 13)
         status.lineBreakMode = .byTruncatingTail
         status.textColor = .secondaryLabelColor
-        let row = NSStackView(views: [mode, provider, model])
+        port.setAccessibilityLabel("Local server port")
+        port.toolTip = "127.0.0.1 only. LM Studio uses 1234 and Ollama uses 11434."
+        port.widthAnchor.constraint(equalToConstant: 66).isActive = true
+        let row = NSStackView(views: [mode, provider, model, portLabel, port])
+        port.isHidden = true
+        portLabel.isHidden = true
         let paths = NSStackView(views: [file, source])
         let dismiss = NSButton(title: "Close", target: self, action: #selector(close))
         dismiss.keyEquivalent = "\u{1b}"
@@ -122,7 +130,7 @@ final class ChatSheet: NSObject {
         transcript.isEditable = false
         sendButton.title = "Send"
         sendButton.isEnabled = false
-        for field: NSControl in [file, prompt, provider, mode, model, source] { field.isEnabled = true }
+        for field: NSControl in [file, prompt, provider, mode, model, port, source] { field.isEnabled = true }
     }
 
     private func append(_ text: String) {
@@ -142,21 +150,24 @@ final class ChatSheet: NSObject {
             }
             buffers = snapshot
         }
+        guard providerIDs.indices.contains(provider.indexOfSelectedItem) else { return }
+        let service = providerIDs[provider.indexOfSelectedItem]
         let run = ChatExchange()
         exchange = run
         referenceButton.isEnabled = false
         var draft: [String: Any] = [
-            "provider": ["copilot", "anthropic", "openai"][provider.indexOfSelectedItem],
+            "provider": service,
             "mode": mode.titleOfSelectedItem?.lowercased() ?? "ask", "model": model.stringValue, "path": file.stringValue,
             "include_source": source.state == .on, "prompt": prompt.stringValue
         ]
+        if service == "local" { draft["port"] = port.stringValue }
         if mode.titleOfSelectedItem == "Plan" {
             handoff = nil
         } else if let handoff {
             draft["handoff"] = handoff
         }
         status.stringValue = "Reading local policy..."
-        for field: NSControl in [file, prompt, provider, mode, model, source] { field.isEnabled = false }
+        for field: NSControl in [file, prompt, provider, mode, model, port, source] { field.isEnabled = false }
         do {
             try run.start(helper: helper, root: root, draft: draft) { [weak self, weak run] value in
                 guard let self, let run, self.exchange === run else { return }
@@ -264,7 +275,13 @@ final class ChatSheet: NSObject {
     @objc private func changeProvider() {
         clear()
         model.stringValue = ""
-        status.stringValue = "Provider changed. Select a model and new context."
+        let local = provider.indexOfSelectedItem == providerIDs.firstIndex(of: "local")
+        port.stringValue = "1234"
+        port.isHidden = !local
+        portLabel.isHidden = !local
+        status.stringValue = local
+            ? "Enter the model ID from your local server on 127.0.0.1."
+            : "Provider changed. Select a model and new context."
     }
 
     @objc func clear() {

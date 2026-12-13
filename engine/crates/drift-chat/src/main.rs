@@ -30,6 +30,7 @@ mod plan;
 #[serde(deny_unknown_fields)]
 struct Draft {
     provider: String,
+    port: Option<String>,
     model: String,
     mode: Mode,
     path: String,
@@ -72,6 +73,19 @@ fn session() -> Result<(), &'static str> {
     if input.mode == Mode::Plan {
         return plan::run(&repo, &revision, &input);
     }
+    let local_port = match (input.provider.as_str(), input.port.as_deref()) {
+        ("local", port) => {
+            let port = port.unwrap_or("1234");
+            Some(
+                port.parse::<std::num::NonZeroU16>()
+                    .ok()
+                    .filter(|_| port.bytes().all(|b| b.is_ascii_digit()))
+                    .ok_or("Enter a local server port from 1 to 65535.")?,
+            )
+        }
+        (_, None) => None,
+        _ => return Err(INVALID),
+    };
     let agent = input.mode == Mode::Agent;
     let editing = input.mode == Mode::Edit || agent;
     if editing && (!input.include_source || input.path.trim().is_empty()) {
@@ -140,6 +154,9 @@ fn session() -> Result<(), &'static str> {
         });
     }
     let mut provider: Box<dyn Provider> = match input.provider.as_str() {
+        "local" => Box::new(drift_chat::local::Local {
+            model: input.model.clone(),
+        }),
         "copilot" => Box::new(Copilot {
             model: input.model.clone(),
         }),
@@ -155,6 +172,7 @@ fn session() -> Result<(), &'static str> {
     };
     let mut request = Request {
         provider: input.provider,
+        local_port,
         model: input.model,
         mode: input.mode,
         revision: revision.clone(),

@@ -25,6 +25,46 @@ doesn't log prompts, raw provider failures or credentials. Avoid putting
 secrets in prompts and excerpts. File-name exclusions cannot detect
 arbitrary secrets in source text.
 
+## Local models
+
+Choose **Local** in Ask Drift on Mac or Linux to use a model running
+on the same computer. A Mac Studio can run Qwen through
+[LM Studio](https://lmstudio.ai/docs/developer/openai-compat/chat-completions).
+Drift needs no account, API key or model download for this provider.
+
+1. Load a downloaded chat model in LM Studio. Start its local server on
+   127.0.0.1, port 1234. Leave network sharing off. With an existing
+   [Ollama](https://docs.ollama.com/api/openai-compatibility) installation,
+   use a locally installed model and port 11434 instead.
+2. Open a Git repository with a commit. In Ask Drift choose Ask and
+   Local. Set Port and paste the exact model ID shown by the server.
+   To list IDs in a terminal, use the command below with your port.
+3. For a first test, leave paths empty and source unchecked. Ask for
+   the word "ready". Choose Preview, check the address, model and empty
+   context, then Send. Stop cancels an active reply. If the model is
+   slow to load, load it first and retry with a shorter prompt.
+
+```sh
+curl -q --noproxy '*' http://127.0.0.1:1234/v1/models
+```
+
+Drift contacts only `http://127.0.0.1:<port>/v1/chat/completions`
+after approval. It ignores proxy settings, refuses redirects, sends no
+credentials and never falls back to a hosted provider. Changing providers
+resets the port. Local still requires permission to share context with
+another process. Plan works without a server.
+
+Use a trusted server and a model you know runs locally. The server can
+log or forward requests. For example, [Ollama cloud models](https://docs.ollama.com/cloud)
+can use a remote service. Drift rejects explicit `:cloud` and `-cloud`
+model markers but cannot verify what a server does with an alias.
+
+Compatible servers must accept unauthenticated streaming Chat
+Completions and end the answer with a normal stop and `[DONE]` within
+110 seconds. Only answer text reaches the edit parser. Separate reasoning
+fields are ignored. Edit and Agent require a model that follows the
+requested JSON format. Partial responses cannot produce applicable edits.
+
 ## GitHub Copilot
 
 The optional adapter uses the [official Node SDK](https://www.npmjs.com/package/@github/copilot-sdk/v/1.0.34)
@@ -198,9 +238,10 @@ and close the dialog to continue editing without a provider.
 | GitHub Copilot | Signed-in CLI and optional SDK | AppKit and GTK | Text | Local | Exact replacements | One repair |
 | Anthropic | Personal API key in OS store | AppKit and GTK | Text | Local | Exact replacements | One repair |
 | OpenAI | Personal API key in OS store | AppKit and GTK | Text | Local | Exact replacements | One repair |
+| Local | None, loopback server | AppKit and GTK | Text | Local | Exact replacements | One repair |
 
 The table describes the implemented paths. Live account availability
-and model output quality are unverified for all three. No service has
+and model output quality vary by provider and model. No service has
 access to arbitrary commands, a provider tool loop or automatic edits.
 Plan does not call a provider. Direct subscription sign-in for ChatGPT
 or Claude is unsupported. No fallback sends data to a different service.

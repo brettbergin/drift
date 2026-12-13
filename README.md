@@ -14,7 +14,8 @@ drift checks code changes against a team's architecture rules. If a
 person or a coding agent bypasses the approved configuration reader,
 the checker shows the call and the helper to use. Run it in a terminal
 and CI. The optional native Mac and Linux editors let you explore call
-paths and manage rules.
+paths and manage rules. In [Ask Drift](docs/chat.md#local-models),
+you can also use a local model such as Qwen on the same machine.
 
 ## Try the checker
 
