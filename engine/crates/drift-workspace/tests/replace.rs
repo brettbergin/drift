@@ -479,3 +479,32 @@ fn latin1_replacement_round_trips_and_rejects_unrepresentable_text() {
     assert!(refused.undo.is_empty());
     assert_eq!(fs::read(&file).unwrap(), original);
 }
+
+#[test]
+fn utf16_matches_characters_only_and_keeps_the_byte_order() {
+    let tree = Tree::new(&[("be", ""), ("le", ""), ("broken", "")]);
+    let ws = tree.open();
+    ws.wait_indexed();
+    let put = |name: &str, data: &[u8]| fs::write(tree.path().join(name), data).unwrap();
+    let bytes = |name: &str| fs::read(tree.path().join(name)).unwrap();
+    put("be", b"\xfe\xffaabb");
+    put("le", b"\xff\xfeaabb");
+    put("broken", b"\xff\xfeaab");
+    let done = ws
+        .replace(replacing("aa", "q"), None, &HashSet::new())
+        .unwrap();
+    assert_eq!(done.replacements, 0);
+    assert_eq!(bytes("broken"), b"\xff\xfeaab");
+    let done = ws
+        .replace(replacing("慡", "a"), None, &HashSet::new())
+        .unwrap();
+    assert_eq!(done.replacements, 2);
+    assert_eq!(bytes("be"), b"\xfe\xff\0abb");
+    assert_eq!(bytes("le"), b"\xff\xfea\0bb");
+    let again = ws
+        .replace(replacing("a", "慡"), None, &HashSet::new())
+        .unwrap();
+    assert_eq!(again.replacements, 2);
+    assert_eq!(bytes("be"), b"\xfe\xffaabb");
+    assert_eq!(bytes("le"), b"\xff\xfeaabb");
+}

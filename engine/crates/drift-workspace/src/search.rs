@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use drift_buffer::file::{self, FileFormat};
+use drift_buffer::file::{self, Encoding, FileFormat};
 use ignore::overrides::{Override, OverrideBuilder};
 use memchr::memmem;
 use regex::bytes::{Regex, RegexBuilder};
@@ -551,8 +551,7 @@ impl Plan {
                 Cow::Owned(fs::read(file).ok()?)
             }
         };
-        let start = &text[..text.len().min(LOOKED_AT_FOR_TEXT)];
-        memchr::memchr(0, start).is_none().then_some(text)
+        Some(text)
     }
 
     /// Every match in `text`, a file's bytes, up to `most` of them.
@@ -625,7 +624,7 @@ impl Plan {
     /// With them, a digest of the text they were found in.
     fn search(&self, root: &Path, path: &str, most: usize) -> Option<(FileHits, u64)> {
         let text = self.read(&root.join(path), path)?;
-        let hits = self.hits(&searchable(&text).0, most);
+        let hits = self.hits(&searchable(&text)?.0, most);
         (!hits.is_empty()).then(|| {
             let file = FileHits {
                 path: path.to_string(),
@@ -638,15 +637,24 @@ impl Plan {
 
 /// Search and replace the same decoded text. Keep the original bytes
 /// for the digest and undo, and borrow ordinary UTF-8 without copying.
-fn searchable(bytes: &[u8]) -> (Cow<'_, [u8]>, Option<FileFormat>) {
-    if std::str::from_utf8(bytes).is_ok()
-        || bytes.starts_with(&[0xff, 0xfe])
-        || bytes.starts_with(&[0xfe, 0xff])
-    {
-        return (Cow::Borrowed(bytes), None);
+fn searchable(bytes: &[u8]) -> Option<(Cow<'_, [u8]>, Option<FileFormat>)> {
+    let utf16 = bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff");
+    if !utf16 {
+        let start = &bytes[..bytes.len().min(LOOKED_AT_FOR_TEXT)];
+        if memchr::memchr(0, start).is_some() {
+            return None;
+        }
+        if !bytes.starts_with(b"\xef\xbb\xbf") && std::str::from_utf8(bytes).is_ok() {
+            return Some((Cow::Borrowed(bytes), None));
+        }
     }
     let decoded = file::decode(bytes);
-    (Cow::Owned(decoded.text.into_bytes()), Some(decoded.format))
+    // A malformed UTF-16 file falls back to Latin-1 in the editor.
+    // Never match the raw bytes of such a file in a batch operation.
+    if decoded.is_binary || (utf16 && decoded.format.encoding == Encoding::Latin1) {
+        return None;
+    }
+    Some((Cow::Owned(decoded.text.into_bytes()), Some(decoded.format)))
 }
 
 fn encoded(bytes: Vec<u8>, format: Option<FileFormat>) -> Option<Vec<u8>> {
@@ -989,7 +997,9 @@ pub(crate) fn replace(
         let Some(before) = plan.read(&target, path) else {
             continue;
         };
-        let (text, format) = searchable(&before);
+        let Some((text, format)) = searchable(&before) else {
+            continue;
+        };
         let Some((becomes, count)) = plan.rewritten(&text, left_out) else {
             continue;
         };
