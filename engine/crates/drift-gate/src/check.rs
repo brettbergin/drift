@@ -56,6 +56,8 @@ the current folder is in, or the current folder.
   --verbose           say how long each part took, on standard error
   -h, --help          this
   --version           drift's version
+  --packs-digest      the digest of the language packs a check here
+                      would read, as a seal pins it, and nothing else
 
 Exit status: 0 nothing new is broken; 1 something is, or the assertions
 are not sealed by an owner (drift gate seal); 2 the assertions,
@@ -110,6 +112,9 @@ pub struct Options {
     pub help: bool,
     /// `--version`.
     pub version: bool,
+    /// `--packs-digest`: say the digest of the packs a check would
+    /// read, and check nothing.
+    pub packs_digest: bool,
 }
 
 impl Options {
@@ -137,6 +142,7 @@ impl Options {
             match arg.as_str() {
                 "-h" | "--help" => options.help = true,
                 "--version" => options.version = true,
+                "--packs-digest" => options.packs_digest = true,
                 "--staged" | "--cached" => options.staged = true,
                 "--strict" => options.strict = true,
                 "-v" | "--verbose" => options.verbose = true,
@@ -1312,6 +1318,25 @@ pub fn main(args: &[String]) -> i32 {
     if options.version {
         println!("drift check {}", drift_kernel::version());
         return EXIT_CLEAN;
+    }
+    if options.packs_digest {
+        // The packs as a check finds them, so that what is said is what
+        // a seal made here would pin: the Mac app, Linux and the gate's
+        // tarball are held to one (Scripts/pack-check.sh).
+        let (resources, _) = resources::of(&options.resources);
+        return match resources::packs_digest(&resources.packs) {
+            Some(digest) => {
+                println!("sha256:{digest}");
+                EXIT_CLEAN
+            }
+            None => {
+                eprintln!(
+                    "drift check: no language packs can be read at {}",
+                    resources.packs.display()
+                );
+                EXIT_BAD
+            }
+        };
     }
     match run(&options) {
         Err(Unreadable(why)) => {

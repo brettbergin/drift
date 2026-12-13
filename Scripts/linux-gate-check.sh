@@ -139,4 +139,7 @@ cp -R "$prefix/share/drift/packs" "$prefix/share/drift/grammars" "$alone/"
 "$alone/drift-check" --commit HEAD --base "$(git rev-list --max-parents=0 HEAD)" >"$work/out" 2>&1 ||
   fail "the gate alone did not pass the branch: $(cat "$work/out")"
 echo "linux-gate-check: the gate alone finds its packs and grammars beside it"
+"$here/Scripts/pack-check.sh" "$prefix/bin/drift-check" "$prefix" "$alone" >"$work/out" 2>&1 ||
+  fail "the install does not carry the packs the Mac app does: $(cat "$work/out")"
+echo "linux-gate-check: the install and the gate alone carry the checkout's packs, as the Mac app does"
 echo "linux-gate-check: ok"
