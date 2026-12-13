@@ -153,11 +153,16 @@ assertions, as a required check that nothing local can skip
 ([docs/gate.md](docs/gate.md), In CI):
 
 ```yaml
-- uses: brettbergin/drift/.github/actions/drift-check@v0.1.51
+- uses: actions/checkout@v5
+  with:
+    fetch-depth: 0
+- uses: brettbergin/drift/.github/actions/drift-check@v0.1.77
 ```
 
-It runs the release the folder's seal records, so CI checks with the
-drift the owners sealed with.
+Full history lets the action compare the change with its base. The
+revision after @ selects the action. By default the checker comes from
+the release recorded in the folder's seal. Without a pin, the action
+selects the newest release with a checker for the runner.
 
 ## Coming
 

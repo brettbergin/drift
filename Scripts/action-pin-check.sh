@@ -93,6 +93,28 @@ holds "the action's version defaults to pinned" "1" "$(count '^    default: pinn
 holds "the action reads the pin with pinned-version.sh" "1" "$(count 'GITHUB_ACTION_PATH/pinned-version.sh')"
 holds "the action turns the store off" "1" "$(count 'export DRIFT_FLOW_STORE=off')"
 
+# The revision after @ selects the action. Before pinned was the
+# default, using an old example silently selected the newest checker.
+# Review this published revision when updating any of the examples.
+examples() {
+    local file=$1 expected=$2
+    holds "$file uses a pin-aware action with a full checkout" "$expected" "$(
+        awk '
+            /uses: actions\/checkout@/ { checkout = 1; full = 0 }
+            /fetch-depth: 0[[:space:]]*$/ && checkout { full = 1 }
+            /uses: brettbergin\/drift\/\.github\/actions\/drift-check@/ {
+                if (!full || $NF != "brettbergin/drift/.github/actions/drift-check@v0.1.77") print "stale or shallow at line " NR
+                count++
+                checkout = full = 0
+            }
+            END { print count+0 }
+        ' "$here/$file"
+    )"
+}
+examples README.md 1
+examples docs/gate.md 2
+examples .github/actions/drift-check/action.yml 1
+
 # A real seal, where there is a drift-check to make one.
 if [[ -n $check ]]; then
     if ! command -v ssh-keygen >/dev/null; then
