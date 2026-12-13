@@ -186,3 +186,71 @@ check, stale data or an interrupted reply ends the task unresolved.
 Review the partial transcript before closing. Stop discards pending
 approval and cancels provider streaming. An already running check can
 finish in private storage. A fresh Preview starts a separate task.
+
+## Compatibility and verification
+
+Changing providers clears the previous context, transcript, model and
+approvals. Clear also removes the selected paths. Leave the model empty
+and close the dialog to continue editing without a provider.
+
+| Service | Login | Shells | Ask | Plan | Edit | Agent |
+|---|---|---|---|---|---|---|
+| GitHub Copilot | Signed-in CLI and optional SDK | AppKit and GTK | Text | Local | Exact replacements | One repair |
+| Anthropic | Personal API key in OS store | AppKit and GTK | Text | Local | Exact replacements | One repair |
+| OpenAI | Personal API key in OS store | AppKit and GTK | Text | Local | Exact replacements | One repair |
+
+The table describes the implemented paths. Live account availability
+and model output quality are unverified for all three. No service has
+access to arbitrary commands, a provider tool loop or automatic edits.
+Plan does not call a provider. Direct subscription sign-in for ChatGPT
+or Claude is unsupported. No fallback sends data to a different service.
+
+### Offline coverage
+
+Run from the checkout after building the grammars. The shared matrix
+uses scripted providers to test consent for each mode and service.
+The transport tests replay synthetic SDK and HTTP stream events.
+The two-file helper test uses a temporary fake SDK and requires Node
+in a system executable directory. Without Node this case returns early.
+It exercises rejection, a gate refusal, repair, cancellation, a
+permission failure, interruption and a file conflict.
+
+```sh
+make grammars
+cargo test --manifest-path engine/Cargo.toml -p drift-chat
+node engine/crates/drift-chat/tests/copilot.mjs
+cargo test --manifest-path engine/Cargo.toml -p drift-kernel --test engine reviewed_batch
+```
+
+On macOS run make check for the AppKit suite. In a disposable Linux
+development container with a fresh home and no user settings, run
+
+```sh
+dbus-run-session -- xvfb-run -a cargo test --manifest-path linux/Cargo.toml -p drift-gtk chat_provider_matrix -- --ignored
+```
+
+Both UI matrices exercise the actual controls and scripted messages
+for provider changes across four modes. They do not authenticate.
+
+### Optional live verification
+
+On each platform, use a disposable Git repository with two small
+committed Python files and a logging rule as in docs/agent.md. Open
+both files. Use only artificial examples. Repeat with each provider
+after the account owner opts into possible usage charges.
+
+1. Select the service and an available model. Check the exact Ask
+   preview, send one question and interrupt a second. Change providers
+   and confirm that no paths or prompt remain.
+2. Disconnect the network. Prepare and amend a two-file Plan. Approve
+   and verify that another preview is required. Cancel it.
+3. Reconnect. Request distinct simple assignments in Edit. Check one
+   hunk, apply and undo in the tab. Confirm the disk is unchanged.
+4. Request an unauthorized print call in Agent. Check the proposed
+   change. If it violates the rule, decline the repair and check that
+   no buffers changed. Record refusals or invalid responses as such.
+5. Remove access as described above. Confirm Send fails, Clear resets
+   the panel and ordinary editing and local checks still work.
+
+Record platform, version, service, model, mode and outcome separately.
+Do not include account details, keys or transcripts.

@@ -51,6 +51,8 @@ final class ChatSheet: NSObject {
         window.title = "Ask Drift"
         window.minSize = NSSize(width: 650, height: 430)
         provider.addItems(withTitles: ["GitHub Copilot", "Anthropic", "OpenAI"])
+        provider.target = self
+        provider.action = #selector(changeProvider)
         mode.addItems(withTitles: ["Ask", "Plan", "Edit", "Agent"])
         model.placeholderString = "Model ID"
         model.setAccessibilityLabel("Model ID")
@@ -259,7 +261,14 @@ final class ChatSheet: NSObject {
         status.stringValue = "Stopped."
     }
 
+    @objc private func changeProvider() {
+        clear()
+        model.stringValue = ""
+        status.stringValue = "Provider changed. Select a model and new context."
+    }
+
     @objc func clear() {
+        file.stringValue = ""
         stop(nil)
         handoff = nil
         prompt.stringValue = ""

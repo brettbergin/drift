@@ -71,6 +71,7 @@ impl Panel {
     fn clear(&self) {
         self.stop();
         self.handoff.take();
+        self.file.set_text("");
         self.question.set_text("");
         self.reference.borrow_mut().clear();
         self.view.set_sensitive(false);
@@ -309,26 +310,10 @@ impl Panel {
     }
 }
 
-pub(crate) fn show(host: &Window) {
-    let Some(folder) = host.folder() else {
-        host.say("Open a Git repository before asking a question.");
-        return;
-    };
-    let dialog = gtk::Window::builder()
-        .title("Ask Drift")
-        .modal(true)
-        .transient_for(&host.window)
-        .default_width(680)
-        .default_height(555)
-        .build();
-    let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    body.set_margin_start(18);
-    body.set_margin_end(18);
-    body.set_margin_top(18);
-    body.set_margin_bottom(18);
+fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
     let panel = Rc::new(Panel {
         host: host.clone(),
-        folder: folder.clone(),
+        folder: folder.to_owned(),
         provider: gtk::DropDown::from_strings(&["GitHub Copilot", "Anthropic", "OpenAI"]),
         mode: gtk::DropDown::from_strings(&["Ask", "Plan", "Edit", "Agent"]),
         model: gtk::Entry::builder()
@@ -359,6 +344,37 @@ pub(crate) fn show(host: &Window) {
         handoff: RefCell::default(),
         generation: Cell::new(0),
     });
+    let weak = Rc::downgrade(&panel);
+    panel.provider.connect_selected_notify(move |_| {
+        if let Some(panel) = weak.upgrade() {
+            panel.clear();
+            panel.model.set_text("");
+            panel
+                .status
+                .set_label("Provider changed. Select a model and new context.");
+        }
+    });
+    panel
+}
+
+pub(crate) fn show(host: &Window) {
+    let Some(folder) = host.folder() else {
+        host.say("Open a Git repository before asking a question.");
+        return;
+    };
+    let dialog = gtk::Window::builder()
+        .title("Ask Drift")
+        .modal(true)
+        .transient_for(&host.window)
+        .default_width(680)
+        .default_height(555)
+        .build();
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    body.set_margin_start(18);
+    body.set_margin_end(18);
+    body.set_margin_top(18);
+    body.set_margin_bottom(18);
+    let panel = controls(host, &folder);
     if let Some(path) = host.front_path()
         && let Ok(name) = path.strip_prefix(&folder)
     {
@@ -448,4 +464,51 @@ pub(crate) fn show(host: &Window) {
         glib::Propagation::Proceed
     });
     dialog.present();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires a disposable graphical session and home"]
+    fn chat_provider_matrix() {
+        adw::init().unwrap();
+        let app = adw::Application::builder()
+            .application_id("org.example.DriftChatTest")
+            .build();
+        app.register(None::<&gtk::gio::Cancellable>).unwrap();
+        let resources = drift_shell::places::find_resources(|_| None, None, &crate::source_root());
+        let engine = crate::engine::Shared::new(&resources);
+        crate::config::start(Some(&engine));
+        let doc = engine.run("doc.new", json!({})).unwrap();
+        let host = Window::new(&app, &engine, &crate::config::colors(), &doc);
+        let p = controls(&host, &std::env::temp_dir());
+        for provider in 0..3 {
+            for mode in 0..4 {
+                p.provider.set_selected(provider);
+                p.mode.set_selected(mode);
+                p.model.set_text("fixture");
+                p.file.set_text("one.py");
+                p.question.set_text("goal");
+                p.source.set_active(true);
+                let message = match mode {
+                    0 => json!({"preview":"private"}),
+                    1 => json!({"plan":"local"}),
+                    _ => json!({"review":"diff"}),
+                };
+                assert!(p.receive(&message));
+                assert!(p.send.is_sensitive());
+                p.provider.set_selected((provider + 1) % 3);
+                assert!(!p.send.is_sensitive());
+                assert!(p.model.text().is_empty() && p.file.text().is_empty());
+                assert!(!p.source.is_active() && p.question.text().is_empty());
+                assert_eq!(p.transcript.buffer().char_count(), 0);
+            }
+        }
+        assert!(
+            !engine.run("doc.info", json!({"doc":doc["id"]})).unwrap()["dirty"]
+                .as_bool()
+                .unwrap()
+        );
+    }
 }
