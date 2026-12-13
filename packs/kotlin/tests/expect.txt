@@ -1,0 +1,8 @@
+comment: // A constant.
+keyword: class
+type: Demo
+keyword: fun
+function: value
+type: Int
+keyword: return
+number: 42

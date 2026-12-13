@@ -47,6 +47,8 @@ def ping(host):
     return http.client.HTTPSConnection(host).request(\"HEAD\", \"/\")
 ";
 
+// The same source is valid Groovy. Use .groovy where the control
+// needs an undetected language. Java now has its own partial table.
 const JAVA: &str = "\
 import java.net.http.HttpClient;
 
@@ -112,7 +114,7 @@ fn a_pass_counts_and_names_each_file_the_change_touches_that_was_not_checked() {
     latin1(&repo, "app/billing/latin.py");
     too_big(&repo, "app/billing/big.py");
     repo.write("app/billing/ping", DOOR);
-    repo.write("tools/Ping.java", JAVA);
+    repo.write("tools/Ping.groovy", JAVA);
     repo.write(
         "tools/ping.sh",
         "#!/bin/sh\ncurl -sI https://bank.example/\n",
@@ -137,7 +139,7 @@ fn a_pass_counts_and_names_each_file_the_change_touches_that_was_not_checked() {
              app/billing/big.py (size)\n  \
              app/billing/latin.py (encoding)\n  \
              app/billing/ping (unknown)\n  \
-             tools/Ping.java (unknown)\n  \
+             tools/Ping.groovy (unknown)\n  \
              tools/ping.sh (language)\n"
         ),
         "{ran:?}"
@@ -157,7 +159,7 @@ fn a_pass_counts_and_names_each_file_the_change_touches_that_was_not_checked() {
                 {"file": "app/billing/big.py", "rule": "size"},
                 {"file": "app/billing/latin.py", "rule": "encoding"},
                 {"file": "app/billing/ping", "rule": "unknown"},
-                {"file": "tools/Ping.java", "rule": "unknown"},
+                {"file": "tools/Ping.groovy", "rule": "unknown"},
                 {"file": "tools/ping.sh", "rule": "language"},
             ],
             "judged": [],
@@ -175,7 +177,7 @@ fn a_pass_counts_and_names_each_file_the_change_touches_that_was_not_checked() {
         "drift gate: not checked: app/billing/latin.py (encoding: not UTF-8, so not read)\n",
         "drift gate: not checked: tools/ping.sh (language: a language drift has no table of \
          effects for)\n",
-        "drift gate: not checked: app/billing/ping, tools/Ping.java (unknown: text of no \
+        "drift gate: not checked: app/billing/ping, tools/Ping.groovy (unknown: text of no \
          language drift knows)\n",
         "drift gate: 5 files in this commit were not checked: no assertion was held there",
     ] {
@@ -186,7 +188,7 @@ fn a_pass_counts_and_names_each_file_the_change_touches_that_was_not_checked() {
 #[test]
 fn a_change_that_touches_only_what_is_read_says_nothing_of_it() {
     let repo = service(RULES);
-    repo.write("tools/Ping.java", JAVA);
+    repo.write("tools/Ping.groovy", JAVA);
     repo.commit("a tool, before");
     repo.write("app/billing/ok.py", "def ok():\n    return 1\n");
     let ran = staged(&repo);
@@ -210,7 +212,7 @@ fn what_could_not_be_read_blocks_only_where_the_sealed_rules_say_and_only_of_the
     // leaves it alone.
     let repo = service(RULES);
     latin1(&repo, "app/billing/old.py");
-    repo.write("tools/Ping.java", JAVA);
+    repo.write("tools/Ping.groovy", JAVA);
     repo.commit("what was there before");
     repo.write(
         ".drift/flow.toml",
@@ -241,10 +243,10 @@ fn what_could_not_be_read_blocks_only_where_the_sealed_rules_say_and_only_of_the
 
     // A language drift has no table for is said, and is not what
     // `unread` holds.
-    repo.write("tools/Other.java", JAVA);
+    repo.write("tools/Other.groovy", JAVA);
     let ran = staged(&repo);
     assert_eq!(ran.code, 0, "{ran:?}");
-    assert!(ran.out.contains("tools/Other.java (unknown)"), "{ran:?}");
+    assert!(ran.out.contains("tools/Other.groovy (unknown)"), "{ran:?}");
     repo.commit("another tool");
 
     // The door where drift cannot read it: refused.
@@ -299,7 +301,7 @@ fn what_could_not_be_read_blocks_only_where_the_sealed_rules_say_and_only_of_the
 #[test]
 fn a_language_drift_has_no_table_for_blocks_where_the_sealed_rules_say_unsupported() {
     let repo = service(&format!("[check]\nunsupported = \"block\"\n{RULES}"));
-    repo.write("tools/Ping.java", JAVA);
+    repo.write("tools/Ping.groovy", JAVA);
     repo.write(
         "tools/ping.sh",
         "#!/bin/sh\ncurl -sI https://bank.example/\n",
@@ -316,7 +318,7 @@ fn a_language_drift_has_no_table_for_blocks_where_the_sealed_rules_say_unsupport
         ran.out.contains(
             "drift check: blocked: 2 files this change adds or changes were not checked, and \
              [check] in .drift/flow.toml says that blocks:\n  \
-             tools/Ping.java (unknown: text of no language drift knows)\n  \
+             tools/Ping.groovy (unknown: text of no language drift knows)\n  \
              tools/ping.sh (language: a language drift has no table of effects for)\n"
         ),
         "{ran:?}"
@@ -535,4 +537,21 @@ fn partial_tables_report_an_advisory_for_a_missing_capability() {
     assert_eq!(report["exit"], 0);
     assert_eq!(report["analysis"], "incomplete");
     assert_eq!(report["left_out"]["by_rule"]["language"], 1);
+}
+
+#[test]
+fn missing_http_coverage_is_local_to_the_effective_rule() {
+    let rules = "policy_version=1\n[check]\nunsupported='block'\n[[require]]\nname='HTTP'\nscope='directory'\nroot='service'\ncapability='http'\nonly_in=['app/net/client.py::request']\n";
+    let repo = service(rules);
+    repo.write("other/Ping.java", JAVA);
+    let outside = staged_json(&repo);
+    assert_eq!(outside["exit"], 0, "{outside:?}");
+    assert_eq!(outside["left_out"]["not_checked"], 0);
+    repo.write("service/Ping.java", JAVA);
+    let inside = staged_json(&repo);
+    assert_eq!(inside["exit"], 1, "{inside:?}");
+    assert_eq!(
+        inside["left_out"]["listed"],
+        json!([{"file":"service/Ping.java","rule":"language"}])
+    );
 }

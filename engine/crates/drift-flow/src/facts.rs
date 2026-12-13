@@ -1145,6 +1145,7 @@ impl Reader {
             "c" | "cpp" => crate::bindings::native(syntax, text, calls),
             "php" => crate::bindings::php(syntax, text, calls),
             "csharp" => crate::bindings::dotnet(syntax, text, calls),
+            "java" | "kotlin" => crate::bindings::jvm(syntax, text, calls),
             _ => Default::default(),
         };
         let mut layout = Layout {
@@ -1250,6 +1251,13 @@ impl Reader {
             let (Some(bytes), Some(callee)) = (matched.get(calls.call), matched.get(calls.callee))
             else {
                 continue;
+            };
+            // Java has a separate receiver and method name. Keep the
+            // receiver so two identically named methods stay distinct.
+            let callee = if syntax.language().name() == "java" {
+                bytes.start..callee.end
+            } else {
+                callee
             };
             // Of a chain too long to keep, the end: that is where the
             // name of what is called is.

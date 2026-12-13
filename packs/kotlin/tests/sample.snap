@@ -1,0 +1,17 @@
+// A constant.
+^^^^^^^^^^^^^^ comment
+class Demo {
+^^^^^ keyword
+      ^^^^ type
+           ^ punctuation
+    fun value(): Int { return 42 }
+    ^^^ keyword
+        ^^^^^ function
+             ^^ punctuation
+                 ^^^ type
+                     ^ punctuation
+                       ^^^^^^ keyword
+                              ^^ number
+                                 ^ punctuation
+}
+^ punctuation

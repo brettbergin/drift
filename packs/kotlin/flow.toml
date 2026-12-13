@@ -1,0 +1,13 @@
+coverage = ["config"]
+
+functions = '''
+(function_declaration (simple_identifier) @name) @function @local
+'''
+
+calls = '''
+(call_expression . (_) @callee (call_suffix)) @call
+'''
+
+spaces = '''
+(class_declaration (type_identifier) @name) @space @type
+'''
