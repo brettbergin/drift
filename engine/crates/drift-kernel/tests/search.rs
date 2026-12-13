@@ -1973,3 +1973,44 @@ fn word_neighbours_distinguish_punctuation_letters_and_combining_marks() {
         "foo–z z… ébar baré bar\u{301} 🙂z🙂 中文bar あbar"
     );
 }
+
+#[test]
+fn hard_links_survive_refused_save_replace_and_undo() {
+    use std::os::unix::fs::MetadataExt as _;
+    let tree = Tree::new(&[("first", "test")]);
+    let first = tree.0.join("first");
+    let second = tree.0.join("second");
+    fs::hard_link(&first, &second).unwrap();
+    let check = |text: &str| {
+        assert_eq!(tree.read("first"), text);
+        assert_eq!(tree.read("second"), text);
+        assert_eq!(
+            fs::metadata(&first).unwrap().ino(),
+            fs::metadata(&second).unwrap().ino()
+        );
+    };
+    let mut e = Engine::new();
+    let doc = run(&mut e, "doc.open", json!({"path":first}))["id"].clone();
+    run(&mut e, "edit.insert", json!({"doc":doc,"text":"my "}));
+    let error = e.run("doc.save", json!({"doc":doc})).unwrap_err();
+    assert!(error.message.contains("hard link"));
+    assert_eq!(run(&mut e, "doc.info", json!({"doc":doc}))["dirty"], true);
+    check("test");
+    let mut e = Engine::new();
+    let w = tree.open(&mut e);
+    let q = json!({"workspace":w,"files":["first"],"pattern":"test","replacement":"new"});
+    let done = run(&mut e, "search.replace", q.clone());
+    assert_eq!(done["replacements"], 0);
+    assert!(done["failed"].to_string().contains("hard link"));
+    check("test");
+    fs::remove_file(&second).unwrap();
+    let done = run(&mut e, "search.replace", q);
+    assert_eq!(done["replacements"], 1);
+    fs::hard_link(&first, &second).unwrap();
+    let undone = run(&mut e, "search.undo", json!({"undo":done["undo"]}));
+    assert!(
+        undone["failed"].to_string().contains("hard link"),
+        "{undone}"
+    );
+    check("new");
+}

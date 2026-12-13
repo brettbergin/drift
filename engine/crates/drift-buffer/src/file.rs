@@ -575,6 +575,14 @@ fn copy_attributes(target: &Path, sibling: &File) -> io::Result<()> {
 /// Write beside the target and rename. Only clean up a name we created.
 fn replace_file(target: &Path, bytes: &[u8], existing: Option<&Metadata>) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
+    // Atomic replacement would split the names. The permission-denied
+    // fallback would instead change all of them. Refuse both outcomes.
+    if existing.is_some_and(|meta| meta.is_file() && meta.nlink() > 1) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "This file has multiple hard links. Save As a new file or separate the links before replacing it.",
+        ));
+    }
     if target.file_name().is_none() || existing.is_some_and(Metadata::is_dir) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
