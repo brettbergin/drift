@@ -283,7 +283,9 @@ fn what_is_not_text_is_not_searched() {
     std::fs::write(tree.path().join("latin.txt"), b"caf\xe9 needle\n").unwrap();
     let hits = found(&tree.open(), literal("needle"));
     assert_eq!(places(&hits), vec!["a.txt:1:0:6", "latin.txt:1:5:6"]);
-    assert_eq!(hits[1].hits[0].text, "caf\u{fffd} needle");
+    assert_eq!(hits[1].hits[0].text, "café needle");
+    let accented = found(&tree.open(), literal("café"));
+    assert_eq!(places(&accented), vec!["latin.txt:1:0:4"]);
 }
 
 #[test]

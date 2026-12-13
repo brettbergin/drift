@@ -455,3 +455,27 @@ fn undo_checks_the_actual_target_even_when_bytes_match() {
     assert_eq!(ws.restore(&done.undo, &HashSet::new()).files, ["alias"]);
     assert_eq!(read(&tree, "one"), "old");
 }
+
+#[test]
+fn latin1_replacement_round_trips_and_rejects_unrepresentable_text() {
+    let tree = Tree::new(&[("f", "")]);
+    let file = tree.path().join("f");
+    let original = b"caf\xe9 tea\r\n";
+    fs::write(&file, original).unwrap();
+    let ws = tree.open();
+    ws.wait_indexed();
+    let done = ws
+        .replace(replacing("tea", "thé"), None, &HashSet::new())
+        .unwrap();
+    let bytes = fs::read(&file).unwrap();
+    assert_eq!(bytes, b"caf\xe9 th\xe9\r\n");
+    assert_eq!(drift_buffer::file::decode(&bytes).text, "café thé\n");
+    assert_eq!(ws.restore(&done.undo, &HashSet::new()).files, ["f"]);
+    assert_eq!(fs::read(&file).unwrap(), original);
+    let refused = ws
+        .replace(replacing("café", "🍵"), None, &HashSet::new())
+        .unwrap();
+    assert_eq!(refused.failed.len(), 1);
+    assert!(refused.undo.is_empty());
+    assert_eq!(fs::read(&file).unwrap(), original);
+}
