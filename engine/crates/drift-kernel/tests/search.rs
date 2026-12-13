@@ -1697,3 +1697,58 @@ fn a_capture_with_normalized_line_breaks_keeps_the_next_match() {
     assert_eq!(selection(&mut engine, view), (2, 3));
     assert_eq!(answer["index"], 1);
 }
+
+#[test]
+fn replace_through_alias_reloads_the_clean_target_and_skips_dirty_undo() {
+    for dirty in [false, true] {
+        let tree = Tree::new(&[("z.txt", "foo")]);
+        std::os::unix::fs::symlink("z.txt", tree.0.join("a.txt")).unwrap();
+        let mut engine = Engine::new();
+        let ws = tree.open(&mut engine);
+        let doc = run(
+            &mut engine,
+            "doc.open",
+            json!({"path":tree.0.join("z.txt")}),
+        );
+        let view = doc["view"].clone();
+        let done = run(
+            &mut engine,
+            "search.replace",
+            json!({"workspace":ws,"pattern":"foo","replacement":"bar","files":["a.txt"]}),
+        );
+        assert_eq!(done["files"], json!(["a.txt"]));
+        assert_eq!(done["reloaded"], json!([doc["id"]]));
+        assert_eq!(
+            run(
+                &mut engine,
+                "doc.text",
+                json!({"view":view,"start":0,"end":100})
+            ),
+            "bar"
+        );
+        if dirty {
+            run(
+                &mut engine,
+                "edit.insert",
+                json!({"view":view,"text":"local"}),
+            );
+        }
+        let undo = run(&mut engine, "search.undo", json!({"undo":done["undo"]}));
+        let text = run(
+            &mut engine,
+            "doc.text",
+            json!({"view":view,"start":0,"end":100}),
+        );
+        if dirty {
+            assert_eq!(undo["skipped"], json!(["a.txt"]));
+            assert_eq!(tree.read("z.txt"), "bar");
+            assert!(text.as_str().unwrap().contains("local"));
+            assert_eq!(undo["reloaded"], json!([]));
+        } else {
+            assert_eq!(undo["files"], json!(["a.txt"]));
+            assert_eq!(undo["reloaded"], json!([doc["id"]]));
+            assert_eq!(tree.read("z.txt"), "foo");
+            assert_eq!(text, "foo");
+        }
+    }
+}

@@ -24,10 +24,11 @@
 //!   what was selected, which stays on its text through edits.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use drift_buffer::{Selection, Selections};
 use drift_rope::Rope;
-use drift_workspace::{Progress, Query, TextPattern};
+use drift_workspace::{Progress, Query, TextPattern, Written};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -228,14 +229,14 @@ impl Engine {
     fn dirty_and_clean_under(
         &self,
         workspace: u64,
-    ) -> Result<(HashSet<String>, HashMap<String, u64>), CommandError> {
+    ) -> Result<(HashSet<String>, HashMap<PathBuf, u64>), CommandError> {
         let mut dirty = HashSet::new();
         let mut clean = HashMap::new();
         for (path, document) in self.open_under(workspace)? {
             if document.buffer.is_dirty() {
                 dirty.insert(path);
-            } else {
-                clean.insert(path, document.id);
+            } else if let Some(target) = document.path() {
+                clean.insert(target.to_path_buf(), document.id);
             }
         }
         Ok((dirty, clean))
@@ -244,10 +245,19 @@ impl Engine {
     /// Reads again the documents in `clean` (from
     /// [`Self::dirty_and_clean_under`]) on the files in `paths`, and
     /// answers with the ids of those read.
-    fn reload_written(&mut self, paths: &[String], clean: &HashMap<String, u64>) -> Vec<u64> {
+    fn reload_written(
+        &mut self,
+        paths: &[String],
+        written: &[Written],
+        clean: &HashMap<PathBuf, u64>,
+    ) -> Vec<u64> {
         let mut reloaded = Vec::new();
-        for path in paths {
-            if let Some(id) = clean.get(path)
+        // Only successful writes count. Use the recorded destination so
+        // following a link again cannot reload a different document.
+        let changed: HashSet<_> = paths.iter().collect();
+        for file in written {
+            if changed.contains(&file.path)
+                && let Some(id) = clean.get(file.target())
                 && let Some(document) = self.documents.get_mut(id)
                 && reload(document).is_ok()
             {
@@ -518,7 +528,7 @@ fn search_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
             .replace(query, files.as_deref(), &leave)
             .map_err(bad_pattern)?
     };
-    let reloaded = engine.reload_written(&done.files, &unchanged);
+    let reloaded = engine.reload_written(&done.files, &done.undo, &unchanged);
     // What it wrote is kept to undo, for the last few of the folder's.
     let undo = (!done.undo.is_empty()).then(|| {
         let id = engine.next_id();
@@ -576,7 +586,7 @@ fn search_undo(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
     let (leave, unchanged) = engine.dirty_and_clean_under(workspace)?;
     let (_, _, written) = engine.replaces.remove(at);
     let done = engine.workspace(workspace)?.restore(&written, &leave);
-    let reloaded = engine.reload_written(&done.files, &unchanged);
+    let reloaded = engine.reload_written(&done.files, &written, &unchanged);
     Ok(json!({
         "files": done.files,
         "skipped": done.skipped,

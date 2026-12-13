@@ -1056,6 +1056,15 @@ pub struct Written {
     target: PathBuf,
 }
 
+impl Written {
+    /// The resolved destination at write time, even when the result
+    /// was listed under a link that has since moved.
+    #[must_use]
+    pub fn target(&self) -> &Path {
+        &self.target
+    }
+}
+
 /// What undoing a replace did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Restored {
