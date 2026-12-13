@@ -264,13 +264,11 @@ impl Client {
         command
             .args(arguments)
             .current_dir(directory)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if let Some(path) = path {
             command.env("PATH", path);
         }
-        let mut child = command.spawn()?;
+        let mut child = start_piped(&mut command)?;
         let (Some(stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -278,7 +276,6 @@ impl Client {
             let _ = child.wait();
             return Err(io::Error::other("the server has no pipes"));
         };
-        crate::pipe::quiet(&stdin);
         let client = Self::connect(stdout, stdin, initialize, Some(child));
         let complaints = client.complaints.clone();
         let listening = thread::Builder::new()
@@ -722,5 +719,159 @@ impl Drop for Client {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+/// The two accounts available to the editor's provider client.
+#[derive(Clone, Copy)]
+pub enum Account {
+    /// Personal Anthropic key.
+    Anthropic,
+    /// Personal OpenAI key.
+    OpenAi,
+}
+
+/// Fixed editor services that share the language client's pipe lifecycle.
+/// Unlike a language server supplied by a pack, an editor service cannot
+/// name its own executable, add flags or choose a search path.
+pub enum EditorService<'a> {
+    /// The installed sibling helper, with the project as its working directory.
+    Assistant(&'a Path),
+    /// The SDK adapter compiled into the client, in a private directory.
+    Copilot {
+        /// Private session directory outside the repository.
+        scratch: &'a Path,
+        /// The bundled SDK bridge, never taken from the project.
+        adapter: &'static str,
+        /// The signed-in user's home.
+        home: &'a OsStr,
+    },
+    /// One account lookup. No key material in arguments or logs.
+    Credential(Account),
+    /// System HTTPS transport. Read the private request from stdin.
+    Stream,
+}
+
+fn service_command(service: EditorService<'_>) -> io::Result<Command> {
+    let mut command = match service {
+        EditorService::Assistant(folder) => {
+            let mut cmd = Command::new(std::env::current_exe()?.with_file_name("drift-chat"));
+            cmd.current_dir(folder);
+            cmd
+        }
+        EditorService::Copilot {
+            scratch,
+            adapter,
+            home,
+        } => {
+            let mut cmd = Command::new("node");
+            cmd.env_clear()
+                .env("HOME", home)
+                .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+                .current_dir(scratch)
+                .args(["--input-type=module", "--eval", adapter]);
+            #[cfg(target_os = "linux")]
+            if let Some(address) = std::env::var_os("DBUS_SESSION_BUS_ADDRESS") {
+                cmd.env("DBUS_SESSION_BUS_ADDRESS", address);
+            }
+            cmd
+        }
+        EditorService::Credential(account) => {
+            let id = match account {
+                Account::OpenAi => "openai",
+                Account::Anthropic => "anthropic",
+            };
+            #[cfg(target_os = "macos")]
+            {
+                let mut cmd = Command::new("/usr/bin/security");
+                cmd.args([
+                    "find-generic-password",
+                    "-s",
+                    "io.github.brettbergin.drift.chat",
+                    "-a",
+                    id,
+                    "-w",
+                ]);
+                cmd
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let mut cmd = Command::new("/usr/bin/secret-tool");
+                cmd.args(["lookup", "application", "drift", "provider", id]);
+                cmd
+            }
+        }
+        EditorService::Stream => {
+            let mut cmd = Command::new("/usr/bin/curl");
+            cmd.env_clear().args([
+                "-q",
+                "--silent",
+                "--no-buffer",
+                "--include",
+                "--proto",
+                "=https",
+                "--max-time",
+                "110",
+                "--connect-timeout",
+                "15",
+                "--config",
+                "-",
+            ]);
+            cmd
+        }
+    };
+    command.stderr(Stdio::null());
+    Ok(command)
+}
+
+// Both the LSP and line-oriented services require paired pipes. Keep
+// pipe setup, broken-pipe handling and failed-start cleanup in one place.
+fn start_piped(command: &mut Command) -> io::Result<Child> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    if let (Some(stdin), Some(_)) = (&child.stdin, &child.stdout) {
+        crate::pipe::quiet(stdin);
+        return Ok(child);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(io::Error::other("the service has no pipes"))
+}
+
+impl EditorService<'_> {
+    /// Start a built-in service. The caller must close input and reap the child.
+    ///
+    /// # Errors
+    /// Returns the OS error when the service or pipes cannot be opened.
+    pub fn spawn(self) -> io::Result<Child> {
+        start_piped(&mut service_command(self)?)
+    }
+}
+
+#[cfg(test)]
+mod service_policy {
+    use super::*;
+
+    #[test]
+    fn local_services_use_fixed_programs_and_private_pipes() {
+        let curl = service_command(EditorService::Stream).unwrap();
+        assert_eq!(curl.get_program(), "/usr/bin/curl");
+        assert_eq!(curl.get_args().next().unwrap(), "-q");
+        assert!(curl.get_args().any(|arg| arg == "=https"));
+        assert!(!curl.get_args().any(|arg| arg == "--location"));
+        let lookup = service_command(EditorService::Credential(Account::OpenAi)).unwrap();
+        assert!(Path::new(lookup.get_program()).is_absolute());
+        assert!(lookup.get_args().any(|arg| arg == "openai"));
+        let helper = service_command(EditorService::Assistant(Path::new("/tmp/sample"))).unwrap();
+        assert_eq!(
+            helper.get_program(),
+            std::env::current_exe()
+                .unwrap()
+                .with_file_name("drift-chat")
+        );
+        assert_eq!(helper.get_current_dir(), Some(Path::new("/tmp/sample")));
+        assert_eq!(helper.get_args().count(), 0);
     }
 }
