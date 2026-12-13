@@ -60,6 +60,9 @@ pub struct Space {
 /// Where a file's names are.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layout {
+    /// Local aliases and ambiguous calls, by their original byte offset.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) bindings: crate::bindings::Bindings,
     /// Exported and local identifiers of JavaScript named aliases.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) exports: Vec<(String, String)>,

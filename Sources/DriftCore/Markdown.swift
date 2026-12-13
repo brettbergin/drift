@@ -682,8 +682,8 @@ extension HoverText {
     }
 
     /// The same, among packs that say what else each answers to (an
-    /// alias, an extension, a modeline's name), in any case: `cpp` is
-    /// the C pack's. A pack's own name comes first, then the first
+    /// alias, an extension, a modeline's name), in any case: `c++` is
+    /// the C++ pack's. A pack's own name comes first, then the first
     /// pack that answers to the name, then the usual short names.
     public static func pack(forFence language: String?, among languages: [LanguageNames]) -> String? {
         guard let name = language?.lowercased(), !name.isEmpty else { return nil }

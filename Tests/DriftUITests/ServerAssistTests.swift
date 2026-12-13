@@ -189,12 +189,12 @@ struct ServerAssistTests {
         #expect(!slants(drawn, at: 15), "prose")
     }
 
-    @Test("A fence named for what a pack answers to is colored by that pack: cpp in a hover, by the C pack")
+    @Test("A fence named for what a pack answers to is colored by that pack: cpp in a hover, by the C++ pack")
     func hoverFenceByAlias() throws {
         let (controller, _) = try window(
             capabilities: "{\"hoverProvider\": true}",
             replies: hovering("{\"contents\": {\"kind\": \"markdown\", \"value\": \"```cpp\\nreturn 1;\\n```\"}}"),
-            languages: ["c"]
+            languages: ["c", "cpp"]
         )
         controller.showHover(nil)
         try answered(controller)

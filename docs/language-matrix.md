@@ -16,5 +16,5 @@ See [the fixture contract](conformance.md) for limits and reproduction.
 | Ruby | yes | yes | yes | yes | yes | yes | yes | yes |
 | PHP | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
 | Swift | yes | yes | yes | yes | yes | yes | yes | yes |
-| C | yes | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
-| C++ | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
+| C | yes | yes | yes | yes | yes | yes | yes | yes |
+| C++ | yes | yes | yes | yes | yes | yes | yes | yes |

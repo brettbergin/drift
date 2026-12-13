@@ -483,6 +483,13 @@ pub(crate) fn parameters(
         {
             return names(labels).last().map(str::to_string);
         }
+        if matches!(family, "c" | "cpp") {
+            let declarator = piece.split('=').next()?;
+            if declarator.contains(['(', '[']) {
+                return None;
+            }
+            return names(declarator).last().map(str::to_string);
+        }
         names(piece).next().map(str::to_string)
     };
     if let Some(rest) = head.trim_start().strip_prefix("lambda") {

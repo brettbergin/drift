@@ -1518,12 +1518,23 @@ impl Doors {
                     .map(Vec::len),
             };
             let at = call.bytes.start;
-            let hit = match &own {
-                Some(own) => own(call, kind),
-                None => chain(&call.callee)
-                    .and_then(|chain| self.hit(&chain, at, kind, written.imports, Some(written)))
-                    .or_else(|| self.required_hit(&call.callee, at, kind, written))
-                    .or_else(|| self.typed_hit(&call.callee, written.imports)),
+            use crate::bindings::Binding;
+            let hit = match written.layout.bindings.get(&at) {
+                Some(Binding::Local) => continue,
+                Some(Binding::Direct(name)) => self.global_hit(name, kind),
+                Some(Binding::Possible(name)) => self.global_hit(name, kind).map(|mut hit| {
+                    hit.sure = false;
+                    hit
+                }),
+                None => match &own {
+                    Some(own) => own(call, kind),
+                    None => chain(&call.callee)
+                        .and_then(|chain| {
+                            self.hit(&chain, at, kind, written.imports, Some(written))
+                        })
+                        .or_else(|| self.required_hit(&call.callee, at, kind, written))
+                        .or_else(|| self.typed_hit(&call.callee, written.imports)),
+                },
             };
             let Some(mut hit) = hit else {
                 continue;

@@ -1,0 +1,101 @@
+//! The language matrix's binding controls. Sources are parsed only.
+mod common;
+use common::Repo;
+
+fn settings(ext: &str, helper: &str, cases: &[(&str, &str)]) {
+    let repo = Repo::new();
+    repo.write(".drift/flow.toml",&format!("[[require]]\nname='Config'\ncapability='config'\nonly_in=['config.{ext}::read_config']\n"));
+    repo.write(&format!("config.{ext}"), helper);
+    repo.commit("approved helper");
+    for &(source, expected) in cases {
+        repo.write(&format!("client.{ext}"), source);
+        repo.git(&["add", "-A"]);
+        let ran = repo.check(&["check", "--staged", "--base", "HEAD", "--json"]);
+        assert_eq!(
+            ran.code,
+            i32::from(expected == "confirmed"),
+            "{source} {ran:?}"
+        );
+        if !expected.is_empty() {
+            let field = if expected == "confirmed" {
+                "breaks"
+            } else {
+                "not_sure"
+            };
+            let found = &ran.json()[field][0];
+            assert_eq!(
+                found["evidence"]["confidence"], expected,
+                "{source} {ran:?}"
+            );
+            assert_eq!(found["file"], format!("client.{ext}"));
+        }
+    }
+}
+
+#[test]
+fn c_headers_macros_indirect_calls_and_shadowing() {
+    settings(
+        "c",
+        "#include <stdlib.h>\nchar *read_config(char *key) { return getenv(key); }\n",
+        &[
+            (
+                "#include <stdlib.h>\nchar *load(char *key) { return getenv(key); }\n",
+                "confirmed",
+            ),
+            (
+                "extern char *getenv(const char *);\nchar *load(char *s) { return getenv(s); }\n",
+                "confirmed",
+            ),
+            (
+                "extern char *read_config(char *);\nchar *load(char *s) { return read_config(s); }\n",
+                "",
+            ),
+            (
+                "#include <stdlib.h>\n#define LOOKUP(k) getenv(k)\nchar *load(char *s) { return LOOKUP(s); }\n",
+                "unknown",
+            ),
+            (
+                "#include <stdlib.h>\nchar *load(char *s) { char *(*read_var)(const char *) = getenv; return read_var(s); }\n",
+                "unknown",
+            ),
+            (
+                "char *load(char *(*getenv)(char *), char *s) { return getenv(s); }\n",
+                "",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn cpp_namespaces_and_using_declarations() {
+    settings(
+        "cpp",
+        "#include <cstdlib>\nchar *read_config(char *key) { return std::getenv(key); }\n",
+        &[
+            (
+                "#include <cstdlib>\nchar *load(char *key) { return std::getenv(key); }\n",
+                "confirmed",
+            ),
+            (
+                "#include <cstdlib>\nnamespace sys = std;\nchar *load(char *key) { return sys::getenv(key); }\n",
+                "confirmed",
+            ),
+            (
+                "#include <cstdlib>\nusing std::getenv;\nchar *load(char *key) { return getenv(key); }\n",
+                "confirmed",
+            ),
+            (
+                "namespace mock { char *getenv(char *); }\nchar *load(char *key) { return mock::getenv(key); }\n",
+                "",
+            ),
+            (
+                "char *read_config(char *);\nchar *load(char *s) { return read_config(s); }\n",
+                "",
+            ),
+            (
+                "#include <cstdlib>\nchar *load(char *key) { auto lookup = std::getenv; return lookup(key); }\n",
+                "unknown",
+            ),
+        ],
+    );
+}

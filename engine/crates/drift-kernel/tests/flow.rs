@@ -109,7 +109,7 @@ fn app() -> Tree {
             "README.md",
             "# An app\n\nrequest.args and cursor.execute are words here.\n",
         ),
-        ("build.c", "int main(void) { execute(); }\n"),
+        ("build.zig", "pub fn main() void { execute(); }\n"),
     ])
 }
 
@@ -170,7 +170,7 @@ fn a_folder_is_looked_through_and_what_is_found_is_handed_over_whole() {
     assert_eq!(found["problems"], json!([]));
     assert_eq!(
         found["files"], 2,
-        "the two a catalog can read: not the Markdown, not the C"
+        "the two a catalog can read: excluding the Markdown and Zig files"
     );
     assert_eq!(found["read"], 2);
     assert_eq!(
@@ -507,6 +507,8 @@ fn what_is_looked_for_can_be_asked() {
         packs,
         [
             "bash",
+            "c",
+            "cpp",
             "go",
             "javascript",
             "python",

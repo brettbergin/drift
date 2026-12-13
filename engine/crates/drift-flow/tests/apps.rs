@@ -431,9 +431,11 @@ fn a_file_is_read_by_the_catalog_of_its_language_or_not_at_all() {
         )),
         Some(("javascript".to_string(), 1, 1))
     );
+    let c = readers.read(&mut languages, "main.c", "int main(void) { return 0; }\n");
+    assert_eq!(c.map(|file| file.family), Some("c".to_string()));
     // A language with no catalog, and a file of no language.
     assert_eq!(
-        readers.read(&mut languages, "main.c", "int main(void) { return 0; }\n"),
+        readers.read(&mut languages, "main.zig", "pub fn main() void {}\n"),
         None
     );
     assert_eq!(readers.read(&mut languages, "notes", "just words\n"), None);
@@ -450,7 +452,8 @@ fn a_file_is_read_by_the_catalog_of_its_language_or_not_at_all() {
         ("x.mjs", true),
         ("main.rs", true),
         ("main.go", true),
-        ("main.c", false),
+        ("main.c", true),
+        ("main.zig", false),
         ("notes", false),
         ("README.md", false),
     ] {

@@ -1,0 +1,8 @@
+comment: // A constant inside a namespace.
+keyword: {{namespace}} example
+keyword: constexpr
+type: int
+function: answer
+keyword: return
+number: 42
+function: main

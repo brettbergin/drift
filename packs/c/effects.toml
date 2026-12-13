@@ -1,0 +1,5 @@
+# Reading the C runtime environment.
+[[door]]
+module = ""
+effect = "env"
+names = ["getenv"]

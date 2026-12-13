@@ -355,7 +355,7 @@ fn languages() -> Vec<Language> {
             header: "#include <stdlib.h>\n",
             function: "char *NAME(char *row) { return EXPR; }\n",
             env: "getenv(row)",
-            shadow: "",
+            shadow: "char *load(char *(*getenv)(char *), char *key) { return getenv(key); }\n",
         },
         Language {
             title: "C++",
@@ -364,7 +364,7 @@ fn languages() -> Vec<Language> {
             header: "#include <cstdlib>\n",
             function: "char *NAME(char *row) { return EXPR; }\n",
             env: "std::getenv(row)",
-            shadow: "",
+            shadow: "namespace local { char *getenv(char *); }\nchar *load(char *key) { return local::getenv(key); }\n",
         },
     ]
 }
@@ -517,4 +517,24 @@ fn swift_distinguishes_module_aliases_extensions_and_dynamic_dispatch() {
             );
         }
     }
+}
+
+fn contract(packs: &[&str]) {
+    let mut engine = Engine::new();
+    let setup = engine
+        .run(
+            "syntax.configure",
+            json!({"packs":checkout().join("packs"),"grammars":checkout().join("build/grammars")}),
+        )
+        .unwrap();
+    assert_eq!(setup["problems"], json!([]));
+    for name in packs {
+        let lang = languages().into_iter().find(|l| l.pack == *name).unwrap();
+        assert_eq!(lang.observe(&mut engine), ["yes"; 8], "{name}");
+    }
+}
+
+#[test]
+fn c_and_cpp_meet_the_common_contract() {
+    contract(&["c", "cpp"]);
 }
