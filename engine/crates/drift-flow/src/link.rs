@@ -464,6 +464,7 @@ pub(crate) fn parameters(
     text: &str,
     function: &Range<usize>,
     name: &str,
+    family: &str,
 ) -> Option<Vec<Option<String>>> {
     let written = &text[function.clone()];
     let head = &written[..header_end(written)];
@@ -474,6 +475,13 @@ pub(crate) fn parameters(
             .trim_start();
         if piece.starts_with(['{', '[', '(']) {
             return None;
+        }
+        // Swift's optional external argument label is distinct from
+        // the local name that receives the value.
+        if family == "swift"
+            && let Some((labels, _)) = piece.split_once(':')
+        {
+            return names(labels).last().map(str::to_string);
         }
         names(piece).next().map(str::to_string)
     };

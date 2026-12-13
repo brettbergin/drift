@@ -346,7 +346,7 @@ fn languages() -> Vec<Language> {
             header: "import Foundation\n",
             function: "func NAME(_ row: String) -> String { return EXPR }\n",
             env: "ProcessInfo.processInfo.environment[row] ?? \"\"",
-            shadow: "",
+            shadow: "struct Local { var environment: [String:String] }\nstruct ProcessInfo { static let processInfo = Local(environment: [:]) }\nfunc local(_ key: String) -> String? { ProcessInfo.processInfo.environment[key] }\n",
         },
         Language {
             title: "C",
@@ -444,6 +444,76 @@ fn python_import_choices_are_unknown_and_clear_aliases_are_confirmed() {
                 result.json()[key][0]["evidence"]["confidence"],
                 confidence,
                 "{result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn swift_meets_the_common_contract() {
+    let mut engine = Engine::new();
+    engine
+        .run(
+            "syntax.configure",
+            json!({"packs":checkout().join("packs"),"grammars":checkout().join("build/grammars")}),
+        )
+        .unwrap();
+    let swift = languages().into_iter().find(|l| l.pack == "swift").unwrap();
+    assert_eq!(swift.observe(&mut engine), ["yes"; 8]);
+}
+
+#[test]
+fn swift_distinguishes_module_aliases_extensions_and_dynamic_dispatch() {
+    let repo = Repo::new();
+    repo.write(
+        ".drift/flow.toml",
+        "[[require]]\nname='Settings'\ncapability='config'\nonly_in=['Settings.swift::read']\n",
+    );
+    repo.write("Settings.swift", "import Foundation\nfunc read(_ key: String) -> String? { ProcessInfo.processInfo.environment[key] }\n");
+    repo.commit("approved");
+    for (source, code, confidence) in [
+        ("func load(_ key: String) -> String? { read(key) }", 0, ""),
+        (
+            "func load(_ key: String) -> String? { Foundation.ProcessInfo.processInfo.environment[key] }",
+            1,
+            "confirmed",
+        ),
+        (
+            "typealias Runtime = Foundation.ProcessInfo\nfunc load(_ key: String) -> String? { Runtime.processInfo.environment[key] }",
+            1,
+            "confirmed",
+        ),
+        (
+            "struct Service {}\nextension Service { func load(_ key: String) -> String? { read(key) } }",
+            0,
+            "",
+        ),
+        (
+            "struct Service {}\nextension Service { func load(_ key: String) -> String? { ProcessInfo.processInfo.environment[key] } }",
+            1,
+            "confirmed",
+        ),
+        (
+            "protocol Provider { var processInfo: ProcessInfo { get } }\nfunc load(_ provider: any Provider, _ key: String) -> String? { provider.processInfo.environment[key] }",
+            0,
+            "unknown",
+        ),
+        (
+            "struct Local { var environment: [String:String] }\nstruct Mock { var processInfo: Local }\nfunc load(_ ProcessInfo: Mock, _ key: String) -> String? { ProcessInfo.processInfo.environment[key] }",
+            0,
+            "",
+        ),
+    ] {
+        repo.write("App.swift", &format!("import Foundation\n{source}\n"));
+        repo.git(&["add", "-A"]);
+        let result = repo.check(&["check", "--staged", "--base", "HEAD", "--json"]);
+        assert_eq!(result.code, code, "{source} {result:?}");
+        if !confidence.is_empty() {
+            let key = if code == 1 { "breaks" } else { "not_sure" };
+            assert_eq!(
+                result.json()[key][0]["evidence"]["confidence"],
+                confidence,
+                "{source} {result:?}"
             );
         }
     }

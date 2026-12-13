@@ -1223,6 +1223,9 @@ impl Reader {
         if captured.is_empty() {
             return Vec::new();
         }
+        if syntax.language().name() == "swift" {
+            return crate::swift::properties(syntax, text, captured);
+        }
         let whole = text.slice_to_string(0..text.len_bytes());
         effects::uses(&self.doors, captured, &marked.ready(), imports, &whole)
     }

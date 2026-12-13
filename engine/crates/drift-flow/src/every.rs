@@ -193,7 +193,12 @@ impl Judge<'_> {
     /// The names function `node` is handed things as, in order.
     fn parameters(&self, node: Node) -> Option<Vec<Option<String>>> {
         let function = self.map.function(node)?;
-        link::parameters(self.text(node.file), &function.bytes, &function.name)
+        link::parameters(
+            self.text(node.file),
+            &function.bytes,
+            &function.name,
+            &self.files[node.file].family,
+        )
     }
 
     /// Where parameter `position` of the function `callee` is among
