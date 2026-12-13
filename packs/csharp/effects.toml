@@ -1,0 +1,4 @@
+[[door]]
+module = ""
+effect = "env"
+names = ["Environment.GetEnvironmentVariable", "System.Environment.GetEnvironmentVariable"]

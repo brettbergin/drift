@@ -12,7 +12,7 @@ See [the fixture contract](conformance.md) for limits and reproduction.
 | Rust | yes | yes | yes | yes | yes | yes | yes | yes |
 | Java | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
 | Kotlin | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
-| C# / .NET | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
+| C# / .NET | yes | yes | yes | yes | yes | yes | yes | yes |
 | Ruby | yes | yes | yes | yes | yes | yes | yes | yes |
 | PHP | yes | yes | yes | yes | yes | yes | yes | yes |
 | Swift | yes | yes | yes | yes | yes | yes | yes | yes |

@@ -132,3 +132,12 @@ secure write control follows a parameter with its dollar sign.
 These checks cover direct imports in one file and literal method
 names. They do not reconstruct an autoloader, expand group imports
 or resolve arbitrary names computed at runtime.
+
+## C# and .NET
+
+The C# fixture exercises Environment.GetEnvironmentVariable with
+one and two arguments, an alias to System.Environment, a static
+import and an extension method. A different imported type is local.
+A call on a dynamic receiver with that method name is uncertain.
+The gate reads the source file. It does not run MSBuild, resolve
+assemblies, or attempt general overload selection.

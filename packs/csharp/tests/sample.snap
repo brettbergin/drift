@@ -1,0 +1,19 @@
+// A constant.
+^^^^^^^^^^^^^^ comment
+class Demo {
+^^^^^ keyword
+      ^^^^ type
+           ^ punctuation
+    public static int Value() { return 42; }
+    ^^^^^^ keyword
+           ^^^^^^ keyword
+                  ^^^ type
+                      ^^^^^ function
+                           ^^ punctuation
+                              ^ punctuation
+                                ^^^^^^ keyword
+                                       ^^ number
+                                         ^ punctuation
+                                           ^ punctuation
+}
+^ punctuation

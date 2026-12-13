@@ -2341,6 +2341,7 @@
   "bash": "console",
   "c": "c",
   "cpp": "cpp",
+  "csharp": "csharp",
   "css": "css",
   "dockerfile": "docker",
   "go": "go",

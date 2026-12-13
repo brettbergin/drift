@@ -317,10 +317,10 @@ fn languages() -> Vec<Language> {
             title: "C# / .NET",
             pack: "csharp",
             ext: "cs",
-            header: "",
+            header: "using System;\n",
             function: "string NAME(string row) => EXPR;\n",
             env: "Environment.GetEnvironmentVariable(row)",
-            shadow: "",
+            shadow: "using System;\nstring local(Mock Environment, string key) => Environment.GetEnvironmentVariable(key);\n",
         },
         Language {
             title: "Ruby",
@@ -543,4 +543,9 @@ fn c_and_cpp_meet_the_common_contract() {
 #[test]
 fn php_meets_the_common_contract() {
     contract(&["php"]);
+}
+
+#[test]
+fn dotnet_meets_the_common_contract() {
+    contract(&["csharp"]);
 }
