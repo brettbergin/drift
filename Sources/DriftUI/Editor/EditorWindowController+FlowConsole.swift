@@ -134,7 +134,7 @@ extension EditorWindowController {
     /// caret is the one way to do, in the folder's console.
     @objc public func makeSanctionedWay(_: Any?) {
         guard let workspace else {
-            say("The sanctioned way is a folder's: open one, or a file in one")
+            say("The standard way is a folder's: open one, or a file in one")
             return
         }
         let root = workspace.root + "/"

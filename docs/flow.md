@@ -87,7 +87,7 @@ The Flow menu (docs/keys.md has every command):
   language with a switch, how many paths of the last look it starts
   or ends, a pack's rule copied into the folder to be changed, and the
   folder's own changed, taken out, added, and tried on the folder
-  before it is written; Assertions, each as a sentence with how it stands and what breaks it,
+  before it is written; Rules, each as a sentence with how it stands and what breaks it,
   under how the gate and the seal stand; Reviews; and Look, the folder's
   bounds and whether test files are read. Every change is written to
   `.drift/flow.toml` as text (see "The configuration as one thing"),
@@ -2306,7 +2306,7 @@ by = "value"          # optional: "call" (the usual) or "value"
   and not a warning, and is not counted as broken. Two such sinks in
   one function are two, each known by its turn among them (after a
   write of that function that breaks the requirement, if there is
-  one), as two calls of Only Here in one function are: a second is
+  one), as two calls of Only Allowed Here in one function are: a second is
   new in a change.
 - **What breaks a requirement** is a path that does not. They are
   looked for as they are, not picked out of what Find Flows lists:
@@ -2326,7 +2326,7 @@ the last one going. The underline stays on its text as lines are
 written above it, and goes with the first check that does not find
 the path.
 
-- **Check Assertions** (`flow.check_rules`) checks now and lists each
+- **Check Rules** (`flow.check_rules`) checks now and lists each
   path that breaks one; choosing one goes to its sink.
 - **Mark as a Check...** marks calls of the name at the caret as
   being for something, typed in a word (`auth`), and checks again.
@@ -2526,9 +2526,9 @@ effects:
   `password-hash` and not also `hash`. Each such call is a mark of the
   family's kind, at the call, made after the folder's packages
   (`drift_flow::families`, done by `arch.*` and `flow.census_*`), and
-  Only Here, the census and what choosing a way would break go on over
+  Only Allowed Here, the census and what choosing a way would break go on over
   it as they did over the lists.
-- **What it is known by.** A break of Only Here is known by the
+- **What it is known by.** A break of Only Allowed Here is known by the
   requirement, the rule's name, the file, the functions it is in, and
   what is called. A mark made of a capability is given the name the
   pack's rule of its family and language had (`Python cipher
@@ -3350,7 +3350,7 @@ wrong) says why.
 ### The Flow Console
 
 Flow > Flow Console (Cmd+Opt+Shift+F) opens this as a tab of the
-folder's, one per folder: Overview, Sources & Sinks, Assertions,
+folder's, one per folder: Overview, Sources & Sinks, Rules,
 Capabilities, Reviews, and Look, each
 with a count at the side. What it shows comes
 only from `flow.config`, read again when the folder's files change and
@@ -3366,34 +3366,54 @@ builds a command (`argument`, `builds`); Look switches `servers`, a
 look's calls put to the language servers, and the Flow panel says how
 many they have answered while it asks.
 
-#### Assertions
+#### Rules
 
-Assertions is where a folder is told what must stay true, and where
+Rules is where a folder is told what must stay true, and where
 it says whether anything holds it to that (docs/assertions.md,
-docs/gate.md). Gate Status (`flow.gate_status`) opens the console
+docs/gate.md). Commit Check Status (`flow.gate_status`) opens the console
 here. The page opens on how things stand, and shows the rest one
-part at a time:
+part at a time.
+
+The app says these in plain words; the files, the `drift` command and
+the rest of these documents keep the names they had:
+
+| The app says | The files and the command say |
+|---|---|
+| rule | assertion, requirement (`[[require]]` in `.drift/flow.toml`) |
+| violation | break |
+| allowed exception | accepted break, debt (`.drift/accepted.toml`) |
+| commit check | the gate (`drift gate`, docs/gate.md) |
+| sign-off, Sign Off | the seal, Approve (`drift gate seal`, `.drift/seal`) |
+| scan, Standardize | the census, Find the Ways |
+| standard way, Make This the Standard | sanctioned way (`kind = "sanctioned"`), Make This the One Way |
+| enforced | held |
+| Only allowed here, Must pass through, Every write passes through, Must never reach | Only Here, Paths pass a mark, Every write goes through, No path |
+
+Lines that come from `drift gate` itself (what changed since the
+seal, why a commit was refused) are shown as that program words
+them.
+
 
 - **How things stand**, in a card at the top: the gate, the seal and
   the assertions, each a row with a mark (holding, wants attention,
   or only said), a title, and one sentence. What else there is to say
   of the gate or the seal is under **Details**, open at first only
   when the row wants attention. One button stands out, the one thing
-  to do next: Approve, else Install or Put It Back in Place, else
-  Check Them Now; the rest are plain. The assertions' row says "All 3
-  assertions hold" or "1 of 3 assertions broken, in 2 places", with
+  to do next: Sign Off, else Turn On Commit Check or Put It Back in Place, else
+  Check Them Now; the rest are plain. The rules' row says "All 3
+  rules hold" or "1 of 3 rules violated, in 2 places", with
   what is accepted and not sure under it. Overview has the same card,
-  with **Open Assertions**.
-- **Three parts under it**, one shown at a time: **Assertions**,
-  **Accepted Breaks** and **Find the Ways**, each with its count. An
+  with **Open Rules**.
+- **Three parts under it**, one shown at a time: **Rules**,
+  **Allowed Exceptions** and **Standardize**, each with its count. An
   assertion is a row: its mark, its name, how it stands, and its
   sentence. A row with something broken or not sure is open at
-  first; the others open when asked ("2 breaks", "More"). The form
-  shows only after **Add an Assertion** or **Edit**, and until
+  first; the others open when asked ("2 violations", "More"). The form
+  shows only after **Add a Rule** or **Edit**, and until
   something is typed in it says what is still needed in one quiet
   line, not as a warning. A folder with no assertion says so and
-  offers **Find the Ways** and **Add an Assertion**. Writing an
-  assertion from the census goes back to Assertions.
+  offers **Standardize** and **Add a Rule**. Writing an
+  assertion from the census goes back to Rules.
 
 What each part holds:
 
@@ -3401,20 +3421,20 @@ What each part holds:
   drift's three hooks (pre-commit, reference-transaction, pre-push)
   are there, are drift's, and name a program that exists; and each
   commit that went round them, with **Check Them Now**, which checks
-  each and says what it found. **Install** sets the hooks, and
-  **Uninstall** takes them out after asking. It is what `drift gate
+  each and says what it found. **Turn On Commit Check** sets the hooks, and
+  **Turn Off Commit Check** takes them out after asking. It is what `drift gate
   status`, `install` and `uninstall` do: on Linux called as a library,
   on the Mac run as the app's own `Contents/Helpers/drift-check` off
   the window's thread, its JSON read (`--json`), never its text.
-  Install names the program the hooks run as `drift gate install`
+  Turn On Commit Check names the program the hooks run as `drift gate install`
   from the launcher would: the `drift` command where it is installed,
   else the app's own `drift-check`, and says which (docs/gate.md,
   install).
-- **The seal.** Not sealed, with **Start Sealing** (`drift gate seal
+- **The seal.** Not sealed, with **Start Signing Off** (`drift gate seal
   --init`, your `user.email` the first owner); sealed, by whom and
   when; or CHANGED SINCE SEAL, with each change in words, those that
   make the gate hold less first and marked `(weaker)`, and
-  **Approve** (`drift gate seal`). Signing runs off the window's
+  **Sign Off** (`drift gate seal`). Signing runs off the window's
   thread and has no terminal: a key that must ask for a passphrase
   asks through `SSH_ASKPASS` if one is set, and if it cannot, what
   ssh-keygen said is shown as it said it with the command to run in a
@@ -3428,7 +3448,7 @@ What each part holds:
   app/security/crypto.py::seal". Beside it, how it stands: Holds, or
   how many breaks are broken, not sure, and accepted. Opened, it has
   its breaks, the broken first; choosing one goes to it, and
-  **Accept...** on a broken one asks why and writes it to
+  **Allow...** on a broken one asks why and writes it to
   `.drift/accepted.toml` (`flow.accept`) under your git `user.name`.
   A break drift is not sure of says so and that it does not block.
 - **The form** of an assertion, new or opened: its kind (Paths pass a
@@ -3439,18 +3459,22 @@ What each part holds:
   a file open in the window (asked which, if several are). What cannot be written is said under the form as
   the engine would say it (no name, a name taken, Only here with no
   place, a place that is neither a file, a glob, nor
-  `file::function`). **What Would This Break?** on Only here runs a
+  `file::function`). **What Would This Violate?** on Only here runs a
   census if none is done and lists the calls it would break today
   (`flow.census_propose`), nothing written.
-- **Find the Ways** runs the census ("The census" above): each family
+- **Standardize** runs the census ("The census" above): each family
   with "N ways, M uses", each way a row to choose and go to, with its
-  callers and what it calls. **Make This the One Way** shows what
+  callers and what it calls. **Make This the Standard** shows what
   would be written to `.drift/flow.toml`, as text, and each call that
-  breaks it today; **Write and Accept N** makes the edits
+  breaks it today; **Write and Allow N** makes the edits
   (`flow.config_edit` with the proposal's `edits`) and then accepts
   those calls (`flow.accept`, why "there before the assertion"), so
-  that only a new one is refused.
-- **Accepted Breaks**: every entry of `.drift/accepted.toml` with
+  that only a new one is refused. A family whose calls an assertion
+  already holds to its places says "The one way is chosen", marks
+  that way, and offers none again: **Choose Again** takes the
+  assertion out, and one held as its capability is changed in
+  Capabilities.
+- **Allowed Exceptions**: every entry of `.drift/accepted.toml` with
   where, who, when and why. One the last check no longer finds says
   "no longer broken": debt paid, to take out. **Remove** takes an
   entry out through the engine (`flow.unaccept`, over the file's one
@@ -3485,13 +3509,13 @@ as much to lay out, and a census of GitLab (820 ways) drawn that way,
 whole, on every change, held the window for half a minute after each
 action (docs/linux.md).
 
-**Make This the Sanctioned Way of a Family...** (`flow.sanction`, in
+**Make This the Standard Way of a Family...** (`flow.sanction`, in
 Flow and in the editor's menu) starts from a function: with the caret on or in
 its definition, it asks what the function is the one way to do. A
 family the function calls itself, found by a census, is offered
-first and leads to the same confirmation as Make This the One Way.
+first and leads to the same confirmation as Make This the Standard.
 Words of your own ("check the login") write only a mark tied to the
-definition, of a kind made from the words, and open Assertions on a
+definition, of a kind made from the words, and open Rules on a
 new assertion through that mark for you to finish: none is guessed.
 
 
@@ -3528,19 +3552,19 @@ it is doing and the last census stays shown.
   for that way's chains (`chains`) and shows how each site gets to
   the runtime, each step a link. Nothing of a capability's ways is
   built until it is opened, and an opened one is drawn again alone.
-- **Make This the One Way to <does>** on a way
+- **Make This the Standard to <does>** on a way
   (`flow.capabilities_propose`, nothing written) shows what would be
   written: the TOML for `.drift/flow.toml`, the lock entries the
   requirement needs, how many calls are there today and so accepted
   as debt, which of those are not sure (said apart, as they do not
-  block), and the count by file. **Write and Accept N**
+  block), and the count by file. **Write and Allow N**
   (`flow.capabilities_promote`, accepted under your git `user.name`)
   writes it, says in words what was written, and takes the census
   again. Where the folder is sealed it says the change waits for a
-  seal and offers **Approve**, which signs it as Assertions does.
-- **A held capability** offers **Add a Sanctioned Place** on each of
+  seal and offers **Sign Off**, which signs it as Rules does.
+- **A held capability** offers **Also Allow Here** on each of
   its other ways (the same confirmation, the place added to
-  `only_in`) and **Stop Holding** (`flow.capabilities_demote`), which
+  `only_in`) and **Stop Enforcing** (`flow.capabilities_demote`), which
   asks first and says how much accepted debt the requirement leaves
   behind.
 - **Packages** the folder uses, read after the census
@@ -3604,14 +3628,14 @@ it is doing and the last census stays shown.
   for a confirmation is said as "not confirmed" in a problem's lines
   and in the list of what is broken, with what to run, and never
   blocks.
-- **Make This the Sanctioned Way...** (`flow.point_capability`, in
+- **Make This the Standard Way...** (`flow.point_capability`, in
   the editor's menu) points at the function the caret is in
   (`flow.capability_point`; a census is taken first if the folder
   has none done) and shows what it looks like (its parameters,
   whether it hands a value back, what it reaches) and, first, its
   look-alikes, each going to where it is. Then: **Sanction in <the
-  capability its effects fit>** and **Hold <it> to It...** (the
-  console's Make This the One Way, with what it would write and
+  capability its effects fit>** and **Enforce as the Only Way of <it>...** (the
+  console's Make This the Standard, with what it would write and
   break), where its effects fit one that is not quiet; and always
   **Make a Capability of It**, from words (money rounding: a
   capability `money-rounding` of the folder's own, by
@@ -3619,7 +3643,7 @@ it is doing and the last census stays shown.
   This is how a kind of work with no effect (money arithmetic,
   validation, a feature-flag check) gets a sanctioned way.
 
-Assertions shows a requirement over a capability as its sentence
+Rules shows a requirement over a capability as its sentence
 ("Calls that carry HTTP calls are made only in ...") with how it
 stands and **Show in Capabilities**; it has no form there, since the
 form is for the requirements of paths and calls.

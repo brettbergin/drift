@@ -99,7 +99,7 @@ struct LauncherGateTests {
         #expect(asked.said == "<gate>\n<install>\n<--program>\n</opt/drift-check>\n")
     }
 
-    @Test("Without the app, or with one too old for the gate, nothing runs and the launcher says why")
+    @Test("Without the app, or with one too old for the commit check, nothing runs and the launcher says why")
     func missing() throws {
         let old = try StandIn(status: 0, helper: false)
         let ran = try old.launch(["check"])

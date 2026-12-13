@@ -37,14 +37,14 @@ struct WindowHeaderTests {
         """
     }
 
-    @Test("A tree that breaks nothing new passes; what was broken before or is accepted does not count")
+    @Test("A tree that violates nothing new passes; what was violated before or is allowed does not count")
     func passes() {
         let gate = WindowHeader.gate(Self.ran(0, Self.report(exit: 0, breaks: "[\(Self.broken("existing")), \(Self.broken("accepted"))]")))
         #expect(gate == .passes)
         let light = gate.light
         #expect(light.tone == .good)
         #expect(light.label == "passes")
-        #expect(light.tip == "Every assertion holds: a commit of the working tree would pass the gate")
+        #expect(light.tip == "Every rule holds: a commit of the working tree would pass the commit check")
     }
 
     @Test("What a commit would be refused for is counted and listed, each where it is")
@@ -62,7 +62,7 @@ struct WindowHeaderTests {
         #expect(reasons[0].place == "app/billing/export.py:5")
     }
 
-    @Test("Assertions that are not sealed refuse a commit too, and say how to seal them")
+    @Test("Rules that are not signed off refuse a commit too, and say how to sign them off")
     func unsealed() {
         let seal = """
         {"state": "unsealed", "signer": null, "at": null, "serial": null, "blocks": false,
@@ -70,7 +70,7 @@ struct WindowHeaderTests {
          "since": null, "first_use": false, "pinned": false, "how": "drift gate seal"}
         """
         let gate = WindowHeader.gate(Self.ran(0, Self.report(exit: 0, seal: seal)))
-        #expect(gate == .refused([WindowHeader.Reason(said: "Not sealed: the assertions changed since they were sealed (drift gate seal)", file: ".drift/flow.toml", line: nil, column: nil)]))
+        #expect(gate == .refused([WindowHeader.Reason(said: "Not signed off: the assertions changed since they were sealed (drift gate seal)", file: ".drift/flow.toml", line: nil, column: nil)]))
         #expect(gate.light.label == "1 refused")
         #expect(gate.light.tip == "A commit of the working tree would be refused, for 1 thing: click to see it")
 
@@ -85,7 +85,7 @@ struct WindowHeaderTests {
         report(exit: exit).replacingOccurrences(of: #""truncated": false,"#, with: #""truncated": false, "left_out": \#(leftOut),"#)
     }
 
-    @Test("A file not checked that the sealed rules hold refuses a commit too, with no break")
+    @Test("A file not checked that the signed off rules hold refuses a commit too, with no violation")
     func notChecked() {
         let leftOut = """
         {"of": "folder", "files": 2, "not_checked": 2,
@@ -125,7 +125,7 @@ struct WindowHeaderTests {
         #expect(WindowHeader.gate(Self.ran(0, later)) == .passes)
     }
 
-    @Test("A check cut short that the sealed rules hold refuses a commit too")
+    @Test("A check cut short that the signed off rules hold refuses a commit too")
     func cutShort() {
         let gate = WindowHeader.gate(Self.ran(3, Self.report(exit: 3)))
         #expect(gate == .refused([WindowHeader.Reason(
@@ -143,7 +143,7 @@ struct WindowHeaderTests {
         #expect(WindowHeader.gate(Self.ran(3, "", err: "drift check: no\n")) == .cannotCheck("drift check: no"))
     }
 
-    @Test("A folder that asserts nothing has nothing for the gate to hold")
+    @Test("A folder that has no rules has nothing for the commit check to hold")
     func nothingAsserted() {
         let gate = WindowHeader.gate(Self.ran(0, Self.report(exit: 0, requirements: "")))
         #expect(gate == .nothingAsserted)
@@ -157,14 +157,14 @@ struct WindowHeaderTests {
         #expect(gate == .cannotCheck("drift check: .drift/flow.toml: expected `=`"))
         #expect(gate.light.tone == .warn)
         #expect(gate.light.label == "can't check")
-        #expect(gate.light.tip == "The gate could not check this folder: drift check: .drift/flow.toml: expected `=`")
+        #expect(gate.light.tip == "The commit check could not check this folder: drift check: .drift/flow.toml: expected `=`")
         // What is not its JSON, even with a 0, is not believed.
         #expect(WindowHeader.gate(Self.ran(0, "not json")) == .cannotCheck("not json"))
     }
 
     @Test("While it is checking, and before, the light says so")
     func checking() {
-        #expect(WindowHeader.Gate.checking.light == WindowHeader.Light(tone: .quiet, label: "checking", tip: "The gate is checking the working tree"))
+        #expect(WindowHeader.Gate.checking.light == WindowHeader.Light(tone: .quiet, label: "checking", tip: "The commit check is checking the working tree"))
     }
 
     @Test("The branch, and how far it is from what it follows, by arrows")
@@ -184,7 +184,7 @@ struct WindowHeaderTests {
         #expect(WindowHeader.folders(["drift", "ghostgrid"], front: nil) == "drift +1")
     }
 
-    @Test("The gate is asked of the working tree against HEAD, as JSON")
+    @Test("The commit check is asked of the working tree against HEAD, as JSON")
     func arguments() {
         #expect(WindowHeader.checkArguments(folder: "/r") == ["check", "/r", "--base", "HEAD", "--format", "json"])
     }

@@ -197,7 +197,7 @@ fn the_answer_is_the_status_and_what_checking_again_came_to() {
     assert_eq!(
         answer.said.as_deref(),
         Some(
-            "Checked again now, reading nothing kept: 3f0c2a9b81d4 (2 commits not pushed) breaks nothing new since 77aa11bb22cc."
+            "Checked again now, reading nothing kept: 3f0c2a9b81d4 (2 commits not pushed) violates nothing new since 77aa11bb22cc."
         )
     );
 
@@ -251,7 +251,7 @@ fn the_strip_says_the_ledgers_word_alone_until_an_answer_is_kept() {
     let waiting = strip(&quick, &rechecks);
     assert!(waiting.waiting);
     assert!(!waiting.gate.ok, "nothing holds until it is checked again");
-    assert_eq!(waiting.gate.title, "The gate is installed");
+    assert_eq!(waiting.gate.title, "The commit check is on");
     assert_eq!(waiting.gate.lines.last().map(String::as_str), Some(WAITING));
     // The mark is neither: what is shown with the title is that it waits,
     // and what the ledger says is with the details.

@@ -91,7 +91,7 @@ extension FlowConsoleTab {
         } catch {
             caps.census = nil
             caps.working = nil
-            say("The census could not be taken: \(error)")
+            say("The scan could not be run: \(error)")
             return
         }
         caps.changes += 1
@@ -135,7 +135,7 @@ extension FlowConsoleTab {
         }
         stopCapabilitiesTimer()
         for problem in polled.problems {
-            DriftLog.problem("a census over capabilities has a problem", detail: problem, category: "flow")
+            DriftLog.problem("a scan over capabilities has a problem", detail: problem, category: "flow")
         }
         caps.working = nil
         if polled.done, !polled.cancelled {
@@ -198,14 +198,14 @@ extension FlowConsoleTab {
     }
 
     private func chains(of capability: String, _ way: CapabilitiesConsole.Way) -> WhyFound {
-        guard let id = caps.done else { return .failed("The census is not done") }
+        guard let id = caps.done else { return .failed("The scan is not done") }
         let asked = CapabilitiesConsole.PollArguments(
             capabilities: id, capability: capability, offset: way.page.offset, limit: max(way.page.limit, 1), chains: true
         )
         do {
             let page = try workspace.pollCapabilities(asked)
             guard let found = page.capability(capability)?.way(way.key) else {
-                return .failed("The way is not in the census now: take it again")
+                return .failed("The way is not in the scan now: scan again")
             }
             return .chains(found.chains)
         } catch {
@@ -271,7 +271,7 @@ extension FlowConsoleTab {
         }
         var said = CapabilitiesConsole.lockSaid(answer)
         if !seal.seals {
-            said.heading = said.heading.replacingOccurrences(of: ". It waits for a seal, as any change to .drift does", with: "")
+            said.heading = said.heading.replacingOccurrences(of: ". It waits for sign-off, as any change to .drift does", with: "")
         }
         written(said.heading)
         if !said.lines.isEmpty { tell("What the lock records now", said.lines.joined(separator: "\n")) }
@@ -290,7 +290,7 @@ extension FlowConsoleTab {
         }
         var said = CapabilitiesConsole.recordSaid(answer)
         if !seal.seals {
-            said = said.replacingOccurrences(of: ". It waits for a seal, as any change to .drift does", with: "")
+            said = said.replacingOccurrences(of: ". It waits for sign-off, as any change to .drift does", with: "")
         }
         written(said)
     }
@@ -311,14 +311,14 @@ extension FlowConsoleTab {
     /// word writes it, accepting what breaks it today as debt.
     func chooseWay(_ capability: String, place: String) {
         guard let id = caps.done else {
-            say("The census is not done yet")
+            say("The scan is not done yet")
             return
         }
         let proposal: CapabilitiesConsole.Proposal
         do {
             proposal = try workspace.proposeCapability(census: id, capability: capability, sanctioned: [place])
         } catch {
-            tell("It cannot be made the one way", "\(error)")
+            tell("It cannot be made the standard way", "\(error)")
             return
         }
         guard confirmProposal(proposal.confirm().shown) else { return }
@@ -373,7 +373,7 @@ extension FlowConsoleTab {
         do {
             if let capability {
                 guard let id = caps.done else {
-                    say("The census is not done yet")
+                    say("The scan is not done yet")
                     return
                 }
                 _ = try workspace.claimPackage(census: id, package: one.package, capability: capability)
@@ -400,7 +400,7 @@ extension FlowConsoleTab {
         }
         var said = CapabilitiesConsole.confirmationSaid(answer, confirm: confirm)
         if !seal.seals {
-            said = said.replacingOccurrences(of: ". It waits for a seal, as any change to .drift does", with: "")
+            said = said.replacingOccurrences(of: ". It waits for sign-off, as any change to .drift does", with: "")
         }
         written(said)
     }
@@ -473,7 +473,7 @@ extension FlowConsoleTab {
         var views: [NSView] = []
         let found = caps.found
         let intro = note(found.map {
-            "\($0.said) Choose the one way of a capability, and what is there already is accepted as debt: the gate then refuses only a new way."
+            "\($0.said) Choose the standard way of a capability, and what is there already is allowed as an exception: the commit check then refuses only a new way."
         } ?? "How does this folder do each common thing today: call out over HTTP, read its configuration, run another program? Told by what the code does at the edge of the runtime, not by lists of libraries.")
         register(intro, "caps.said")
         views.append(intro)
@@ -484,7 +484,7 @@ extension FlowConsoleTab {
             views.append(line)
         }
         let working = caps.working
-        let take = button(found == nil ? "Take the Census" : "Take It Again", "caps.take") { [weak self] in self?.takeCapabilities() }
+        let take = button(found == nil ? "Scan" : "Scan Again", "caps.take") { [weak self] in self?.takeCapabilities() }
         take.isEnabled = working == nil
         var parts: [NSView] = [take]
         if let working {
@@ -522,20 +522,20 @@ extension FlowConsoleTab {
         }
         title.isBordered = false
         title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-        if held != nil { title.toolTip = "Held to one way by a requirement" }
+        if held != nil { title.toolTip = "Enforced as the standard by a rule" }
         let counts = smallWrapping("\(capability.counts)\n\(held?.said ?? CapabilitiesConsole.notHeld)", width: contentWidth - 260)
         register(counts, "\(key).counts")
         views.append(row((held.map { [icon($0.broken == 0 ? .good : .attention)] } ?? []) + [title, counts]))
         guard open else { return views }
         views.append(separator())
         if let held {
-            let by = label("Held by \(held.requirement)")
-            let said = smallWrapping("\(held.said)\nAdd a Sanctioned Place on a way below makes it one of the places too.", width: width)
+            let by = label("Enforced by \(held.requirement)")
+            let said = smallWrapping("\(held.said)\nAlso Allow Here on a way below makes it one of the places too.", width: width)
             register(said, "\(key).held")
-            views.append(row2(by, said, button("Stop Holding", "\(key).stop") { [weak self] in self?.stopHolding(capability) }))
+            views.append(row2(by, said, button("Stop Enforcing", "\(key).stop") { [weak self] in self?.stopHolding(capability) }))
         }
         if !capability.sanctionedMissing.isEmpty {
-            views.append(smallWrapping("Sanctioned, and no way today: \(capability.sanctionedMissing.joined(separator: ", "))", width: width))
+            views.append(smallWrapping("Standard, and no way today: \(capability.sanctionedMissing.joined(separator: ", "))", width: width))
         }
         if let shape = CapabilitiesConsole.shapeSaid(capability) {
             views.append(smallWrapping(shape, width: width))
@@ -610,7 +610,7 @@ extension FlowConsoleTab {
                 guard let at = pick?.indexOfSelectedItem, one.could.indices.contains(at) else { return }
                 self?.decidePackage(one, capability: one.could[at].capability)
             }
-            claim.toolTip = "Write it among the capability's packages in .drift/flow.toml: its calls carry the capability, and a requirement holds them"
+            claim.toolTip = "Write it among the capability's packages in .drift/flow.toml: its calls carry the capability, and a rule holds them"
             claim.isEnabled = !one.could.isEmpty
             let dismiss = button("Dismiss", "\(key).dismiss") { [weak self] in self?.decidePackage(one, capability: nil) }
             dismiss.toolTip = "Not any of these capabilities': never suggested for them again"
@@ -647,7 +647,7 @@ extension FlowConsoleTab {
             let all = button("Confirm All", "\(key).confirm") { [weak self] in
                 self?.confirmPackage(one.package, language: one.language, effects: one.effects.map(\.effect), confirm: true)
             }
-            all.toolTip = "Vouch in .drift/effects.lock that \(one.package) reaches \(one.effects.map(\.effect).joined(separator: ", ")): calls of it that do block from then on where they break a requirement. It waits for a seal like any change to .drift."
+            all.toolTip = "Vouch in .drift/effects.lock that \(one.package) reaches \(one.effects.map(\.effect).joined(separator: ", ")): calls of it that do block from then on where they violate a rule. It waits for sign-off like any change to .drift."
             all.isEnabled = one.canConfirm
             views.append(row([column(lines), all]))
             for (index, effect) in one.effects.enumerated() {
@@ -674,7 +674,7 @@ extension FlowConsoleTab {
     private func wayViews(
         _ capability: CapabilitiesConsole.Capability, _ way: CapabilitiesConsole.Way, held: Bool, key: String, width: CGFloat
     ) -> [NSView] {
-        let name = way.sanctioned ? "\(way.name)  (sanctioned)" : way.name
+        let name = way.sanctioned ? "\(way.name)  (standard)" : way.name
         let go = ClickLabel(Assertions.soft(name), wraps: true, width: width) { [weak self] in
             if let at = way.jump { self?.onGo(way.file, Int(at.line)) }
         }
@@ -700,7 +700,7 @@ extension FlowConsoleTab {
             button(found == nil ? "Why" : "Hide Why", "\(key).why") { [weak self] in self?.toggleWhy(capability.name, way) },
         ]
         if !way.sanctioned, !way.pointed {
-            let title = held ? "Add a Sanctioned Place" : "Make This the One Way to \(capability.does)"
+            let title = held ? "Also Allow Here" : "Make This the Standard Way to \(capability.does)"
             actions.append(button(title, "\(key).choose") { [weak self] in self?.chooseWay(capability.name, place: way.place) })
         }
         var views: [NSView] = [row([column(lines), column(actions)])]
@@ -750,7 +750,7 @@ extension FlowConsoleTab {
             caps.quietShown.toggle()
             rebuild(keepScroll: true)
         }
-        let text = note("\(names). What a program does everywhere by its nature: counted like the rest, and seldom what to hold to one way.")
+        let text = note("\(names). What a program does everywhere by its nature: counted like the rest, and seldom what to standardize.")
         register(text, "caps.quiet.said")
         return [row([heading("Everywhere by Nature", size: 14), toggle]), text]
     }
@@ -763,7 +763,7 @@ extension FlowConsoleTab {
         var views: [NSView] = []
         let record = button("Record in the Lock", "caps.packages.record") { [weak self] in self?.recordLock() }
         record.isEnabled = !packages.working && preview?.differs == true
-        record.toolTip = "Write .drift/effects.lock: what each package the folder calls does, the same on every machine. It waits for a seal like any change to .drift."
+        record.toolTip = "Write .drift/effects.lock: what each package the folder calls does, the same on every machine. It waits for sign-off like any change to .drift."
         views.append(row([heading("Packages", size: 14), record]))
         let said = note(packages.said)
         register(said, "caps.packages.said")
@@ -793,7 +793,7 @@ extension FlowConsoleTab {
                 let confirm = button("Confirm", "caps.package.\(index).confirm") { [weak self] in
                     self?.confirmPackage(one.name, language: one.language, confirm: true)
                 }
-                confirm.toolTip = "Vouch in .drift/effects.lock that \(one.name) reaches \(one.unconfirmed.joined(separator: ", ")): calls of it that do block from then on where they break a requirement. It waits for a seal like any change to .drift."
+                confirm.toolTip = "Vouch in .drift/effects.lock that \(one.name) reaches \(one.unconfirmed.joined(separator: ", ")): calls of it that do block from then on where they violate a rule. It waits for sign-off like any change to .drift."
                 parts.append(confirm)
             }
             if one.canUnconfirm {
@@ -822,7 +822,7 @@ extension FlowConsoleTab {
                 go.toolTip = "Go to where the manifest lists it"
                 register(go, key)
                 let record = button("Record as None", "\(key).none") { [weak self] in self?.recordNone(one) }
-                record.toolTip = "Record in .drift/effects.lock that \(one.name) reaches nothing: a person's word, for a package drift cannot read. It waits for a seal like any change to .drift."
+                record.toolTip = "Record in .drift/effects.lock that \(one.name) reaches nothing: a person's word, for a package drift cannot read. It waits for sign-off like any change to .drift."
                 views.append(row([column([go, smallWrapping(one.detail)]), record]))
             }
             if packages.notRecorded.count > 50 {
@@ -845,19 +845,19 @@ extension FlowConsoleTab {
 
     static func approveAlert(_ said: String) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Written: It Waits for a Seal"
-        let before = said.components(separatedBy: ". It waits for a seal").first ?? said
-        alert.informativeText = "\(before).\n\nThe folder's assertions are sealed, so the change counts at a commit only once an owner approves it. Approve signs it now with your key."
-        alert.addButton(withTitle: "Approve")
+        alert.messageText = "Written: It Waits for Sign-Off"
+        let before = said.components(separatedBy: ". It waits for sign-off").first ?? said
+        alert.informativeText = "\(before).\n\nThe folder's rules are signed off, so the change counts at a commit only once an owner signs it off. Sign Off signs it now with your key."
+        alert.addButton(withTitle: "Sign Off")
         alert.addButton(withTitle: "Later")
         return alert.runModal() == .alertFirstButtonReturn
     }
 
     static func stopHoldingAlert(_ called: String) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Stop Holding \(called)?"
-        alert.informativeText = "The requirement over it is taken out of .drift/flow.toml: another way is no longer refused. The capability and its sanctioned ways stay. What was accepted as its debt stays in .drift/accepted.toml, orphaned, to take out."
-        alert.addButton(withTitle: "Stop Holding").hasDestructiveAction = true
+        alert.messageText = "Stop Enforcing \(called)?"
+        alert.informativeText = "The rule over it is taken out of .drift/flow.toml: another way is no longer refused. The capability and its standard ways stay. What was allowed as its exceptions stays in .drift/accepted.toml, orphaned, to take out."
+        alert.addButton(withTitle: "Stop Enforcing").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
     }

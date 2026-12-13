@@ -216,7 +216,7 @@ public enum ArchRules {
     public static func summary(of progress: Progress) -> String? {
         let broken = progress.requirements.filter { $0.broken > 0 }
         guard let first = broken.first else { return nil }
-        let count = broken.count == 1 ? "1 assertion broken" : "\(broken.count) assertions broken"
+        let count = broken.count == 1 ? "1 rule violated" : "\(broken.count) rules violated"
         return "\(count): \(first.name)"
     }
 
@@ -237,9 +237,9 @@ public enum ArchRules {
         let all = progress.requirements.count
         var said: String
         if broken.isEmpty {
-            said = all == 1 ? "The 1 assertion holds: nothing breaks it." : "All \(all) assertions hold: nothing breaks one."
+            said = all == 1 ? "The 1 rule holds: nothing violates it." : "All \(all) rules hold: nothing violates one."
         } else {
-            said = "\(broken.count) of \(all) \(all == 1 ? "assertion is" : "assertions are") broken, in \(places) \(places == 1 ? "place" : "places")."
+            said = "\(broken.count) of \(all) \(all == 1 ? "rule is" : "rules are") violated, in \(places) \(places == 1 ? "place" : "places")."
         }
         if waiting { said += " Counted before the changes that wait for Apply." }
         return said
@@ -252,8 +252,8 @@ public enum ArchRules {
         guard let found = progress?.requirements.first(where: { $0.name == name }) else { return "" }
         switch found.broken {
         case 0: return "holds"
-        case 1: return "1 \(found.breaks(many: false)) breaks it"
-        default: return "\(found.broken) \(found.breaks(many: true)) break it"
+        case 1: return "1 \(found.breaks(many: false)) violates it"
+        default: return "\(found.broken) \(found.breaks(many: true)) violate it"
         }
     }
 
@@ -278,9 +278,9 @@ public enum ArchRules {
         let new = newlyBroken(progress, before: before)
         if let first = new.first {
             let more = new.count == 1 ? "" : " (and \(new.count - 1) more)"
-            return "Breaks \(first.requirement): \(first.file):\(first.at.line + 1)\(more)"
+            return "Violates \(first.requirement): \(first.file):\(first.at.line + 1)\(more)"
         }
-        return blocks(before) && !blocks(progress) ? "No assertion is broken now" : nil
+        return blocks(before) && !blocks(progress) ? "No rule is violated now" : nil
     }
 
     /// A row of the list of what is broken.

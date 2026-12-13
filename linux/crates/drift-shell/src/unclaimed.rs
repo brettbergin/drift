@@ -254,10 +254,10 @@ pub fn dismiss_edits(unclaimed: &Unclaimed) -> Vec<Value> {
 #[must_use]
 pub fn decided_said(claimed: Option<&str>, package: &str) -> String {
     match claimed {
-        Some(capability) => format!(
-            "{package} is claimed for {capability}: its calls carry it now. Taking the census again"
-        ),
-        None => format!("{package} is not suggested again. Taking the census again"),
+        Some(capability) => {
+            format!("{package} is claimed for {capability}: its calls carry it now. Scanning again")
+        }
+        None => format!("{package} is not suggested again. Scanning again"),
     }
 }
 
@@ -337,11 +337,11 @@ mod tests {
         );
         assert_eq!(
             decided_said(Some("database"), "pg"),
-            "pg is claimed for database: its calls carry it now. Taking the census again"
+            "pg is claimed for database: its calls carry it now. Scanning again"
         );
         assert_eq!(
             decided_said(None, "pg"),
-            "pg is not suggested again. Taking the census again"
+            "pg is not suggested again. Scanning again"
         );
     }
 

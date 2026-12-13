@@ -72,7 +72,7 @@ extension Assertions {
     /// again after it. `owners` is whether the run wrote the owners file.
     public static func sealed(_ ran: Ran, starting: Bool, after: Seal, owners: Bool) -> Sealed {
         guard ran.exit == 0 else {
-            return .failed(heading: starting ? "Sealing was not started" : "Not sealed", body: sealFailed(ran.why, starting: starting))
+            return .failed(heading: starting ? "Signing off was not started" : "Not signed off", body: sealFailed(ran.why, starting: starting))
         }
         let warning = ran.err.split(separator: "\n").first { $0.hasPrefix("drift gate seal: warning:") }
             .map { $0.dropFirst("drift gate seal: warning:".count).trimmingCharacters(in: .whitespaces) }
@@ -85,10 +85,10 @@ extension Assertions {
             serial = status.serial.map(String.init) ?? serial
         }
         if ran.out.hasPrefix("drift gate seal: already sealed") {
-            return .done(said: "Already sealed by \(signer) (\(at)): nothing changed since", warning: nil)
+            return .done(said: "Already signed off by \(signer) (\(at)): nothing changed since", warning: nil)
         }
         return .done(
-            said: "Sealed by \(signer) (number \(serial)). Commit .drift/seal\(owners ? " and .drift/owners" : "") with the change it seals",
+            said: "Signed off by \(signer) (number \(serial)). Commit .drift/seal\(owners ? " and .drift/owners" : "") with the change it signs off",
             warning: warning
         )
     }
@@ -100,8 +100,8 @@ extension Assertions {
         let failing = status.unchecked.compactMap { commit in
             commit.said.map { "Commit \(commit.commit.prefix(12))  \(commit.subject)\n\($0)" }
         }
-        if failing.isEmpty { return ("Every commit that went round the gate passes, and is entered", []) }
-        return ("\(failing.count) of the commits that went round the gate do not pass", failing)
+        if failing.isEmpty { return ("Every commit that went around the commit check passes, and is entered", []) }
+        return ("\(failing.count) of the commits that went around the commit check do not pass", failing)
     }
 
     /// Runs the gate's program in folders: what blocks, to be called off

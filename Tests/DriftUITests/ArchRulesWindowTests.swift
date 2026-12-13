@@ -49,7 +49,7 @@ struct ArchRulesWindowTests {
         ((try? controller.servers.diagnostics(of: controller.editorDocument)) ?? []).map(\.message)
     }
 
-    @Test("A folder's rules are checked when it is opened, and what breaks one is a problem where the path's sink is")
+    @Test("A folder's rules are checked when it is opened, and what violates one is a problem where the path's sink is")
     func opened() throws {
         let (controller, _) = try window()
         try settle(controller)
@@ -87,7 +87,7 @@ struct ArchRulesWindowTests {
         #expect(controller.archCheck == nil)
     }
 
-    @Test("The Flow Console is answered from the window on the folder: how each requirement stands, and a check when it changes them")
+    @Test("The Flow Console is answered from the window on the folder: how each rule stands, and a check when it changes them")
     func forConsole() throws {
         let (controller, folder) = try window()
         var checks = 0
@@ -101,8 +101,8 @@ struct ArchRulesWindowTests {
         let console = try #require(controller.openFlowConsole(at: .requirements))
         #expect(console.section == .requirements)
         #expect((console.control("requirement.0.sentence") as? NSTextField)?.stringValue == "Paths from request to sql pass auth")
-        #expect((console.control("requirement.0.standing") as? NSTextField)?.stringValue == "1 broken")
-        #expect(FlowConsole.count(of: .requirements, in: try #require(console.config), broken: 1) == "1 · 1 broken")
+        #expect((console.control("requirement.0.standing") as? NSTextField)?.stringValue == "1 violated")
+        #expect(FlowConsole.count(of: .requirements, in: try #require(console.config), broken: 1) == "1 · 1 violated")
         // Its breaking path is listed, and goes to the sink.
         let path = try #require(console.control("requirement.0.break.0") as? ClickLabel)
         #expect(path.stringValue.replacingOccurrences(of: String(Assertions.softBreak), with: "").contains("store/db.py:2"))
@@ -131,7 +131,7 @@ struct ArchRulesWindowTests {
         #expect(console.config?.requirements == [])
     }
 
-    @Test("Mark as a Check... and Check Assertions are on only with a folder")
+    @Test("Mark as a Check... and Check Rules are on only with a folder")
     func validation() throws {
         let (controller, _) = try window()
         for action in [#selector(EditorWindowController.checkArchitectureRules(_:)), #selector(EditorWindowController.markAsArchitectureCheck(_:))] {

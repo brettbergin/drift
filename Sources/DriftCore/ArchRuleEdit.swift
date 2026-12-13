@@ -251,16 +251,16 @@ public enum ArchRuleEdit {
         for requirement in requirements(in: text) {
             let name = requirement.name.trimmingCharacters(in: .whitespaces)
             if name.isEmpty {
-                problems.append("A requirement has no name.")
+                problems.append("A rule has no name.")
                 continue
             }
             if seen.contains(name) {
-                problems.append("Two requirements are called \"\(name)\".")
+                problems.append("Two rules are called \"\(name)\".")
             }
             seen.append(name)
-            if requirement.from.isEmpty { problems.append("The requirement \"\(name)\" does not say where from.") }
-            if requirement.to.isEmpty { problems.append("The requirement \"\(name)\" does not say where to.") }
-            if requirement.through == "" { problems.append("The requirement \"\(name)\" passes a mark with no name.") }
+            if requirement.from.isEmpty { problems.append("The rule \"\(name)\" does not say where from.") }
+            if requirement.to.isEmpty { problems.append("The rule \"\(name)\" does not say where to.") }
+            if requirement.through == "" { problems.append("The rule \"\(name)\" passes a mark with no name.") }
         }
         return problems
     }

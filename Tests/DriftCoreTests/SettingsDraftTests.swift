@@ -211,7 +211,7 @@ struct SettingsDraftTests {
     private let login = ArchRuleEdit.Mark(name: "Login check", kind: "auth", symbols: ["require_login"])
     private let checked = ArchRuleEdit.Requirement(name: "Logins are checked", from: "request", to: "sql", through: "auth")
 
-    @Test("A folder's marks and requirements wait in the draft as its values do, and are written with them on Apply")
+    @Test("A folder's marks and rules wait in the draft as its values do, and are written with them on Apply")
     func rules() throws {
         let store = try scratch()
         defer { remove(store) }

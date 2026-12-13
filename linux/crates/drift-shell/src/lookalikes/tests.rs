@@ -59,7 +59,7 @@ fn a_capabilitys_lookalikes_are_suggestions_apart_from_its_ways() {
     let shown = looks_like(capability).unwrap();
     assert_eq!(
         shown.heading,
-        "Looks like the sanctioned way: 2 functions and 3 more"
+        "Looks like the standard way: 2 functions and 3 more"
     );
     assert!(
         shown.note.contains("never counted, never blocking"),
@@ -92,7 +92,7 @@ fn a_capabilitys_lookalikes_are_suggestions_apart_from_its_ways() {
     );
     assert_eq!(
         decided_said(false, "to_cents", "Money rounding"),
-        "to_cents is not suggested for Money rounding again. Taking the census again"
+        "to_cents is not suggested for Money rounding again. Scanning again"
     );
 }
 
@@ -145,7 +145,7 @@ fn pointing_at_a_function_with_no_effect_offers_a_capability_of_its_own() {
         false,
     );
     let offer = point.offer();
-    assert_eq!(offer.heading, "Make round_money the Sanctioned Way");
+    assert_eq!(offer.heading, "Make round_money the Standard Way");
     assert_eq!(
         offer.looks,
         "round_money(amount, places)  \u{b7}  hands a value back  \u{b7}  reaches no effect"
@@ -220,11 +220,11 @@ fn what_defining_did_is_said_in_words() {
         defined_said(&json!({"did": "defined", "capability": "money-rounding",
                              "place": "app/money.py::round_money", "fingerprint": "f1-0123456789ab",
                              "written": true, "waits_for_seal": true})),
-        "app/money.py::round_money is the sanctioned way of money-rounding, a capability of the folder's own, by its fingerprint f1-0123456789ab. Nothing is held yet: Make This the One Way in Capabilities holds it. It waits for a seal"
+        "app/money.py::round_money is the standard way of money-rounding, a capability of the folder's own, by its fingerprint f1-0123456789ab. Nothing is enforced yet: Make This the Standard in Capabilities enforces it. It waits for sign-off"
     );
     assert_eq!(
         defined_said(&json!({"did": "sanctioned", "capability": "http",
                              "place": "app/net/client.py::request", "written": false})),
-        "app/net/client.py::request is the sanctioned way of http. It was so already. Nothing is held yet: Make This the One Way in Capabilities holds it"
+        "app/net/client.py::request is the standard way of http. It was so already. Nothing is enforced yet: Make This the Standard in Capabilities enforces it"
     );
 }

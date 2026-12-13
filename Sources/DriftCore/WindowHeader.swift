@@ -131,7 +131,7 @@ public enum WindowHeader {
         // Assertions that are not sealed refuse a commit (docs/gate.md,
         // The seal), though not a check of the working tree.
         if let seal = report.seal, seal.state != "sealed", seal.state != "none" {
-            var said = "Not sealed"
+            var said = "Not signed off"
             if let why = seal.why, !why.isEmpty { said += ": \(why)" }
             if let how = seal.how, !how.isEmpty { said += " (\(how))" }
             reasons.append(Reason(said: said, file: seal.files?.first ?? ".drift/seal", line: nil, column: nil))
@@ -181,13 +181,13 @@ extension WindowHeader.Gate {
     public var light: WindowHeader.Light {
         switch self {
         case .unknown:
-            WindowHeader.Light(tone: .quiet, label: "", tip: "The gate holds a folder in a git repository")
+            WindowHeader.Light(tone: .quiet, label: "", tip: "The commit check needs a folder in a git repository")
         case .checking:
-            WindowHeader.Light(tone: .quiet, label: "checking", tip: "The gate is checking the working tree")
+            WindowHeader.Light(tone: .quiet, label: "checking", tip: "The commit check is checking the working tree")
         case .nothingAsserted:
-            WindowHeader.Light(tone: .quiet, label: "no rules", tip: "This folder asserts nothing, so the gate holds nothing (.drift/flow.toml)")
+            WindowHeader.Light(tone: .quiet, label: "no rules", tip: "This folder has no rules, so the commit check has nothing to check (.drift/flow.toml)")
         case .passes:
-            WindowHeader.Light(tone: .good, label: "passes", tip: "Every assertion holds: a commit of the working tree would pass the gate")
+            WindowHeader.Light(tone: .good, label: "passes", tip: "Every rule holds: a commit of the working tree would pass the commit check")
         case let .refused(reasons):
             WindowHeader.Light(
                 tone: .bad,
@@ -197,7 +197,7 @@ extension WindowHeader.Gate {
                     : "A commit of the working tree would be refused, for \(reasons.count) things: click to see them"
             )
         case let .cannotCheck(why):
-            WindowHeader.Light(tone: .warn, label: "can't check", tip: "The gate could not check this folder: \(why)")
+            WindowHeader.Light(tone: .warn, label: "can't check", tip: "The commit check could not check this folder: \(why)")
         }
     }
 

@@ -315,7 +315,7 @@ impl Header {
         });
         again.set_sensitive(root.is_some());
         list.append(&again);
-        let status = flat("Gate Status");
+        let status = flat("Commit Check Status");
         status.set_action_name(Some(&format!(
             "win.{}",
             commands::action_name("flow.gate_status")

@@ -174,7 +174,7 @@ as the engine finds them (docs/flow.md, Architecture rules):
 - **A write** (a requirement with no `from`): a call of the sink
   handed what did not pass the mark. It has no source; the way to it
   starts where what it is handed is from (a step of kind `origin`).
-- **A call made where it may not be** (Only Here: `calls`,
+- **A call made where it may not be** (Only Allowed Here: `calls`,
   `only_in`). It is one place, not a path: the report says what is
   called, which calls the requirement is about, and every place they
   are allowed.
@@ -860,7 +860,7 @@ Commit it with the change it seals.
   engine.
 - Without `--yes` it asks at the terminal, and where there is none it
   signs nothing (exit 2). `--yes` signs without asking; an editor's
-  Approve button, having shown the same lines, gives it.
+  Sign Off button, having shown the same lines, gives it.
 - Exit status: 0 sealed; 1 the person said no; 2 it could not be done.
 
 **The question is not the control. The key is.** Any program can give
@@ -903,7 +903,7 @@ whoever made it: `fingerprint`, then what it has of `requirement`,
 `by`, `at`, `why`, `where`, in that order, after what the file holds.
 `drift_flow::accepted::remove` takes an entry out the same way, with
 the comment lines straight over it and nothing else: the Flow
-Console's Remove (docs/flow.md, "Assertions").
+Console's Remove (docs/flow.md, "Rules").
 The engine reads the file as the gate does: `arch.poll` says an
 accepted break with `accepted: true`, counts it as `accepted` and not
 as `broken`, and does not underline it.
@@ -1618,7 +1618,7 @@ drift gate check-unchecked [PATH] [--json]
   the launcher (`~/.local/bin/drift`), which stays put when drift
   updates itself or is installed again and runs the `drift-check` of
   the app that is there then.
-- **Install in the Flow Console on the Mac** (Assertions, docs/flow.md)
+- **Turn On Commit Check in the Flow Console on the Mac** (Rules, docs/flow.md)
   names, so that the hooks outlive an update, in this order: the
   launcher at `~/.local/bin/drift` if it is there; else a `drift` on
   the search path (or in `/opt/homebrew/bin`, `/usr/local/bin`) that
@@ -2108,7 +2108,7 @@ drift gate install
   the sandbox has, and git outside would refuse every commit. `drift
   gate install` says so there and writes nothing, unless `--program
   FILE` names a `drift-check` outside the sandbox; the Flow Console's
-  Install says the same and writes nothing.
+  Turn On Commit Check says the same and writes nothing.
 
 `make linux-gate-check` (part of `make linux-check`) holds this: from
 an install in a scratch prefix it types `drift check --version`,

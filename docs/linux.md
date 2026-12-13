@@ -733,7 +733,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
     rules checked are the folder in front's, checked again whenever a
     file of another folder comes in front (what the last folder broke is
     let go, and what this one breaks said as new), as the Mac's
-    `noteFolderInFront` does. **Check Assertions** lists
+    `noteFolderInFront` does. **Check Rules** lists
     what breaks one; choosing one goes to its sink. **Mark as a
     Check...**, **Mark as a Source** and **Mark as a Sink** write the
     folder's rules through `flow.mark`; **Mark Path Reviewed, Fine...**,
@@ -913,7 +913,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
   `drift-shell::flow_console`), the Mac's twin. Flow > Flow Console
   (Ctrl+Alt+Shift+C: the Mac's Cmd+Opt+Shift+F is Format Document's
   here) opens a tab of the window's folder, one to a window, with
-  Overview, Sources & Sinks, Assertions, Reviews and Look down its
+  Overview, Sources & Sinks, Rules, Reviews and Look down its
   side. It reads `flow.config` and writes only through
   `flow.config_edit`, with the version it read, so a change made by
   hand meanwhile is never written over; it watches `.drift` and draws
@@ -921,7 +921,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
   language, switched on or off, with how many paths of the last look
   it starts or ends; a pack's rule copied into the folder to override
   it; the folder's own changed, taken out, added, and tried first
-  (`flow.config_try`). Assertions: see below. Reviews with those the
+  (`flow.config_try`). Rules: see below. Reviews with those the
   last look did not find. Look: the `[look]` bounds and test files.
   The tab is not kept in the session.
   Settings > Flow has `flow.auto_look` and `flow.group_by`, as on the
@@ -931,18 +931,19 @@ Each is usable on its own; screenshots go in the PR that lands it.
   out. A sink's form has the argument it judges and whether it builds;
   Look has "Ask language servers where calls go" (`[look] servers`).
 
-- Assertions in the Flow Console (A7 of docs/assertions.md): done on
+- Rules in the Flow Console (A7 of docs/assertions.md): done on
   Linux, ahead of the Mac, which still says Requirements
   (`drift-gtk/src/flow/console/assertions.rs` and `flow/adopt.rs`; the
   model, with every word shown, in `drift-shell::assertions`; what it
-  does is in docs/flow.md, "Assertions"). At its top, how things
+  does is in docs/flow.md, "Rules"). At its top, how things
   stand, a row each: the gate, the seal, and the assertions all
-  together, with Install, Uninstall, Check Them Now, Start Sealing
-  and Approve. Under that, three parts, one shown at a time:
-  Assertions, every kind as a sentence with how it stands and its
+  together, with Turn On Commit Check, Turn Off Commit Check, Check Them Now, Start Signing Off
+  and Sign Off. Under that, three parts, one shown at a time:
+  Rules, every kind as a sentence with how it stands and its
   breaks broken, not sure and accepted, and a form for each kind;
-  Accepted Breaks; and Find the Ways, the census, with Make This the
-  One Way. Two commands: Gate Status (`flow.gate_status`) and Make
+  Allowed Exceptions; and Standardize, the census, with Make This the
+  Standard (a family whose way is chosen says which, and offers Choose
+  Again in its place: `assertions::chosen`). Two commands: Commit Check Status (`flow.gate_status`) and Make
   This the Sanctioned Way of a Family... (`flow.sanction`, in the
   editor's menu too).
   - The top says one sentence for each row (`GateStrip::summary`,
@@ -952,9 +953,9 @@ Each is usable on its own; screenshots go in the PR that lands it.
     something (`notices`: dependencies to record, packages to
     confirm, a check of what is not pushed that does not pass) is
     always said, and so is each commit that went round the gate. One
-    button is the marked one: Approve, else Install or Put It Back in
+    button is the marked one: Sign Off, else Turn On Commit Check or Put It Back in
     Place, else Check Them Now. Overview has the same three rows at
-    its top, to read, each going to Assertions.
+    its top, to read, each going to Rules.
   - The parts are tabs that say how many each lists
     (`assertions::Pane`); only the chosen one is built, and it stays
     the chosen one. The form for a new assertion is there once Add an
@@ -964,10 +965,10 @@ Each is usable on its own; screenshots go in the PR that lands it.
     is changed, what is wrong is said as it was. An assertion's row
     is open at first only when it is broken, not sure, or can never
     be broken (`assertions::opens_at_first`). With no assertion the
-    part says so, with Find the Ways and Add an Assertion. Opening
-    the form, from Make This the Sanctioned Way too, and writing a
-    way as the one way show Assertions; taking back an accepted
-    break stays on Accepted Breaks.
+    part says so, with Standardize and Add a Rule. Opening
+    the form, from Make This the Standard Way too, and writing a
+    way as the one way show Rules; taking back an accepted
+    break stays on Allowed Exceptions.
   - The strip's gate is asked twice, and never on the thread that
     draws: by its hooks and ledger, which is quick, then with what is
     not pushed checked again (`drift_gate::status::rechecked`, as
@@ -980,7 +981,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
     (`drift-shell::gate_recheck`, with its tests). Not done: a change
     of branch or a new commit does not by itself ask again; the strip
     is asked when the console opens, when `.drift` changes, and after
-    Install, Uninstall, Check Them Now and Approve.
+    Turn On Commit Check, Turn Off Commit Check, Check Them Now and Sign Off.
   - It answers at once on a large folder (B1, measured on GitLab's
     `app/` and `lib/`, 15,031 files read, 820 ways in 9 families, a
     release build under Xvfb at 2560x1440, scale 2). Before, each
@@ -1001,9 +1002,9 @@ Each is usable on its own; screenshots go in the PR that lands it.
     `.drift` are read once (`Console::read_soon`), and one change is
     checked once (`assertions::Rechecks`). After: the census is drawn
     8.7 s after the click (`drift gate init --json`: 7.0 to 7.7 s),
-    the new assertion's row 0.3 s after Write and Accept (its check
+    the new assertion's row 0.3 s after Write and Allow (its check
     done at 8.7 s, off the window's thread; `drift check`: 6.8 s),
-    the seal's row 0.6 s after Start Sealing, the gate's 0.5 s after
+    the seal's row 0.6 s after Start Signing Off, the gate's 0.5 s after
     Install, and the main loop is never held longer than 0.25 s.
   - The gate is linked, not run: `drift-gtk` depends on `drift-gate`
     and `drift-flow` and calls `status::of`, `status::check_unchecked`,
@@ -1012,10 +1013,10 @@ Each is usable on its own; screenshots go in the PR that lands it.
     `drift_flow::accepted`, each off the main thread. Nothing of the
     gate's text is parsed. Accepting a break and taking one back go
     through the engine (`flow.accept`, `flow.unaccept`).
-  - Install needs the program the hooks run, `drift-check`: the one
+  - Turn On Commit Check needs the program the hooks run, `drift-check`: the one
     beside `drift`, then one on `PATH`, then a checkout's
-    `engine/target/release` or `debug`. With none, Install says so
-    and how to build it. In a Flatpak Install is refused in the words
+    `engine/target/release` or `debug`. With none, Turn On Commit Check says so
+    and how to build it. In a Flatpak Turn On Commit Check is refused in the words
     `drift gate install` uses there (docs/gate.md, On Linux): the
     hooks would name a path only the sandbox has.
   - Signing has no terminal. `seal_folder` runs ssh-keygen with
@@ -1034,8 +1035,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
   "Capabilities" under The Flow Console). The census ranked, the quiet
   ones folded; a capability's ways grouped by what they go through,
   ten at first and fifty more at a time from the engine, each with
-  Why; Make This the One Way, Add a Sanctioned Place and Stop
-  Holding, and Approve where the change waits for a seal; the
+  Why; Make This the Standard, Also Allow Here and Stop
+  Holding, and Sign Off where the change waits for a seal; the
   folder's packages with the unrecorded, unknown and stale, and
   Record in the Lock; Not Recorded, what the manifests list that the
   lock does not, each with Record as None
@@ -1051,7 +1052,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
   each with where it is, how alike and what they share, and Confirm
   (`confirm` of `flow.config_edit`) and Dismiss (`dismiss`), after
   which the census is taken again; a suggestion is never counted.
-  Make This the Sanctioned Way... (`flow.point_capability`, in the
+  Make This the Standard Way... (`flow.point_capability`, in the
   editor's menu) points at the function the caret is in
   (`flow.capability_point`, taking a census first if there is none),
   shows what it looks like and its look-alikes first, then makes it
@@ -1068,7 +1069,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
     both). The census itself is the engine's, about two minutes in
     that debug build.
   - flow.config says `capability` and `no_unrecorded` of a
-    requirement over a capability, so that Assertions does not take
+    requirement over a capability, so that Rules does not take
     it for one of calls and write it back without them.
 
 ## Parity gaps (audit of 2026-12-08)

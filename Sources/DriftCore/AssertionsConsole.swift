@@ -186,9 +186,9 @@ public extension Assertions {
     /// What is said on Assertions while a check is under way.
     static func checkingSaid(_ progress: ArchRules.Progress?) -> String {
         if let progress, progress.files > 0, !progress.done {
-            return "Checking the assertions: \(progress.read) of \(progress.files) files read..."
+            return "Checking the rules: \(progress.read) of \(progress.files) files read..."
         }
-        return "Checking the assertions..."
+        return "Checking the rules..."
     }
 
     // MARK: The page: how things stand at its top, and its parts
@@ -223,11 +223,11 @@ public extension Assertions {
         let all = requirements.count
         guard all > 0 else {
             return Stand(
-                tone: .info, title: "Nothing is asserted yet",
-                detail: "Find the ways this folder does each thing today and choose one, or add an assertion of your own."
+                tone: .info, title: "No rules yet",
+                detail: "Find the ways this folder does each thing today and choose one, or add a rule of your own."
             )
         }
-        let named = count(all, "assertion", "assertions")
+        let named = count(all, "rule", "rules")
         guard checked != nil else { return Stand(tone: .unknown, title: "\(named), not checked yet") }
         let stands = requirements.map { standing($0, checked: checked) }
         let broken = stands.reduce(0) { $0 + $1.broken }
@@ -236,15 +236,15 @@ public extension Assertions {
         if broken > 0 {
             let which = stands.count { $0.broken > 0 }
             return Stand(
-                tone: .attention, title: "\(which) of \(named) broken, in \(count(broken, "place", "places"))",
-                detail: "The gate refuses a commit that adds a break. Fix each, or accept it as debt with a reason."
+                tone: .attention, title: "\(which) of \(named) violated, in \(count(broken, "place", "places"))",
+                detail: "The commit check refuses a commit that adds a violation. Fix each, or allow it as an exception with a reason."
             )
         }
         var details: [String] = []
-        if accepted > 0 { details.append("\(count(accepted, "accepted break", "accepted breaks")) to pay down") }
+        if accepted > 0 { details.append("\(count(accepted, "allowed exception", "allowed exceptions")) to fix over time") }
         if unsure > 0 { details.append("\(unsure) not sure, which never \(unsure == 1 ? "blocks" : "block")") }
         return Stand(
-            tone: .good, title: all == 1 ? "The assertion holds" : "All \(all) assertions hold",
+            tone: .good, title: all == 1 ? "The rule holds" : "All \(all) rules hold",
             detail: details.isEmpty ? nil : details.joined(separator: dot)
         )
     }
@@ -260,9 +260,9 @@ public extension Assertions {
 
         public var title: String {
             switch self {
-            case .assertions: "Assertions"
-            case .accepted: "Accepted Breaks"
-            case .ways: "Find the Ways"
+            case .assertions: "Rules"
+            case .accepted: "Allowed Exceptions"
+            case .ways: "Standardize"
             }
         }
 
@@ -283,7 +283,7 @@ public extension Assertions {
     /// `breaks` listed under it: "2 breaks", or "More" where there is
     /// only what it says where it is broken.
     static func underSaid(_ breaks: Int) -> String {
-        breaks == 0 ? "More" : count(breaks, "break", "breaks")
+        breaks == 0 ? "More" : count(breaks, "violation", "violations")
     }
 
     /// What the form says is still needed before anything was typed in

@@ -155,7 +155,7 @@ impl Console {
                 caps.working = Some(Census::default());
             }
             Err(failure) => {
-                self.say(&format!("The census could not be taken: {failure}"));
+                self.say(&format!("The scan could not be run: {failure}"));
                 return;
             }
         }
@@ -224,7 +224,7 @@ impl Console {
             return true;
         }
         for problem in &polled.problems {
-            crate::log::problem("a census over capabilities has a problem", problem);
+            crate::log::problem("a scan over capabilities has a problem", problem);
         }
         {
             let mut caps = self.caps.borrow_mut();
@@ -236,7 +236,7 @@ impl Console {
                 caps.done = Some(id);
                 caps.found_changes += 1;
                 caps.whys.clear();
-                caps.since = Some((Instant::now(), "the census"));
+                caps.since = Some((Instant::now(), "the scan"));
             }
         }
         self.draw();
@@ -303,7 +303,7 @@ impl Console {
 
     fn chains_of(&self, capability: &str, way: &Way) -> Result<Vec<Reached>, String> {
         let window = self.window.upgrade().ok_or("The window is gone")?;
-        let id = self.caps.borrow().done.ok_or("The census is not done")?;
+        let id = self.caps.borrow().done.ok_or("The scan is not done")?;
         let (offset, limit) = way.page;
         let answer = window
             .engine()
@@ -322,7 +322,7 @@ impl Console {
         page.capability(capability)
             .and_then(|found| found.way(&way.key()))
             .map(|found| found.chains.clone())
-            .ok_or_else(|| "The way is not in the census now: take it again".to_owned())
+            .ok_or_else(|| "The way is not in the scan now: scan again".to_owned())
     }
 
     /// Reads the folder's packages, in place of the read it had.
@@ -441,7 +441,7 @@ impl Console {
                 true,
                 package.can_confirm(),
                 format!(
-                    "Vouch in .drift/effects.lock that {} reaches {}: calls of it that do block from then on where they break a requirement. It waits for a seal like any change to .drift.",
+                    "Vouch in .drift/effects.lock that {} reaches {}: calls of it that do block from then on where they violate a rule. It waits for sign-off like any change to .drift.",
                     package.name,
                     package.unconfirmed().join(", ")
                 ),
@@ -497,7 +497,8 @@ impl Console {
             Ok(answer) => {
                 let mut said = model::confirmation_said(&answer, confirm);
                 if !self.seals() {
-                    said = said.replace(". It waits for a seal, as any change to .drift does", "");
+                    said =
+                        said.replace(". It waits for sign-off, as any change to .drift does", "");
                 }
                 self.say(&said);
                 adopt::changed(&window);
@@ -532,7 +533,8 @@ impl Console {
             Ok(answer) => {
                 let mut said = model::record_said(&answer);
                 if !self.seals() {
-                    said = said.replace(". It waits for a seal, as any change to .drift does", "");
+                    said =
+                        said.replace(". It waits for sign-off, as any change to .drift does", "");
                 }
                 self.say(&said);
                 adopt::changed(&window);
@@ -559,8 +561,8 @@ impl Console {
             Ok(answer) => {
                 let (mut heading, lines) = model::lock_said(&answer);
                 if !self.seals() {
-                    heading =
-                        heading.replace(". It waits for a seal, as any change to .drift does", "");
+                    heading = heading
+                        .replace(". It waits for sign-off, as any change to .drift does", "");
                 }
                 if lines.is_empty() {
                     self.say(&heading);
@@ -647,7 +649,7 @@ impl Console {
         let answered = match capability {
             Some(capability) => {
                 let Some(id) = self.caps.borrow().done else {
-                    self.say("The census is not done yet");
+                    self.say("The scan is not done yet");
                     return;
                 };
                 window.engine().run(
@@ -719,7 +721,7 @@ impl Console {
             buttons.append(&pick);
             let claim = button("Claim", false);
             claim.set_tooltip_text(Some(
-                "Write it among the capability's packages in .drift/flow.toml: its calls carry the capability, and a requirement holds them",
+                "Write it among the capability's packages in .drift/flow.toml: its calls carry the capability, and a rule holds them",
             ));
             let weak = Rc::downgrade(self);
             let (chosen, picked) = (one.clone(), pick.clone());
@@ -772,7 +774,7 @@ impl Console {
             return;
         };
         let Some(id) = self.caps.borrow().done else {
-            self.say("The census is not done yet");
+            self.say("The scan is not done yet");
             return;
         };
         let answer = window.engine().run(
@@ -787,11 +789,11 @@ impl Console {
                     &error.to_string(),
                 );
                 self.tell(
-                    "It cannot be made the one way",
+                    "It cannot be made the standard way",
                     "What it would write could not be read",
                 );
             }
-            Err(failure) => self.tell("It cannot be made the one way", &failure.message),
+            Err(failure) => self.tell("It cannot be made the standard way", &failure.message),
         }
     }
 
@@ -913,14 +915,14 @@ impl Console {
         };
         // The dialog offers Approve itself, so the status line's pointer
         // to Assertions is left out.
-        let said = said.split(". It waits for a seal").next().unwrap_or(said);
+        let said = said.split(". It waits for sign-off").next().unwrap_or(said);
         let alert = adw::AlertDialog::new(
-            Some("Written: It Waits for a Seal"),
+            Some("Written: It Waits for Sign-Off"),
             Some(&format!(
-                "{said}.\n\nThe folder's assertions are sealed, so the change counts at a commit only once an owner approves it. Approve signs it now with your key."
+                "{said}.\n\nThe folder's rules are signed off, so the change counts at a commit only once an owner signs it off. Sign Off signs it now with your key."
             )),
         );
-        alert.add_responses(&[("later", "Later"), ("approve", "Approve")]);
+        alert.add_responses(&[("later", "Later"), ("approve", "Sign Off")]);
         alert.set_response_appearance("approve", adw::ResponseAppearance::Suggested);
         alert.set_default_response(Some("approve"));
         alert.set_close_response("later");
@@ -942,12 +944,12 @@ impl Console {
             return;
         };
         let alert = adw::AlertDialog::new(
-            Some(&format!("Stop Holding {called}?")),
+            Some(&format!("Stop Enforcing {called}?")),
             Some(
-                "The requirement over it is taken out of .drift/flow.toml: another way is no longer refused. The capability and its sanctioned ways stay. What was accepted as its debt stays in .drift/accepted.toml, orphaned, to take out.",
+                "The rule over it is taken out of .drift/flow.toml: another way is no longer refused. The capability and its standard ways stay. What was allowed as its exceptions stays in .drift/accepted.toml, orphaned, to take out.",
             ),
         );
-        alert.add_responses(&[("cancel", "Cancel"), ("stop", "Stop Holding")]);
+        alert.add_responses(&[("cancel", "Cancel"), ("stop", "Stop Enforcing")]);
         alert.set_response_appearance("stop", adw::ResponseAppearance::Destructive);
         alert.set_default_response(Some("cancel"));
         alert.set_close_response("cancel");
@@ -1045,16 +1047,16 @@ impl Console {
         group.set_title("Capabilities");
         group.set_description(Some(&esc(&match &caps.found {
             Some(found) => format!(
-                "{} Choose the one way of a capability, and what is there already is accepted as debt: the gate then refuses only a new way.",
+                "{} Choose the standard way of a capability, and what is there already is allowed as an exception: the commit check then refuses only a new way.",
                 found.said()
             ),
             None => "How does this folder do each common thing today: call out over HTTP, read its configuration, run another program? Told by what the code does at the edge of the runtime, not by lists of libraries.".to_owned(),
         })));
         let again = button(
             if caps.found.is_some() {
-                "Take It Again"
+                "Scan Again"
             } else {
-                "Take the Census"
+                "Scan"
             },
             caps.found.is_none() && caps.working.is_none(),
         );
@@ -1097,7 +1099,7 @@ impl Console {
             let quiet = adw::PreferencesGroup::new();
             quiet.set_title("Everywhere by Nature");
             quiet.set_description(Some(&esc(&format!(
-                "{}. What a program does everywhere by its nature: counted like the rest, and seldom what to hold to one way.",
+                "{}. What a program does everywhere by its nature: counted like the rest, and seldom what to standardize.",
                 said.trim_start_matches("Everywhere by nature: ")
             ))));
             let toggle = button(if shown { "Hide" } else { "Show" }, false);
@@ -1151,7 +1153,7 @@ impl Console {
             } else {
                 "warning"
             });
-            mark.set_tooltip_text(Some("Held to one way by a requirement"));
+            mark.set_tooltip_text(Some("Enforced as the standard by a rule"));
             row.add_prefix(&mark);
         }
         let open = self.open.borrow().contains(&key);
@@ -1179,7 +1181,7 @@ impl Console {
             return row;
         }
         if let Some(held) = &held {
-            let stop = button("Stop Holding", false);
+            let stop = button("Stop Enforcing", false);
             let weak = Rc::downgrade(self);
             let (name, called) = (capability.name.clone(), capability.called().to_owned());
             stop.connect_clicked(move |_| {
@@ -1188,10 +1190,10 @@ impl Console {
                 }
             });
             row.add_row(&lines_row(
-                &format!("Held by {}", held.requirement),
+                &format!("Enforced by {}", held.requirement),
                 &[
                     &held.said(),
-                    "Add a Sanctioned Place on a way below makes it one of the places too.",
+                    "Also Allow Here on a way below makes it one of the places too.",
                 ],
                 None,
                 Some(stop.upcast_ref()),
@@ -1200,7 +1202,7 @@ impl Console {
         if !capability.sanctioned_missing.is_empty() {
             row.add_row(&lines_row(
                 &format!(
-                    "Sanctioned, and no way today: {}",
+                    "Standard, and no way today: {}",
                     capability.sanctioned_missing.join(", ")
                 ),
                 &[],
@@ -1328,7 +1330,7 @@ impl Console {
         let under: Vec<&str> = under.iter().map(String::as_str).collect();
         let row = lines_row(
             &if way.sanctioned {
-                format!("{}  (sanctioned)", way.name())
+                format!("{}  (standard)", way.name())
             } else {
                 way.name()
             },
@@ -1389,9 +1391,9 @@ impl Console {
             if !way.sanctioned && !way.pointed {
                 let choose = button(
                     &if held {
-                        "Add a Sanctioned Place".to_owned()
+                        "Also Allow Here".to_owned()
                     } else {
-                        format!("Make This the One Way to {}", capability.does)
+                        format!("Make This the Standard Way to {}", capability.does)
                     },
                     false,
                 );
@@ -1484,7 +1486,7 @@ impl Console {
             !packages.working() && preview.as_ref().is_some_and(|(_, _, differs)| *differs),
         );
         record.set_tooltip_text(Some(
-            "Write .drift/effects.lock: what each package the folder calls does, the same on every machine. It waits for a seal like any change to .drift.",
+            "Write .drift/effects.lock: what each package the folder calls does, the same on every machine. It waits for sign-off like any change to .drift.",
         ));
         let weak = Rc::downgrade(self);
         record.connect_clicked(move |button| {
@@ -1560,7 +1562,7 @@ impl Console {
             for one in packages.not_recorded.iter().take(50) {
                 let record = button("Record as None", false);
                 record.set_tooltip_text(Some(&format!(
-                    "Record in .drift/effects.lock that {} reaches nothing: a person's word, for a package drift cannot read. It waits for a seal like any change to .drift.",
+                    "Record in .drift/effects.lock that {} reaches nothing: a person's word, for a package drift cannot read. It waits for sign-off like any change to .drift.",
                     one.name
                 )));
                 let weak = Rc::downgrade(self);
@@ -1632,7 +1634,7 @@ impl Console {
             }
         });
         row.add_row(&lines_row(
-            "Held over a capability: chosen, added to, and let go of under Capabilities",
+            "Enforced over a capability: chosen, added to, and let go of under Capabilities",
             &[],
             None,
             Some(go.upcast_ref()),

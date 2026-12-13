@@ -106,22 +106,22 @@ impl Gate {
             Self::Unknown => light(
                 Tone::Quiet,
                 "",
-                "The gate holds a folder in a git repository",
+                "The commit check needs a folder in a git repository",
             ),
             Self::Checking => light(
                 Tone::Quiet,
                 "checking",
-                "The gate is checking the working tree",
+                "The commit check is checking the working tree",
             ),
             Self::NothingAsserted => light(
                 Tone::Quiet,
                 "no rules",
-                "This folder asserts nothing, so the gate holds nothing (.drift/flow.toml)",
+                "This folder has no rules, so the commit check has nothing to check (.drift/flow.toml)",
             ),
             Self::Passes => light(
                 Tone::Good,
                 "passes",
-                "Every assertion holds: a commit of the working tree would pass the gate",
+                "Every rule holds: a commit of the working tree would pass the commit check",
             ),
             Self::Refused(reasons) => {
                 let tip = if reasons.len() == 1 {
@@ -142,7 +142,7 @@ impl Gate {
             Self::CannotCheck(why) => Light {
                 tone: Tone::Warn,
                 label: "can't check".to_owned(),
-                tip: format!("The gate could not check this folder: {why}"),
+                tip: format!("The commit check could not check this folder: {why}"),
             },
         }
     }
@@ -206,7 +206,7 @@ pub fn gate(exit: i32, out: &str, err: &str) -> Gate {
     if let Some(seal) = report.get("seal").filter(|seal| seal.is_object()) {
         let state = text(seal, "state").unwrap_or_default();
         if state != "sealed" && state != "none" {
-            let mut said = "Not sealed".to_owned();
+            let mut said = "Not signed off".to_owned();
             if let Some(why) = text(seal, "why").filter(|why| !why.is_empty()) {
                 said.push_str(&format!(": {why}"));
             }

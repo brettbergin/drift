@@ -1,5 +1,9 @@
 # Assertions and the gate
 
+In the app an assertion is a "rule", a break a "violation", the gate
+the "commit check" and the seal the "sign-off": docs/flow.md, "Rules",
+has the table. The files and the `drift` command keep these names.
+
 drift lets a person say what must stay true of a codebase at the
 places that hold it up, and holds every change to it, an agent's
 first of all, before the change is committed.
@@ -157,7 +161,7 @@ earlier one put back with its files is refused.
 The gate refuses any commit whose assertions are not sealed by an
 owner, whatever else it changes. `drift gate seal` shows what changed
 in words (a requirement taken out, an `only_in` widened, a break
-accepted) and signs; the Flow Console does the same with Approve.
+accepted) and signs; the Flow Console does the same with Sign Off.
 `drift gate accept` writes an accepted break, which then waits for a
 seal like any change; the editors write one through the engine
 (`flow.accept`), by the same writer, and a break accepted is no longer
@@ -193,13 +197,13 @@ step (a GitHub action, and two commands for any other CI) are built
 
 ## Adopting it on a codebase that exists
 
-`drift gate init` (and the Flow Console's Assertions section) takes a
+`drift gate init` (and the Flow Console's Rules section) takes a
 census: for each capability, and for each family as older assertions
 name it, every place the codebase does it, grouped by the function
 that does (docs/capabilities.md, "Discovery"). "Encryption is done 4 ways: `Crypto.seal`
 (31 callers), `utils.encrypt_field` (6), a direct `Fernet` in
 `billing/export.py`, a direct `AES.new` in `legacy/sync.py`." Choosing
-the sanctioned one writes its mark and an Only Here assertion, and
+the sanctioned one writes its mark and an Only Allowed Here assertion, and
 accepts the places that break it today (so the gate blocks only what
 is new), listed as debt to pay down. Nothing is written without the
 person choosing.
@@ -221,16 +225,16 @@ mark is of kind `sanctioned`, tied to the definition.
 ## In the editor
 
 On the Mac and Linux both (what each part does is in docs/flow.md,
-"Assertions"):
+"Rules"):
 
-- The Flow Console's Requirements section becomes **Assertions**: each
+- The Flow Console's Requirements section becomes **Rules**: each
   kind written in a sentence, the census, accepted breaks with who and
-  why, and whether this repository's gate is installed, with Install,
-  and how the seal stands, with Approve. The page says how the gate,
+  why, and whether this repository's gate is installed, with Turn On Commit Check,
+  and how the seal stands, with Sign Off. The page says how the gate,
   the seal and the assertions stand first, in one card with the one
   thing to do next; the assertions, the accepted breaks and the
   census are each a part under it, one shown at a time.
-- **Make This the Sanctioned Way...** on a function's definition marks
+- **Make This the Standard Way...** on a function's definition marks
   it and asks what it is the one way to do. For a family it writes
   the assertion after showing what it would break; for words it marks
   the function and opens the assertion to finish, by value, and
@@ -247,7 +251,7 @@ On the Mac and Linux both (what each part does is in docs/flow.md,
   not read). It is still not read.
 
 - **Block on a guess.** A gate that blocks on a false path is turned
-  off. Only Here is exact: a call of a name is there or it is not. A
+  off. Only Allowed Here is exact: a call of a name is there or it is not. A
   path assertion blocks only on paths drift would show at full trust;
   others are said and do not block. Each kind is held to zero false
   blocks on drift's own corpora (flask, juice-shop, sqlmap, a gitlab
@@ -291,21 +295,21 @@ released after it merges.
 
 | | What | Where | Stands |
 |---|---|---|---|
-| A1 | Only Here, families in the packs | engine, packs | done |
+| A1 | Only Allowed Here, families in the packs | engine, packs | done |
 | A2 | Every write, by value | engine | done |
 | A3 | `drift check`: staged, base, accepted, output, exit status | new crate `engine/crates/drift-gate` | done |
 | A4 | The gate: `drift gate install/uninstall/status`, the three hooks, the ledger, `--commit` | drift-gate | done |
 | A4b | The seal: `.drift/seal`, `.drift/owners`, `drift gate seal/accept`, refusing what is not sealed | drift-gate | done |
 | A5 | Census and `drift gate init`; engine `flow.census` | engine, drift-gate | done |
 | A6 | `drift check` shipped: Mac app helper and launcher (`Contents/Helpers/drift-check`, `drift check`, `drift gate`), Linux binary beside `drift`, release assets for Linux, the CI step; drift itself from Homebrew (a cask of the notarized DMG, kept in step by each release) | Makefile, Scripts, linux, release workflow | done, with the launcher in the app's bundle and the cask's `drift` command (0.1.51); left: `drift-check` alone for macOS CI |
-| A7 | Assertions in the Flow Console, Make This the Sanctioned Way | Linux, Mac | done, on both |
+| A7 | Rules in the Flow Console, Make This the Standard Way | Linux, Mac | done, on both |
 | A8 | End to end: an agent in a scratch repo is stopped from adding a second way to encrypt; corpora show zero false blocks | tests, docs | done: docs/assertions-proof.md |
 | C1-C10 | Capabilities (docs/capabilities.md) supersede the family parts of A1, A5 and A7: what a family was is told by effects, the census is over capabilities, and `calls = "<family>"` is read as its capability | engine, packs, Linux, Mac | see docs/capabilities.md, Status |
 
 Status, as of 0.1.51. A1 to A6 are done, on Linux as on the Mac: the
 engine, `drift check`, the gate, the seal, the census, and both
 shipped, with the CI step. A7 is done on both: the Flow Console's
-Assertions, over the same engine commands (`flow.accept`,
+Rules, over the same engine commands (`flow.accept`,
 `flow.unaccept`, `flow.census_*`), with the gate and the seal read
 through the app's own `drift-check` on the Mac and as a library on
 Linux. A8 is done: docs/assertions-proof.md has the eight repositories

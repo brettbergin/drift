@@ -1520,7 +1520,7 @@ impl Console {
         let group = adw::PreferencesGroup::new();
         group.set_title("How Far a Look Goes");
         group.set_description(Some(
-            "This folder's bounds, in [look] of .drift/flow.toml: Find Flows and the check of the assertions go by them. Usual is drift's own.",
+            "This folder's bounds, in [look] of .drift/flow.toml: Find Flows and the check of the rules go by them. Usual is drift's own.",
         ));
         for (name, title, about) in flow_console::BOUNDS {
             let least = flow_console::Bounds::least(name) as f64;

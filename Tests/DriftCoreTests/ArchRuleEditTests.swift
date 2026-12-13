@@ -59,7 +59,7 @@ struct ArchRuleEditTests {
 
     // MARK: Reading
 
-    @Test("The marks and the requirements are read in the order they are written, a query's brackets and all")
+    @Test("The marks and the rules are read in the order they are written, a query's brackets and all")
     func reads() {
         #expect(ArchRuleEdit.marks(in: rules) == [login, guarded])
         #expect(ArchRuleEdit.requirements(in: rules) == [handlers, eval])
@@ -67,7 +67,7 @@ struct ArchRuleEditTests {
         #expect(ArchRuleEdit.requirements(in: "tests = true\n") == [])
     }
 
-    @Test("A requirement with no through is one that lets no path go, and is read so")
+    @Test("A rule with no through is one that lets no path go, and is read so")
     func noThrough() {
         #expect(ArchRuleEdit.requirements(in: rules)[1].through == nil)
         #expect(ArchRuleEdit.requirements(in: rules)[1].message == nil)
@@ -75,7 +75,7 @@ struct ArchRuleEditTests {
 
     // MARK: Changing
 
-    @Test("Changing a requirement writes over the values that changed, where they are, and nothing else")
+    @Test("Changing a rule writes over the values that changed, where they are, and nothing else")
     func changesRequirement() {
         var to = handlers
         to.to = "command"
@@ -88,7 +88,7 @@ struct ArchRuleEditTests {
         #expect(after.contains("from = \"request\"      # sources"), "a comment on a line stays")
     }
 
-    @Test("Taking through or the message off a requirement takes the line out; giving one puts a line under its last")
+    @Test("Taking through or the message off a rule takes the line out; giving one puts a line under its last")
     func throughAndMessage() {
         var to = handlers
         to.through = nil
@@ -134,7 +134,7 @@ struct ArchRuleEditTests {
 
     // MARK: Adding and taking out
 
-    @Test("A mark is added under the last mark and a requirement under the last requirement, each set off by a blank line")
+    @Test("A mark is added under the last mark and a rule under the last rule, each set off by a blank line")
     func adds() {
         let escape = Mark(name: "Escaped", kind: "sanitize", symbols: ["escape"])
         let marked = ArchRuleEdit.making(.addMark(escape), in: rules)
@@ -184,7 +184,7 @@ struct ArchRuleEditTests {
 
     // MARK: What cannot be written
 
-    @Test("What the engine would refuse the file for is said: a mark that names nothing, a requirement with no end, two of a name")
+    @Test("What the engine would refuse the file for is said: a mark that names nothing, a rule with no end, two of a name")
     func problems() {
         #expect(ArchRuleEdit.problems(in: rules) == [])
         func said(_ change: ArchRuleEdit.Change) -> [String] {
@@ -195,10 +195,10 @@ struct ArchRuleEditTests {
         ])
         #expect(said(.addMark(Mark(name: " ", kind: "auth", symbols: ["a"]))) == ["A mark has no name."])
         #expect(said(.addMark(Mark(name: "M", kind: "", symbols: ["a"]))) == ["The mark \"M\" does not say what it is for."])
-        #expect(said(.addRequirement(Requirement(name: "", from: "*", to: "*"))) == ["A requirement has no name."])
-        #expect(said(.addRequirement(eval)) == ["Two requirements are called \"Nothing reaches eval\"."])
+        #expect(said(.addRequirement(Requirement(name: "", from: "*", to: "*"))) == ["A rule has no name."])
+        #expect(said(.addRequirement(eval)) == ["Two rules are called \"Nothing reaches eval\"."])
         #expect(said(.addRequirement(Requirement(name: "R", from: "", to: ""))) == [
-            "The requirement \"R\" does not say where from.", "The requirement \"R\" does not say where to.",
+            "The rule \"R\" does not say where from.", "The rule \"R\" does not say where to.",
         ])
     }
 
@@ -250,30 +250,30 @@ struct ArchRulesStandingTests {
         })
     }
 
-    @Test("How many rules are broken and by how many paths, or that all hold")
+    @Test("How many rules are violated and by how many paths, or that all hold")
     func counted() {
-        #expect(ArchRules.standing(of: progress([2, 0, 3]), requires: true, waiting: false) == "2 of 3 assertions are broken, in 5 places.")
-        #expect(ArchRules.standing(of: progress([1]), requires: true, waiting: false) == "1 of 1 assertion is broken, in 1 place.")
-        #expect(ArchRules.standing(of: progress([0, 0]), requires: true, waiting: false) == "All 2 assertions hold: nothing breaks one.")
-        #expect(ArchRules.standing(of: progress([0]), requires: true, waiting: false) == "The 1 assertion holds: nothing breaks it.")
+        #expect(ArchRules.standing(of: progress([2, 0, 3]), requires: true, waiting: false) == "2 of 3 rules are violated, in 5 places.")
+        #expect(ArchRules.standing(of: progress([1]), requires: true, waiting: false) == "1 of 1 rule is violated, in 1 place.")
+        #expect(ArchRules.standing(of: progress([0, 0]), requires: true, waiting: false) == "All 2 rules hold: nothing violates one.")
+        #expect(ArchRules.standing(of: progress([0]), requires: true, waiting: false) == "The 1 rule holds: nothing violates it.")
     }
 
     @Test("A count made before what waits for Apply says so, and a folder not checked or requiring nothing says that")
     func uncounted() {
         #expect(ArchRules.standing(of: progress([1, 0]), requires: true, waiting: true)
-            == "1 of 2 assertions are broken, in 1 place. Counted before the changes that wait for Apply.")
+            == "1 of 2 rules are violated, in 1 place. Counted before the changes that wait for Apply.")
         #expect(ArchRules.standing(of: nil, requires: true, waiting: false)
             == "Not checked yet: the rules are checked in a window with this folder in front.")
         #expect(ArchRules.standing(of: nil, requires: false, waiting: false) == "This folder requires nothing yet.")
         #expect(ArchRules.standing(of: nil, requires: false, waiting: true) == "Nothing is required yet: what is here waits for Apply.")
     }
 
-    @Test("Beside a requirement: how many paths break it, by its name")
+    @Test("Beside a rule: how many paths violate it, by its name")
     func each() {
         let found = progress([0, 1, 4])
         #expect(ArchRules.standing(of: "R0", in: found) == "holds")
-        #expect(ArchRules.standing(of: "R1", in: found) == "1 path breaks it")
-        #expect(ArchRules.standing(of: "R2", in: found) == "4 paths break it")
+        #expect(ArchRules.standing(of: "R1", in: found) == "1 path violates it")
+        #expect(ArchRules.standing(of: "R2", in: found) == "4 paths violate it")
         #expect(ArchRules.standing(of: "New rule", in: found) == "")
         #expect(ArchRules.standing(of: "R0", in: nil) == "")
     }
