@@ -2441,7 +2441,8 @@ Make an Edit Across Files: Makes an edit across files: what a rename answered wi
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `edit` | object | yes | The edit, as the answer to `lsp.rename` or a code action holds it. |
-| `edit.files` | array of object | yes | The files that change, each with its `path` and its `edits`. |
+| `edit.server` | number |  | The originating server for versioned edits. |
+| `edit.files` | array of object | yes | The files that change, each with its `path`, `edits` and optional document `version`. A stale version refuses the whole edit. |
 | `edit.operations` | array of object |  | The files it makes, renames, or deletes, each with its `kind` and its `path`. |
 | `edit.unsupported` | array of string |  | What the server asked for that drift does not do, in words. |
 | `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |

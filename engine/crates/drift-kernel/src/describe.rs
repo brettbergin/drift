@@ -188,10 +188,11 @@ const SPOT: &[Param] = &[
 
 /// An edit across files, as a server's answer is handed over.
 const EDIT: &[Param] = &[
+    opt("server", NUMBER, "The originating server for versioned edits."),
     req(
         "files",
         ARRAY,
-        "The files that change, each with its `path` and its `edits`.",
+        "The files that change, each with its `path`, `edits` and optional document `version`. A stale version refuses the whole edit.",
     )
     .items(OBJECT),
     opt(

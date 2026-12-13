@@ -1076,6 +1076,15 @@ fn counts(found: &[Diagnostic]) -> (usize, usize) {
     (of(Severity::Error), of(Severity::Warning))
 }
 
+/// A version belongs to one server. Carry its identity with the edit
+/// through a rename preview, code action, or confirmation in a shell.
+fn from_server(mut edit: WorkspaceEdit, server: u64) -> WorkspaceEdit {
+    if edit.files.iter().any(|file| file.version.is_some()) {
+        edit.server = Some(server);
+    }
+    edit
+}
+
 /// What was done with an edit across files.
 #[derive(Default)]
 struct Applied {
@@ -1567,6 +1576,38 @@ impl Engine {
     /// had been.
     fn lsp_apply(&mut self, edit: &WorkspaceEdit, confirmed: bool) -> Applied {
         let mut applied = Applied::default();
+        // Validate the entire batch before even the first file operation.
+        // Recheck on confirmation, including edits not yet sent by didChange.
+        for file in &edit.files {
+            let Some(version) = file.version else {
+                continue;
+            };
+            let real = fs::canonicalize(&file.path).unwrap_or_else(|_| PathBuf::from(&file.path));
+            let current = self
+                .lsp
+                .servers
+                .iter()
+                .find(|server| Some(server.id) == edit.server)
+                .is_some_and(|server| {
+                    self.documents.values().any(|doc| {
+                        doc.path() == Some(real.as_path())
+                            && server.open.get(&doc.id).is_some_and(|shown| {
+                                shown.version == version
+                                    && shown.stamp == doc.text_stamp()
+                                    && shown.uri == file_uri(&real)
+                            })
+                    })
+                });
+            if !current {
+                applied.failed.push((
+                    file.path.clone(),
+                    format!("document version {version} is no longer current for this server"),
+                ));
+            }
+        }
+        if !applied.failed.is_empty() {
+            return applied;
+        }
         if !confirmed && let Some(asked) = question_before(edit) {
             applied.asked = Some(asked);
             return applied;
@@ -2291,11 +2332,14 @@ impl Engine {
             What::Completion => to_json(&read::completions(value)),
             What::ResolveCompletion => to_json(&read::resolved(value)),
             What::SignatureHelp => to_json(&read::signature_help(value)),
-            What::Rename => json!({"edit": read::workspace_edit(value)}),
+            What::Rename => json!({"edit": from_server(read::workspace_edit(value), server)}),
             What::CodeActions => {
                 let actions: Vec<Value> = read::code_actions(value)
-                    .iter()
-                    .map(|action| whose(to_json(action)))
+                    .into_iter()
+                    .map(|mut action| {
+                        action.edit = action.edit.map(|edit| from_server(edit, server));
+                        whose(to_json(&action))
+                    })
                     .collect();
                 json!({"actions": actions})
             }
@@ -2472,7 +2516,7 @@ impl Engine {
             }
             "workspace/applyEdit" => {
                 let edit = self.lsp_recounted(index, params["edit"].clone(), None, true);
-                let edit = read::workspace_edit(&edit);
+                let edit = from_server(read::workspace_edit(&edit), self.lsp.servers[index].id);
                 // What would lose something is asked about first, and
                 // a server is not kept waiting on a person: it is told
                 // no, and whoever shows the question makes the edit
@@ -2498,7 +2542,10 @@ impl Engine {
                     said.remove("failed");
                 }
                 self.lsp.events.push_back(event);
-                Ok(json!({"applied": applied.failed.is_empty()}))
+                match applied.failed.first() {
+                    Some((_, reason)) => Ok(json!({"applied": false, "failureReason": reason})),
+                    None => Ok(json!({"applied": true})),
+                }
             }
             _ => Err(RpcError {
                 code: METHOD_NOT_FOUND,
