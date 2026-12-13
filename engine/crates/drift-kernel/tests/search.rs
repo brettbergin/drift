@@ -1946,3 +1946,30 @@ fn search_only_reports_a_proven_extra_match() {
         }
     }
 }
+
+#[test]
+fn word_neighbours_distinguish_punctuation_letters_and_combining_marks() {
+    let tree = Tree::new(&[(
+        "a",
+        "foo–bar bar… ébar baré bar\u{301} 🙂bar🙂 中文bar あbar",
+    )]);
+    let mut e = Engine::new();
+    let doc = run(&mut e, "doc.open", json!({"path":tree.0.join("a")}))["id"].clone();
+    let r = run(
+        &mut e,
+        "find.next",
+        json!({"doc":doc,"pattern":"bar","whole_word":true}),
+    );
+    assert_eq!(r["count"], 3);
+    let w = tree.open(&mut e);
+    let done = run(
+        &mut e,
+        "search.replace",
+        json!({"workspace":w,"pattern":"bar","whole_word":true,"replacement":"z"}),
+    );
+    assert_eq!(done["replacements"], 3);
+    assert_eq!(
+        tree.read("a"),
+        "foo–z z… ébar baré bar\u{301} 🙂z🙂 中文bar あbar"
+    );
+}

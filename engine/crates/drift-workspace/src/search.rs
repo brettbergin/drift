@@ -235,9 +235,20 @@ pub(crate) struct Plan {
     left_out: HashMap<PathBuf, Option<Vec<(usize, usize)>>>,
 }
 
-/// Part of a word, for telling a whole word from a piece of one.
-fn is_word(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80
+/// Inspect just the scalar containing this byte. Use the same Unicode
+/// word class as regex, including combining marks and connector punctuation.
+fn is_word(text: &[u8], at: usize) -> bool {
+    let byte = text[at];
+    if byte.is_ascii() {
+        return byte.is_ascii_alphanumeric() || byte == b'_';
+    }
+    static WORD: std::sync::LazyLock<Regex> =
+        std::sync::LazyLock::new(|| Regex::new(r"^\w").expect("constant word class"));
+    let mut start = at;
+    while start > at.saturating_sub(3) && text[start] & 0xc0 == 0x80 {
+        start -= 1;
+    }
+    WORD.is_match(&text[start..text.len().min(start + 4)])
 }
 
 /// Whether `pattern` says where a line ends: it has a line break in it,
@@ -448,8 +459,8 @@ impl TextPattern {
                 continue;
             }
             if self.whole_word {
-                let joined_before = start > 0 && is_word(text[start - 1]) && is_word(text[start]);
-                let joined_after = end < text.len() && is_word(text[end]) && is_word(text[end - 1]);
+                let joined_before = start > 0 && is_word(text, start - 1) && is_word(text, start);
+                let joined_after = end < text.len() && is_word(text, end) && is_word(text, end - 1);
                 if joined_before || joined_after {
                     from = start + 1;
                     continue;
