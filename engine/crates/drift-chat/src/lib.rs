@@ -296,3 +296,5 @@ fn prompt(req: &Request) -> Result<String, Failure> {
         req.prompt
     ))
 }
+
+pub mod api;
