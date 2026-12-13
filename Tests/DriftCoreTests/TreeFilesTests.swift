@@ -12,6 +12,20 @@ import Testing
 /// the real one.
 @Suite("TreeFiles")
 struct TreeFilesTests {
+    @Test("Rename does not report moving an open file over its other hard link")
+    func linkedRename() throws {
+        let scratch = try Scratch(["first": "source"])
+        let path = scratch.root + "/first"
+        try FileManager.default.linkItem(atPath: path, toPath: scratch.root + "/second")
+        let doc = try EditorDocument.open(path: path, in: EngineSession())
+        for replace in [false, true] {
+            #expect(problem { _ = try scratch.files.rename("first", to: "second", replacing: replace) } == .exists("second"))
+            #expect(scratch.read("first") == "source" && scratch.read("second") == "source")
+            #expect(scratch.trashed.isEmpty)
+            #expect(try doc.info().path == path)
+        }
+    }
+
     /// A folder to work in, a folder outside it, and somewhere for
     /// what is trashed to go.
     private final class Scratch {
