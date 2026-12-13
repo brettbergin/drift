@@ -58,3 +58,34 @@ It creates a fake SDK in a temporary home. A live smoke test is optional
 and can count toward usage. With consent, choose an entitled model in
 a disposable repository and ask for the word "ready" with no files
 selected. Check stop and sign-out before attaching real work.
+
+## Personal API credentials
+
+The Anthropic adapter sends user-confirmed context to
+[Messages](https://platform.claude.com/docs/en/api/messages/create)
+using a personal developer API key and an account model ID.
+[Streaming](https://platform.claude.com/docs/en/build-with-claude/streaming)
+provides text and token counts. Only normal end-of-turn and stop
+sequences complete an answer. No provider tools are enabled.
+
+On macOS use Keychain Access to add a generic password with item name
+`io.github.brettbergin.drift.chat` and account `anthropic`. On Linux,
+use the unlocked Secret Service keyring. The command prompts for the
+key. Do not put it on the command line.
+
+```sh
+secret-tool store --label="Drift Anthropic" application drift provider anthropic
+```
+
+Delete that item in Keychain Access or use
+`secret-tool clear application drift provider anthropic` on Linux.
+Revoke the key at the provider to invalidate other copies. The adapter
+looks up credentials anew for every send. It requires the system curl
+and, on Linux, secret-tool. Missing access is reported without a
+plaintext fallback. Curl receives headers and the body through a pipe,
+ignores local curl configuration and does not follow redirects.
+
+For an optional billable check, first review a prompt with no attached
+files in a throwaway repository. Only after opting in, ask for a short
+reply. Stop a second reply and verify that removing the test key
+prevents another send. Do not use private repository data for this test.
