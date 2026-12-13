@@ -123,6 +123,11 @@ struct ServerAssistTests {
             capabilities: "{\"hoverProvider\": true}", replies: markdownHover, languages: ["python"]
         )
         controller.goTo(TextPosition(line: 1, column: 8))
+        // Font metadata differs among installed faces. Use the system
+        // monospace for the symbolic trait assertions below.
+        let families = Rice.families
+        defer { Rice.families = families }
+        Rice.families = []
         controller.showHover(nil)
         try answered(controller)
         let shown = try #require(controller.tip.attributedText)
@@ -209,6 +214,11 @@ struct ServerAssistTests {
             replies: hovering("{\"contents\": {\"kind\": \"markdown\", \"value\": \"```cobol\\ndef x\\n```\"}}"),
             languages: ["python"]
         )
+        // Font metadata differs among installed faces. Use the system
+        // monospace for the symbolic trait assertions below.
+        let families = Rice.families
+        defer { Rice.families = families }
+        Rice.families = []
         controller.showHover(nil)
         try answered(controller)
         let shown = try #require(controller.tip.attributedText)
