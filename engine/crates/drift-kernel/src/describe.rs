@@ -1071,7 +1071,7 @@ const ALL: &[Described] = &[
             opt(
                 "path",
                 STRING,
-                "Where to save it. Left out, the file it has.",
+                "Where to save it. Left out, the file it has. A file that another open document has, by whatever name, is refused as `open_elsewhere` before anything is written: a file is held by one document at most.",
             ),
         ],
         result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.",

@@ -348,10 +348,38 @@ fn doc_info(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
 
 fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let SaveArgs { target, path } = parse(args)?;
-    let (document, view) = engine.target(&target)?;
+    let (document, _) = engine.target(&target)?;
     // What it holds is only the file's first lines: written out, they
     // would take the place of the whole file.
     still_loading(document, "saved")?;
+    let id = document.id;
+    // A file is held by one document at most: saved as a file another
+    // open document has, this one would take it from under that one,
+    // whose unsaved work would then belong to no file, and opening the
+    // file again could find either. Asked by its real path before
+    // anything is written, so that another name for the file is the
+    // file, and a file gone from disk is still the one its document
+    // will write.
+    if let Some(path) = path.as_deref() {
+        let real = real_path(Path::new(path));
+        if engine
+            .documents
+            .values()
+            .any(|other| other.id != id && other.path() == Some(real.as_path()))
+        {
+            let name = real.file_name().map_or_else(
+                || real.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            return Err(CommandError::new(
+                "open_elsewhere",
+                format!(
+                    "{name} is open as another document: save or close that one first, or save this one under another name"
+                ),
+            ));
+        }
+    }
+    let (document, view) = engine.target(&target)?;
     let before = document.path().map(Path::to_path_buf);
     let file = match (path, document.path()) {
         (Some(path), _) => PathBuf::from(path),
@@ -375,7 +403,6 @@ fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     document.format = saved.format;
     document.buffer.mark_saved();
     // Its name may have changed, and with it what it is.
-    let id = document.id;
     let info = engine.with_languages(id, |document, languages| {
         document.detect_language(languages);
         document.info(view)
@@ -384,6 +411,22 @@ fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     // another file.
     engine.lsp_saved(id, before.as_deref());
     Ok(info)
+}
+
+/// The real path of a file, as documents know their files by: the file
+/// itself canonical when it is there, else its folder canonical and its
+/// name after it, else the path as it is.
+fn real_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| {
+        match (
+            path.parent()
+                .and_then(|folder| fs::canonicalize(folder).ok()),
+            path.file_name(),
+        ) {
+            (Some(folder), Some(name)) => folder.join(name),
+            _ => path.to_path_buf(),
+        }
+    })
 }
 
 #[derive(Deserialize)]
@@ -401,20 +444,7 @@ fn doc_moved(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let MovedArgs { from, to } = parse(args)?;
     // Documents are known by their files' real paths. What moved is no
     // longer at `from` to be asked, so its folder is.
-    let real = |path: &str| {
-        let path = Path::new(path);
-        fs::canonicalize(path).unwrap_or_else(|_| {
-            match (
-                path.parent()
-                    .and_then(|folder| fs::canonicalize(folder).ok()),
-                path.file_name(),
-            ) {
-                (Some(folder), Some(name)) => folder.join(name),
-                _ => path.to_path_buf(),
-            }
-        })
-    };
-    let (from, to) = (real(&from), real(&to));
+    let (from, to) = (real_path(Path::new(&from)), real_path(Path::new(&to)));
     let mut followed: Vec<(u64, PathBuf)> = Vec::new();
     for document in engine.documents.values_mut() {
         let Some(file) = document.file.as_mut() else {

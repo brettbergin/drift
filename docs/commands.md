@@ -522,7 +522,7 @@ Save: Writes a document to its file, or to another, which becomes its file.
 |---|---|---|---|
 | `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
 | `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
-| `path` | string |  | Where to save it. Left out, the file it has. |
+| `path` | string |  | Where to save it. Left out, the file it has. A file that another open document has, by whatever name, is refused as `open_elsewhere` before anything is written: a file is held by one document at most. |
 
 ### `doc.selected_text`
 
