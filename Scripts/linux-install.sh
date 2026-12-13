@@ -36,22 +36,31 @@ if [[ ! -x $check ]]; then
   exit 1
 fi
 
-install -Dm755 "$binary" "$prefix/bin/drift"
-install -Dm755 "$check" "$prefix/bin/drift-check"
+# install(1) with the folders it goes in made first: what GNU's -D does,
+# which BSD's (the Mac's, where a test runs this) lacks.
+put() {
+  mkdir -p "$(dirname "$3")"
+  install -m "$1" "$2" "$3"
+}
+
+put 755 "$binary" "$prefix/bin/drift"
+put 755 "$check" "$prefix/bin/drift-check"
 mkdir -p "$share/drift/grammars"
-rm -rf "$share/drift/packs" "$share/drift/icons"
-cp -R "$here/packs" "$share/drift/packs"
+rm -rf "$share/drift/icons"
+# The packs the Mac app carries too, so a seal made on either is checked
+# on the other (docs/gate.md, The pin).
+"$here/Scripts/packs.sh" "$share/drift/packs"
 cp -R "$here/icons" "$share/drift/icons"
 # What drift gets language servers from, when one is found nowhere.
-install -Dm644 "$here/servers/npm/package.json" "$share/drift/servers/npm/package.json"
-install -Dm644 "$here/servers/npm/package-lock.json" "$share/drift/servers/npm/package-lock.json"
+put 644 "$here/servers/npm/package.json" "$share/drift/servers/npm/package.json"
+put 644 "$here/servers/npm/package-lock.json" "$share/drift/servers/npm/package-lock.json"
 # Only the built grammars themselves; the build's markers stay behind.
 # (The trailing slash: build/grammars may be a link, as in CI.)
 find "$here/build/grammars/" -maxdepth 1 -name '*.so' -exec install -m644 {} "$share/drift/grammars/" \;
 # The licenses of what drift is built from, which drift > Third-Party
 # Notices shows.
-install -Dm644 "$here/THIRD_PARTY_NOTICES.txt" "$share/drift/THIRD_PARTY_NOTICES.txt"
-install -Dm644 "$here/linux/data/$app_id.desktop" "$share/applications/$app_id.desktop"
-install -Dm644 "$here/linux/data/$app_id.metainfo.xml" "$share/metainfo/$app_id.metainfo.xml"
-install -Dm644 "$here/linux/data/icons/$app_id.svg" "$share/icons/hicolor/scalable/apps/$app_id.svg"
+put 644 "$here/THIRD_PARTY_NOTICES.txt" "$share/drift/THIRD_PARTY_NOTICES.txt"
+put 644 "$here/linux/data/$app_id.desktop" "$share/applications/$app_id.desktop"
+put 644 "$here/linux/data/$app_id.metainfo.xml" "$share/metainfo/$app_id.metainfo.xml"
+put 644 "$here/linux/data/icons/$app_id.svg" "$share/icons/hicolor/scalable/apps/$app_id.svg"
 echo "linux-install: drift is in $prefix/bin/drift"

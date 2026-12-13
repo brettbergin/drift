@@ -332,6 +332,7 @@ public final class LanguageServers {
 
     /// The changes to one file.
     public struct FileEdit: Codable, Equatable, Sendable {
+        public var version: Int?
         public var path: String
         public var edits: [TextEdit]
 
@@ -385,6 +386,7 @@ public final class LanguageServers {
 
     /// Changes across files: a rename, a fix.
     public struct WorkspaceEdit: Codable, Equatable, Sendable {
+        public var server: UInt64?
         /// The files whose text changes, in the order to change them.
         public var files: [FileEdit]
         /// What is done to files themselves, in order.
@@ -399,6 +401,7 @@ public final class LanguageServers {
         }
 
         private enum CodingKeys: String, CodingKey {
+            case server
             case files
             case operations
             case unsupported
@@ -406,6 +409,7 @@ public final class LanguageServers {
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
+            server = try container.decodeIfPresent(UInt64.self, forKey: .server)
             files = try container.decode([FileEdit].self, forKey: .files)
             operations = try container.decodeIfPresent([FileOperation].self, forKey: .operations) ?? []
             unsupported = try container.decodeIfPresent([String].self, forKey: .unsupported) ?? []

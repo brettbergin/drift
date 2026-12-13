@@ -121,7 +121,10 @@ make publish
 `make release` builds `dist/drift-<version>.zip`, `dist/drift.json`,
 and `dist/drift-<version>.dmg` from the commit you are on and refuses a working tree with changes.
 Notarizing usually takes a few minutes of it, twice: once for the app,
-once for the disk image.
+once for the disk image. It stops if the zip's language packs are not
+the checkout's (`Scripts/pack-check.sh`), as `Scripts/linux-dist.sh`
+does for the Linux tarballs: a seal pins the packs' digest, so every
+drift of a release must carry the same ones (docs/gate.md, The pin).
 `make publish` creates the GitHub release `v<version>` with all three,
 using `gh`. Installed copies see it within an hour, or at once with
 drift > Check for Updates.

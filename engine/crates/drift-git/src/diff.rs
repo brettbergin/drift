@@ -385,12 +385,55 @@ impl FileDiff {
         files
     }
 
+    /// What a patch of some of the file's lines starts with. For a file
+    /// that was renamed or copied that is not its own header, which
+    /// would rename it again (or, put on backwards, back): a hunk
+    /// changes lines of the file where it is now, and nothing else.
+    fn in_place_header(&self) -> String {
+        if self.from.is_none() {
+            return self.header.clone();
+        }
+        let Some(new) = self.header.split_inclusive('\n').find_map(|line| {
+            line.strip_prefix("+++ ")
+                .map(|name| name.trim_end_matches(['\n', '\r']))
+        }) else {
+            return self.header.clone();
+        };
+        let old = match new.strip_prefix("\"b/") {
+            Some(rest) => format!("\"a/{rest}"),
+            None => format!("a/{}", new.strip_prefix("b/").unwrap_or(new)),
+        };
+        let mut header = String::new();
+        for line in self.header.split_inclusive('\n') {
+            if line.starts_with("diff --git ") {
+                header.push_str(&format!("diff --git {old} {new}\n"));
+            } else if line.starts_with("--- ") {
+                header.push_str(&format!("--- {old}\n"));
+            } else if [
+                "similarity index ",
+                "dissimilarity index ",
+                "rename from ",
+                "rename to ",
+                "copy from ",
+                "copy to ",
+            ]
+            .iter()
+            .any(|said| line.starts_with(said))
+            {
+                continue;
+            } else {
+                header.push_str(line);
+            }
+        }
+        header
+    }
+
     /// A patch that makes hunk `hunk`'s changes and no others. None if
     /// there is no such hunk.
     #[must_use]
     pub fn patch(&self, hunk: usize) -> Option<Vec<u8>> {
         let hunk = self.hunks.get(hunk)?;
-        let mut patch = self.header.clone().into_bytes();
+        let mut patch = self.in_place_header().into_bytes();
         patch.extend_from_slice(hunk.start(hunk.old_count, hunk.new_count).as_bytes());
         for line in &hunk.lines {
             write_line(&mut patch, line.kind, line, line.no_newline);
@@ -475,7 +518,7 @@ impl FileDiff {
                 LineKind::Added => write_line(&mut body, *kind, line, ends_new),
             }
         }
-        let mut patch = self.header.clone().into_bytes();
+        let mut patch = self.in_place_header().into_bytes();
         patch.extend_from_slice(hunk.start(old_count, new_count).as_bytes());
         patch.extend_from_slice(&body);
         Some(patch)

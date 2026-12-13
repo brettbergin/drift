@@ -522,7 +522,7 @@ Save: Writes a document to its file, or to another, which becomes its file.
 |---|---|---|---|
 | `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
 | `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
-| `path` | string |  | Where to save it. Left out, the file it has. |
+| `path` | string |  | An explicit Save As destination, allowing replacement, except of a file that another open document has, by whatever name: that is refused as `open_elsewhere` before anything is written, since a file is held by one document at most. Left out, saves to its own file and refuses as `disk_changed` if it changed on disk. |
 
 ### `doc.selected_text`
 
@@ -2215,7 +2215,7 @@ Compare a Document with the Index: Has the engine keep what the index holds of a
 
 ### `git.unstage`
 
-Unstage: Takes files out of what is staged.
+Unstage: Takes files out of what is staged. A file staged as renamed is named by its new path, and its old one comes out with it.
 
 - Access: `git`
 - Changes: everything
@@ -2436,12 +2436,13 @@ Make an Edit Across Files: Makes an edit across files: what a rename answered wi
 
 - Access: `files`
 - Changes: everything
-- Gives: `{changed, written, failed, created, renamed, deleted}`: the open documents changed, the files written, the files that could not be, each with `why`, and the files made, renamed (`from`, `to`, and the `doc` that followed), and deleted. With `asked` (`message`, `detail`) and nothing done, when it would delete a file or put one over another and was not `confirmed`.
+- Gives: `{changed, written, failed, created, renamed, deleted}`: the open documents changed, the files written, the files that could not be, each with `why`, and the files made, renamed (`from`, `to`, and the `doc` that followed), and deleted. With `asked` (`message`, `detail`) and nothing done, when it would delete a file or put one over another and was not `confirmed`. A file made or moved over one that is open is read again into its document before what follows is written; that is refused, in `failed`, when the document has unsaved changes or what is moved is open too. A link that is moved takes no document with it.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `edit` | object | yes | The edit, as the answer to `lsp.rename` or a code action holds it. |
-| `edit.files` | array of object | yes | The files that change, each with its `path` and its `edits`. |
+| `edit.server` | number |  | The originating server for versioned edits. |
+| `edit.files` | array of object | yes | The files that change, each with its `path`, `edits` and optional document `version`. A stale version refuses the whole edit. |
 | `edit.operations` | array of object |  | The files it makes, renames, or deletes, each with its `kind` and its `path`. |
 | `edit.unsupported` | array of string |  | What the server asked for that drift does not do, in words. |
 | `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
@@ -2952,6 +2953,7 @@ Replace in Files: Replaces every match in a folder's files with something else, 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `search` | number |  | A completed preview of this query, including one across folders. Changes only its matching files and reports changed files as conflicts. |
 | `pattern` | string | yes | What to look for. |
 | `regex` | boolean |  | Whether `pattern` is a regular expression and not plain text. |
 | `case_sensitive` | boolean |  | Whether capitals matter. |

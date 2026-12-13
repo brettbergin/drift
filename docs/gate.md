@@ -57,6 +57,7 @@ drift check [PATH] [--staged | --commit REV] [--base REV | --no-base]
             [--files FILE...] [--format text|json|sarif] [--strict]
             [--whole] [--all] [--verbose] [--owners FILE] [--packs DIR]
             [--grammars DIR]
+drift check --packs-digest [--packs DIR]
 drift gate install | uninstall | status | check-unchecked
 drift gate seal [PATH] [--init] [--key FILE] [--yes] ...
 drift gate accept FINGERPRINT... --why REASON
@@ -674,7 +675,33 @@ every file of the packs a check can read (the tables and the queries:
 `.toml` and `.scm`; not a pack's tests, not the notice), by path and
 bytes, so the Mac app, a Linux install and the `drift-check` of the
 same release have the same one (`drift gate status` says it whole;
-the ledger carries its first 16 digits).
+the ledger carries its first 16 digits; `drift check --packs-digest`
+says it alone, for the packs a check there would read).
+
+- **Every drift of a release carries the same packs.** The Mac app,
+  the Linux tarball, the .deb, the Flatpak and the tarball of the gate
+  alone all get theirs from one script, `Scripts/packs.sh`: every file
+  of `packs/` but a pack's own tests, so a table added later, at the
+  top or in a pack, ships everywhere at once. `make check` holds the
+  built app to the checkout's packs (`make pack-check`,
+  `Scripts/pack-check.sh`), `make release` the zip it ships,
+  `Scripts/linux-dist.sh` both Linux tarballs, and `make
+  linux-gate-check` the install. Before 0.1.73 the Mac app carried
+  only `capabilities.toml` of the tables at the top and left out
+  `constants.toml`, so a seal made on a Mac was refused on Linux and
+  in CI, and the other way round (issue 209).
+- **A seal made with a Mac drift before 0.1.73** pins packs no drift
+  carries any more: from 0.1.73, on the Mac, on Linux and in CI, a
+  check of that folder exits 2 and says both digests. Linux's packs
+  did not change, so a seal made on Linux or with the gate's tarball
+  holds as it was. The only file between the two is
+  `packs/constants.toml`, the constants of algorithms and protocols,
+  which only suggests capabilities and blocks nothing (docs/flow.md,
+  "Constants as evidence"). To move, an owner installs 0.1.73 or
+  later, reads what it finds (`drift check --all`), and seals again
+  with it: `drift gate seal --pin`. The new seal's `packs` is what
+  `drift check --packs-digest` says, on a Mac and on Linux alike; it
+  is reviewed and committed like any other.
 
 - **What must match is the digest, not the version.** The digest is
   the input that blocks. Two releases with the same packs read the

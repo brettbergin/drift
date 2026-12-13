@@ -410,7 +410,7 @@ impl Workspace {
         only: Option<&[String]>,
         leave: &HashSet<String>,
     ) -> Result<Replaced, String> {
-        search::replace(&self.root, &self.files(), query, only, leave)
+        search::replace(&self.root, &self.files(), query, only, leave, None)
     }
 
     /// Undoes a replace: puts back each file it wrote as it was, if it

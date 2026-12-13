@@ -242,6 +242,41 @@ fn files_are_staged_and_unstaged_and_whoever_listens_is_told_the_repository_chan
     );
 }
 
+#[test]
+fn a_rename_is_shown_and_unstaged_whole_from_its_one_row() {
+    // The reproduction of #235: a pure rename, staged, asked of and
+    // unstaged by the path its status row shows.
+    let fixture = Fixture::new();
+    fixture.write("old.txt", &twenty());
+    fixture.write("other.txt", "other\n");
+    fixture.commit("first");
+    fixture.write("other.txt", "other, changed\n");
+    fixture.git(&["add", "other.txt"]);
+    fixture.git(&["mv", "old.txt", "new.txt"]);
+    let (mut engine, workspace) = fixture.engine();
+    let diff = ask(
+        &mut engine,
+        "git.diff",
+        json!({"workspace": workspace, "path": "new.txt", "staged": true}),
+    );
+    assert_eq!(diff["from"], "old.txt", "{diff}");
+    assert_eq!(diff["hunks"], json!([]), "{diff}");
+    ask(
+        &mut engine,
+        "git.unstage",
+        json!({"workspace": workspace, "paths": ["new.txt"]}),
+    );
+    assert_eq!(
+        fixture.short(),
+        vec![" D old.txt", "M  other.txt", "?? new.txt"]
+    );
+    assert_eq!(
+        fixture.git(&["diff", "--cached", "--name-only"]),
+        "other.txt\n"
+    );
+    assert_eq!(fixture.read("new.txt"), twenty());
+}
+
 fn changed_in_two_places(fixture: &Fixture) {
     fixture.write(
         "f.txt",
