@@ -283,8 +283,18 @@ public struct TreeFiles {
             defer { free(target) }
             if Self.isInside(String(cString: parent), String(cString: target)) { throw .intoItself(from) }
         }
-        // The same file under another spelling is not in its own way.
-        if !isSameFile(from, to) { try clear(to, replacing: replacing) }
+        if isSameFile(from, to) {
+            // POSIX rename succeeds without moving either name when
+            // they are distinct hard links. Only allow a spelling change
+            // of one directory entry, including a case-only rename.
+            let parent = Self.folder(of: from)
+            guard parent == Self.folder(of: to),
+                  let names = try? FileManager.default.contentsOfDirectory(atPath: whole(parent)),
+                  names.contains(Self.name(of: from)), !names.contains(Self.name(of: to))
+            else { throw .exists(to) }
+        } else {
+            try clear(to, replacing: replacing)
+        }
         guard Darwin.rename(whole(from), whole(to)) == 0 else {
             throw .failed(String(cString: strerror(errno)))
         }
