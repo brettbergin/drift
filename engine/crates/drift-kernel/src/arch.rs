@@ -214,7 +214,7 @@ fn check_folder(
         &left_out,
         (&languages, &readers),
         &left,
-        over_capabilities,
+        &requirements,
         unsaved,
     ));
     left_out.sort();
@@ -470,7 +470,7 @@ fn not_read_of(
     left_out: &[(String, &'static str)],
     (languages, readers): (&Languages, &Readers),
     left: &drift_flow::Left,
-    tables: bool,
+    requirements: &[drift_flow::Requirement],
     unsaved: &HashMap<String, String>,
 ) -> Vec<(String, &'static str)> {
     use std::io::Read as _;
@@ -505,7 +505,7 @@ fn not_read_of(
         languages,
         readers,
         left,
-        tables,
+        requirements,
         &drift_flow::Looked {
             len: &len,
             start: &start,

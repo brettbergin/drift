@@ -33,6 +33,7 @@ fn over(base: &Catalog, own: &Catalog) -> Catalog {
     };
     Catalog {
         inherits: None,
+        coverage: own.coverage.clone().or_else(|| base.coverage.clone()),
         functions: own.functions.clone().or_else(|| base.functions.clone()),
         calls: own.calls.clone().or_else(|| base.calls.clone()),
         imports: own.imports.clone().or_else(|| base.imports.clone()),
