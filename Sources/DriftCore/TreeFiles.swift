@@ -273,6 +273,16 @@ public struct TreeFiles {
     /// Puts what is at `from` at `to`, both checked already.
     private func relocate(_ from: String, to: String, replacing: Bool) throws(Problem) -> Change? {
         if from == to { return nil }
+        // Reject this before even offering Replace. Clearing an ancestor
+        // would take the source and its siblings to the Trash with it.
+        if Self.isInside(from, to) { throw .intoItself(from) }
+        if kind(of: to, followingLinks: true).isFolder {
+            guard let parent = realpath(whole(Self.folder(of: from)), nil) else { throw .missing(from) }
+            defer { free(parent) }
+            guard let target = realpath(whole(to), nil) else { throw .missing(to) }
+            defer { free(target) }
+            if Self.isInside(String(cString: parent), String(cString: target)) { throw .intoItself(from) }
+        }
         // The same file under another spelling is not in its own way.
         if !isSameFile(from, to) { try clear(to, replacing: replacing) }
         guard Darwin.rename(whole(from), whole(to)) == 0 else {
