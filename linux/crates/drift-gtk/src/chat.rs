@@ -10,7 +10,7 @@ use std::{
     rc::Rc,
     sync::mpsc::{self, Sender},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 struct Panel {
@@ -26,6 +26,12 @@ struct Panel {
     selection: gtk::Entry,
     snapshot: RefCell<Value>,
     question: gtk::TextView,
+    setup: gtk::Button,
+    summary: gtk::Label,
+    heading_label: gtk::Label,
+    settings: gtk::Box,
+    reply_start: Cell<i32>,
+    last_render: Cell<Option<Instant>>,
     add_code: gtk::Button,
     attached: gtk::Box,
     excerpts: RefCell<Vec<Value>>,
@@ -71,6 +77,90 @@ fn excerpt_label(clip: &Value) -> String {
 }
 
 impl Panel {
+    fn show_setup(&self, expanded: bool) {
+        let selected = self.selected_model();
+        let expanded = expanded || selected.is_none();
+        self.heading_label.set_visible(expanded);
+        self.settings.set_visible(expanded);
+        self.setup.set_visible(selected.is_some());
+        let name = |list: &gtk::DropDown| {
+            list.selected_item()
+                .and_downcast::<gtk::StringObject>()
+                .map(|s| s.string())
+                .unwrap_or_default()
+        };
+        let summary = format!(
+            "⌄  {} · {} · {}",
+            name(&self.mode),
+            name(&self.provider),
+            selected.unwrap_or_default()
+        );
+        self.summary
+            .set_text(if expanded { "Done" } else { &summary });
+        self.setup
+            .set_tooltip_text(Some(&format!("{summary}\n{}", self.folder.display())));
+    }
+
+    // Rebuild only the current reply. Buffer offsets and Markdown runs are
+    // counted in Unicode characters. Provider links are never activated.
+    fn render_reply(&self) {
+        use drift_shell::markdown::{self, Style};
+        let buffer = self.transcript.buffer();
+        let start = self.reply_start.get();
+        let styled = markdown::styled(&self.answer.borrow());
+        buffer.delete(&mut buffer.iter_at_offset(start), &mut buffer.end_iter());
+        buffer.insert(&mut buffer.end_iter(), &styled.text);
+        let table = buffer.tag_table();
+        let gap = table.lookup("gap").unwrap_or_else(|| {
+            let tag = gtk::TextTag::builder().name("gap").scale(0.45).build();
+            table.add(&tag);
+            tag
+        });
+        let mut newline = false;
+        for (offset, ch) in styled.text.chars().enumerate() {
+            if newline && ch == '\n' {
+                let at = start + offset as i32;
+                buffer.apply_tag(
+                    &gap,
+                    &buffer.iter_at_offset(at),
+                    &buffer.iter_at_offset(at + 1),
+                );
+            }
+            newline = ch == '\n';
+        }
+        for run in styled.runs {
+            let name = match run.style {
+                Style::Code | Style::Table | Style::Block(_) => "code",
+                Style::Heading => "heading",
+                Style::Strong => "strong",
+                Style::Emphasis => "emphasis",
+                Style::Item { .. } => "item",
+                Style::Link(_) | Style::WrapsUnder(_) => continue,
+            };
+            let tag = table.lookup(name).unwrap_or_else(|| {
+                let tag = gtk::TextTag::builder().name(name);
+                let tag = match name {
+                    "code" => tag.family("monospace"),
+                    "heading" => tag.weight(700).scale(1.16),
+                    "strong" => tag.weight(700),
+                    "item" => tag.left_margin(16).indent(-14),
+                    _ => tag.style(gtk::pango::Style::Italic),
+                }
+                .build();
+                table.add(&tag);
+                tag
+            });
+            buffer.apply_tag(
+                &tag,
+                &buffer.iter_at_offset(start + run.start as i32),
+                &buffer.iter_at_offset(start + run.end as i32),
+            );
+        }
+        self.transcript
+            .scroll_to_iter(&mut buffer.end_iter(), 0., false, 0., 0.);
+        self.last_render.set(Some(Instant::now()));
+    }
+
     fn draft(&self) -> glib::GString {
         let buf = self.question.buffer();
         buf.text(&buf.start_iter(), &buf.end_iter(), true)
@@ -258,8 +348,8 @@ impl Panel {
             let tag = gtk::TextTag::builder()
                 .name("speaker")
                 .weight(700)
-                .pixels_above_lines(12)
-                .pixels_below_lines(4)
+                .pixels_above_lines(6)
+                .pixels_below_lines(2)
                 .build();
             buf.tag_table().add(&tag);
             tag
@@ -392,7 +482,7 @@ impl Panel {
         if self.mode.selected() == 0 {
             self.pending.replace(Some(self.draft().to_string()));
             if self.transcript.buffer().char_count() > 0 {
-                self.append("\n\n");
+                self.append("\n");
             }
             self.heading("You\n");
             for clip in self.excerpts.borrow().iter() {
@@ -404,6 +494,8 @@ impl Panel {
                 "Drift  ·  {}\n",
                 self.selected_model().unwrap_or_default()
             ));
+            self.reply_start.set(self.transcript.buffer().char_count());
+            self.last_render.set(None);
         }
         self.status.set_label("Waiting for provider...");
         if let Some(input) = self.input.borrow().as_ref() {
@@ -523,15 +615,27 @@ impl Panel {
             return false;
         } else if let Some(text) = value["event"]["text"].as_str() {
             self.answer.borrow_mut().push_str(text);
-            self.append(text);
+            if self.pending.borrow().is_some()
+                && self.answer.borrow().len() <= 32768
+                && self
+                    .last_render
+                    .get()
+                    .is_none_or(|last| last.elapsed() >= Duration::from_millis(125))
+            {
+                self.render_reply();
+            } else {
+                self.append(text);
+            }
         } else if value["event"] == "done" {
             if let Some(user) = self.pending.take() {
+                self.render_reply();
                 self.remember(user, self.answer.take());
             }
             let count = self.history.borrow().len();
             if count > 0 {
                 self.status.set_label(&format!(
-                    "Included in your next Ask message • {count} recent turns"
+                    "Next Ask includes {count} recent {}.",
+                    if count == 1 { "turn" } else { "turns" }
                 ));
             } else {
                 self.status.set_label("Ready for your next question.");
@@ -565,6 +669,9 @@ impl Panel {
         self.model.set_model(Some(&list));
         self.model.set_selected(selected);
         self.replacing_models.set(false);
+        if self.selected_model().is_none() {
+            self.show_setup(true);
+        }
         if current != self.selected_model() {
             self.forget();
         }
@@ -763,6 +870,12 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
         selection: gtk::Entry::builder()
             .placeholder_text("Hunks or whole files, e.g. 1 3 F2")
             .build(),
+        setup: gtk::Button::new(),
+        summary: gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::Middle).build(),
+        settings:gtk::Box::new(gtk::Orientation::Vertical,4),
+        heading_label:gtk::Label::new(Some("Ask Drift")),
+        reply_start:Cell::default(),
+        last_render:Cell::default(),
         add_code: gtk::Button::with_label("+ Selection"),
         attached:gtk::Box::new(gtk::Orientation::Vertical,3),
         excerpts: RefCell::default(),
@@ -787,7 +900,7 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
         history:RefCell::default(),
         payload:RefCell::default(),
         source: gtk::CheckButton::with_label("Include committed source"),
-        transcript: gtk::TextView::builder().left_margin(12).right_margin(12).bottom_margin(12).pixels_below_lines(3)
+        transcript: gtk::TextView::builder().left_margin(12).right_margin(12).bottom_margin(12).pixels_below_lines(1)
             .editable(false)
             .wrap_mode(gtk::WrapMode::WordChar)
             .build(),
@@ -951,17 +1064,27 @@ pub(crate) fn show(host: &Window) {
 }
 
 fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
-    let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 5);
     body.set_margin_start(12);
     body.set_margin_end(12);
     body.set_margin_top(12);
     body.set_margin_bottom(12);
     let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let title = gtk::Label::new(Some("Ask Drift"));
+    let title = &panel.heading_label;
     title.add_css_class("heading");
     title.set_hexpand(true);
     title.set_xalign(0.0);
-    header.append(&title);
+    header.append(title);
+    panel.setup.set_child(Some(&panel.summary));
+    panel.setup.set_hexpand(true);
+    panel.setup.add_css_class("flat");
+    header.append(&panel.setup);
+    let weak = Rc::downgrade(panel);
+    panel.setup.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade() {
+            p.show_setup(!p.settings.get_visible());
+        }
+    });
     let clear = gtk::Button::with_label("New Chat");
     clear.set_tooltip_text(Some("Stop and clear the conversation and file selection"));
     header.append(&clear);
@@ -971,18 +1094,19 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     body.append(&header);
     let repo = gtk::Label::new(Some(&panel.folder.to_string_lossy()));
     repo.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-    body.append(&repo);
+    body.append(&panel.settings);
+    panel.settings.append(&repo);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.append(&panel.mode);
     row.append(&panel.provider);
     row.append(&panel.reload);
-    body.append(&row);
+    panel.settings.append(&row);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.append(&panel.model);
     panel.port_label.set_mnemonic_widget(Some(&panel.port));
     row.append(&panel.port_label);
     row.append(&panel.port);
-    body.append(&row);
+    panel.settings.append(&row);
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(
         &gtk::ScrolledWindow::builder()
@@ -1036,7 +1160,9 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     body.append(
         &gtk::ScrolledWindow::builder()
             .has_frame(true)
-            .min_content_height(74)
+            .propagate_natural_height(true)
+            .max_content_height(92)
+            .min_content_height(40)
             .child(&panel.question)
             .build(),
     );
@@ -1119,6 +1245,7 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     let weak = Rc::downgrade(panel);
     panel.mode.connect_selected_notify(move |mode| {
         if let Some(p) = weak.upgrade() {
+            p.show_setup(p.settings.get_visible());
             if mode.selected() != 0 {
                 p.context.set_visible(true);
             }
@@ -1131,6 +1258,9 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
             && !p.replacing_models.get()
         {
             p.forget();
+            p.show_setup(false);
+            p.status
+                .set_label("Previous messages stay local. Review any attachments.");
         }
     });
     let weak = Rc::downgrade(panel);
@@ -1284,6 +1414,21 @@ mod tests {
         p.receive(&json!({"event":{"text":"Hello"}}));
         assert!(!p.receive(&json!({"event":"done"})));
         assert_eq!(p.history.borrow()[0]["assistant"], "Hello");
+        p.busy(false);
+        p.question.buffer().set_text("Explain **this**");
+        p.busy(true);
+        p.direct.set(true);
+        p.receive(&json!({"preview":"private","path":""}));
+        assert_eq!(rx.try_recv().unwrap(), "send");
+        let raw = "\n\n## Heading\n\nRuns as `git`.\n\n```sh\n#!/bin/sh\n  echo 'a * b'\n```\n\n- **Check** the result 🦀";
+        p.receive(&json!({"event":{"text":raw}}));
+        assert!(!p.receive(&json!({"event":"done"})));
+        let buf = p.transcript.buffer();
+        let rendered = buf.text(&buf.start_iter(), &buf.end_iter(), true);
+        assert!(rendered.contains("Hello") && rendered.contains("Explain **this**"));
+        assert!(rendered.contains("Runs as git.") && rendered.contains("• Check the result 🦀"));
+        assert!(rendered.contains("#!/bin/sh\n  echo 'a * b'") && !rendered.contains("```"));
+        assert_eq!(p.history.borrow()[1]["assistant"], raw);
         assert!(p.draft().is_empty());
         p.excerpts.replace(vec![
             json!({"path":"file.py","first":3,"last":5,"text":"a\nb\nc"}),
@@ -1306,6 +1451,11 @@ mod tests {
         assert_eq!(p.transcript.buffer().char_count(), 14);
         p.set_models(&["fixture".into()]);
         p.model.set_selected(1);
+        assert!(!p.settings.get_visible());
+        p.setup.emit_clicked();
+        assert!(p.settings.get_visible());
+        p.setup.emit_clicked();
+        assert!(!p.settings.get_visible());
         let long = "local/".to_string() + &"a".repeat(100);
         p.set_models(std::slice::from_ref(&long));
         p.model.set_selected(1);

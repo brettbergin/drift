@@ -30,7 +30,10 @@ Choose a provider and click **Load Models**. For Local, set the port
 first. Pick a model in the dropdown. **Refresh** repeats the lookup
 and keeps your choice if the provider still lists it. Changing providers
 or editing the local port discards the old list. Each window keeps its
-own list in memory. Plan works without loading models.
+own list in memory. After you choose a model, the setup controls fold
+into the header to leave more room for conversation. Click the mode,
+provider and model in the header to change them. Plan works without
+loading models.
 
 Load Models authorizes a single lookup under the same project and
 personal access rules as chat. Opening the sidebar and switching
@@ -191,8 +194,11 @@ Select a provider, click **Load Models** and [choose a model](#choosing-a-model)
 Ask general questions without attaching any files. Press Return to send
 or Shift-Return for another line. Preview lets you review first. Stop
 interrupts the reply and restores the question. Retry puts your last
-completed question back in the composer for editing. Copy reply copies
-the last completed answer. Details shows the latest request locally.
+completed question back in the composer for editing. Replies use the
+editor's Markdown preview formatting, including headings, emphasis,
+lists, inline code and fenced blocks. Links in answers are inactive.
+Copy reply copies the original Markdown of the last completed answer.
+Details shows the latest request locally.
 
 ### Referencing code
 

@@ -6,6 +6,87 @@ import DriftCore
 @MainActor
 @Suite("Chat review and cancellation")
 struct ChatSheetTests {
+    @Test("Empty chat wraps inside the viewport and the placeholder follows the typing origin")
+    func emptyLayout() throws {
+        _ = NSApplication.shared
+        let pane = ChatSheet(root: "/tmp", file: "")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 424, height: 780),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = try #require(window.contentView)
+        host.addSubview(pane.view)
+        NSLayoutConstraint.activate([
+            pane.view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            pane.view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            pane.view.topAnchor.constraint(equalTo: host.topAnchor),
+            pane.view.bottomAnchor.constraint(equalTo: host.bottomAnchor)
+        ])
+        pane.focus()
+        window.layoutIfNeeded()
+        let welcome = pane.welcome
+        let hint = pane.placeholder
+        let viewport = try #require(pane.transcript.enclosingScrollView?.contentView)
+        let container = try #require(pane.prompt.textContainer)
+        for size in [NSSize(width: 424, height: 780), NSSize(width: 330, height: 460),
+                     NSSize(width: 570, height: 620), NSSize(width: 360, height: 620)] {
+            window.setContentSize(size)
+            window.layoutIfNeeded()
+            let frame = welcome.convert(welcome.bounds, to: viewport)
+            #expect(abs(frame.midX - viewport.bounds.midX) <= 1)
+            #expect(abs(frame.midY - viewport.bounds.midY) <= 1)
+            #expect(frame.width <= viewport.bounds.width - 40)
+            let needed = try #require(welcome.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: frame.width, height: 1000)))
+            #expect(frame.height + 1 >= needed.height)
+            let box = try #require(hint.superview).convert(hint.alignmentRect(forFrame: hint.frame), to: pane.prompt)
+            let origin = pane.prompt.textContainerOrigin
+            #expect(abs(box.minX - origin.x - container.lineFragmentPadding) <= 1)
+            #expect(abs(box.minY - origin.y) <= 1)
+            #expect(hint.font == pane.prompt.font)
+            #expect(!welcome.isHidden && !hint.isHidden)
+        }
+        pane.prompt.insertText("hello", replacementRange: NSRange(location: 0, length: 0))
+        #expect(hint.isHidden)
+        pane.receive(["event": ["text": "Welcome"]])
+        #expect(welcome.isHidden)
+        pane.clear()
+        #expect(!welcome.isHidden && !hint.isHidden)
+    }
+
+    @Test("Ask renders Markdown only in answers, keeping the original response for follow-ups")
+    func markdown() throws {
+        let pane = ChatSheet(root: "/tmp", file: "")
+        pane.setModels(["qwen"])
+        pane.model.selectItem(at: 1)
+        pane.prompt.string = "Explain **this**"
+        pane.receive(["preview": "internal", "path": ""])
+        pane.send()
+        let raw = "\n\n## What it does\n\nRuns as `git`.\n\n```sh\n#!/bin/sh\n  echo 'a * b'\n```\n\n- **Check** the result 🦀\n- [More](file:///tmp/a)"
+        for part in [String(raw.prefix(26)), String(raw.dropFirst(26))] {
+            pane.receive(["event": ["text": part]])
+        }
+        pane.receive(["event": "done"])
+        let rendered = pane.transcript.string
+        #expect(rendered.contains("Explain **this**"))
+        #expect(rendered.contains("qwen\nWhat it does"))
+        #expect(rendered.contains("Runs as git."))
+        #expect(rendered.contains("#!/bin/sh\n  echo 'a * b'"))
+        #expect(rendered.contains("• Check the result 🦀"))
+        #expect(!rendered.contains("**Check**") && !rendered.contains("```") && !rendered.contains("file:///"))
+        #expect(pane.history.turns.first?["assistant"] == raw)
+        let storage = try #require(pane.transcript.textStorage)
+        let index = (rendered as NSString).range(of: "git").location
+        let font = try #require(storage.attribute(.font, at: index, effectiveRange: nil) as? NSFont)
+        #expect(font.isFixedPitch)
+        pane.prompt.string = "next"
+        pane.receive(["preview": "private", "path": ""])
+        pane.send()
+        pane.receive(["event": ["text": "**Second**"]])
+        pane.receive(["event": "done"])
+        #expect(pane.transcript.string.hasPrefix(rendered))
+        #expect(pane.transcript.string.hasSuffix("Second"))
+    }
+
     @Test("Ask Drift shares the editor window and returns its space when collapsed")
     func dock() throws {
         _ = NSApplication.shared
@@ -33,6 +114,19 @@ struct ChatSheetTests {
         #expect((pane.model as NSControl) is NSPopUpButton)
         pane.setModels(["qwen"])
         pane.model.selectItem(withTitle: "qwen")
+        let area = try #require(pane.transcript.enclosingScrollView)
+        let initial = area.frame.height
+        _ = pane.model.sendAction(pane.model.action, to: pane.model.target)
+        window.layoutIfNeeded()
+        #expect(area.frame.height >= initial + 60)
+        let compact = area.frame.height
+        pane.setup.performClick(nil)
+        window.layoutIfNeeded()
+        #expect(area.frame.height == initial)
+        pane.setup.performClick(nil)
+        window.layoutIfNeeded()
+        #expect(area.frame.height == compact)
+        #expect(area.frame.height >= pane.view.frame.height * 0.70)
         pane.prompt.string = "Explain this project"
         pane.receive(["event": ["text": "Hello"]])
         window.layoutIfNeeded()
