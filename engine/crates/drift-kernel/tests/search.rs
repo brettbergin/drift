@@ -1651,3 +1651,49 @@ fn preview_must_be_complete_and_belong_to_the_query_and_workspace() {
     }
     assert_eq!(tree.read("a.txt"), second.read("a.txt"));
 }
+
+#[test]
+fn replacement_resumes_after_normalized_line_breaks() {
+    for (replacement, start) in [("\r\n", 1), ("\r\n\r\n", 2)] {
+        let mut engine = Engine::new();
+        let view = document(&mut engine, "aaa\n");
+        run(
+            &mut engine,
+            "find.next",
+            json!({"view":view, "pattern":"a"}),
+        );
+        let answer = run(
+            &mut engine,
+            "find.replace",
+            json!({"view":view,"pattern":"a","replacement":replacement}),
+        );
+        assert_eq!(selection(&mut engine, view), (start, start + 1));
+        assert_eq!(answer["index"], 1);
+    }
+}
+
+#[test]
+fn a_capture_with_normalized_line_breaks_keeps_the_next_match() {
+    let tree = Tree::new(&[("mixed", "x\r\naaa\n")]);
+    let mut engine = Engine::new();
+    let opened = run(
+        &mut engine,
+        "doc.open",
+        json!({"path":tree.0.join("mixed")}),
+    );
+    let view = opened["view"].as_u64().unwrap();
+    let pattern = r"(x\r\n)|a";
+    run(
+        &mut engine,
+        "find.next",
+        json!({"view":view,"pattern":pattern,"regex":true}),
+    );
+    assert_eq!(selection(&mut engine, view), (0, 3));
+    let answer = run(
+        &mut engine,
+        "find.replace",
+        json!({"view":view,"pattern":pattern,"regex":true,"replacement":"$1"}),
+    );
+    assert_eq!(selection(&mut engine, view), (2, 3));
+    assert_eq!(answer["index"], 1);
+}
