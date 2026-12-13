@@ -213,6 +213,9 @@ fn request(args: &[String]) -> Answer<Value> {
 }
 
 pub(crate) fn main(args: &[String]) -> i32 {
+    if args.first().is_some_and(|a| a == "guide") {
+        return crate::guide::main(&args[1..]);
+    }
     match request(args) {
         Ok(value) => {
             println!("{value}");

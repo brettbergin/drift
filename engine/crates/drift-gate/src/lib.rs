@@ -38,6 +38,7 @@ pub mod describe_change;
 pub mod drive;
 pub mod gate;
 pub mod git;
+mod guide;
 pub mod hooks;
 pub mod init;
 pub mod install;

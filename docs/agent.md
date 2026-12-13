@@ -46,3 +46,28 @@ submodules and paths that cannot be reproduced exactly. Drift refuses
 the whole snapshot in those cases. `analysis_unavailable` indicates the
 engine could not run. `limit_exceeded` refuses a partial answer above
 50,000 files, 128 MiB of committed bytes or 64 KiB of JSON.
+
+## Refreshing local guidance
+
+Choose one committed source path for the team guidance. The nested rules
+for that path can differ from the rest of the project. Preview the whole
+result in the terminal before writing it.
+
+```sh
+rev=$(git rev-parse HEAD)
+drift agent guide --revision "$rev" --path src/main.py --target AGENTS.md
+drift agent guide --revision "$rev" --path src/main.py --target AGENTS.md --write
+drift agent guide --revision "$rev" --path src/main.py --target AGENTS.md --check
+```
+
+Use `--target CLAUDE.md` separately for that file. Both targets live
+at the repository root. Check mode exits 1 for missing or stale guidance,
+0 for current guidance and 2 for errors. The generated policy revision
+is the policy ID, so committing the instructions does not invalidate them.
+Example availability is checked again on refresh.
+
+Keep hand-written instructions outside the marked section. The checksum
+detects edits inside the section. It isn't an author signature. If markers
+conflict, review the text and move any deliberate edits outside, remove
+the entire old section and preview again. Drift refuses linked targets
+and checks the prior text again before replacing an existing file.
