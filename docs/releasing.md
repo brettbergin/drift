@@ -275,3 +275,35 @@ token)"` uses the one `gh` is signed in with.)
 - A private repository and its token, beyond tests against a scripted
   server.
 - A download marked by Gatekeeper's quarantine, and any other Mac.
+
+## Standalone archives
+
+See [checker installation](standalone.md) for the archive names and
+verification commands. The Mac release stages the signed arm64 checker,
+signed grammars, packs and notices from the app. It checks pack parity,
+submits the separate zip for notarization when enabled, signs the zip
+bytes with the release key and verifies the detached signature.
+Publishing verifies the signature again and uploads both files alongside
+the app. The desktop updater still reads only its own manifest.
+
+Run `make check` on Apple silicon and `make linux-check` in the Linux
+build environment. For a cross-platform check after unpacking both
+standalone archives from the same release, run the following on Mac
+in the source checkout. Supply the absolute path to the extracted
+checker. The script creates a disposable policy and signing key.
+
+```sh
+bash Scripts/checker-smoke.sh "$checker" "$PWD/build/example.bundle"
+```
+
+Transfer only example.bundle to a temporary Linux directory. With
+`checker` set to the extracted Linux executable, run the following there.
+
+```sh
+git clone -b main example.bundle sample
+cd sample
+"$checker" check --commit HEAD --base HEAD^
+```
+
+Expect a verified seal, one accepted legacy file and no new violation.
+The bundle contains just the example history and public identity.

@@ -125,6 +125,7 @@ action-check:
 pack-check:
 	$(CARGO) build $(CARGO_FLAGS) -p drift-gate --bin drift-check
 	Scripts/pack-check.sh engine/target/debug/drift-check build/drift.app
+	bash Scripts/mac-checker-test.sh
 
 # build/drift.app, release and debug.
 app:

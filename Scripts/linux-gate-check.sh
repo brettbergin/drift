@@ -143,4 +143,5 @@ echo "linux-gate-check: the gate alone finds its packs and grammars beside it"
 "$here/Scripts/pack-check.sh" "$prefix/bin/drift-check" "$prefix" "$alone" >"$work/out" 2>&1 ||
   fail "the install does not carry the packs the Mac app does: $(cat "$work/out")"
 echo "linux-gate-check: the install and the gate alone carry the checkout's packs, as the Mac app does"
+bash "$here/Scripts/checker-smoke.sh" "$alone/drift-check"
 echo "linux-gate-check: ok"
