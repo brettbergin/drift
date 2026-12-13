@@ -634,6 +634,7 @@ impl Plan {
                     continue;
                 }
             }
+            let offset = becomes.len();
             self.pattern.replace(
                 text,
                 start,
@@ -642,10 +643,12 @@ impl Plan {
                 expands,
                 &mut becomes,
             );
-            count += 1;
+            if becomes[offset..] != text[start..end] {
+                count += 1;
+            }
         }
         becomes.extend_from_slice(&text[copied_to..]);
-        (count > 0).then_some((becomes, count))
+        (count > 0 && becomes != text).then_some((becomes, count))
     }
 
     /// The bytes of the file at `path`, from `root`, if it is one to
