@@ -487,7 +487,7 @@ pub(crate) fn parameters(
             let (_, tail) = piece.split_once('$')?;
             return names(tail).next().map(|name| format!("${name}"));
         }
-        if matches!(family, "c" | "cpp") {
+        if matches!(family, "c" | "cpp" | "csharp") {
             let declarator = piece.split('=').next()?;
             if declarator.contains(['(', '[']) {
                 return None;

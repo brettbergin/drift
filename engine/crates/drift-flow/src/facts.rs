@@ -1144,6 +1144,7 @@ impl Reader {
         let bindings = match syntax.language().name() {
             "c" | "cpp" => crate::bindings::native(syntax, text, calls),
             "php" => crate::bindings::php(syntax, text, calls),
+            "csharp" => crate::bindings::dotnet(syntax, text, calls),
             _ => Default::default(),
         };
         let mut layout = Layout {

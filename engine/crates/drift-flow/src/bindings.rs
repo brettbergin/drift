@@ -266,3 +266,102 @@ pub(crate) fn php(syntax: &Syntax, text: &Rope, calls: &[Call]) -> Bindings {
     result.extend(explicit);
     result
 }
+
+/// A using directive can import a framework type by another name or
+/// bring its static methods into scope. An arbitrary receiver with the
+/// same method name is only a possible match.
+pub(crate) fn dotnet(syntax: &Syntax, text: &Rope, calls: &[Call]) -> Bindings {
+    const TYPE: &str = "System.Environment";
+    const METHOD: &str = "GetEnvironmentVariable";
+    const FULL: &str = "System.Environment.GetEnvironmentVariable";
+    let Some(tree) = syntax.tree() else {
+        return Bindings::new();
+    };
+    let mut rules = Vec::new();
+    let source = |bytes| text.slice_to_string(bytes);
+    let mut cursor = tree.walk();
+    'walk: loop {
+        let node = cursor.node();
+        let name = || {
+            node.child_by_field_name("name")
+                .map(|n| source(n.byte_range()))
+        };
+        if let Some(parent) = node.parent() {
+            match node.kind() {
+                "using_directive" => {
+                    let raw = source(node.byte_range());
+                    let compact = raw.split_whitespace().collect::<String>();
+                    let scope = parent.byte_range();
+                    if let Some(local) = name()
+                        && let Some((_, value)) = compact.split_once('=')
+                    {
+                        let target = value.trim_end_matches(';').trim_start_matches("global::");
+                        let meaning = if target == TYPE {
+                            Binding::Direct(FULL.into())
+                        } else {
+                            Binding::Local
+                        };
+                        rules.push(Rule {
+                            scope,
+                            name: format!("{local}.{METHOD}"),
+                            meaning,
+                        });
+                    } else if compact.trim_start_matches("global")
+                        == "usingstaticSystem.Environment;"
+                    {
+                        rules.push(Rule {
+                            scope,
+                            name: METHOD.into(),
+                            meaning: Binding::Direct(FULL.into()),
+                        });
+                    }
+                }
+                "parameter"
+                | "class_declaration"
+                | "struct_declaration"
+                | "variable_declarator"
+                    if name().is_some_and(|name| name == "Environment") =>
+                {
+                    let scope = if node.kind() == "parameter" {
+                        parent.parent().unwrap_or(parent)
+                    } else if node.kind() == "variable_declarator" {
+                        parent
+                            .parent()
+                            .and_then(|stmt| stmt.parent())
+                            .unwrap_or(parent)
+                    } else {
+                        parent
+                    };
+                    rules.push(Rule {
+                        scope: scope.byte_range(),
+                        name: format!("Environment.{METHOD}"),
+                        meaning: Binding::Possible(FULL.into()),
+                    });
+                }
+                _ => {}
+            }
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                continue 'walk;
+            }
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+        }
+    }
+    let mut result = resolve(&rules, calls);
+    for call in calls {
+        if let Some((receiver, METHOD)) = call.callee.rsplit_once('.')
+            && !matches!(receiver, "Environment" | TYPE)
+        {
+            result
+                .entry(call.bytes.start)
+                .or_insert_with(|| Binding::Possible(FULL.into()));
+        }
+    }
+    result
+}

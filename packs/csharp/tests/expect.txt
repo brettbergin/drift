@@ -1,0 +1,9 @@
+comment: // A constant.
+keyword: class
+type: Demo
+keyword: public
+keyword: static
+type: int
+function: Value
+keyword: return
+number: 42

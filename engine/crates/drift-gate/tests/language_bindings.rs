@@ -133,3 +133,45 @@ fn php_import_aliases_namespaces_and_dynamic_method_calls() {
         ],
     );
 }
+
+#[test]
+fn dotnet_aliases_extension_methods_and_overloads() {
+    settings(
+        "cs",
+        "using System;\nstring read_config(string key) => Environment.GetEnvironmentVariable(key);\n",
+        &[
+            (
+                "using System;\nstring load(string key) => read_config(key);\n",
+                "",
+            ),
+            (
+                "using Env = System.Environment;\nstring load(string key) => Env.GetEnvironmentVariable(key);\n",
+                "confirmed",
+            ),
+            (
+                "using Env = Mock.Environment;\nstring load(string key) => Env.GetEnvironmentVariable(key);\n",
+                "",
+            ),
+            (
+                "using static System.Environment;\nstring load(string key) => GetEnvironmentVariable(key);\n",
+                "confirmed",
+            ),
+            (
+                "static class Config { public static string Load(this string key) => System.Environment.GetEnvironmentVariable(key); }\n",
+                "confirmed",
+            ),
+            (
+                "using System;\nstring load(string key) => Environment.GetEnvironmentVariable(key, EnvironmentVariableTarget.User);\n",
+                "confirmed",
+            ),
+            (
+                "string load(dynamic runtime, string key) => runtime.GetEnvironmentVariable(key);\n",
+                "unknown",
+            ),
+            (
+                "using System;\nstring load(Mock Environment, string key) => Environment.GetEnvironmentVariable(key);\n",
+                "",
+            ),
+        ],
+    );
+}

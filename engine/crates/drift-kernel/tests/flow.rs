@@ -509,6 +509,7 @@ fn what_is_looked_for_can_be_asked() {
             "bash",
             "c",
             "cpp",
+            "csharp",
             "go",
             "javascript",
             "php",
