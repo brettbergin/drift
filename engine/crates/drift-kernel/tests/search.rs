@@ -1922,3 +1922,27 @@ fn unchanged_replace_traverses_without_dirtying_or_adding_to_undo() {
     assert_eq!(r["replaced"], 1);
     assert_eq!(run(&mut e, "edit.undo", json!({"doc":doc}))["dirty"], false);
 }
+
+#[test]
+fn search_only_reports_a_proven_extra_match() {
+    for split in [false, true] {
+        for count in 1usize..=3 {
+            let head = "x\n".repeat(if split { 1 } else { count });
+            let tail = "x\n".repeat(count.saturating_sub(1));
+            let tree = if split {
+                Tree::new(&[("a", &head), ("b", &tail)])
+            } else {
+                Tree::new(&[("a", &head)])
+            };
+            let mut e = Engine::new();
+            let w = tree.open(&mut e);
+            let result = search(&mut e, json!({"workspace":w,"pattern":"x","limit":2}));
+            assert_eq!(result["matches"], count.min(2));
+            assert_eq!(
+                result["truncated"],
+                count > 2,
+                "split {split}, hits {count}"
+            );
+        }
+    }
+}

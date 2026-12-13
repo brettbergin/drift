@@ -900,7 +900,10 @@ impl Shared {
                 // Stamped before it is read: a change while it is read
                 // shows as a change.
                 stamps.push((at, self.plan.stamp(&self.root, path)));
-                found.extend(self.plan.search(&self.root, path, self.plan.limit));
+                found.extend(
+                    self.plan
+                        .search(&self.root, path, self.plan.limit.saturating_add(1)),
+                );
             }
             let mut state = self.state();
             state.searched += searched;
@@ -934,9 +937,9 @@ impl Shared {
                         state.found.push(file);
                         state.snapshots.push(snapshot);
                     }
-                    if state.truncated || state.matches >= self.plan.limit {
-                        // No more is wanted, from this handful or any.
-                        state.truncated = true;
+                    // Filling the last place does not imply a missed hit.
+                    // Stop only on an additional, distinct result.
+                    if state.truncated {
                         self.stop.store(true, Ordering::Relaxed);
                         break;
                     }
