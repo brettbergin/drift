@@ -403,3 +403,48 @@ fn exported_aliases_obey_the_staged_freeze_for_all_three_script_packs() {
         }
     }
 }
+
+#[test]
+fn python_import_choices_are_unknown_and_clear_aliases_are_confirmed() {
+    let repo = Repo::new();
+    repo.write(
+        ".drift/flow.toml",
+        "[[require]]\nname='Settings'\ncapability='config'\nonly_in=['settings.py::read']\n",
+    );
+    repo.write(
+        "settings.py",
+        "import os\ndef read(key):\n    return os.getenv(key)\n",
+    );
+    repo.commit("approved");
+    for (source, code, confidence) in [
+        (
+            "import os as runtime\nport = runtime.getenv('PORT')\n",
+            1,
+            "confirmed",
+        ),
+        (
+            "try:\n    from os import getenv as lookup\nexcept ImportError:\n    from other import get as lookup\nport = lookup('PORT')\n",
+            0,
+            "unknown",
+        ),
+        (
+            "from settings import read as lookup\nport = lookup('PORT')\n",
+            0,
+            "",
+        ),
+        ("def show(os):\n    return os.getenv('PORT')\n", 0, ""),
+    ] {
+        repo.write("app.py", source);
+        repo.git(&["add", "-A"]);
+        let result = repo.check(&["check", "--staged", "--base", "HEAD", "--json"]);
+        assert_eq!(result.code, code, "{result:?}");
+        if !confidence.is_empty() {
+            let key = if code == 1 { "breaks" } else { "not_sure" };
+            assert_eq!(
+                result.json()[key][0]["evidence"]["confidence"],
+                confidence,
+                "{result:?}"
+            );
+        }
+    }
+}

@@ -62,3 +62,12 @@ to the approved helper with new calls to the frozen export.
 Conflicting exports and methods of an unknown receiver are uncertain.
 An export with a source module does not count as a local alias. The
 control does not claim to follow arbitrary re-export chains.
+
+## Python
+
+The configuration control covers module and function aliases,
+parameter shadowing and a conditional import with two possible
+providers. The last remains unknown in a staged check. The effects
+suite also exercises comprehension target scope, rebinding print
+inside a function and real versus in-memory standard output.
+These checks do not follow arbitrary dynamic imports.
