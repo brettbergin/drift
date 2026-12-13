@@ -71,12 +71,15 @@ pub fn may_carry(
                 .iter()
                 .any(|wanted| crate::capability::under(wanted, effect))
         };
-        let ways = if capability.sanctioned.is_empty() {
+        let ways = if requirement.scope.is_some() || capability.sanctioned.is_empty() {
             sanctioned_ways(files, &requirement.only_in)
         } else {
             sanctioned_ways(files, &capability.sanctioned)
         };
         for (index, file) in files.iter().enumerate() {
+            if !crate::policy::applies(requirement, requirements, &file.path) {
+                continue;
+            }
             let effects = &file.facts.effects;
             if effects.is_empty() {
                 continue;

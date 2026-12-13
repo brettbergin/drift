@@ -65,6 +65,7 @@ choosing one way of it.
 
 Usage: drift capabilities [PATH] [options]
        drift capabilities explain FILE:LINE [PATH] [options]
+       drift capabilities policy FILE --capability NAME [PATH] [--json]
        drift capabilities point FILE:LINE [PATH] [options]
        drift capabilities sync [PATH] [--check] [--live] [options]
        drift capabilities review [PATH] [options]
@@ -224,6 +225,8 @@ pub enum Doing {
         /// The line, from 1.
         line: u64,
     },
+    /// Resolve a capability standard for a repository-relative file.
+    Policy(String),
     /// `point FILE:LINE`.
     Point {
         /// The file, as given.
@@ -324,6 +327,15 @@ impl Options {
                 } else {
                     Doing::Explain { file, line }
                 };
+            }
+            Some("policy") => {
+                args.next();
+                options.doing = Doing::Policy(
+                    args.next()
+                        .filter(|v| !v.starts_with('-'))
+                        .ok_or("policy needs FILE")?
+                        .clone(),
+                );
             }
             Some("sync") => {
                 args.next();
@@ -998,6 +1010,121 @@ pub fn census_text(folder: &str, found: &Value, all: bool) -> String {
         );
     }
     out
+}
+
+/// Inferred standards are suggestions. Only explicit requirements gate a commit.
+fn policy_main(options: &Options, path: &str) -> Result<(String, i32), String> {
+    if !drift_flow::policy::valid_path(path) {
+        return Err("policy needs a canonical repository-relative file path".into());
+    }
+    let capability = options
+        .capability
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or("policy needs --capability NAME")?;
+    let mut opened = open(options)?;
+    let rules = opened.folder.join(ASSERTIONS);
+    let text = match std::fs::read_to_string(&rules) {
+        Ok(text) => text,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(why) => return Err(format!("{ASSERTIONS}: {why}")),
+    };
+    let project =
+        drift_flow::Project::parse(&text).map_err(|why| format!("{ASSERTIONS}: {why}"))?;
+    let config = run(
+        &mut opened.engine,
+        "flow.config",
+        json!({"workspace":opened.workspace}),
+    )?;
+    if !each(&config["capabilities"])
+        .iter()
+        .any(|entry| entry["name"] == capability)
+    {
+        return Err(format!("unknown capability {capability}"));
+    }
+    let chain = drift_flow::policy::chain(project.requirements(), capability, path);
+    let mut result = json!({
+        "schema":1, "path":path, "capability":capability,
+        "chain":chain.iter().map(|rule| &rule.name).collect::<Vec<_>>(),
+    });
+    if let Some(rule) = chain.last() {
+        if rule.scope.is_none() && chain.len() > 1 {
+            return Err("multiple legacy rules apply independently, review each before selecting a standard".into());
+        }
+        result["source"] = json!(ASSERTIONS);
+        result["rule"] = json!(rule.name);
+        result["scope"] = rule
+            .scope
+            .as_ref()
+            .map_or_else(|| json!("repository"), |s| json!(s.layer));
+        result["root"] = json!(rule.scope.as_ref().map_or("", |s| &s.root));
+        result["only_in"] = json!(rule.only_in);
+        result["no_unrecorded"] = json!(rule.no_unrecorded);
+        result["confidence"] = json!("explicit");
+    } else {
+        let id = census(&mut opened, None)?;
+        let found = polled(&mut opened.engine, id, None, true)?;
+        if let Some(problem) = each(&found["problems"]).first() {
+            return Err(format!("cannot infer {capability}: {}", word(problem)));
+        }
+        let mut counts = std::collections::BTreeMap::new();
+        for cap in each(&found["capabilities"])
+            .iter()
+            .filter(|c| c["name"] == capability)
+        {
+            for group in each(&cap["groups"]) {
+                for way in each(&group["ways"]) {
+                    let place = word(&way["place"]);
+                    let count = number(&way["sure_sites"]);
+                    if !place.is_empty() && count > 0 && way["from"] == "own" {
+                        *counts.entry(place).or_insert(0u64) += count;
+                    }
+                }
+            }
+        }
+        result["source"] = json!("local census");
+        result["evidence"] = json!(counts);
+        let max = counts.values().max();
+        let leaders: Vec<_> = counts
+            .iter()
+            .filter(|(_, n)| Some(*n) == max)
+            .map(|(place, _)| place)
+            .collect();
+        if let [place] = leaders.as_slice() {
+            result["confidence"] = json!("inferred");
+            result["only_in"] = json!([place]);
+        } else {
+            result["confidence"] = json!("uncertain");
+            result["reason"] = json!(if leaders.is_empty() {
+                "no evidence"
+            } else {
+                "tie"
+            });
+        }
+    }
+    if options.json {
+        return Ok((pretty(&result), EXIT_CLEAN));
+    }
+    let mut out = format!(
+        "{capability} in {path} ({}, {})\n",
+        word(&result["confidence"]),
+        word(&result["source"])
+    );
+    if let Some(rule) = result["rule"].as_str() {
+        let _ = writeln!(
+            out,
+            "  {rule} ({} {})",
+            word(&result["scope"]),
+            word(&result["root"])
+        );
+    }
+    if let Some(reason) = result["reason"].as_str() {
+        let _ = writeln!(out, "  No standard selected ({reason})");
+    }
+    for place in each(&result["only_in"]) {
+        let _ = writeln!(out, "  {}", word(place));
+    }
+    Ok((out, EXIT_CLEAN))
 }
 
 fn census_main(options: &Options) -> Result<(String, i32), String> {
@@ -2555,6 +2682,7 @@ pub fn main(args: &[String]) -> i32 {
     }
     let done = match &options.doing {
         Doing::Census => census_main(&options),
+        Doing::Policy(path) => policy_main(&options, path),
         Doing::Explain { file, line } => explain_main(&options, file, *line),
         Doing::Point { file, line } => point_main(&options, file, *line),
         Doing::Sync => sync_main(&options),

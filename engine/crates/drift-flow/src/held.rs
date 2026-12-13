@@ -323,12 +323,15 @@ pub fn check_capabilities(
                 }
             }
         }
-        let ways = if capability.sanctioned.is_empty() {
+        let ways = if requirement.scope.is_some() || capability.sanctioned.is_empty() {
             sanctioned_ways(files, &requirement.only_in)
         } else {
             sanctioned_ways(files, &capability.sanctioned)
         };
         for (index, file) in files.iter().enumerate() {
+            if !crate::policy::applies(requirement, requirements, &file.path) {
+                continue;
+            }
             // What the census leaves out: a file, or what a Rust file
             // writes for its tests.
             let left_in = holding.left.in_file(&file.path, &file.facts.text);
