@@ -43,6 +43,7 @@ pub mod hooks;
 pub mod init;
 pub mod install;
 pub mod ledger;
+mod mcp;
 pub mod output;
 pub mod owners;
 pub mod resources;

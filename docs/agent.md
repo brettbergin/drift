@@ -71,3 +71,39 @@ detects edits inside the section. It isn't an author signature. If markers
 conflict, review the text and move any deliberate edits outside, remove
 the entire old section and preview again. Drift refuses linked targets
 and checks the prior text again before replacing an existing file.
+
+## Reading the same evidence over MCP
+
+Try this from a disposable folder with the checker installed.
+
+```sh
+mkdir -p sample/.drift && cd sample
+git init -q
+printf 'print(1)\n' > main.py
+printf 'def write(x):\n    print(x)\n' > lib.py
+printf '[[require]]\nname="log"\ncapability="logging"\nonly_in=["lib.py"]\n' > .drift/flow.toml
+git add .
+git -c user.name=Example -c user.email=test@example.invalid -c commit.gpgsign=false commit -qm example
+git rev-parse HEAD
+```
+
+Configure the client to launch `drift-check` with arguments
+`["agent","mcp"]` in that folder. No network listener is opened.
+Use the [2025-11-25 initialization sequence](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)
+over [stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
+After initialization, `tools/list` offers one
+[tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+Replace COMMIT with the full hash printed above and send this single line.
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"drift_inspect","arguments":{"path":"main.py","revision":"COMMIT"}}}
+```
+
+The structured result and its text representation are the same schema 1
+object as `agent inspect`. Inspection errors set `isError`. Invalid
+requests return protocol errors. The input limit is 64 KiB per line,
+including its newline. Run one inspection at a time. Another concurrent
+read returns -32001. A [cancellation](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)
+names the request ID, suppresses its reply and interrupts snapshot
+preparation between files. Already running Git or engine work can finish
+before the slot is available again. Closing stdin drains the active job.

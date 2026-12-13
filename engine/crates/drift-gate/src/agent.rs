@@ -26,7 +26,15 @@ fn canonical(name: &str) -> bool {
 
 // Read raw objects. A checkout could run a configured smudge filter,
 // resolve a link, or read a different version than the one requested.
-fn materialize(repo: &Repo, revision: &str, root: &Path) -> Answer<BTreeSet<String>> {
+fn materialize(
+    repo: &Repo,
+    revision: &str,
+    root: &Path,
+    stop: &impl Fn() -> bool,
+) -> Answer<BTreeSet<String>> {
+    if stop() {
+        return Err("cancelled");
+    }
     let git = repo.local_reader();
     let listing = git
         .run(repo.root(), &["ls-tree", "-rlz", revision])
@@ -59,11 +67,17 @@ fn materialize(repo: &Repo, revision: &str, root: &Path) -> Answer<BTreeSet<Stri
         input.push_str(id);
         input.push('\n');
     }
+    if stop() {
+        return Err("cancelled");
+    }
     let output = git
         .feed(repo.root(), &["cat-file", "--batch"], input.as_bytes())
         .map_err(|_| UNAVAILABLE)?;
     let mut rest = output.as_slice();
     for (file, id, size) in blobs {
+        if stop() {
+            return Err("cancelled");
+        }
         rest = rest
             .strip_prefix(format!("{id} blob {size}\n").as_bytes())
             .ok_or(UNAVAILABLE)?;
@@ -181,6 +195,15 @@ fn inspect_tree(
 }
 
 pub(crate) fn inspect(repo: &Repo, revision: &str, path: &str) -> Answer<Value> {
+    inspect_until(repo, revision, path, || false)
+}
+
+pub(crate) fn inspect_until(
+    repo: &Repo,
+    revision: &str,
+    path: &str,
+    stop: impl Fn() -> bool,
+) -> Answer<Value> {
     if !canonical(path) || path.starts_with(".drift/") {
         return Err("invalid_path");
     }
@@ -193,7 +216,10 @@ pub(crate) fn inspect(repo: &Repo, revision: &str, path: &str) -> Answer<Value> 
     };
     current()?;
     let tree = seal::Private::new().map_err(|_| UNAVAILABLE)?;
-    let files = materialize(repo, revision, tree.root())?;
+    let files = materialize(repo, revision, tree.root(), &stop)?;
+    if stop() {
+        return Err("cancelled");
+    }
     let result = inspect_tree(tree.root(), &files, revision, path)?;
     current()?;
     Ok(result)
@@ -213,6 +239,9 @@ fn request(args: &[String]) -> Answer<Value> {
 }
 
 pub(crate) fn main(args: &[String]) -> i32 {
+    if args == ["mcp"] {
+        return crate::mcp::main();
+    }
     if args.first().is_some_and(|a| a == "guide") {
         return crate::guide::main(&args[1..]);
     }
