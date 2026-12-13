@@ -240,6 +240,8 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case editRedo = "edit.redo"
     case editToggleComment = "edit.toggle_comment"
     case editReplace = "edit.replace"
+    case editReviewed = "edit.reviewed"
+    case editSnapshot = "edit.snapshot"
     case editUndo = "edit.undo"
     case findNext = "find.next"
     case findReplace = "find.replace"

@@ -23,6 +23,7 @@ use std::{
     thread,
 };
 
+mod edit;
 mod plan;
 
 #[derive(Deserialize)]
@@ -71,7 +72,11 @@ fn session() -> Result<(), &'static str> {
     if input.mode == Mode::Plan {
         return plan::run(&repo, &revision, &input);
     }
-    if input.mode != Mode::Ask {
+    let editing = input.mode == Mode::Edit;
+    if editing && (!input.include_source || input.path.trim().is_empty()) {
+        return Err("Select open files and Include committed source first.");
+    }
+    if !editing && input.mode != Mode::Ask {
         return Err(INVALID);
     }
     let path = input.path.trim();
@@ -85,6 +90,7 @@ fn session() -> Result<(), &'static str> {
     }
     let mut files = Vec::new();
     let mut reference = String::new();
+    let mut originals = std::collections::BTreeMap::new();
     let mut seen = std::collections::BTreeSet::new();
     for path in path.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         if files.len() >= 8 || !seen.insert(path) {
@@ -119,6 +125,9 @@ fn session() -> Result<(), &'static str> {
         if input.include_source {
             selected.push_str("\nSource\n");
             selected.push_str(&source);
+        }
+        if editing {
+            originals.insert(path.to_owned(), source);
         }
         files.push(Context {
             path: path.to_owned(),
@@ -178,21 +187,48 @@ fn session() -> Result<(), &'static str> {
     }
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
     thread::spawn(move || {
-        let _ = line();
-        flag.store(true, Ordering::Release);
+        // A stop is terminal. The same pipe carries the review choices
+        // after a complete provider response.
+        loop {
+            let reply = line().unwrap_or_default();
+            if reply.trim().is_empty() || reply.trim() == "stop" {
+                flag.store(true, Ordering::Release);
+                break;
+            }
+            if tx.send(reply).is_err() {
+                break;
+            }
+        }
     });
+    let mut response = String::new();
     permissions::execute(root, &profile, &operation, permission.confirm(), || {
         drift_chat::run(
             provider.as_mut(),
             &request,
             Some(preview.confirm()),
             &stop,
-            |event| emit(&json!({"event":event})),
+            |event| {
+                if editing {
+                    if let drift_chat::Event::Text(delta) = event {
+                        response.push_str(&delta);
+                    }
+                } else {
+                    emit(&json!({"event":event}));
+                }
+            },
         )
     })
     .map_err(|_| ACCESS)?
-    .map_err(|e| e.message())
+    .map_err(|e| e.message())?;
+    if editing
+        && let Err(message) = edit::review(&repo, &revision, &originals, &response, &rx, &stop)
+    {
+        emit(&json!({"error":message}));
+        std::process::exit(2);
+    }
+    Ok(())
 }
 
 fn main() {

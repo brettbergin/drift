@@ -266,3 +266,52 @@ pub(crate) fn main(args: &[String]) -> i32 {
         }
     }
 }
+
+/// Evaluate a bounded set of existing file replacements together on a private
+/// copy of HEAD. The host is responsible for check permission and review.
+///
+/// # Errors
+/// Stale base, unavailable analysis, incomplete coverage or invalid paths.
+pub fn verify_edits(repo: &Repo, revision: &str, edits: &[(&str, &str)]) -> Answer<Value> {
+    if !(1..=8).contains(&edits.len()) || repo.commit_of("HEAD").as_deref() != Ok(revision) {
+        return Err(UNAVAILABLE);
+    }
+    let scratch = seal::Private::new().map_err(|_| UNAVAILABLE)?;
+    let tree = scratch.root();
+    let files = materialize(repo, revision, tree, &|| false)?;
+    let mut seen = BTreeSet::new();
+    for &(path, text) in edits {
+        if !canonical(path)
+            || !files.contains(path)
+            || !seen.insert(path)
+            || text.len() > 65536
+            || text.contains('\0')
+            || path.split('/').any(|p| p.eq_ignore_ascii_case(".drift"))
+        {
+            return Err(UNAVAILABLE);
+        }
+    }
+    let report = crate::check::proposal(repo, revision, crate::check::Proposal { tree, edits })
+        .map_err(|_| UNAVAILABLE)?;
+    if report.exit > 1
+        || report.truncated
+        || !report.problems.is_empty()
+        || repo.commit_of("HEAD").as_deref() != Ok(revision)
+        || (report.exit == 0
+            && report
+                .left_out
+                .as_ref()
+                .is_some_and(|l| !l.not_checked().is_empty()))
+    {
+        return Err(UNAVAILABLE);
+    }
+    let findings = report
+        .breaks
+        .iter()
+        .chain(&report.not_sure)
+        .filter(|b| seen.contains(b.file.as_str()) || b.status == crate::breaks::Status::Blocking)
+        .take(100)
+        .map(|b| json!({"rule":b.requirement,"path":b.file,"line":b.line,"status":b.status}))
+        .collect::<Vec<_>>();
+    Ok(json!({"passed":report.exit==0,"findings":findings}))
+}

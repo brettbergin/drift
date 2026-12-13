@@ -11,6 +11,8 @@ extension EditorWindowController {
         let relative = current.hasPrefix(root + "/") ? String(current.dropFirst(root.count + 1)) : ""
         let sheet = ChatSheet(root: root, file: relative)
         sheet.active = { [weak self] in self?.workspace?.root == root }
+        sheet.session = editorDocument.session
+        sheet.didApply = { [weak self] in self?.engineWasAskedFromOutside() }
         parent.beginSheet(sheet.window) { _ in sheet.stop(nil) }
     }
 }
@@ -28,6 +30,10 @@ final class ChatSheet: NSObject {
     let transcript = NSTextView()
     let status = NSTextField(labelWithString: "Preview the context before sending.")
     let root: String
+    var session: EngineSession?
+    var didApply: () -> Void = {}
+    private var buffers: ChatBuffers?
+    private let selection = NSTextField()
     var active: () -> Bool = { true }
     private var exchange: ChatExchange?
     private var handoff: [String: Any]?
@@ -45,7 +51,7 @@ final class ChatSheet: NSObject {
         window.title = "Ask Drift"
         window.minSize = NSSize(width: 650, height: 430)
         provider.addItems(withTitles: ["GitHub Copilot", "Anthropic", "OpenAI"])
-        mode.addItems(withTitles: ["Ask", "Plan"])
+        mode.addItems(withTitles: ["Ask", "Plan", "Edit"])
         model.placeholderString = "Model ID"
         model.setAccessibilityLabel("Model ID")
         file.stringValue = path
@@ -85,7 +91,9 @@ final class ChatSheet: NSObject {
             NSButton(title: "Retry", target: self, action: #selector(preview)),
             NSButton(title: "Preview", target: self, action: #selector(preview)), sendButton
         ])
-        let stack = NSStackView(views: [heading, row, paths, scroll, status, prompt, controls])
+        selection.placeholderString = "Hunks or whole files, e.g. 1 3 F2"
+        selection.setAccessibilityLabel("Hunks or file IDs to check")
+        let stack = NSStackView(views: [heading, row, paths, scroll, status, prompt, selection, controls])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -106,6 +114,9 @@ final class ChatSheet: NSObject {
 
     private func idle() {
         exchange = nil
+        buffers = nil
+        selection.isHidden = true
+        selection.stringValue = ""
         transcript.isEditable = false
         sendButton.title = "Send"
         sendButton.isEnabled = false
@@ -122,6 +133,13 @@ final class ChatSheet: NSObject {
     @objc func preview() {
         stop(nil)
         guard active() else { status.stringValue = "Workspace changed. Reopen Ask Drift."; return }
+        if mode.titleOfSelectedItem == "Edit" {
+            guard let session, let snapshot = try? ChatBuffers(session: session, root: root, paths: file.stringValue) else {
+                status.stringValue = "Open clean, distinct UTF-8 files and preview again."
+                return
+            }
+            buffers = snapshot
+        }
         let run = ChatExchange()
         exchange = run
         referenceButton.isEnabled = false
@@ -150,7 +168,30 @@ final class ChatSheet: NSObject {
     }
 
     func receive(_ value: [String: Any]) {
-        if let plan = value["plan"] as? String {
+        if let review = value["review"] as? String {
+            transcript.string = review
+            selection.isHidden = false
+            selection.isEnabled = true
+            window.makeFirstResponder(selection)
+            referenceButton.isEnabled = false
+            sendButton.title = "Check"
+            sendButton.isEnabled = true
+            status.stringValue = "Enter file or hunk IDs to allow a local gate check. Stop rejects all."
+        } else if let checked = value["checked"] as? String {
+            append("\n\(checked)\n")
+            sendButton.title = "Apply"
+            sendButton.isEnabled = true
+            status.stringValue = "Apply selected changes to open buffers? Undo in each tab."
+        } else if let edits = value["edits"] as? [[String: String]] {
+            if let changed = try? buffers?.apply(edits) {
+                didApply()
+                append("\nChanged buffers\n\(changed.joined(separator: "\n"))\n")
+                status.stringValue = "Applied to \(changed.count) buffers. Review before saving."
+            } else {
+                status.stringValue = "Files changed or unavailable. Nothing applied."
+            }
+            idle()
+        } else if let plan = value["plan"] as? String {
             transcript.string = plan
             transcript.isEditable = true
             sendButton.isEnabled = true
@@ -172,6 +213,7 @@ final class ChatSheet: NSObject {
             status.stringValue = "Review above. Send shares this turn with \(provider.titleOfSelectedItem ?? "")."
             sendButton.isEnabled = true
         } else if let error = value["error"] as? String {
+            append("\n" + error + "\n")
             status.stringValue = error
             idle()
         } else if let event = value["event"] as? [String: Any], let text = event["text"] as? String {
@@ -185,6 +227,17 @@ final class ChatSheet: NSObject {
     @objc func send() {
         guard active(), sendButton.isEnabled else { clear(); return }
         sendButton.isEnabled = false
+        if sendButton.title == "Check" {
+            selection.isEnabled = false
+            status.stringValue = "Checking selected edits against HEAD..."
+            exchange?.approve(selection.stringValue)
+            return
+        }
+        if sendButton.title == "Apply" {
+            status.stringValue = "Rechecking permissions and buffers..."
+            exchange?.apply()
+            return
+        }
         if transcript.isEditable {
             transcript.isEditable = false
             status.stringValue = "Checking the plan revision..."

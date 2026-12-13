@@ -721,6 +721,36 @@ Replace Range: Puts text in place of a range of a document, wherever the cursors
 | `end` | number | yes | Where the range ends, as a UTF-16 offset into the whole text. |
 | `text` | string | yes | What to put in place of the range. |
 
+### `edit.reviewed`
+
+Apply Reviewed Changes: Applies exact replacements to clean open UTF-8 documents as one undo step each. The caller must have reviewed and authorized the proposed changes. All files and revisions must match before any change is made. Does not save.
+
+- Access: `edit`
+- Changes: everything
+- Gives: The absolute paths of the changed buffers.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `snapshot` | array of object | yes | The records returned by edit.snapshot. |
+| `snapshot.path` | string | yes | The absolute file name. |
+| `snapshot.binding` | array of number | yes | The document and revision numbers. |
+| `edits` | array of object | yes | One replacement per file. |
+| `edits.path` | string | yes | The absolute file name. |
+| `edits.before` | string | yes | The complete previous contents. |
+| `edits.after` | string | yes | The complete proposed contents. |
+
+### `edit.snapshot`
+
+Identify Open Documents: Identifies one to eight clean open documents for a later reviewed edit. Refuses aliases and unavailable files.
+
+- Access: `read`
+- Changes: nothing
+- Gives: One record per path, with path and binding, the document number and revision.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `paths` | array of string | yes | Absolute paths of the open files. |
+
 ### `edit.toggle_comment`
 
 Toggle Comment: Comments out the lines the cursors are on, or brings them back, in the way the document's language writes a comment. Text in no language has no comment to toggle.

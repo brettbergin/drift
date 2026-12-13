@@ -34,7 +34,7 @@ public final class ChatExchange: @unchecked Sendable {
                     let line = Data(buffer[..<end])
                     buffer.removeSubrange(...end)
                     guard let value = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-                    if value["handoff"] != nil || value["error"] != nil || value["event"] as? String == "done" { terminal = true }
+                    if value["edits"] != nil || value["handoff"] != nil || value["error"] != nil || value["event"] as? String == "done" { terminal = true }
                     DispatchQueue.main.async {
                         if let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
                             receive(message)
@@ -61,6 +61,53 @@ public final class ChatExchange: @unchecked Sendable {
         write(data)
     }
 
+    public func apply() { write(Data("apply\n".utf8)) }
     public func send() { write(Data("send\n".utf8)) }
     public func stop() { write(Data("stop\n".utf8)) }
+}
+
+/// Only the editor holds the document identities and revision snapshot.
+/// The helper can propose text but cannot replace a different document.
+public struct ChatBuffers {
+    private let session: EngineSession
+    private struct Version: Codable {
+        let path: String
+        let binding: [UInt64]
+    }
+    private let versions: [Version]
+    private let prefix: String
+    private let canonical: String
+
+    public init(session: EngineSession, root: String, paths: String) throws {
+        self.session = session
+        // Foundation may shorten /private/var and /private/tmp. Resolve
+        // only the workspace root. Never follow aliases under that root.
+        guard let resolved = realpath(root, nil) else { throw EngineError.unavailable }
+        defer { free(resolved) }
+        let base = String(cString: resolved)
+        canonical = base + "/"
+        prefix = root + "/"
+        let files = paths.components(separatedBy: ",").map {
+            base + "/" + $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        versions = try session.run(.editSnapshot, ["paths": files])
+    }
+
+    public func apply(_ edits: [[String: String]]) throws -> [String] {
+        struct Batch: Encodable {
+            let snapshot: [Version]
+            let edits: [[String: String]]
+        }
+        var names = [String: String]()
+        let resolved = try edits.map { edit in
+            guard let path = edit["path"] else { throw EngineError.unavailable }
+            var change = edit
+            let key = path.hasPrefix(prefix) ? canonical + String(path.dropFirst(prefix.count)) : path
+            change["path"] = key
+            names[key] = path
+            return change
+        }
+        let changed: [String] = try session.run(.editReviewed, Batch(snapshot: versions, edits: resolved))
+        return changed.map { names[$0] ?? $0 }
+    }
 }

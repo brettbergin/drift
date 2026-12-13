@@ -20,6 +20,8 @@ struct Panel {
     mode: gtk::DropDown,
     model: gtk::Entry,
     file: gtk::Entry,
+    selection: gtk::Entry,
+    snapshot: RefCell<Value>,
     question: gtk::Entry,
     source: gtk::CheckButton,
     transcript: gtk::TextView,
@@ -42,6 +44,11 @@ impl Panel {
 
     fn busy(&self, busy: bool) {
         self.transcript.set_editable(false);
+        self.selection.set_visible(false);
+        self.selection.set_text("");
+        if !busy {
+            self.snapshot.take();
+        }
         self.send.set_label("Send");
         self.send.set_sensitive(false);
         self.provider.set_sensitive(!busy);
@@ -78,6 +85,23 @@ impl Panel {
             return;
         }
         self.send.set_sensitive(false);
+        match self.send.label().as_deref() {
+            Some("Check") | Some("Apply") => {
+                let applying = self.send.label().as_deref() == Some("Apply");
+                self.selection.set_sensitive(false);
+                if let Some(input) = self.input.borrow().as_ref() {
+                    let _ = input.send(if applying {
+                        "apply".into()
+                    } else {
+                        json!({"approve":self.selection.text().as_str()}).to_string()
+                    });
+                }
+                self.status
+                    .set_label("Checking selected edits, permissions and buffers...");
+                return;
+            }
+            _ => (),
+        }
         if self.transcript.is_editable() {
             self.transcript.set_editable(false);
             let buffer = self.transcript.buffer();
@@ -95,7 +119,40 @@ impl Panel {
     }
 
     fn receive(&self, value: &Value) -> bool {
-        if let Some(plan) = value["plan"].as_str() {
+        if let Some(review) = value["review"].as_str() {
+            self.transcript.buffer().set_text(review);
+            self.selection.set_visible(true);
+            self.selection.set_sensitive(true);
+            self.selection.grab_focus();
+            self.view.set_sensitive(false);
+            self.send.set_label("Check");
+            self.send.set_sensitive(true);
+            self.status
+                .set_label("Enter file or hunk IDs to allow a local gate check. Stop rejects all.");
+        } else if let Some(checked) = value["checked"].as_str() {
+            self.append(&format!("\n{checked}\n"));
+            self.send.set_label("Apply");
+            self.send.set_sensitive(true);
+            self.status
+                .set_label("Apply selected changes to open buffers? Undo in each tab.");
+        } else if let Some(edits) = value.get("edits") {
+            match self.host.engine().run(
+                "edit.reviewed",
+                json!({"snapshot":self.snapshot.take(),"edits":edits}),
+            ) {
+                Ok(changed) => {
+                    self.host.redraw();
+                    self.host.refresh_names();
+                    self.append(&format!("\nChanged buffers\n{changed:#}\n"));
+                    self.status
+                        .set_label("Applied in open buffers. Review before saving.");
+                }
+                Err(_) => self
+                    .status
+                    .set_label("Files changed or unavailable. Nothing applied."),
+            }
+            return false;
+        } else if let Some(plan) = value["plan"].as_str() {
             self.transcript.buffer().set_text(plan);
             self.transcript.set_editable(true);
             self.send.set_label("Approve");
@@ -125,7 +182,9 @@ impl Panel {
             self.status
                 .set_label("Review above. Send shares this turn with the selected provider.");
         } else if let Some(err) = value["error"].as_str() {
-            self.status.set_label(err);
+            self.append(&format!("\n{err}\n"));
+            self.status
+                .set_label(err.lines().next().unwrap_or("Stopped."));
             return false;
         } else if let Some(text) = value["event"]["text"].as_str() {
             self.append(text);
@@ -151,6 +210,24 @@ impl Panel {
         let mode = if self.mode.selected() == 1 {
             self.handoff.take();
             "plan"
+        } else if self.mode.selected() == 2 {
+            let paths = self
+                .file
+                .text()
+                .split(',')
+                .map(|v| self.folder.join(v.trim()))
+                .collect::<Vec<_>>();
+            let Ok(snapshot) = self
+                .host
+                .engine()
+                .run("edit.snapshot", json!({"paths":paths}))
+            else {
+                self.status
+                    .set_label("Open clean, distinct UTF-8 files and preview again.");
+                return;
+            };
+            self.snapshot.replace(snapshot);
+            "edit"
         } else {
             "ask"
         };
@@ -242,7 +319,7 @@ pub(crate) fn show(host: &Window) {
         host: host.clone(),
         folder: folder.clone(),
         provider: gtk::DropDown::from_strings(&["GitHub Copilot", "Anthropic", "OpenAI"]),
-        mode: gtk::DropDown::from_strings(&["Ask", "Plan"]),
+        mode: gtk::DropDown::from_strings(&["Ask", "Plan", "Edit"]),
         model: gtk::Entry::builder()
             .placeholder_text("Model ID")
             .hexpand(true)
@@ -250,6 +327,10 @@ pub(crate) fn show(host: &Window) {
         file: gtk::Entry::builder()
             .placeholder_text("Tracked paths, separated by commas")
             .hexpand(true)
+            .build(),
+        snapshot: RefCell::default(),
+        selection: gtk::Entry::builder()
+            .placeholder_text("Hunks or whole files, e.g. 1 3 F2")
             .build(),
         question: gtk::Entry::builder()
             .placeholder_text("Ask a question about this project")
@@ -293,6 +374,7 @@ pub(crate) fn show(host: &Window) {
     panel.status.set_wrap(true);
     body.append(&panel.status);
     body.append(&panel.question);
+    body.append(&panel.selection);
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let clear = gtk::Button::with_label("Clear");
     let retry = gtk::Button::with_label("Retry");

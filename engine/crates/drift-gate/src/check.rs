@@ -704,8 +704,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
 // Never associate an uncommitted proposal with a cached Git tree.
 pub(crate) struct Proposal<'a> {
     pub tree: &'a Path,
-    pub path: &'a str,
-    pub content: &'a str,
+    pub edits: &'a [(&'a str, &'a str)],
 }
 
 pub(crate) fn proposal(
@@ -972,7 +971,9 @@ fn run_inner(
             return Err("incomplete base analysis".to_owned().into());
         }
         prior = Some(as_base(&baseline));
-        fs::write(root.join(change.path), change.content).map_err(|e| e.to_string())?;
+        for (path, content) in change.edits {
+            fs::write(root.join(path), content).map_err(|e| e.to_string())?;
+        }
     }
     let found = checked(
         &resources,
@@ -1107,7 +1108,12 @@ fn run_inner(
     };
     let changed = proposal
         .as_ref()
-        .map(|p| vec![p.path.to_string()])
+        .map(|p| {
+            p.edits
+                .iter()
+                .map(|(path, _)| path.to_string())
+                .collect::<Vec<_>>()
+        })
         .or(changed);
     // Never use the working copy to decide whether a staged file changed.
     // With no provable comparison, hold every confirmed secure finding.
