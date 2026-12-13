@@ -107,6 +107,13 @@ struct ServerAssistTests {
         (text.attribute(.font, at: index, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits ?? []
     }
 
+    // Some fixed-width faces omit the monoSpace descriptor flag.
+    private func isEditorCode(_ text: NSAttributedString, at index: Int) -> Bool {
+        let actual = text.attribute(.font, at: index, effectiveRange: nil) as? NSFont
+        let expected = Rice.mono(TipStyle.size)
+        return actual?.fontName == expected.fontName && actual?.pointSize == expected.pointSize
+    }
+
     private func color(_ text: NSAttributedString, at index: Int) -> NSColor? {
         text.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor
     }
@@ -117,17 +124,15 @@ struct ServerAssistTests {
         )
     }
 
-    @Test("A hover's Markdown is drawn as what it marks: bold, italics, code in the editor's font colored as its language, links")
-    func hoverMarkdown() throws {
+    @Test("A hover's Markdown is drawn as what it marks: bold, italics, code in the editor's font colored as its language, links", arguments: [false, true])
+    func hoverMarkdown(preferred: Bool) throws {
+        let families = Rice.families
+        defer { Rice.families = families }
+        Rice.families = preferred ? ["JetBrainsMono NF", "Menlo"] : []
         let (controller, _) = try window(
             capabilities: "{\"hoverProvider\": true}", replies: markdownHover, languages: ["python"]
         )
         controller.goTo(TextPosition(line: 1, column: 8))
-        // Font metadata differs among installed faces. Use the system
-        // monospace for the symbolic trait assertions below.
-        let families = Rice.families
-        defer { Rice.families = families }
-        Rice.families = []
         controller.showHover(nil)
         try answered(controller)
         let shown = try #require(controller.tip.attributedText)
@@ -135,7 +140,8 @@ struct ServerAssistTests {
         #expect(shown.string == text)
         func at(_ part: String) -> Int { (text as NSString).range(of: part).location }
         // The block: the editor's font, colored as Python.
-        #expect(traits(shown, at: 0).contains(.monoSpace))
+        #expect(isEditorCode(shown, at: 0))
+        if !preferred { #expect(traits(shown, at: 0).contains(.monoSpace)) }
         #expect(color(shown, at: 0) == controller.theme.syntax[SyntaxRole.keyword.number], "def is a keyword")
         #expect(color(shown, at: at("pass")) == controller.theme.syntax[SyntaxRole.keyword.number])
         // Prose is not the editor's font; what it marks is bold, or
@@ -144,7 +150,8 @@ struct ServerAssistTests {
         #expect(traits(shown, at: at("the sum")).contains(.bold))
         #expect(!traits(shown, at: at("Returns")).contains(.bold))
         #expect(traits(shown, at: at("maybe")).contains(.italic))
-        #expect(traits(shown, at: at(" f ") + 1).contains(.monoSpace))
+        #expect(isEditorCode(shown, at: at(" f ") + 1))
+        if !preferred { #expect(traits(shown, at: at(" f ") + 1).contains(.monoSpace)) }
         #expect(shown.attribute(.link, at: at("the docs"), effectiveRange: nil) as? URL == URL(string: "https://example.com/f"))
         #expect(shown.attribute(.link, at: at("Returns"), effectiveRange: nil) == nil)
     }
@@ -207,23 +214,22 @@ struct ServerAssistTests {
         #expect(controller.drawn("```C++\nreturn 1;\n```", markdown: true) == controller.drawn("```c\nreturn 1;\n```", markdown: true))
     }
 
-    @Test("A fence in a language no pack is, is the editor's font in the text's own color")
-    func hoverPlainBlock() throws {
+    @Test("A fence in a language no pack is, is the editor's font in the text's own color", arguments: [false, true])
+    func hoverPlainBlock(preferred: Bool) throws {
+        let families = Rice.families
+        defer { Rice.families = families }
+        Rice.families = preferred ? ["JetBrainsMono NF", "Menlo"] : []
         let (controller, _) = try window(
             capabilities: "{\"hoverProvider\": true}",
             replies: hovering("{\"contents\": {\"kind\": \"markdown\", \"value\": \"```cobol\\ndef x\\n```\"}}"),
             languages: ["python"]
         )
-        // Font metadata differs among installed faces. Use the system
-        // monospace for the symbolic trait assertions below.
-        let families = Rice.families
-        defer { Rice.families = families }
-        Rice.families = []
         controller.showHover(nil)
         try answered(controller)
         let shown = try #require(controller.tip.attributedText)
         #expect(shown.string == "def x")
-        #expect(traits(shown, at: 0).contains(.monoSpace))
+        #expect(isEditorCode(shown, at: 0))
+        if !preferred { #expect(traits(shown, at: 0).contains(.monoSpace)) }
         #expect(color(shown, at: 0) == controller.theme.text)
     }
 
