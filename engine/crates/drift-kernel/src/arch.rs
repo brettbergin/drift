@@ -641,7 +641,22 @@ fn found(
                 .chain(&broken.also)
                 .find(|known| accepted.get(known).is_some())
                 .unwrap_or(&broken.fingerprint);
-            let is_accepted = accepted.get(fingerprint).is_some();
+            // File debt covers only confirmed implementations. Keep the
+            // site fingerprint intact for exact exceptions and diagnostics.
+            let implementation = match &broken.breaks {
+                Breaks::Capability(carrying) if !broken.uncertain => {
+                    Some(drift_flow::accepted::implementation(
+                        &broken.requirement,
+                        &carrying.capability,
+                        &place.file,
+                    ))
+                }
+                _ => None,
+            };
+            let is_accepted = accepted.get(fingerprint).is_some()
+                || implementation
+                    .as_deref()
+                    .is_some_and(|key| accepted.get(key).is_some());
             if is_accepted {
                 let counts = let_through.entry(&broken.requirement).or_default();
                 if broken.uncertain {
@@ -681,6 +696,9 @@ fn found(
                 "at": place.at,
                 "fingerprint": fingerprint,
             });
+            if let Some(key) = implementation {
+                entry["implementation"] = json!(key);
+            }
             // Said only where it is so.
             if is_accepted {
                 entry["accepted"] = json!(true);

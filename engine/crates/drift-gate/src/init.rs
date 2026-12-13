@@ -115,6 +115,9 @@ code reaches it (docs/gate.md, What a check leaves out).
                         recorded in one file to that file; allow holds
                         nothing
   --dry-run             write nothing; show what would be written
+                        Capability choices baseline confirmed exceptions
+                        by file from the Git index. Repeating a choice
+                        retires cleaned files without adding exceptions.
   --all                 list every way (the first 10 of a family are)
   --json                the census, and what was chosen, as JSON
   --packs DIR           the language packs (or DRIFT_PACKS)
@@ -271,7 +274,7 @@ impl Options {
     }
 }
 
-fn run(engine: &mut Engine, name: &str, args: Value) -> Result<Value, String> {
+pub(crate) fn run(engine: &mut Engine, name: &str, args: Value) -> Result<Value, String> {
     engine
         .run(name, args)
         .map_err(|error| format!("{name}: {}", error.message))
@@ -1003,7 +1006,8 @@ pub fn run_init(
             choose.push((kind.clone(), places.clone()));
         }
     }
-    let asking = interactive && !options.json && options.choose.is_empty();
+    let asking =
+        interactive && !options.json && options.choose.is_empty() && by_capability.is_empty();
     if asking {
         choose = ask(&census, options.all, input, out).map_err(said)?;
     }
@@ -1021,16 +1025,59 @@ pub fn run_init(
         proposals.push(proposal);
     }
     let mut chosen_capabilities = Vec::new();
-    for (capability, places) in &by_capability {
-        let mut args =
-            json!({"capabilities": capable, "capability": capability, "sanctioned": places});
-        let answer = if options.dry_run {
-            run(&mut engine, "flow.capabilities_propose", args)
-        } else {
-            args["by"] = json!(who(&folder));
-            run(&mut engine, "flow.capabilities_promote", args)
+    let mut choices = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for (name, places) in by_capability {
+        choices.entry(name).or_default().extend(places);
+    }
+    let indexed = if choices.is_empty() {
+        None
+    } else {
+        crate::baseline::indexed(&mut engine, &folder)?
+    };
+    let census_id = indexed.as_ref().map_or(capable, |snapshot| snapshot.census);
+    let mut baseline = accepted_before.clone();
+    let by = who(&folder);
+    for (capability, places) in &choices {
+        let args = json!({"capabilities":census_id,"capability":capability,"sanctioned":places});
+        let mut answer = run(&mut engine, "flow.capabilities_propose", args)
+            .map_err(|why| format!("--capability {capability}: {why}"))?;
+        answer["path"] = json!(folder.join(ASSERTIONS));
+        let plan = crate::baseline::Plan::new(&answer, &baseline, &by)?;
+        answer["baseline"] = plan.diff();
+        if !options.json {
+            writeln!(
+                out,
+                "\n{capability} implementation baseline (+ added, - removed)"
+            )
+            .map_err(said)?;
+            for file in plan.added.keys() {
+                writeln!(out, "  + {file}").map_err(said)?;
+            }
+            for file in plan.removed.keys() {
+                writeln!(out, "  - {file}").map_err(said)?;
+            }
+            if plan.added.is_empty() && plan.removed.is_empty() {
+                writeln!(out, "  unchanged").map_err(said)?;
+            }
         }
-        .map_err(|why| format!("--capability {capability}: {why}"))?;
+        answer["accepted"] = json!(plan.added.values().collect::<Vec<_>>());
+        baseline = plan.apply(baseline)?;
+        chosen_capabilities.push(answer);
+    }
+    if !options.json {
+        out.flush().map_err(said)?;
+    }
+    for ((capability, places), answer) in choices.iter().zip(&mut chosen_capabilities) {
+        if !options.dry_run {
+            let promoted = run(
+                &mut engine,
+                "flow.capabilities_promote",
+                json!({"capabilities":census_id,"capability":capability,"sanctioned":places,"accept":false}),
+            )?;
+            answer["wrote"] = promoted["wrote"].clone();
+            answer["wrote"]["accepted"] = json!(each(&answer["accepted"]).len());
+            answer["waits_for_seal"] = json!(folder.join(crate::owners::OWNERS).is_file());
+        }
         if !options.json {
             write!(
                 out,
@@ -1051,13 +1098,22 @@ pub fn run_init(
                 each(&answer["not_sure"]).len(),
                 if options.dry_run {
                     " (nothing written)"
-                } else {
+                } else if answer["already"].is_null() {
                     ": written, and accepted as debt"
+                } else {
+                    ": existing rule, no new file exceptions"
                 }
             )
             .map_err(said)?;
         }
-        chosen_capabilities.push(answer);
+    }
+    let baseline_written = !options.dry_run && baseline != accepted_before;
+    if !options.dry_run
+        && let Some(snapshot) = &indexed
+    {
+        snapshot.persist(&folder, &baseline, &accepted_before)?;
+    } else if baseline_written {
+        fs::write(&accepted_path, baseline).map_err(|why| format!("{ACCEPTED}: {why}"))?;
     }
     let mut write_it = !options.dry_run && !proposals.is_empty();
     if !options.json {
@@ -1074,7 +1130,6 @@ pub fn run_init(
     }
 
     // What is accepted: each break of each new assertion, once.
-    let by = who(&folder);
     let at = rfc3339(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1133,9 +1188,7 @@ pub fn run_init(
         )?;
     }
     // What is accepted is added to the file as it is now, not as it
-    // was read before anything was written: a way chosen by its
-    // capability (`flow.capabilities_promote`, above) has written what
-    // breaks it there meanwhile, and those entries stay.
+    // was read before writing the file baseline above.
     let accept = |entries: &[Accepted]| -> Result<(), String> {
         let had = match fs::read_to_string(&accepted_path) {
             Ok(text) => text,
@@ -1193,7 +1246,7 @@ pub fn run_init(
             "capabilities_chosen": chosen_capabilities,
             "accepted": debt,
             "dry_run": options.dry_run,
-            "written": write_it,
+            "written": write_it || baseline_written || chosen_capabilities.iter().any(|answer| answer["wrote"]["flow"]==true || answer["wrote"]["lock"]==true),
             "new_packages": if unrecorded { "block" } else { "allow" },
             "new_packages_written": switch_written,
             "unread": if unread { "block" } else { "say" },
@@ -1204,6 +1257,8 @@ pub fn run_init(
             "ignore": kept,
             "ignore_written": kept_written,
             "waits_for_seal": ((write_it && !proposals.is_empty())
+                || baseline_written
+                || chosen_capabilities.iter().any(|answer| answer["wrote"]["flow"]==true || answer["wrote"]["lock"]==true)
                 || switch_written
                 || imports_written
                 || unread_written
@@ -1219,8 +1274,8 @@ pub fn run_init(
             "Nothing was written (--dry-run).".to_string()
         } else {
             format!(
-                "drift gate init: wrote the one way of {} to {ASSERTIONS}, and accepted what \
-                 breaks it today. Only what is new blocks now; commit what was written in .drift.",
+                "drift gate init: wrote the one way of {} to {ASSERTIONS}, and reviewed its file \
+                 baseline. Commit the changes in .drift.",
                 counted(
                     chosen_capabilities.len() as u64,
                     "capability",

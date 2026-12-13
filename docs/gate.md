@@ -992,6 +992,36 @@ below, has the whole step.
 
 ## Adopting it: gate init
 
+For a capability, preview the file exceptions before adoption.
+
+```sh
+drift gate init --capability http=app/net/client.py::request --dry-run
+drift gate init --capability http=app/net/client.py::request
+```
+
+In Git the proposal uses the index, including staged changes and
+excluding untracked files and unstaged edits. Stage the intended source
+first. The policy being edited is read from the working folder. Outside
+Git the census uses the folder on disk. The preview lists added and
+removed paths in order. With `--json` see `capabilities_chosen[].baseline`.
+
+On the first choice each file with a confirmed implementation outside
+the chosen places gets one `file-v1:` entry in `.drift/accepted.toml`.
+It names the requirement, capability and exact path. Review and seal
+those entries with the rules. A file can repeat the same capability
+while it has that debt. A copy, a rename or a new file gets no exception.
+A different capability, a secure coding rule and a restriction on who
+can call a helper are separate decisions. Uncertain sites grant nothing.
+
+When comparing revisions the exception also requires a confirmed
+implementation at that path in the base. A deleted or cleaned file
+cannot regain an exception by recreating its contents. A check without
+a base uses the recorded list alone. Repeat the choice to remove stale
+entries after cleanup. Repeating it never adds a new file to an existing
+rule. Existing site-specific acceptances retain their original scope.
+The family workflow below and `drift capabilities choose` still record
+individual sites.
+
 `drift gate init` shows how a folder does each thing today, and
 writes the assertion for the way a person chooses, with what breaks it
 today accepted, so that the gate blocks only what is new. No assertion
