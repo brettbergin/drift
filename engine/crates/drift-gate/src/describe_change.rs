@@ -558,6 +558,7 @@ fn controls_changed(before: &Project, after: &Project, changes: &mut Changes) {
             new.unsupported,
             "say",
         ),
+        ("[check] suspected", old.suspected, new.suspected, "say"),
         ("[check] truncated", old.truncated, new.truncated, "say"),
     ] {
         if was == is {
@@ -1675,6 +1676,7 @@ name = \"fakehttp.get\"\neffects = [\n    { effect = \"net.http\", certain = tru
             ("packages", "unrecorded", "allow"),
             ("check", "unread", "say"),
             ("check", "unsupported", "say"),
+            ("check", "suspected", "say"),
             ("check", "truncated", "say"),
         ] {
             let setting = format!("[{section}] {key}");

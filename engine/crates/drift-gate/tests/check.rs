@@ -875,6 +875,7 @@ fn a_check_cut_short_blocks_only_when_strict() {
     repo.write(".drift/flow.toml", &format!("[look]\nlimit = 1\n{RULES}"));
     let ran = repo.check(&["--format", "json"]);
     assert_eq!(ran.json()["truncated"], json!(true), "{ran:?}");
+    assert_eq!(ran.json()["analysis"], "incomplete");
     assert_eq!(ran.code, 1, "{ran:?}");
     assert!(repo.check(&[]).err.contains("bound"), "a warning");
     // Accept what was found: then only being cut short is left.

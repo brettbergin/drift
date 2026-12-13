@@ -63,8 +63,8 @@ the current folder is in, or the current folder.
 Exit status: 0 nothing new is broken; 1 something is, or the assertions
 are not sealed by an owner (drift gate seal); 2 the assertions,
 the folder, or what was asked cannot be read; 3 with --strict, the
-check stopped at a bound before it could say. What drift could not
-tell of is said as not sure, and never changes the exit status.
+check stopped at a bound before it could say. Suspected findings warn
+unless [check] suspected is block. Unknowns never block.
 
 Sealing the assertions: drift gate seal --help; accepting a
 break: drift gate accept --help. Where drift itself is not installed
@@ -627,6 +627,7 @@ fn added_packages(
         .map(|broken| {
             let place = broken.place();
             let mut entry = json!({
+                "evidence":broken.evidence(None),
                 "requirement": broken.requirement,
                 "through": broken.through,
                 "by": broken.by,
@@ -1061,8 +1062,16 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                 .and_then(|(_, _, through)| through.as_deref())
                 .and_then(|through| sanctioned(&found.config, through));
             if read.status == Status::NotSure {
-                // What drift could not tell of never blocks, and is
-                // not what was accepted or was broken before either.
+                // A team may hold new suspicions. Their evidence never
+                // becomes confirmed, and unknowns remain informational.
+                if broken["would_block"] == true
+                    && read.evidence["confidence"] == "suspected"
+                    && before
+                        .as_ref()
+                        .is_none_or(|base| !base.unsure.contains(&read.fingerprint))
+                {
+                    read.status = Status::Blocking;
+                }
             } else if let Some(accepted) = accepted.get(&read.fingerprint).or_else(|| {
                 // A recorded file exception expires as soon as a clean
                 // base no longer contains that implementation. Recreating
@@ -1107,7 +1116,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             let Some(only) = &broken.only_here else {
                 continue;
             };
-            if broken.status != Status::Blocking {
+            if broken.status != Status::Blocking || broken.uncertain {
                 continue;
             }
             let key = cache::moved_key(&broken.requirement, &broken.file, &only.callee);
@@ -1237,6 +1246,10 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             }
             if !requirement["capability"].is_null() {
                 said["capability"] = requirement["capability"].clone();
+                if !requirement["scope"].is_null() {
+                    said["scope"] = requirement["scope"].clone();
+                    said["root"] = requirement["root"].clone();
+                }
                 said["only_in"] = requirement["only_in"].clone();
                 if requirement["no_unrecorded"] == json!(true) {
                     said["no_unrecorded"] = json!(true);
@@ -1363,6 +1376,16 @@ pub fn main(args: &[String]) -> i32 {
     }
     match run(&options) {
         Err(Unreadable(why)) => {
+            // A rejected pin must leave stdout empty even for JSON.
+            // Only missing resources have a structured startup error.
+            if matches!(options.format, Some(Format::Json))
+                && resources::of(&options.resources).0.missing().as_ref() == Some(&why)
+            {
+                println!(
+                    "{}",
+                    json!({"schema":crate::output::SCHEMA,"analysis":"error","error":why,"exit":EXIT_BAD})
+                );
+            }
             eprintln!("drift check: {why}");
             EXIT_BAD
         }

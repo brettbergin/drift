@@ -2,8 +2,7 @@
 //! with the way to it line by line, the sanctioned way or the places a
 //! call may be made, and its fingerprint; the same whoever runs it),
 //! `json` (a stable shape, docs/gate.md), and `sarif` (SARIF 2.1.0, for
-//! code scanning). What drift could not tell of is said apart in each,
-//! as not sure, and never as what blocks.
+//! code scanning). Confidence stays separate from enforcement policy.
 
 use std::fmt::Write as _;
 
@@ -441,8 +440,7 @@ pub struct Report {
     pub broken: usize,
     /// The breaks reported: those drift is sure of.
     pub breaks: Vec<Break>,
-    /// What drift could not tell of (`not_sure`): reported, and never
-    /// blocking.
+    /// Unknowns and nonblocking suspicions.
     pub not_sure: Vec<Break>,
     /// The fingerprints of what drift could not tell of at the base.
     pub unsure_before: Vec<String>,
@@ -503,6 +501,14 @@ impl Packs {
 }
 
 impl Report {
+    fn confidence_count(&self, confidence: &str) -> usize {
+        self.breaks
+            .iter()
+            .chain(&self.not_sure)
+            .filter(|b| b.evidence["confidence"] == confidence)
+            .count()
+    }
+
     fn count(&self, status: Status) -> usize {
         self.breaks
             .iter()
@@ -942,6 +948,48 @@ impl Report {
         if let Some(left_out) = &self.left_out {
             text.push_str(&left_out.text());
         }
+        for finding in self.breaks.iter().chain(&self.not_sure) {
+            if self.change_only()
+                && match finding.status {
+                    Status::Blocking => false,
+                    Status::NotSure => self.unsure_before(finding),
+                    _ => true,
+                }
+            {
+                continue;
+            }
+            let e = &finding.evidence;
+            let Some(confidence) = e["confidence"].as_str() else {
+                continue;
+            };
+            let scope = e["scope"].as_str().unwrap_or("repository");
+            let root = e["root"].as_str().unwrap_or("");
+            let scope = format!("{scope} {root}");
+            let capability = e["capability"]
+                .as_str()
+                .map(|cap| format!(", {cap}"))
+                .unwrap_or_default();
+            let _ = write!(
+                text,
+                "  {}:{}:{}  {}  [{}{}, {confidence}]",
+                finding.file,
+                finding.line,
+                finding.column,
+                finding.requirement,
+                scope.trim(),
+                capability
+            );
+            if confidence == "suspected"
+                && finding.capability.is_none()
+                && let Some(reason) = e["reason"].as_str()
+            {
+                let _ = write!(text, "  {reason}");
+            }
+            if let Some(example) = e["example"].as_str() {
+                let _ = write!(text, "  use {example}");
+            }
+            text.push('\n');
+        }
         let _ = writeln!(text, "{}", self.summary());
         if self.seal.blocks {
             let _ = writeln!(
@@ -994,6 +1042,13 @@ impl Report {
                 "not_sure": self.not_sure.len(),
                 "not_confirmed": self.not_confirmed(),
             },
+            "evidence_counts":{
+                "confirmed":self.confidence_count("confirmed"),
+                "suspected":self.confidence_count("suspected"),
+                "unknown":self.confidence_count("unknown"),
+            },
+            "analysis": if self.truncated || !self.problems.is_empty() || self.left_out.as_ref().is_some_and(|left| !left.not_checked().is_empty()) { "incomplete" } else { "complete" },
+            "suspected":held_word(self.holds.suspected),
             "breaks": self.breaks,
             "not_sure": self.not_sure,
             "truncated": self.truncated,
@@ -1051,6 +1106,7 @@ impl Report {
                 "ruleIndex": index,
                 "level": match broken.status {
                     Status::Blocking => "error",
+                    Status::NotSure if broken.evidence["confidence"] == "suspected" => "warning",
                     Status::NotSure => "note",
                     Status::Existing | Status::Accepted => "warning",
                 },
@@ -1061,6 +1117,7 @@ impl Report {
                 "partialFingerprints": {"driftGate/v1": broken.fingerprint},
                 "properties": {
                     "status": broken.status,
+                    "evidence": broken.evidence,
                     "uncertain": broken.uncertain,
                     "by": broken.by,
                 },

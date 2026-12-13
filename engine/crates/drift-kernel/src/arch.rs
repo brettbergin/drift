@@ -31,7 +31,7 @@ use std::thread;
 
 use drift_flow::accepted::{ACCEPTED, AcceptedFile};
 use drift_flow::{
-    Bounds, Breaks, By, File, Holding, Path as FlowPath, Project, Readers, Requirement, check,
+    Bounds, Breaks, By, File, Holding, Path as FlowPath, Project, Readers, check,
     check_capabilities, shown,
 };
 use drift_lsp::read::{Diagnostic, Severity, Span};
@@ -74,14 +74,15 @@ fn check_folder(
     lasting: Option<Arc<dyn drift_flow::Lasting>>,
     shared: &Shared,
 ) {
-    let (requirements, unrecorded_blocks, imports): (Vec<Requirement>, bool, drift_flow::Imports) =
+    let (requirements, unrecorded_blocks, imports, hold_suspected) =
         match fs::read_to_string(root.join(PROJECT)) {
-            Err(_) => (Vec::new(), false, drift_flow::Imports::Allow),
+            Err(_) => (Vec::new(), false, drift_flow::Imports::Allow, false),
             Ok(text) => match Project::parse(&text) {
                 Ok(project) => (
                     project.requirements().to_vec(),
                     project.unrecorded_blocks(),
                     project.imports(),
+                    project.holds().suspected == Some(true),
                 ),
                 Err(why) => {
                     shared.finish(|progress| progress.problems.push(format!("{PROJECT}: {why}")));
@@ -445,6 +446,7 @@ fn check_folder(
     problems.extend(languages.take_problems());
     problems.extend(std::mem::take(&mut checked.problems));
     shared.finish(|progress| {
+        progress.hold_suspected = hold_suspected;
         progress.checked = checked;
         progress.requirements = summary;
         progress.problems = problems;
@@ -657,7 +659,9 @@ fn found(
                 }
                 _ => None,
             };
-            let is_accepted = accepted.get(fingerprint).is_some()
+            let confidence = broken.confidence();
+            let held = confidence == "confirmed" || (confidence == "suspected" && progress.hold_suspected);
+            let is_accepted = !broken.uncertain && accepted.get(fingerprint).is_some()
                 || implementation
                     .as_deref()
                     .is_some_and(|key| accepted.get(key).is_some());
@@ -680,7 +684,7 @@ fn found(
                             end_column: u64::from(place.at.end_column),
                         },
                         // What drift could not tell is said, not warned of.
-                        severity: if broken.uncertain {
+                        severity: if !held {
                             Severity::Info
                         } else {
                             Severity::Warning
@@ -691,6 +695,8 @@ fn found(
                     });
             }
             let mut entry = json!({
+                "evidence":broken.evidence(progress.requirements.iter().find(|r| r["name"] == broken.requirement)),
+                "would_block":held && !is_accepted,
                 "requirement": broken.requirement,
                 "through": broken.through,
                 "by": broken.by,
@@ -880,6 +886,13 @@ fn arch_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         if progress.done {
             problems.extend(unread);
         }
+        let incomplete = progress.cancelled
+            || progress.checked.truncated
+            || !problems.is_empty()
+            || progress
+                .left_out
+                .iter()
+                .any(|(_, reason)| matches!(*reason, "encoding" | "size" | "language" | "unknown"));
         let answer = json!({
             "done": progress.done,
             "cancelled": progress.cancelled,
@@ -888,6 +901,7 @@ fn arch_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             "requirements": requirements,
             "broken": broken,
             "truncated": progress.checked.truncated,
+            "analysis": if !progress.done { "running" } else if incomplete { "incomplete" } else { "complete" },
             "problems": problems,
             "left_out": left_out_said(&progress, listed),
         });

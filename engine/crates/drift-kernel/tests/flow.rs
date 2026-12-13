@@ -1127,3 +1127,55 @@ only_in = ["svc/out.py"]
     assert_eq!(report["requirements"][0]["root"], "svc");
     assert_eq!(report["requirements"][0]["broken"], 1);
 }
+
+#[test]
+fn editor_reports_the_same_policy_evidence_and_threshold_as_the_gate() {
+    let tree = Tree::new(&[
+        (
+            ".drift/flow.toml",
+            r#"
+policy_version = 1
+[[require]]
+name = "one client"
+scope = "module"
+root = "app"
+capability = "http"
+only_in = ["app/client.py::request"]
+[check]
+suspected = "block"
+"#,
+        ),
+        (
+            "app/possible.py",
+            "import socket\ndef connect():\n    return socket.socket()\n",
+        ),
+        (
+            "app/send.py",
+            "import http.client\ndef send(host):\n    return http.client.HTTPSConnection(host)\n",
+        ),
+        (
+            "app/unresolved.py",
+            "import http.client\ndef make(name, host):\n    return getattr(http.client, name)(host)\n",
+        ),
+    ]);
+    let (mut engine, workspace) = tree.open();
+    let check = run(&mut engine, "arch.start", json!({"workspace":workspace}))["check"].clone();
+    run(&mut engine, "arch.wait", json!({"check":check}));
+    let result = run(&mut engine, "arch.poll", json!({"check":check}));
+    let broken = result["broken"].as_array().unwrap();
+    assert_eq!(broken.len(), 3, "{result}");
+    for (file, kind, blocks) in [
+        ("app/possible.py", "suspected", true),
+        ("app/send.py", "confirmed", true),
+        ("app/unresolved.py", "unknown", false),
+    ] {
+        let record = broken.iter().find(|r| r["file"] == file).unwrap();
+        let evidence = &record["evidence"];
+        assert_eq!(evidence["rule_id"], "one client");
+        assert_eq!(evidence["scope"], "module");
+        assert_eq!(evidence["confidence"], kind);
+        assert_eq!(evidence["locations"][0]["line"], 3);
+        assert_eq!(evidence["example"], "app/client.py::request");
+        assert_eq!(record["would_block"], blocks);
+    }
+}
