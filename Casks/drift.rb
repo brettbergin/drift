@@ -9,8 +9,8 @@
 # Do not change them by hand. Nothing else here names this repository's
 # layout: in a tap of its own this file is Casks/drift.rb as it is.
 cask "drift" do
-  version "0.1.87"
-  sha256 "4617ca68217fc5341ad3dd74c246e764e9a9b2cc3d759f8b7e1ec4c03752a609"
+  version "0.1.88"
+  sha256 "27e1b5e3771297ac89471d4c9a78a60c63a1bfa16d3985d458498b2c046e710a"
 
   url "https://github.com/brettbergin/drift/releases/download/v#{version}/drift-#{version}.dmg"
   name "drift"
