@@ -278,6 +278,15 @@ struct CapabilitiesConsoleTests {
         #expect(none.capabilities?.count == 3)
     }
 
+    @Test("Review legacy callers before writing a standard")
+    func reviewLegacyCallers() throws {
+        let proposal: CapabilitiesConsole.Proposal = try Self.decode("""
+        {"capability":"config",
+         "legacy":[{"helper":"old.py::read","callers":["jobs.py:4"],"ambiguous":["maybe.py:7"]}]}
+        """)
+        #expect(proposal.confirm().body.contains("Block new calls"))
+    }
+
     private static func proposal() throws -> CapabilitiesConsole.Proposal {
         try decode("""
         {"capability": "http", "title": "HTTP calls",

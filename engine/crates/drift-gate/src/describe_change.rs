@@ -95,7 +95,7 @@ pub fn sentence(requirement: &Requirement) -> String {
             .map(|entry| drift_flow::sealed_entry(entry).0)
             .collect();
         return format!(
-            "{}what carries the capability \"{capability}\" is done only in {}{}{}",
+            "{}what carries the capability \"{capability}\" is done only in {}{}{}{}",
             requirement
                 .scope
                 .as_ref()
@@ -111,7 +111,16 @@ pub fn sentence(requirement: &Requirement) -> String {
                 String::new()
             } else {
                 format!(", and {} is held as it was sealed", sealed.join(", "))
-            }
+            },
+            requirement
+                .frozen
+                .iter()
+                .map(|f| format!(
+                    ", no new calls to {} ({} existing)",
+                    f.helper,
+                    f.callers.len()
+                ))
+                .collect::<String>()
         );
     }
     if let Some(calls) = &requirement.calls {
@@ -147,6 +156,52 @@ fn requirement_changed(before: &Requirement, after: &Requirement, changes: &mut 
     let mut say = |effect: Effect, said: String| {
         changes.say(FLOW, effect, format!("requirement \"{name}\" {said}"));
     };
+    for old in &before.frozen {
+        match after.frozen.iter().find(|f| f.helper == old.helper) {
+            None => say(
+                Effect::Weaker,
+                format!("allows new calls to {}", old.helper),
+            ),
+            Some(new) if old.callers != new.callers => {
+                let added = new
+                    .callers
+                    .iter()
+                    .filter(|id| !old.callers.contains(id))
+                    .count();
+                let removed = old
+                    .callers
+                    .iter()
+                    .filter(|id| !new.callers.contains(id))
+                    .count();
+                say(
+                    if added > 0 {
+                        Effect::Weaker
+                    } else if removed > 0 {
+                        Effect::Stronger
+                    } else {
+                        Effect::Other
+                    },
+                    format!(
+                        "changed existing calls to {} ({added} added, {removed} removed)",
+                        old.helper
+                    ),
+                );
+            }
+            _ => {}
+        }
+    }
+    for new in &after.frozen {
+        if !before.frozen.iter().any(|f| f.helper == new.helper) {
+            say(
+                Effect::Stronger,
+                format!(
+                    "freezes new calls to {} ({} existing calls)",
+                    new.helper,
+                    new.callers.len()
+                ),
+            );
+        }
+    }
     if before.scope != after.scope {
         let label = |rule: &Requirement| {
             rule.scope

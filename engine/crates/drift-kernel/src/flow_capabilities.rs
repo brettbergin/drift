@@ -1022,6 +1022,8 @@ pub(crate) fn defined_for(root: &Path, packs: &Packs) -> (Value, Vec<String>) {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChooseArgs {
+    #[serde(default)]
+    freeze: Vec<String>,
     /// The census the choice is made from.
     capabilities: u64,
     /// The capability, by its name.
@@ -1259,7 +1261,75 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
             .unwrap_or_default(),
         &entry.sanctioned,
     );
+    // Use the very census the user reviews. Never refresh caller
+    // allowances on a second choice, even if a new caller has appeared.
+    let mut frozen = had.map(|rule| rule.frozen.clone()).unwrap_or_default();
+    let mut legacy = Vec::new();
+    let mut requested: std::collections::BTreeSet<_> =
+        args.freeze.iter().map(String::as_str).collect();
+    let helpers: std::collections::BTreeSet<_> = found
+        .census
+        .capabilities
+        .iter()
+        .filter(|cap| cap.name == name)
+        .flat_map(|cap| &cap.ways)
+        .filter(|way| {
+            way.function.is_some()
+                && way.sure_sites > 0
+                && !way.sanctioned
+                && !only_in.contains(&way.place)
+                && !only_in.contains(&way.file)
+        })
+        .map(|way| way.place.as_str())
+        .collect();
+    for helper in helpers {
+        let selected = requested.remove(helper);
+        if frozen.iter().any(|f| f.helper == helper) {
+            continue;
+        }
+        let Some(calls) = drift_flow::legacy::callers(&found.taken.files, &found.taken.all, helper)
+        else {
+            if selected {
+                return Err(bad_choice(format!("no unique definition for {helper}")));
+            }
+            continue;
+        };
+        let mut callers = Vec::new();
+        let mut ambiguous = Vec::new();
+        let mut ids = Vec::new();
+        for caller in calls {
+            let file = &found.taken.files[caller.file];
+            let call = &file.facts.calls[caller.call];
+            let location = format!("{}:{}", file.path, call.at.line + 1);
+            if caller.sure {
+                callers.push(location);
+                ids.push(caller.id);
+            } else {
+                ambiguous.push(location);
+            }
+        }
+        legacy.push(
+            json!({"helper":helper,"callers":callers,"ambiguous":ambiguous,"selected":selected}),
+        );
+        if selected {
+            if found.taken.all.truncated {
+                return Err(bad_choice(
+                    "cannot freeze callers from an incomplete census",
+                ));
+            }
+            frozen.push(drift_flow::legacy::Frozen {
+                helper: helper.to_string(),
+                callers: ids,
+            });
+        }
+    }
+    if let Some(unknown) = requested.first() {
+        return Err(bad_choice(format!(
+            "{unknown} is not a legacy helper of {name}"
+        )));
+    }
     let requirement = RequirementEntry {
+        frozen: (!frozen.is_empty()).then_some(frozen),
         name: had.map_or_else(
             || format!("one way to {}", capability.does),
             |requirement| requirement.name.clone(),
@@ -1337,6 +1407,12 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
         capabilities: &capabilities,
         packages: &taken.packages,
         left: &left,
+    };
+    // Frozen calls have their own reviewed identities. A repeated
+    // promotion cannot accept a new one as implementation debt.
+    let held = Requirement {
+        frozen: Vec::new(),
+        ..held
     };
     let checked = check_capabilities(files, std::slice::from_ref(&held), &holding, &bounds, &[]);
     // Every call that carries it, wherever it is: what is inside the
@@ -1461,6 +1537,7 @@ fn propose_of(engine: &Engine, args: &ChooseArgs) -> Result<Proposal, CommandErr
         "title": capability.title,
         "entry": entry,
         "requirement": requirement,
+        "legacy":legacy,
         "edits": edits,
         "written": written,
         "path": path,

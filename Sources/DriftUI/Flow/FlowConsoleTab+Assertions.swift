@@ -970,7 +970,7 @@ extension FlowConsoleTab {
             return
         }
         let confirm = proposal.confirm()
-        guard confirm.canWrite, confirmProposal(confirm) else { return }
+        guard confirm.canWrite, confirmProposal?(confirm) ?? Self.confirm(confirm) else { return }
         do {
             try workspace.editFlowConfig(proposal.edits.map(FlowConfig.Edit.raw))
         } catch {

@@ -771,3 +771,13 @@ fn the_constants_a_package_carries_are_said_under_it() {
     assert_eq!(wire.unconfirmed(), ["net.raw"]);
     assert!(pad.evidence().is_empty());
 }
+
+#[test]
+fn review_legacy_callers_before_writing() {
+    let proposal: Proposal = serde_json::from_value(json!({
+        "capability":"config",
+        "legacy":[{"helper":"old.py::read","callers":["jobs.py:4"],"ambiguous":["maybe.py:7"]}]
+    }))
+    .unwrap();
+    assert!(proposal.confirm().body.contains("Block new calls"));
+}

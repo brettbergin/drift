@@ -125,6 +125,7 @@ pub(crate) fn validate(rules: &[Requirement]) -> Result<(), String> {
                     })
             };
             if !child.only_in.iter().all(included)
+                || !parent.frozen.iter().all(|item| child.frozen.contains(item))
                 || (parent.no_unrecorded && !child.no_unrecorded)
                 || !parent
                     .sealed

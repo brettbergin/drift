@@ -147,6 +147,8 @@ suggestions too.
                       package's calls are to hold, and what breaks it
                       today is accepted in .drift/accepted.toml, so only
                       what is new blocks
+    --freeze CAP=FILE::FUNCTION
+                      hold a legacy helper to its existing callers
     --package NAME    a package whose calls are CAP and nothing else it
                       claims (httpx is HTTP); may be given more than once
     --no-accept       accept nothing: what breaks it today blocks
@@ -278,6 +280,8 @@ pub struct Options {
     pub accept: bool,
     /// `--package`, for choose.
     pub packages: Vec<String>,
+    /// Which helpers may keep existing callers only.
+    pub freeze: std::collections::BTreeMap<String, Vec<String>>,
     /// `--no-accept`, for choose.
     pub no_accept: bool,
     /// `--no-unrecorded`, for choose.
@@ -450,6 +454,11 @@ impl Options {
                 "--none" => options.none = true,
                 "--no-accept" => options.no_accept = true,
                 "--no-unrecorded" => options.no_unrecorded = true,
+                "--freeze" => {
+                    let said = value("--freeze")?;
+                    let (name, helper) = freeze_option(&said)?;
+                    options.freeze.entry(name).or_default().push(helper);
+                }
                 "--sealed" => options.sealed = true,
                 "--dry-run" | "-n" => options.dry_run = true,
                 "--capability" => options.capability = Some(value("--capability")?),
@@ -500,6 +509,15 @@ impl Options {
         only("--package", !options.packages.is_empty(), choosing)?;
         only("--no-accept", options.no_accept, choosing)?;
         only("--no-unrecorded", options.no_unrecorded, choosing)?;
+        only("--freeze", !options.freeze.is_empty(), choosing)?;
+        if let Doing::Choose(chosen) = &options.doing
+            && let Some(name) = options
+                .freeze
+                .keys()
+                .find(|n| !chosen.iter().any(|(cap, _)| cap == *n))
+        {
+            return Err(format!("--freeze needs a choice for {name}"));
+        }
         only("--sealed", options.sealed, choosing)?;
         only("--dry-run", options.dry_run, choosing)?;
         if options.path.is_none()
@@ -1955,6 +1973,35 @@ fn sync_main(options: &Options) -> Result<(String, i32), String> {
     Ok((out, exit))
 }
 
+pub(crate) fn freeze_option(said: &str) -> Result<(String, String), String> {
+    let (cap, place) = said
+        .split_once('=')
+        .filter(|(name, helper)| !name.is_empty() && helper.contains("::"))
+        .ok_or("--freeze needs CAP=FILE::FUNCTION")?;
+    Ok((cap.to_owned(), place.to_owned()))
+}
+
+pub(crate) fn legacy_preview(answer: &Value, all: bool) -> String {
+    let mut out = String::new();
+    for choice in each(&answer["legacy"]) {
+        let heading = if choice["selected"] == true {
+            "Freeze new calls to"
+        } else if all {
+            "Optional legacy helper"
+        } else {
+            continue;
+        };
+        let _ = writeln!(out, "{heading} {}", word(&choice["helper"]));
+        for caller in each(&choice["callers"]) {
+            let _ = writeln!(out, "  existing call {}", word(caller));
+        }
+        for caller in each(&choice["ambiguous"]) {
+            let _ = writeln!(out, "  ambiguous call {}", word(caller));
+        }
+    }
+    out
+}
+
 fn choose_main(
     options: &Options,
     chosen: &[(String, Vec<String>)],
@@ -1969,6 +2016,9 @@ fn choose_main(
             "capability": capability,
             "sanctioned": places,
         });
+        if let Some(helpers) = options.freeze.get(capability) {
+            args["freeze"] = json!(helpers);
+        }
         if !options.packages.is_empty() {
             args["packages"] = json!(options.packages);
         }
@@ -2581,6 +2631,7 @@ fn dismiss_main(
 /// What choosing one way wrote, or would write.
 fn choice_text(answer: &Value, options: &Options) -> String {
     let mut out = String::new();
+    out.push_str(&legacy_preview(answer, options.dry_run));
     let requirement = &answer["requirement"];
     let places: Vec<&str> = each(&requirement["only_in"]).iter().map(word).collect();
     let _ = writeln!(

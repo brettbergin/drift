@@ -1712,6 +1712,12 @@ const ALL: &[Described] = &[
             )
             .items(STRING),
             opt(
+                "freeze",
+                ARRAY,
+                "Legacy helpers by file::function whose resolved callers are frozen at adoption. A second promotion keeps the original caller identities.",
+            )
+            .items(STRING),
+            opt(
                 "packages",
                 ARRAY,
                 "Packages, by the name they are imported by, whose calls are this capability and no other of what it claims (`httpx` is HTTP): added to the capability's `packages`.",
@@ -1738,7 +1744,7 @@ const ALL: &[Described] = &[
                 "Who accepts it, for the entries. Left out: `drift capabilities`.",
             ),
         ],
-        result: "What `flow.capabilities_propose` answers, and `{wrote, accepted, waits_for_seal}`: `wrote` is `{flow, lock, accepted}`, whether the rules and the lock were written and how many entries were accepted; `accepted` each entry as it was written. Refused as `flow.capabilities_propose` is, and as `not_written` when a file cannot be read as it is or written.",
+        result: "The legacy array lists eligible helpers, existing caller locations, ambiguous calls and the selected state. What `flow.capabilities_propose` answers, and `{wrote, accepted, waits_for_seal}`: `wrote` is `{flow, lock, accepted}`, whether the rules and the lock were written and how many entries were accepted; `accepted` each entry as it was written. Refused as `flow.capabilities_propose` is, and as `not_written` when a file cannot be read as it is or written.",
     },
     Described {
         name: "flow.capabilities_propose",
@@ -1759,6 +1765,12 @@ const ALL: &[Described] = &[
             )
             .items(STRING),
             opt(
+                "freeze",
+                ARRAY,
+                "Legacy helpers by file::function whose resolved callers are frozen at adoption. A second promotion keeps the original caller identities.",
+            )
+            .items(STRING),
+            opt(
                 "packages",
                 ARRAY,
                 "Packages, by the name they are imported by, whose calls are this capability and no other of what it claims (`httpx` is HTTP): added to the capability's `packages`.",
@@ -1775,7 +1787,7 @@ const ALL: &[Described] = &[
                 "Whether the places chosen are sealed (docs/capabilities.md, Sealing the way itself): each is added to the requirement's `sealed`, with no fingerprint yet, which `seal_way` of `flow.config_edit` writes once a check (`arch.poll`) has said what is there. Left out: `sealed` is left as the requirement says it.",
             ),
         ],
-        result: "`{capability, title, entry, requirement, edits, written, path, allowed, blocking, not_sure, files, lock, lock_changes, already, problems}`: the capability's entry and the requirement as `flow.config_edit` takes them, and both as its `edits`; `written`, what the edits alone write, as TOML; `allowed`, how many calls that carry the capability are inside the places; `blocking` and `not_sure`, each break as `{fingerprint, requirement, file, function, at, text, said, where, callee, door, why, holds, origin}`; `files`, each file with how many of each (`{file, blocking, not_sure}`), the most first; `lock`, each package read now that the lock would record (`{package, version, names}`), and `lock_changes` what the lock would say changed, a line each; `already`, the name of the requirement over the capability the folder has, which the choice adds to, or null. Refused as `bad_choice` when no place is chosen, or nothing that carries the capability is done in the places; as `no_such_capability`; as `bad_rules` when the rules cannot be read; as `not_done` while the census is not done.",
+        result: "The legacy array lists eligible helpers, existing caller locations, ambiguous calls and the selected state. `{capability, title, entry, requirement, edits, written, path, allowed, blocking, not_sure, files, lock, lock_changes, already, problems}`: the capability's entry and the requirement as `flow.config_edit` takes them, and both as its `edits`; `written`, what the edits alone write, as TOML; `allowed`, how many calls that carry the capability are inside the places; `blocking` and `not_sure`, each break as `{fingerprint, requirement, file, function, at, text, said, where, callee, door, why, holds, origin}`; `files`, each file with how many of each (`{file, blocking, not_sure}`), the most first; `lock`, each package read now that the lock would record (`{package, version, names}`), and `lock_changes` what the lock would say changed, a line each; `already`, the name of the requirement over the capability the folder has, which the choice adds to, or null. Refused as `bad_choice` when no place is chosen, or nothing that carries the capability is done in the places; as `no_such_capability`; as `bad_rules` when the rules cannot be read; as `not_done` while the census is not done.",
     },
     Described {
         name: "flow.capabilities_record",

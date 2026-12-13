@@ -73,6 +73,7 @@ pub mod imports;
 pub mod lasting;
 mod layout;
 mod left;
+pub mod legacy;
 mod link;
 mod lock;
 mod lookalike;

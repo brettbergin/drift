@@ -140,7 +140,7 @@ public final class FlowConsoleTab: PaneTab {
     /// Asks the person: each a sheet or an alert in the app, and a
     /// stand-in in tests.
     var tell: (_ heading: String, _ body: String) -> Void = { heading, body in FlowConsoleTab.alert(heading, body) }
-    var confirmProposal: (Assertions.Confirm) -> Bool = { FlowConsoleTab.confirm($0) }
+    var confirmProposal: ((Assertions.Confirm) -> Bool)?
     var askReason: (_ body: String) -> String? = { FlowConsoleTab.ask("Allow This Violation", $0, placeholder: "search is public", button: "Allow") }
     var confirmUninstall: () -> Bool = { FlowConsoleTab.confirmUninstall() }
     var chooseFile: ([String]) -> String? = { FlowConsoleTab.choose($0) }
