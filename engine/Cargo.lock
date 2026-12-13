@@ -72,6 +72,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "drift-chat"
+version = "0.1.83"
+dependencies = [
+ "drift-flow",
+ "drift-gate",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "drift-ffi"
 version = "0.1.83"
 dependencies = [
