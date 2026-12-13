@@ -168,3 +168,21 @@ fn an_open_folder_finds_its_files() {
     assert_eq!(paths, vec!["src/main.rs"], "what git ignores is not found");
     assert!(!ranked.indexing);
 }
+
+#[test]
+fn complete_characters_match_without_splicing_utf8_bytes() {
+    let paths = ["É.txt", "èΩ.txt", "Åland.txt", "test.txt"];
+    assert_eq!(found(&paths, "É"), vec!["É.txt"]);
+    assert_eq!(found(&paths, "é"), vec!["É.txt"]);
+    assert_eq!(found(&paths, "åLAND"), vec!["Åland.txt"]);
+    assert_eq!(found(&paths, "Test"), vec!["test.txt"]);
+    assert_eq!(
+        rank(&["🙂/ÉÅ.txt"], "éå", 1).matches[0].positions,
+        vec![3, 4]
+    );
+    assert_eq!(
+        rank(&["İx"], "i\u{307}X", 1).matches[0].positions,
+        vec![0, 1]
+    );
+    assert_eq!(found(&["èΩ.txt"], "é").len(), 0);
+}
