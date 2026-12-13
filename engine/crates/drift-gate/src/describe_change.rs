@@ -85,6 +85,28 @@ impl Changes {
     }
 }
 
+pub(crate) fn authority(rule: &Requirement) -> String {
+    let Some(auth) = &rule.authority else {
+        return "mandatory, one owner".into();
+    };
+    let mut text = format!(
+        "{} with {} approval{}",
+        format!("{:?}", auth.mode).to_lowercase(),
+        auth.approvals,
+        if auth.approvals == 1 { "" } else { "s" }
+    );
+    if auth.separate {
+        text.push_str(", separate changes");
+    }
+    for entry in &auth.delegates {
+        if let Some((name, key)) = entry.trim().split_once(char::is_whitespace) {
+            let digest = crate::seal::hash(Some(key.trim().as_bytes()));
+            text.push_str(&format!(", delegate {name} (key text {})", &digest[..23]));
+        }
+    }
+    text
+}
+
 /// What `requirement` requires, in a sentence.
 #[must_use]
 pub fn sentence(requirement: &Requirement) -> String {
@@ -95,7 +117,7 @@ pub fn sentence(requirement: &Requirement) -> String {
             .map(|entry| drift_flow::sealed_entry(entry).0)
             .collect();
         return format!(
-            "{}what carries the capability \"{capability}\" is done only in {}{}{}{}",
+            "{}what carries the capability \"{capability}\" is done only in {}{}{}{}{}",
             requirement
                 .scope
                 .as_ref()
@@ -120,7 +142,12 @@ pub fn sentence(requirement: &Requirement) -> String {
                     f.helper,
                     f.callers.len()
                 ))
-                .collect::<String>()
+                .collect::<String>(),
+            requirement
+                .authority
+                .as_ref()
+                .map(|_| format!(", {}", authority(requirement)))
+                .unwrap_or_default()
         );
     }
     if let Some(calls) = &requirement.calls {
@@ -156,6 +183,16 @@ fn requirement_changed(before: &Requirement, after: &Requirement, changes: &mut 
     let mut say = |effect: Effect, said: String| {
         changes.say(FLOW, effect, format!("requirement \"{name}\" {said}"));
     };
+    if before.authority != after.authority {
+        say(
+            Effect::Weaker,
+            format!(
+                "authority changed from {} to {}. Review who may sign",
+                authority(before),
+                authority(after)
+            ),
+        );
+    }
     for old in &before.frozen {
         match after.frozen.iter().find(|f| f.helper == old.helper) {
             None => say(
@@ -1775,6 +1812,25 @@ name = \"fakehttp.get\"\neffects = [\n    { effect = \"net.http\", certain = tru
         assert_eq!(
             changes.iter().filter(|s| s.ends_with("(weaker)")).count(),
             2
+        );
+    }
+
+    #[test]
+    fn authority_review_shows_the_grant_and_any_reduction() {
+        let base = "policy_version = 1\n[[require]]\nname='app'\nscope='module'\nroot='svc'\ncapability='logging'\nonly_in=['log.py']\n";
+        let team =
+            format!("{base}authority = {{ mode='mandatory', approvals=2, separate=true }}\n");
+        let added = one("", &team);
+        assert!(
+            added.contains("mandatory")
+                && added.contains("2 approvals")
+                && added.contains("separate"),
+            "{added}"
+        );
+        let less = one(&team, base);
+        assert!(
+            less.contains("2 approvals") && less.ends_with("(weaker)"),
+            "{less}"
         );
     }
 

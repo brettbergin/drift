@@ -214,3 +214,27 @@ only_in = ["lib.py"]
     ]);
     assert_ne!(bad.code, 0, "{bad:?}");
 }
+
+#[test]
+fn authority_lookup_exposes_the_parent_review_requirement() {
+    let repo = Repo::new();
+    repo.write(POLICY, &RULES.replace("scope = \"organization\"", "scope = \"organization\"\nauthority = {mode='overridable', approvals=2, separate=true}"));
+    let found = policy(&repo, "svc/tasks/new.py");
+    assert_eq!(found["authorities"][0]["rule"], "company");
+    assert_eq!(found["authorities"][0]["mode"], "overridable");
+    assert_eq!(found["authorities"][0]["approvals"], 2);
+    assert_eq!(found["authorities"][0]["separate"], true);
+    let human = repo.check(&[
+        "capabilities",
+        "policy",
+        "svc/tasks/new.py",
+        "--capability",
+        "logging",
+    ]);
+    assert!(
+        human.out.contains("company")
+            && human.out.contains("2 approvals")
+            && human.out.contains("separate"),
+        "{human:?}"
+    );
+}

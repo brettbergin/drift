@@ -1003,6 +1003,87 @@ The engine reads the file as the gate does: `arch.poll` says an
 accepted break with `accepted: true`, counts it as `accepted` and not
 as `broken`, and does not underline it.
 
+### Review authority for a capability
+
+A team can require more than one signature on a change or let a
+named delegate amend a single local exception. This is opt-in.
+Ordinary seals still work. Upgrade every enforcing client and CI
+runner before using this feature. Older clients cannot verify these
+requirements. Keep a trusted base in CI and protect the branch that
+supplies it. A check accepts an unchanged, already admitted seal
+against that base. It does not audit every historical approval.
+
+Establish owners with an ordinary seal first. Commit it, add any
+other owners and commit those grants before requiring their votes.
+Then opt in with `policy_version = 1` at the top of
+`.drift/flow.toml`. Replace the example delegate key with the type and
+base64 fields from a real public key. Leave out its trailing comment.
+
+```toml
+policy_version = 1
+
+[[require]]
+name = "Company configuration"
+capability = "config"
+scope = "organization"
+only_in = ["shared.py"]
+authority = { mode = "overridable", approvals = 2, separate = true }
+
+[[require]]
+name = "Service configuration"
+capability = "config"
+scope = "directory"
+root = "app"
+only_in = ["shared.py", "app/local.py"]
+authority = { mode = "delegable", delegates = ["dev@example.org ssh-ed25519 REPLACE_WITH_PUBLIC_KEY"] }
+```
+
+- `mandatory` is the default inheritance rule. Children may restrict
+  it further. `overridable` permits a child to list different places
+  in `only_in`. Restrictions on unrecorded packages, frozen callers
+  and sealed implementations still apply.
+- An ordinary child inherits the parent's review requirements. The
+  example gives an explicit exception to that process. A delegate
+  can change only the existing service rule's `only_in` list. Each
+  added or removed place must name a literal file under `app/`,
+  optionally with a function. The delegate cannot remove
+  `shared.py`, add globs, change any other rule or change the release
+  pin. A delegated revision uses that rule's own approval and
+  separation settings. An external owners pin disables delegation.
+- `approvals` defaults to 1 and accepts 1 through 32. Each vote
+  requires a different literal identity and a different signing key.
+  The first signature counts. Additional signatures cover that seal,
+  the base seal and the approver's identity. Edits after signing or
+  a changed base seal require fresh review.
+- Changing who has authority, changing scopes, adding or removing
+  rules, changing owners, the pack pin, acceptances, the effects lock
+  or shared policy settings uses the strongest requirements before
+  and after the edit. Only previously authorized owners may approve.
+  The working policy and its chain are visible with
+  `drift capabilities policy app/new.py --capability config --json`.
+
+Review the diff on top of the trusted commit. The first owner runs
+`drift gate seal`. Give the next reviewer the same uncommitted policy
+and seal with the same trusted HEAD. They review the changes and run
+`drift gate seal --approve` with their own key. Repeat as needed.
+Stage the assertions and seal together and run
+`drift check --staged --base HEAD`. A pending seal alone is insufficient.
+If `separate = true`, submit just the assertions and seal, merge them,
+then base the implementation on that commit. A combined diff still
+fails when CI checks the two commits against the same earlier base.
+
+To revoke a delegate, remove the grant and obtain the required owner
+signatures. Rotate owners by adding and approving a replacement
+first, then removing the old key in a second change. Use a remaining
+owner as the primary signer. Keep enough independent recovery keys
+to meet the threshold. To roll back, restore compatible rules, remove
+the authority settings and obtain a new seal under the old threshold.
+If too few keys remain, recover the authorized keys from backup or
+use the organization's independently authenticated owner recovery
+process with a trusted external owners file. Verify the new owner
+list and re-seal with those owners before removing the external pin.
+Editing the proposed owners file cannot supply missing votes.
+
 ### The seal in CI
 
 ```sh

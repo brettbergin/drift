@@ -1077,6 +1077,16 @@ fn policy_main(options: &Options, path: &str) -> Result<(String, i32), String> {
             .map_or_else(|| json!("repository"), |s| json!(s.layer));
         result["root"] = json!(rule.scope.as_ref().map_or("", |s| &s.root));
         result["only_in"] = json!(rule.only_in);
+        let mut authorities = Vec::new();
+        for parent in &chain {
+            if let Some(auth) = &parent.authority {
+                let mut entry = json!(auth);
+                entry["rule"] = json!(parent.name);
+                entry["summary"] = json!(crate::describe_change::authority(parent));
+                authorities.push(entry);
+            }
+        }
+        result["authorities"] = json!(authorities);
         result["no_unrecorded"] = json!(rule.no_unrecorded);
         result["confidence"] = json!("explicit");
     } else {
@@ -1134,6 +1144,14 @@ fn policy_main(options: &Options, path: &str) -> Result<(String, i32), String> {
             "  {rule} ({} {})",
             word(&result["scope"]),
             word(&result["root"])
+        );
+    }
+    for authority in each(&result["authorities"]) {
+        let _ = writeln!(
+            out,
+            "  {} requires {}",
+            word(&authority["rule"]),
+            word(&authority["summary"])
         );
     }
     if let Some(reason) = result["reason"].as_str() {

@@ -142,6 +142,8 @@ pub struct Literals {
 /// and none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Requirement {
+    /// Authority for amendments to this versioned capability rule.
+    pub authority: Option<crate::policy::Authority>,
     /// A validation helper required across every edited file. The location
     /// and symbol come from the one mark selected by this rule.
     pub secure: Option<(Defined, String)>,
@@ -331,6 +333,7 @@ struct CatalogFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RequirementFile {
+    authority: Option<crate::policy::Authority>,
     #[serde(default)]
     secure: bool,
     #[serde(default)]
@@ -589,6 +592,9 @@ fn required(
     let scope =
         crate::policy::Scope::read(version, file.scope, file.root, file.capability.is_some())?;
     let name = file.name.trim().to_string();
+    if let Some(authority) = &file.authority {
+        authority.validate(scope.as_ref())?;
+    }
     let secure = if file.secure {
         if version != Some(1)
             || file.from.is_some()
@@ -722,6 +728,7 @@ fn required(
             message,
             only_in,
             capability: Some(capability),
+            authority: file.authority,
             frozen: file.frozen,
             scope,
             no_unrecorded: file.no_unrecorded.unwrap_or(false),

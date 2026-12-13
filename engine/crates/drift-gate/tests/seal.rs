@@ -1391,3 +1391,293 @@ fn an_owner_added_and_sealing_later_comes_through_in_one_move() {
     assert_eq!(ran.code, 0, "{ran:?}");
     assert_eq!(head(&repo), side);
 }
+
+const TEAM_POLICY: &str = r#"policy_version = 1
+[[require]]
+name = "Standard"
+capability = "config"
+scope = "organization"
+only_in = ["shared.py"]
+authority = { mode = "overridable", approvals = 2, separate = true }
+[[require]]
+name = "Local"
+capability = "config"
+scope = "directory"
+root = "app"
+only_in = ["shared.py", "app/local.py"]
+authority = { mode = "delegable", delegates = ["DELEGATE"] }
+"#;
+
+fn authority_team() -> (Repo, PathBuf, PathBuf, PathBuf) {
+    let repo = Repo::new();
+    let ada = key(&repo, ADA);
+    let owner = key(&repo, "bea@example.com");
+    let delegate = key(&repo, EVE);
+    repo.write("app/code.py", "x = 1\n");
+    repo.write(".drift/flow.toml", "");
+    repo.commit("start");
+    assert_eq!(seal(&repo, &ada, &["--init", "--identity", ADA]).code, 0);
+    repo.commit("first owner");
+    assert_eq!(
+        seal(
+            &repo,
+            &ada,
+            &[
+                "--add-owner",
+                &format!("{}.pub", said(&owner)),
+                "--identity",
+                "bea@example.com"
+            ]
+        )
+        .code,
+        0
+    );
+    repo.commit("second owner");
+    let policy = TEAM_POLICY.replace("DELEGATE", &format!("{EVE} {}", public(&delegate)));
+    repo.write(".drift/flow.toml", &policy);
+    let signed = seal(&repo, &ada, &[]);
+    assert_eq!(signed.code, 0, "{signed:?}");
+    let approved = seal(&repo, &owner, &["--approve"]);
+    assert_eq!(approved.code, 0, "{approved:?}");
+    repo.git(&["add", "-A"]);
+    let staged = repo.check(&["check", "--staged", "--base", "HEAD"]);
+    assert_eq!(staged.code, 0, "{staged:?}");
+    repo.commit("adopt thresholds");
+    (repo, ada, owner, delegate)
+}
+
+fn authority_status(repo: &Repo, code: i32) -> Ran {
+    repo.git(&["add", "-A"]);
+    let ran = repo.check(&["check", "--staged", "--base", "HEAD"]);
+    assert_eq!(ran.code, code, "{ran:?}");
+    ran
+}
+
+#[test]
+fn authority_threshold_is_taken_from_the_base_and_signatures_are_distinct_and_current() {
+    let (repo, ada, bea, _) = authority_team();
+    let old = repo.read(".drift/flow.toml");
+    repo.write(
+        ".drift/flow.toml",
+        &old.replace("approvals = 2", "approvals = 1"),
+    );
+    let first = seal(&repo, &ada, &[]);
+    assert_eq!(first.code, 0, "{first:?}");
+    let pending = authority_status(&repo, 1);
+    assert!(pending.out.contains("2 distinct"), "{pending:?}");
+    let duplicate = seal(&repo, &ada, &["--approve"]);
+    assert_ne!(duplicate.code, 0);
+    authority_status(&repo, 1);
+    assert_eq!(seal(&repo, &bea, &["--approve"]).code, 0);
+    authority_status(&repo, 0);
+    let previous = repo.read(".drift/seal");
+    repo.write(".drift/flow.toml", &old.replace("shared.py", "other.py"));
+    assert_ne!(seal(&repo, &bea, &["--approve"]).code, 0);
+    assert_eq!(seal(&repo, &ada, &[]).code, 0);
+    let now = repo.read(".drift/seal");
+    let approval = previous
+        .split_once("[[approval]]")
+        .expect("second signature")
+        .1;
+    repo.write(".drift/seal", &format!("{now}\n[[approval]]{approval}"));
+    authority_status(&repo, 1);
+}
+
+#[test]
+fn authority_requires_separate_changes_and_allows_a_followup_implementation() {
+    let (repo, ada, bea, _) = authority_team();
+    let old = repo.read(".drift/flow.toml");
+    repo.write(".drift/flow.toml", &old.replace("shared.py", "common.py"));
+    assert_eq!(seal(&repo, &ada, &[]).code, 0);
+    assert_eq!(seal(&repo, &bea, &["--approve"]).code, 0);
+    repo.write("app/code.py", "x = 2\n");
+    let both = authority_status(&repo, 1);
+    assert!(both.out.contains("separate"), "{both:?}");
+    repo.write("app/code.py", "x = 1\n");
+    authority_status(&repo, 0);
+    repo.commit("policy alone");
+    repo.write("app/code.py", "x = 2\n");
+    authority_status(&repo, 0);
+    repo.commit("implementation alone");
+    assert_eq!(repo.check(&["check", "--commit", "HEAD"]).code, 0);
+}
+
+#[test]
+fn authority_delegation_is_limited_to_the_existing_rule_and_can_be_revoked() {
+    let (repo, ada, bea, delegate) = authority_team();
+    let old = repo.read(".drift/flow.toml");
+    let narrower = old.replace("app/local.py", "app/client.py");
+    repo.write(".drift/flow.toml", &narrower);
+    let granted = seal(&repo, &delegate, &[]);
+    assert_eq!(granted.code, 0, "{granted:?}");
+    authority_status(&repo, 0);
+    repo.commit("delegated decision");
+    assert_eq!(repo.check(&["check", "--commit", "HEAD"]).code, 0);
+    repo.write(
+        ".drift/flow.toml",
+        &narrower.replace("shared.py", "outside.py"),
+    );
+    assert_ne!(seal(&repo, &delegate, &[]).code, 0);
+    authority_status(&repo, 1);
+    let stripped = narrower
+        .lines()
+        .filter(|line| !line.contains("delegable"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    repo.write(".drift/flow.toml", &stripped);
+    assert_ne!(seal(&repo, &delegate, &[]).code, 0);
+    assert_eq!(seal(&repo, &ada, &[]).code, 0);
+    assert_eq!(seal(&repo, &bea, &["--approve"]).code, 0);
+    authority_status(&repo, 0);
+    repo.commit("revoke");
+    repo.write(
+        ".drift/flow.toml",
+        &stripped.replace("app/client.py", "app/new.py"),
+    );
+    assert_ne!(seal(&repo, &delegate, &[]).code, 0);
+    authority_status(&repo, 1);
+}
+
+#[test]
+fn authority_mandatory_rules_and_invalid_thresholds_are_refused_before_adoption() {
+    let repo = Repo::new();
+    let policy = TEAM_POLICY.replace("DELEGATE", &format!("{EVE} {}", public(&key(&repo, EVE))));
+    assert!(drift_flow::Project::parse(&policy).is_ok());
+    for invalid in [
+        policy.replace("overridable", "mandatory"),
+        policy.replace("approvals = 2", "approvals = 0"),
+        policy.replace("delegable", "mandatory"),
+        policy.replace("approvals = 2", "approvals = 33"),
+        policy.replace(EVE, "*"),
+        TEAM_POLICY.to_string(),
+    ] {
+        assert!(drift_flow::Project::parse(&invalid).is_err());
+    }
+}
+
+#[test]
+fn authority_an_ordinary_override_inherits_the_parent_threshold_and_separation() {
+    let (repo, ada, bea, _) = authority_team();
+    let file = ".drift/flow.toml";
+    let ordinary = repo
+        .read(file)
+        .split("authority = { mode = \"delegable\"")
+        .next()
+        .unwrap()
+        .to_string();
+    repo.write(file, &ordinary);
+    assert_eq!(seal(&repo, &ada, &[]).code, 0);
+    assert_eq!(seal(&repo, &bea, &["--approve"]).code, 0);
+    authority_status(&repo, 0);
+    repo.commit("owners only");
+    repo.write(file, &ordinary.replace("app/local.py", "app/client.py"));
+    assert_eq!(seal(&repo, &ada, &[]).code, 0);
+    assert!(authority_status(&repo, 1).out.contains("2 distinct"));
+    assert_eq!(seal(&repo, &bea, &["--approve"]).code, 0);
+    authority_status(&repo, 0);
+    repo.write("app/code.py", "x = 2\n");
+    repo.commit("mixed");
+    let check = repo.check(&["check", "--commit", "HEAD"]);
+    assert_eq!(check.code, 1, "{check:?}");
+    assert!(check.out.contains("separate"), "{check:?}");
+}
+
+#[test]
+fn authority_new_owner_cannot_vote_until_the_next_revision() {
+    let (repo, ada, bea, _) = authority_team();
+    let who = "new@example.com";
+    let new = key(&repo, who);
+    let add = seal(
+        &repo,
+        &ada,
+        &[
+            "--add-owner",
+            &format!("{}.pub", said(&new)),
+            "--identity",
+            who,
+        ],
+    );
+    assert_eq!(add.code, 0, "{add:?}");
+    assert_ne!(seal(&repo, &new, &["--approve"]).code, 0);
+    authority_status(&repo, 1);
+    assert_eq!(seal(&repo, &bea, &["--approve"]).code, 0);
+    authority_status(&repo, 0);
+    repo.commit("grant");
+    assert_eq!(
+        seal(&repo, &ada, &["--remove-owner", "bea@example.com"]).code,
+        0
+    );
+    assert_eq!(seal(&repo, &new, &["--approve"]).code, 0);
+    authority_status(&repo, 0);
+    repo.commit("retire");
+    assert_eq!(repo.check(&["check", "--commit", "HEAD"]).code, 0);
+}
+
+#[test]
+fn authority_rejects_changes_outside_the_grant_and_unsigned_adoption() {
+    let (repo, _, _, delegate) = authority_team();
+    let old = repo.read(".drift/flow.toml");
+    for change in ["other/local.py", "app/../outside.py", "app/**"] {
+        repo.write(".drift/flow.toml", &old.replace("app/local.py", change));
+        assert_ne!(seal(&repo, &delegate, &[]).code, 0);
+        authority_status(&repo, 1);
+    }
+    let clean = Repo::new();
+    clean.write("app/code.py", "x = 1\n");
+    clean.commit("start");
+    clean.write(".drift/flow.toml", &old);
+    authority_status(&clean, 1);
+}
+
+#[test]
+fn authority_the_pack_pin_needs_the_full_owner_threshold() {
+    let (repo, ada, bea, _) = authority_team();
+    assert_eq!(seal(&repo, &ada, &["--no-pin"]).code, 0);
+    assert!(authority_status(&repo, 1).out.contains("2 distinct"));
+    assert_eq!(seal(&repo, &bea, &["--approve"]).code, 0);
+    authority_status(&repo, 0);
+}
+
+#[test]
+fn authority_rejects_an_independently_signed_self_grant() {
+    let (repo, _, _, _) = authority_team();
+    let who = "other@example.com";
+    let other = key(&repo, who);
+    let old = repo.read(".drift/flow.toml");
+    let new = TEAM_POLICY.replace("DELEGATE", &format!("{who} {}", public(&other)));
+    assert_ne!(old, new);
+    repo.write(".drift/flow.toml", &new);
+    forge(&repo, &other, who, 9);
+    authority_status(&repo, 1);
+}
+
+#[test]
+fn authority_requires_established_owners_before_enabling_grants() {
+    let repo = Repo::new();
+    let ada = key(&repo, ADA);
+    repo.write("app/file.py", "x = 1\n");
+    repo.commit("start");
+    repo.write(".drift/flow.toml","policy_version=1\n[[require]]\nname='one'\ncapability='config'\nonly_in=['lib.py']\nauthority={mode='mandatory'}\n");
+    assert_ne!(seal(&repo, &ada, &["--init", "--identity", ADA]).code, 0);
+    assert!(!repo.root().join(".drift/owners").exists());
+}
+
+#[test]
+fn authority_a_grant_that_does_not_match_the_base_seal_cannot_be_used() {
+    let (repo, _, _, delegate) = authority_team();
+    let who = "next@example.com";
+    let next = key(&repo, who);
+    let old = repo.read(".drift/flow.toml");
+    let replaced = old.replace(
+        &format!("{EVE} {}", public(&delegate)),
+        &format!("{who} {}", public(&next)),
+    );
+    repo.write(".drift/flow.toml", &replaced);
+    repo.commit("incomplete policy change");
+    repo.write(
+        ".drift/flow.toml",
+        &replaced.replace("app/local.py", "app/client.py"),
+    );
+    assert_ne!(seal(&repo, &next, &[]).code, 0);
+    authority_status(&repo, 1);
+}
