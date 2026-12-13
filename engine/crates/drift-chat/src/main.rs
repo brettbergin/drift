@@ -23,6 +23,8 @@ use std::{
     thread,
 };
 
+mod plan;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Draft {
@@ -32,6 +34,8 @@ struct Draft {
     path: String,
     prompt: String,
     include_source: bool,
+    #[serde(default)]
+    handoff: Option<Value>,
 }
 
 const INVALID: &str = "Check provider, model, file and prompt.";
@@ -59,19 +63,41 @@ fn line() -> Result<String, &'static str> {
 
 fn session() -> Result<(), &'static str> {
     let input: Draft = serde_json::from_str(&line()?).map_err(|_| INVALID)?;
-    if input.mode != Mode::Ask {
-        return Err(INVALID);
-    }
     let repo = Repo::discover(Path::new(".")).ok_or("Open a Git repository first.")?;
     let root = repo.root();
     let revision = repo
         .commit_of("HEAD")
         .map_err(|_| "Make a first commit before starting.")?;
+    if input.mode == Mode::Plan {
+        return plan::run(&repo, &revision, &input);
+    }
+    if input.mode != Mode::Ask {
+        return Err(INVALID);
+    }
     let path = input.path.trim();
+    let mut prompt = input.prompt;
+    if let Some(hand) = &input.handoff {
+        if hand["revision"] != revision || hand["scope"] != input.path {
+            return Err(STALE);
+        }
+        prompt.push_str("\nApproved plan\n");
+        prompt.push_str(hand["handoff"].as_str().ok_or(INVALID)?);
+    }
     let mut files = Vec::new();
     let mut reference = String::new();
-    if !path.is_empty() {
+    let mut seen = std::collections::BTreeSet::new();
+    for path in path.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if files.len() >= 8 || !seen.insert(path) {
+            return Err(INVALID);
+        }
         let evidence = drift_gate::agent::inspect(&repo, &revision, path).map_err(|_| NO_FILE)?;
+        if input
+            .handoff
+            .as_ref()
+            .is_some_and(|h| h["policy"] != evidence["policy"])
+        {
+            return Err(STALE);
+        }
         let spec = format!("{revision}:{path}");
         let size = repo
             .git(&["--no-replace-objects", "cat-file", "-s", &spec])
@@ -79,16 +105,20 @@ fn session() -> Result<(), &'static str> {
         if size.parse::<usize>().map_err(|_| NO_FILE)? > 65536 {
             return Err(NO_FILE);
         }
-        reference = repo
+        let source = repo
             .git_raw(&["--no-replace-objects", "cat-file", "blob", &spec])
             .map_err(|_| NO_FILE)?;
-        if reference.contains(['\0', '�']) {
+        if source.contains(['\0', '�']) {
             return Err(NO_FILE);
         }
+        if path != input.path.trim() {
+            reference.push_str(&format!("\n{path}\n"));
+        }
+        reference.push_str(&source);
         let mut selected = serde_json::to_string_pretty(&evidence).map_err(|_| INVALID)?;
         if input.include_source {
             selected.push_str("\nSource\n");
-            selected.push_str(&reference);
+            selected.push_str(&source);
         }
         files.push(Context {
             path: path.to_owned(),
@@ -114,7 +144,7 @@ fn session() -> Result<(), &'static str> {
         model: input.model,
         mode: input.mode,
         revision: revision.clone(),
-        prompt: input.prompt,
+        prompt,
         files,
     };
     let preview =
@@ -123,7 +153,7 @@ fn session() -> Result<(), &'static str> {
     let operation = Operation {
         action: Action::External,
         revision: &revision,
-        path: if path.is_empty() { "@prompt" } else { path },
+        path: request.files.first().map_or("@prompt", |f| f.path.as_str()),
         proposed: &data,
     };
     let profile = permissions::personal().map_err(|_| ACCESS)?;

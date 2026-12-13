@@ -34,7 +34,7 @@ public final class ChatExchange: @unchecked Sendable {
                     let line = Data(buffer[..<end])
                     buffer.removeSubrange(...end)
                     guard let value = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-                    if value["error"] != nil || value["event"] as? String == "done" { terminal = true }
+                    if value["handoff"] != nil || value["error"] != nil || value["event"] as? String == "done" { terminal = true }
                     DispatchQueue.main.async {
                         if let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
                             receive(message)
@@ -53,6 +53,12 @@ public final class ChatExchange: @unchecked Sendable {
         queue.async { [self] in
             if process.isRunning { try? input.fileHandleForWriting.write(contentsOf: data) }
         }
+    }
+
+    public func approve(_ text: String) {
+        guard var data = try? JSONSerialization.data(withJSONObject: ["approve": text]) else { stop(); return }
+        data.append(10)
+        write(data)
     }
 
     public func send() { write(Data("send\n".utf8)) }
