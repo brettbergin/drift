@@ -1,0 +1,44 @@
+# What the language checks cover
+
+The [matrix](language-matrix.md) reports observed behavior in disposable
+Git repositories. It covers one capability (configuration reads) and
+one secure coding policy (validation of dynamic writes). A yes is
+limited to the fixture in that column. The examples are parsed as
+source text. They need no application runtime or language server.
+They do not test type checking, compilation or the correctness of a
+validator.
+
+| Column | What a yes requires |
+| --- | --- |
+| Parse | The editor recognizes the extension and finishes styling the sample with its pack. |
+| Config adoption | Adoption accepts existing config debt and allows another call of the approved helper. |
+| Frozen caller | A new caller of the old helper fails with a replacement named in the report. |
+| New file | A staged direct config read in a new file produces a confirmed block in that file. An advisory result means only an uncertain finding there. |
+| Shadow | A local name resembling the environment API does not cause a refusal. Warnings are allowed. |
+| Validation | A guarded value passes. Old unguarded debt in an untouched file is reported. Editing only a blank line in the file blocks on confirmed evidence. |
+| Positions | The staged and committed validation evidence agrees, including the expected sink file and one-based line and a positive column. |
+| Incomplete | An invalid UTF-8 file in the language prevents a complete report. |
+
+Unsupported means that the parser or enforcement tables are missing.
+A gap means that the language has the necessary tables but did not
+meet that fixture's requirements. Neither status is a pass. In
+particular, coloring C++ snippets as C is insufficient for C++.
+
+## Reproduce
+
+Build the grammars with `make grammars` and populate Cargo's local
+cache once. Run the following from the repository root, including
+on a machine with networking disabled.
+
+```sh
+cargo test --offline --manifest-path engine/Cargo.toml -p drift-gate --test conformance
+```
+
+This test also runs in the engine workspace suite in CI. A changed
+cell fails the comparison. After reviewing the observations in
+`engine/crates/drift-gate/tests/conformance.rs`, set
+`DRIFT_WRITE_MATRIX=1` on that command to regenerate the table.
+Inspect the diff, explain changes in the PR and rerun without that
+variable. Keep unsupported languages in the table until their tests
+pass. The follow-up issues #287 through #296 cover language-specific
+aliases, bindings and dispatch outside the common controls.
