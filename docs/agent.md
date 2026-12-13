@@ -196,3 +196,22 @@ path under the repository. It cannot intercept shell tools, new files,
 disabled hooks or edits outside that client. To remove it, delete only
 the two added entries and review the resulting hook list. Keep the
 independent Git hook and CI check enabled.
+
+## Bounded repair
+
+Run `drift-check agent repair --retries 2` in the project. Send one
+schema 1 proposed event per line on stdin. Wait for the corresponding
+JSON response before sending the next proposal. Reuse the original
+revision and path throughout. The first proposal is free. Zero to ten
+corrections can follow it. A retry includes the gate findings, approved
+example references where available and the remaining count.
+
+Only a fresh gate pass returns `passed` and exit 0. No proposal writes a
+file. A repeated proposal or exhausted budget ends with exit 1, a changed
+base, changed scope, revoked permission or unavailable check with exit
+2, and a cancellation event or closed input with exit 3. A cancellation
+event is handled between proposals. Review unresolved work locally.
+Use `--show-diff` to display the last refused proposal against HEAD on
+standard error. This can show source text. Keep that stream local and
+separate from the agent's JSON channel. Applying a reviewed change
+still requires the normal editor, commit and CI checks.
