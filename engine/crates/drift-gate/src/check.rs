@@ -696,6 +696,39 @@ fn worktree_changed(repo: &Repo, commit: &str, sub: &Path) -> Option<Vec<String>
 /// When the folder, its assertions, what it accepted, or what was asked
 /// cannot be read: exit 2.
 pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
+    run_inner(options, None)
+}
+
+// The agent adapter passes a private copy of the exact base commit.
+// Compare both sides with the same engine and status logic as a check.
+// Never associate an uncommitted proposal with a cached Git tree.
+pub(crate) struct Proposal<'a> {
+    pub tree: &'a Path,
+    pub path: &'a str,
+    pub content: &'a str,
+}
+
+pub(crate) fn proposal(
+    repo: &Repo,
+    revision: &str,
+    change: Proposal<'_>,
+) -> Result<Report, Unreadable> {
+    let options = Options {
+        path: Some(repo.root().to_owned()),
+        base: Some(revision.to_owned()),
+        fresh: true,
+        whole: true,
+        all: true,
+        strict: true,
+        ..Options::default()
+    };
+    run_inner(&options, Some(change)).map(|(report, _)| report)
+}
+
+fn run_inner(
+    options: &Options,
+    proposal: Option<Proposal<'_>>,
+) -> Result<(Report, Format), Unreadable> {
     let timings = Timings {
         verbose: options.verbose,
         started: Instant::now(),
@@ -771,6 +804,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         _ => None,
     };
     let root = match (&repo, options.staged) {
+        _ if proposal.is_some() => proposal.as_ref().unwrap().tree.to_owned(),
         (Some(repo), _) if narrow.is_some() => {
             let started = Instant::now();
             let narrow = narrow.as_ref().expect("checked above");
@@ -931,12 +965,21 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
 
     // What is broken now.
     let requirements = !project.requirements().is_empty();
+    let mut prior = None;
+    if let Some(change) = &proposal {
+        let baseline = checked(&resources, &root, requirements, false, true)?;
+        if baseline.truncated || !baseline.problems.is_empty() {
+            return Err("incomplete base analysis".to_owned().into());
+        }
+        prior = Some(as_base(&baseline));
+        fs::write(root.join(change.path), change.content).map_err(|e| e.to_string())?;
+    }
     let found = checked(
         &resources,
         &root,
         requirements,
         !options.fresh,
-        scratch.is_some(),
+        scratch.is_some() || proposal.is_some(),
     )?;
     timings.say(&format!("listed {} files", found.files), found.listing);
     timings.say("checked", found.checking);
@@ -990,6 +1033,10 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         let kept = match &commit {
             None => {
                 before = Some(Base::default());
+                false
+            }
+            Some(_) if prior.is_some() => {
+                before = prior.take();
                 false
             }
             Some(commit) => {
@@ -1058,9 +1105,14 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             }),
         _ => None,
     };
+    let changed = proposal
+        .as_ref()
+        .map(|p| vec![p.path.to_string()])
+        .or(changed);
     // Never use the working copy to decide whether a staged file changed.
     // With no provable comparison, hold every confirmed secure finding.
-    let working = if !options.staged
+    let working = if proposal.is_none()
+        && !options.staged
         && commit.is_none()
         && project.requirements().iter().any(|r| r.secure.is_some())
     {

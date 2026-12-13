@@ -26,7 +26,7 @@ fn canonical(name: &str) -> bool {
 
 // Read raw objects. A checkout could run a configured smudge filter,
 // resolve a link, or read a different version than the one requested.
-fn materialize(
+pub(crate) fn materialize(
     repo: &Repo,
     revision: &str,
     root: &Path,
@@ -92,7 +92,7 @@ fn materialize(
     Ok(files)
 }
 
-fn rule_info(rule: &Requirement, files: &BTreeSet<String>) -> Value {
+pub(crate) fn rule_info(rule: &Requirement, files: &BTreeSet<String>) -> Value {
     let mut places = rule.only_in.clone();
     if let Some((defined, name)) = &rule.secure {
         places.push(format!("{}::{name}", defined.file));
@@ -239,6 +239,9 @@ fn request(args: &[String]) -> Answer<Value> {
 }
 
 pub(crate) fn main(args: &[String]) -> i32 {
+    if args == ["hook"] || args == ["claude"] {
+        return crate::agent_hook::main(args == ["claude"]);
+    }
     if args == ["mcp"] {
         return crate::mcp::main();
     }
