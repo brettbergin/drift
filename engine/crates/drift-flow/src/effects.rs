@@ -913,6 +913,7 @@ fn handed_itself(text: &str, function: &Function, name: &str) -> bool {
 
 /// What a file says, for judging whose a name is.
 pub(crate) struct Written<'a> {
+    pub local_targets: &'a [(Range<usize>, String)],
     pub functions: &'a [Function],
     pub imports: &'a [Import],
     pub text: &'a str,
@@ -923,10 +924,19 @@ pub(crate) struct Written<'a> {
 }
 
 impl Written<'_> {
+    fn local_target(&self, name: &str, at: usize) -> bool {
+        self.local_targets
+            .iter()
+            .any(|(scope, local)| local == name && scope.contains(&at))
+    }
+
     /// Whether `name`, written at byte `at`, is a name the file makes
     /// itself: a function it defines, something it is handed or puts
     /// a value in.
     fn made_here(&self, name: &str, at: usize) -> bool {
+        if self.local_target(name, at) {
+            return true;
+        }
         let method = |function: &Function| {
             function.name == name
                 && (handed_itself(self.text, function, name) || has_receiver(self.text, function))
@@ -967,6 +977,9 @@ impl Written<'_> {
     /// declared to be what a module hands over (`const fs =
     /// require("fs")`) is the module still.
     fn declared(&self, name: &str, at: usize) -> bool {
+        if self.local_target(name, at) {
+            return true;
+        }
         self.functions
             .iter()
             .filter(|function| function.bytes.start <= at && at < function.bytes.end)

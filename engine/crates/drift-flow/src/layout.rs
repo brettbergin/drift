@@ -60,6 +60,9 @@ pub struct Space {
 /// Where a file's names are.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layout {
+    /// Python comprehension targets and the ranges where each is local.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_targets: Vec<(Range<usize>, String)>,
     /// The package the file says it is of (Go's `package store`).
     #[serde(default)]
     pub package: Option<String>,
@@ -181,4 +184,54 @@ pub(crate) fn extended(text: &str, spaces: &mut [Space]) {
         }
         at += line.len();
     }
+}
+
+/// A Python comprehension evaluates its result after all the clauses,
+/// even though it is written first. A target is also visible to clauses
+/// after its own iterable. It never binds the surrounding function.
+pub(crate) fn python_bindings(
+    syntax: &drift_syntax::Syntax,
+    text: &drift_rope::Rope,
+) -> Vec<(Range<usize>, String)> {
+    let Some(tree) = syntax.tree() else {
+        return Vec::new();
+    };
+    let mut scopes = Vec::new();
+    let mut cursor = tree.walk();
+    'walk: loop {
+        let clause = cursor.node();
+        if clause.kind() == "for_in_clause"
+            && let Some(expression) = clause.parent()
+            && let Some(target) = clause.child_by_field_name("left")
+            && let Some(body) = expression.child_by_field_name("body")
+        {
+            let mut targets = vec![target];
+            while let Some(part) = targets.pop() {
+                match part.kind() {
+                    "identifier" => {
+                        let name = text.slice_to_string(part.byte_range());
+                        scopes.push((body.byte_range(), name.clone()));
+                        scopes.push((part.byte_range(), name.clone()));
+                        scopes.push((clause.end_byte()..expression.end_byte(), name));
+                    }
+                    "pattern_list" | "tuple_pattern" | "list_pattern" | "list_splat_pattern" => {
+                        targets.extend(part.named_children(&mut part.walk()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                continue 'walk;
+            }
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+        }
+    }
+    scopes
 }
