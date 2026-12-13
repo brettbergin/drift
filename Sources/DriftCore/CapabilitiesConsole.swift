@@ -930,6 +930,18 @@ public enum CapabilitiesConsole {
         }
     }
 
+    /// A legacy helper, its resolved callers and the ambiguous ones.
+    public struct Legacy: Decodable, Equatable, Sendable {
+        public var helper: String
+        public var callers: [String]
+        public var ambiguous: [String]
+
+        public var details: String {
+            let existing = callers.isEmpty ? "No existing calls" : "Keep " + callers.joined(separator: ", ")
+            return ambiguous.isEmpty ? existing : existing + "\nUnresolved " + ambiguous.joined(separator: ", ")
+        }
+    }
+
     /// What `flow.capabilities_propose` says: what choosing would write
     /// and break, nothing written.
     public struct Proposal: Decodable, Equatable, Sendable {
@@ -939,6 +951,7 @@ public enum CapabilitiesConsole {
         public var written: String
         public var path: String
         public var allowed: Int
+        public var legacy: [Legacy]
         public var blocking: [ProposedBreak]
         public var notSure: [ProposedBreak]
         public var files: [FileCount]
@@ -949,7 +962,7 @@ public enum CapabilitiesConsole {
 
         private enum CodingKeys: String, CodingKey {
             case capability, title, requirement, written, path, allowed, blocking, notSure, files, lock, lockChanges
-            case already, problems
+            case already, problems, legacy
         }
 
         public init(from decoder: any Decoder) throws {
@@ -960,6 +973,7 @@ public enum CapabilitiesConsole {
             written = try c.get(.written, "")
             path = try c.get(.path, "")
             allowed = try c.get(.allowed, 0)
+            legacy = try c.get(.legacy, [])
             blocking = try c.get(.blocking, [])
             notSure = try c.get(.notSure, [])
             files = try c.get(.files, [])
@@ -981,6 +995,7 @@ public enum CapabilitiesConsole {
             if let already { body += " This adds to \(already), which the folder has." }
             if allowed > 0 { body += " \(count(allowed, "call is", "calls are")) inside the places." }
             for problem in problems { body += " \(problem)." }
+            if !legacy.isEmpty { body += " Block new calls to selected helpers. Existing calls remain allowed." }
             let blocking = self.blocking.count
             let notSure = self.notSure.count
             let blockingSaid = blocking == 0
@@ -2520,6 +2535,7 @@ extension Workspace {
         var capabilities: UInt64
         var capability: String
         var sanctioned: [String]
+        var freeze: [String]?
         var accept: Bool?
         var by: String?
     }
@@ -2532,10 +2548,10 @@ extension Workspace {
 
     /// Makes `sanctioned` the one way of `capability`, and accepts what
     /// breaks it today as debt, by `by` (`flow.capabilities_promote`).
-    public func promoteCapability(census: UInt64, capability: String, sanctioned: [String], by: String) throws(EngineError) -> JSONValue {
+    public func promoteCapability(census: UInt64, capability: String, sanctioned: [String], by: String, freeze: [String] = []) throws(EngineError) -> JSONValue {
         try session.run(
             .flowCapabilitiesPromote,
-            CapsChoice(capabilities: census, capability: capability, sanctioned: sanctioned, accept: true, by: by)
+            CapsChoice(capabilities: census, capability: capability, sanctioned: sanctioned, freeze: freeze, accept: true, by: by)
         )
     }
 

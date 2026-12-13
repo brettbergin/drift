@@ -84,6 +84,42 @@ with the owner. Use a checker that supports the new schema. To roll
 back, restore the previous policy text and have the current owner seal
 that change with a fresh serial.
 
+## Keep existing callers of a legacy helper
+
+Choosing a standard normally restricts implementations. To prevent new
+calls to a particular old helper as well, preview the choice first.
+
+    drift gate init --capability config=shop/config.py::read_setting --dry-run
+
+The preview lists eligible helpers with their resolved and ambiguous
+call locations. Review which calls should stay, then name each helper
+to freeze. For example, to keep only the current callers of
+`get_old_setting`, run the following command. Add `--dry-run` to
+review the selection without writing.
+
+    drift gate init --capability config=shop/config.py::read_setting --freeze config=shop/legacy.py::get_old_setting
+
+The same `--freeze CAP=FILE::FUNCTION` option works with
+`drift capabilities choose`. Repeat it to select several helpers.
+In the Flow Console, choose the standard, review each helper and its
+callers, and check the helpers that should receive no new calls.
+The boxes start unchecked.
+
+A frozen entry on the capability requirement records the helper and
+the resolved caller identities in `.drift/flow.toml`. Review and seal
+that policy with the owner. Unresolved targets are reported separately.
+An unrelated function with the same name does not inherit this rule.
+Adding a resolved call in an existing caller file still counts as new.
+An ordinary file exception for the implementation cannot cover it.
+
+The identity includes the helper, caller file, enclosing functions and
+call expression. Identical calls in one function are counted separately.
+Moving lines alone keeps the identity. Changing the expression, even
+its arguments, needs review. Repeating a choice keeps the original
+caller list. Review that list when deleting a caller or completing a
+migration. Remove the frozen entry and seal the change to retire the
+rule. A missing or ambiguous helper definition makes the scan incomplete.
+
 ## Why this, and why not families
 
 An agent without the whole codebase in view writes a second HTTP

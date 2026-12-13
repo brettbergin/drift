@@ -142,6 +142,8 @@ pub struct Literals {
 /// and none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Requirement {
+    /// Reviewed callers of legacy helpers.
+    pub frozen: Vec<crate::legacy::Frozen>,
     /// Where this capability rule applies in a versioned policy.
     pub scope: Option<crate::policy::Scope>,
     /// What it is called, which says what is broken.
@@ -326,6 +328,8 @@ struct CatalogFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RequirementFile {
+    #[serde(default)]
+    frozen: Vec<crate::legacy::Frozen>,
     scope: Option<crate::policy::Layer>,
     root: Option<String>,
     name: String,
@@ -576,6 +580,20 @@ fn required(file: RequirementFile, version: Option<u32>) -> Result<Requirement, 
     let scope =
         crate::policy::Scope::read(version, file.scope, file.root, file.capability.is_some())?;
     let name = file.name.trim().to_string();
+    let mut helpers = std::collections::BTreeSet::new();
+    for frozen in &file.frozen {
+        if file.capability.is_none()
+            || !frozen.helper.contains("::")
+            || !place_is_right(&frozen.helper)
+            || !helpers.insert(&frozen.helper)
+            || frozen
+                .callers
+                .iter()
+                .any(|id| id.len() != 16 || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(format!("invalid or duplicate frozen helper in {name}"));
+        }
+    }
     if name.is_empty() {
         return Err("a requirement has no name".to_string());
     }
@@ -657,6 +675,7 @@ fn required(file: RequirementFile, version: Option<u32>) -> Result<Requirement, 
             message,
             only_in,
             capability: Some(capability),
+            frozen: file.frozen,
             scope,
             no_unrecorded: file.no_unrecorded.unwrap_or(false),
             sealed,

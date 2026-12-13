@@ -860,6 +860,32 @@ impl Console {
             scroller.set_child(Some(&adopt::written(&listed.join("\n"))));
             column.append(&scroller);
         }
+        let mut choices = Vec::new();
+        if !proposal.legacy.is_empty() {
+            let rows = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            for helper in &proposal.legacy {
+                let button = gtk::CheckButton::with_label(&helper.helper);
+                rows.append(&button);
+                let callers = if helper.callers.is_empty() {
+                    "No existing calls".to_owned()
+                } else {
+                    format!("Keep {}", helper.callers.join(", "))
+                };
+                rows.append(&line(&callers, true));
+                if !helper.ambiguous.is_empty() {
+                    rows.append(&line(
+                        &format!("Unresolved {}", helper.ambiguous.join(", ")),
+                        true,
+                    ));
+                }
+                choices.push((helper.helper.clone(), button));
+            }
+            let scroll = gtk::ScrolledWindow::new();
+            scroll.set_propagate_natural_height(true);
+            scroll.set_max_content_height(140);
+            scroll.set_child(Some(&rows));
+            column.append(&scroll);
+        }
         alert.set_extra_child(Some(&column));
         alert.add_responses(&[("cancel", "Cancel"), ("write", &confirm.button)]);
         alert.set_response_appearance("write", adw::ResponseAppearance::Suggested);
@@ -872,7 +898,12 @@ impl Console {
                 return;
             }
             if let Some(console) = weak.upgrade() {
-                console.promote(&capability, &place);
+                let freeze: Vec<_> = choices
+                    .iter()
+                    .filter(|(_, button)| button.is_active())
+                    .map(|(helper, _)| helper.clone())
+                    .collect();
+                console.promote(&capability, &place, &freeze);
             }
         });
         alert.present(Some(&window.window));
@@ -880,7 +911,7 @@ impl Console {
 
     /// Writes a choice the person confirmed, accepting what breaks it
     /// today as debt; then says that it waits for a seal, with Approve.
-    fn promote(self: &Rc<Self>, capability: &str, place: &str) {
+    fn promote(self: &Rc<Self>, capability: &str, place: &str, freeze: &[String]) {
         let Some(window) = self.window.upgrade() else {
             return;
         };
@@ -893,6 +924,7 @@ impl Console {
                 "capabilities": id,
                 "capability": capability,
                 "sanctioned": [place],
+                "freeze":freeze,
                 "accept": true,
                 "by": adopt::who(&root),
             }),

@@ -533,3 +533,27 @@ struct AssertionsConsoleWindowTests {
         #expect(kept.told == [])
     }
 }
+
+extension AssertionsConsoleWindowTests {
+    @Test("Legacy helper checkboxes start unchecked and display the existing and unresolved callers")
+    func legacyHelperChoices() throws {
+        let input = """
+        {"capability":"config","legacy":[
+          {"helper":"shop/legacy.py::read","callers":["jobs.py:3"],"ambiguous":["unclear.py:2"]},
+          {"helper":"shop/other.py::value","callers":[],"ambiguous":[]}
+        ]}
+        """
+        let proposal = try JSONDecoder().decode(CapabilitiesConsole.Proposal.self, from: Data(input.utf8))
+        let alert = FlowConsoleTab.confirmAlert(proposal.confirm().shown)
+        let buttons = FlowConsoleTab.legacyChoices(proposal.legacy, in: alert)
+        #expect(buttons.map(\.title) == ["shop/legacy.py::read", "shop/other.py::value"])
+        #expect(buttons.allSatisfy { $0.state == .off })
+        let content = try #require(alert.accessoryView as? NSStackView)
+        let scroll = try #require(content.arrangedSubviews.last as? NSScrollView)
+        let list = try #require(scroll.documentView as? NSStackView)
+        let lines = list.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }
+        #expect(lines == ["Keep jobs.py:3\nUnresolved unclear.py:2", "No existing calls"])
+        buttons.first?.state = .on
+        #expect(buttons.filter { $0.state == .on }.map(\.title) == ["shop/legacy.py::read"])
+    }
+}

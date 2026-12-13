@@ -298,6 +298,17 @@ pub fn check_capabilities(
             continue;
         };
         let capability = &holding.capabilities.all()[wanted];
+        if !requirement.frozen.is_empty() {
+            let all = summed.get_or_insert_with(|| summaries(files, known, bounds));
+            crate::legacy::check(
+                files,
+                all,
+                requirement,
+                requirements,
+                holding.left,
+                &mut checked,
+            );
+        }
         // Of a capability no effect tells, the calls of the functions
         // a person pointed at: each worked out to be to one of them,
         // by file.

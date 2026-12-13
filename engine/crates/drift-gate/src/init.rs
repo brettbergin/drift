@@ -97,6 +97,9 @@ code reaches it (docs/gate.md, What a check leaves out).
                         commas between; may be given more than once.
                         A capability's name (encryption=...) is
                         --capability
+  --freeze CAP=FILE::FUNCTION
+                        keep existing resolved calls to a legacy helper
+                        and refuse new ones. Repeat for more helpers.
   --capability CAP=PLACE
                         the one way of a capability (http=app/net/client.py::request),
                         as drift capabilities choose makes it; may be
@@ -140,6 +143,8 @@ pub struct Options {
     pub choose: Vec<(String, Vec<String>)>,
     /// `--capability`: a capability, and its one way.
     pub capabilities: Vec<(String, Vec<String>)>,
+    /// Legacy helpers whose existing callers the owner reviewed.
+    pub freeze: std::collections::BTreeMap<String, Vec<String>>,
     /// `--unrecorded`: whether a dependency the lock does not record
     /// blocks (true), or not; None, as the folder says, else it does.
     pub unrecorded: Option<bool>,
@@ -209,6 +214,10 @@ impl Options {
                 "--packs" => options.resources.packs = Some(value("--packs")?.into()),
                 "--grammars" => options.resources.grammars = Some(value("--grammars")?.into()),
                 "--choose" => options.chosen(&value("--choose")?)?,
+                "--freeze" => {
+                    let (name, helper) = crate::capabilities::freeze_option(&value("--freeze")?)?;
+                    options.freeze.entry(name).or_default().push(helper);
+                }
                 "--capability" => {
                     let said = value("--capability")?;
                     let (capability, places) = said
@@ -1029,6 +1038,13 @@ pub fn run_init(
     for (name, places) in by_capability {
         choices.entry(name).or_default().extend(places);
     }
+    if let Some(name) = options
+        .freeze
+        .keys()
+        .find(|name| !choices.contains_key(*name))
+    {
+        return Err(format!("--freeze needs a choice for {name}"));
+    }
     let indexed = if choices.is_empty() {
         None
     } else {
@@ -1038,13 +1054,21 @@ pub fn run_init(
     let mut baseline = accepted_before.clone();
     let by = who(&folder);
     for (capability, places) in &choices {
-        let args = json!({"capabilities":census_id,"capability":capability,"sanctioned":places});
+        let args = json!({"capabilities":census_id,"capability":capability,"sanctioned":places,
+            "freeze":options.freeze.get(capability).cloned().unwrap_or_default()});
         let mut answer = run(&mut engine, "flow.capabilities_propose", args)
             .map_err(|why| format!("--capability {capability}: {why}"))?;
         answer["path"] = json!(folder.join(ASSERTIONS));
         let plan = crate::baseline::Plan::new(&answer, &baseline, &by)?;
         answer["baseline"] = plan.diff();
         if !options.json {
+            write!(
+                out,
+                "{}",
+                crate::capabilities::legacy_preview(&answer, options.dry_run)
+            )
+            .map_err(said)?;
+
             writeln!(
                 out,
                 "\n{capability} implementation baseline (+ added, - removed)"
@@ -1072,7 +1096,7 @@ pub fn run_init(
             let promoted = run(
                 &mut engine,
                 "flow.capabilities_promote",
-                json!({"capabilities":census_id,"capability":capability,"sanctioned":places,"accept":false}),
+                json!({"capabilities":census_id,"capability":capability,"sanctioned":places,"accept":false,"freeze":options.freeze.get(capability).cloned().unwrap_or_default()}),
             )?;
             answer["wrote"] = promoted["wrote"].clone();
             answer["wrote"]["accepted"] = json!(each(&answer["accepted"]).len());

@@ -989,10 +989,20 @@ pub struct LockEntry {
     pub names: Vec<String>,
 }
 
+/// Resolved and ambiguous calls reviewed before choosing a standard.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct Legacy {
+    pub helper: String,
+    pub callers: Vec<String>,
+    pub ambiguous: Vec<String>,
+}
+
 /// What `flow.capabilities_propose` says: what choosing would write and
 /// break, nothing written.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct Proposal {
+    #[serde(default)]
+    pub legacy: Vec<Legacy>,
     pub capability: String,
     #[serde(default)]
     pub title: String,
@@ -1074,6 +1084,9 @@ impl Proposal {
                 &self.title
             }
         );
+        if !self.legacy.is_empty() {
+            body.push_str(" Block new calls to selected helpers. Existing calls remain allowed.");
+        }
         if let Some(message) = self.requirement.get("message").and_then(Value::as_str) {
             body.push_str(&format!(" Elsewhere it says: {message}."));
         }

@@ -306,6 +306,40 @@ extension FlowConsoleTab {
         say(said)
     }
 
+    /// Each helper is opt-in. Bound the list separately from the policy diff.
+    static func legacyChoices(_ choices: [CapabilitiesConsole.Legacy], in alert: NSAlert) -> [NSButton] {
+        guard !choices.isEmpty, let stack = alert.accessoryView as? NSStackView else { return [] }
+        let rows = NSStackView()
+        rows.orientation = .vertical
+        rows.alignment = .leading
+        rows.spacing = 4
+        let buttons = choices.map { choice in
+            let button = NSButton(checkboxWithTitle: choice.helper, target: nil, action: nil)
+            button.state = .off
+            button.toolTip = choice.helper
+            let details = NSTextField(wrappingLabelWithString: choice.details)
+            details.preferredMaxLayoutWidth = 564
+            details.textColor = .secondaryLabelColor
+            details.isSelectable = true
+            button.widthAnchor.constraint(lessThanOrEqualToConstant: 575).isActive = true
+            details.widthAnchor.constraint(equalToConstant: 564).isActive = true
+            rows.addArrangedSubview(button)
+            rows.addArrangedSubview(details)
+            return button
+        }
+        rows.layoutSubtreeIfNeeded()
+        rows.frame = NSRect(x: 0, y: 0, width: 578, height: rows.fittingSize.height)
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.documentView = rows
+        scroll.widthAnchor.constraint(equalToConstant: 600).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: min(140, rows.frame.height + 4)).isActive = true
+        stack.addArrangedSubview(scroll)
+        stack.layoutSubtreeIfNeeded()
+        stack.setFrameSize(NSSize(width: 600, height: stack.fittingSize.height))
+        return buttons
+    }
+
     /// Make This the One Way, and Add a Sanctioned Place: shows what
     /// would be written and what it would break, and on the person's
     /// word writes it, accepting what breaks it today as debt.
@@ -321,10 +355,20 @@ extension FlowConsoleTab {
             tell("It cannot be made the standard way", "\(error)")
             return
         }
-        guard confirmProposal(proposal.confirm().shown) else { return }
+        let preview = proposal.confirm().shown
+        let freeze: [String]
+        if let confirmProposal {
+            guard confirmProposal(preview) else { return }
+            freeze = []
+        } else {
+            let alert = Self.confirmAlert(preview)
+            let buttons = Self.legacyChoices(proposal.legacy, in: alert)
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            freeze = buttons.filter { $0.state == .on }.map(\.title)
+        }
         let answer: JSONValue
         do {
-            answer = try workspace.promoteCapability(census: id, capability: capability, sanctioned: [place], by: who)
+            answer = try workspace.promoteCapability(census: id, capability: capability, sanctioned: [place], by: who, freeze: freeze)
         } catch {
             tell("Not written", "\(error)")
             return

@@ -134,6 +134,9 @@ pub struct RuleEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RequirementEntry {
+    /// Keep existing caller restrictions unless the choice explicitly adds one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<Vec<crate::legacy::Frozen>>,
     /// What it is called.
     pub name: String,
     /// The sources it is about. Empty or left out: none, but every
@@ -842,6 +845,20 @@ fn require(
             "no_unrecorded",
             (requirement.no_unrecorded == Some(true)).then(|| Value::from(true)),
         );
+        if let Some(frozen) = &requirement.frozen {
+            let mut rows = Array::new();
+            for helper in frozen {
+                let mut table = InlineTable::new();
+                table.insert("helper", Value::from(helper.helper.as_str()));
+                table.insert("callers", words(&helper.callers));
+                rows.push(Value::InlineTable(table));
+            }
+            set_or_remove(
+                table,
+                "frozen",
+                (!rows.is_empty()).then_some(Value::Array(rows)),
+            );
+        }
         if let Some(sealed) = &requirement.sealed {
             set_or_remove(table, "sealed", (!sealed.is_empty()).then(|| words(sealed)));
         }

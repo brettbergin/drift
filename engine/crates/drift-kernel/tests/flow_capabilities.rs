@@ -851,3 +851,68 @@ fn demoting_takes_the_requirement_out_and_says_its_debt_is_orphaned() {
         "no_requirement"
     );
 }
+
+#[test]
+fn the_console_can_preview_and_freeze_callers_and_an_ambiguous_call_is_separate() {
+    let tree = Tree::app();
+    tree.write("shop/__init__.py", "");
+    tree.write(
+        "shop/config.py",
+        "import os\ndef read_setting(key):\n    return os.environ.get(key)\n",
+    );
+    tree.write(
+        "shop/legacy.py",
+        "import os\ndef get_old_setting(key):\n    return os.getenv(key)\n",
+    );
+    tree.write(
+        "shop/lookalike.py",
+        "def get_old_setting(key):\n    return key\n",
+    );
+    tree.write(
+        "shop/unclear.py",
+        "def f():\n    return get_old_setting('A')\n",
+    );
+    let before =
+        "from shop.legacy import get_old_setting\ndef job():\n    return get_old_setting('A')\n";
+    tree.write("shop/jobs.py", before);
+    let (mut engine, workspace) = tree.open();
+    let census = counted(&mut engine, json!({"workspace":workspace}));
+    let helper = "shop/legacy.py::get_old_setting";
+    let mut args = json!({"capabilities":census,"capability":"config","sanctioned":["shop/config.py::read_setting"]});
+    let proposal = run(&mut engine, "flow.capabilities_propose", args.clone());
+    let option = proposal["legacy"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["helper"] == helper)
+        .unwrap();
+    assert_eq!(option["callers"], json!(["shop/jobs.py:3"]));
+    assert_eq!(option["ambiguous"], json!(["shop/unclear.py:2"]));
+    assert!(!tree.0.join(".drift/accepted.toml").exists());
+    args["freeze"] = json!([helper]);
+    let promoted = run(&mut engine, "flow.capabilities_promote", args);
+    assert_eq!(promoted["wrote"]["flow"], true);
+    tree.write(
+        "shop/jobs.py",
+        &before.replace(
+            "return get_old_setting",
+            "get_old_setting('B')\n    return get_old_setting",
+        ),
+    );
+    let report = checked(&mut engine, workspace);
+    let breaks = report["broken"].as_array().unwrap();
+    assert_eq!(
+        breaks
+            .iter()
+            .filter(|b| b["file"] == "shop/jobs.py" && b["would_block"] == true)
+            .count(),
+        1,
+        "{breaks:?}"
+    );
+    assert!(
+        breaks
+            .iter()
+            .any(|b| b["file"] == "shop/unclear.py" && b["uncertain"] == true),
+        "{breaks:?}"
+    );
+}
