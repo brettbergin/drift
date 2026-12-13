@@ -107,3 +107,39 @@ read returns -32001. A [cancellation](https://modelcontextprotocol.io/specificat
 names the request ID, suppresses its reply and interrupts snapshot
 preparation between files. Already running Git or engine work can finish
 before the slot is available again. Closing stdin drains the active job.
+
+## Team permissions and personal profiles
+
+A team can add the following to the root `.drift/flow.toml`. Commit
+and seal changes through the usual policy review process.
+
+```toml
+[agent]
+edit = "allow"
+check = "allow"
+destructive = "ask"
+external = "ask"
+exception = "ask"
+```
+
+These are the defaults. Use `deny` to turn an operation off. A personal
+profile at `$XDG_CONFIG_HOME/drift/agent.toml` (by default
+`~/.config/drift/agent.toml`) takes the same fields without the table
+header. Drift takes the stricter value. Destructive actions, external
+access and exception requests always need at least `ask`. Requesting an
+exception cannot grant one. Unclassified commands are denied.
+
+The trusted host classifies an operation, shows the target and payload,
+and can confirm one review in memory. Cancellation drops the review.
+Before execution Drift checks the committed team settings, applicable
+seal, personal profile, repository, HEAD, action, path and payload
+again. The host must include any prior content and arguments in its
+payload and verify the disk or editor buffer before writing. No JSON
+input, tool argument or text from an agent counts as approval.
+
+Guidance writes use the edit permission. Noninteractive integrations
+without an approval surface refuse `ask`. Inspection, preview, MCP and
+check-only guidance are read-only. An editor integrating the host API
+must call `permissions::execute` at the point of action. Ordinary manual
+editor commands and programs run outside Drift remain outside this
+boundary. The commit gate and CI are independent.

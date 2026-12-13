@@ -139,18 +139,32 @@ fn run(args: &[String]) -> Result<i32, &'static str> {
         return Ok(crate::EXIT_BLOCKED);
     }
     if mode == "--write" && !same {
-        if read(&file)? != before || repo.commit_of("HEAD").as_ref() != Ok(revision) {
-            return Err("instructions or revision changed during the preview");
-        }
-        if before.is_some() {
-            drift_buffer::file::replace_existing(&file, after.as_bytes())
-        } else {
-            fs::File::create_new(&file).and_then(|mut f| {
-                f.write_all(after.as_bytes())?;
-                f.sync_all()
-            })
-        }
-        .map_err(|_| "could not write the instructions")?;
+        let operation = crate::permissions::Operation {
+            action: crate::permissions::Action::Edit,
+            path: name,
+            revision,
+            proposed: after.as_bytes(),
+        };
+        crate::permissions::execute(
+            repo.root(),
+            &crate::permissions::personal()?,
+            &operation,
+            None,
+            || {
+                if read(&file)? != before || repo.commit_of("HEAD").as_ref() != Ok(revision) {
+                    return Err("instructions or revision changed during the preview");
+                }
+                if before.is_some() {
+                    drift_buffer::file::replace_existing(&file, after.as_bytes())
+                } else {
+                    fs::File::create_new(&file).and_then(|mut f| {
+                        f.write_all(after.as_bytes())?;
+                        f.sync_all()
+                    })
+                }
+                .map_err(|_| "could not write the instructions")
+            },
+        )??;
     }
     Ok(crate::EXIT_CLEAN)
 }
