@@ -1135,3 +1135,48 @@ fn python_comprehensions_bind_the_body_and_later_clauses_only() {
         ]
     );
 }
+
+#[test]
+fn python_standard_streams_require_an_output_destination_or_prompt() {
+    let files = real(&[(
+        "output.py",
+        r#"import sys
+import io
+from io import StringIO
+from sys import stderr as err
+def show(target):
+    b = StringIO()
+    print("memory", file=b)
+    print("inline", file=StringIO())
+    print("qualified", file=io.StringIO())
+    print("normal")
+    print("standard", file=sys.stdout)
+    print("errors", file=sys.stderr)
+    print("alias", file=err)
+    print("default", file=None)
+    print("unknown", file=target)
+    print("unknown", **target)
+    b = target
+    print("unknown", file=b)
+    input()
+    input("Name")
+    input("")
+    input(*target)
+"#,
+    )]);
+    assert_eq!(
+        lines(&of(&files, "output.py").facts),
+        [
+            "10 stream :print call global",
+            "11 stream :print call global",
+            "12 stream :print call global",
+            "13 stream :print call global",
+            "14 stream :print call global",
+            "15 stream :print call global unsure",
+            "16 stream :print call global unsure",
+            "18 stream :print call global unsure",
+            "20 stream :input call global",
+            "22 stream :input call global unsure",
+        ]
+    );
+}

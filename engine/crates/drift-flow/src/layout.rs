@@ -60,6 +60,9 @@ pub struct Space {
 /// Where a file's names are.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layout {
+    /// Calls with a nonstandard or uncertain Python output destination.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) python_output: std::collections::BTreeMap<usize, crate::python_output::Output>,
     /// Python comprehension targets and the ranges where each is local.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_targets: Vec<(Range<usize>, String)>,

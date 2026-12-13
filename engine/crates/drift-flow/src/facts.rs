@@ -773,7 +773,7 @@ impl Reader {
         }
         let imports = self.imports(syntax, text);
         let (calls, macros) = self.calls(syntax, text);
-        let layout = self.layout(syntax, text, &calls);
+        let layout = self.layout(syntax, text, &calls, &imports);
         Scanned {
             functions: self.functions(syntax, text),
             calls,
@@ -939,7 +939,7 @@ impl Reader {
             imports: &imports,
             text: text.whole,
             said: layout.said.as_ref(),
-            local_targets: &layout.local_targets,
+            layout,
         };
         let shown = |line: u32| {
             (
@@ -1138,7 +1138,7 @@ impl Reader {
     }
 
     /// Where the names of `text` are.
-    fn layout(&self, syntax: &Syntax, text: &Rope, calls: &[Call]) -> Layout {
+    fn layout(&self, syntax: &Syntax, text: &Rope, calls: &[Call], imports: &[Import]) -> Layout {
         let mut layout = Layout::default();
         if let Some(spaces) = &self.spaces {
             for matched in syntax.find(&spaces.pattern, text) {
@@ -1182,6 +1182,7 @@ impl Reader {
         }
         if self.python {
             layout.local_targets = layout::python_bindings(syntax, text);
+            layout.python_output = crate::python_output::exceptions(syntax, text, calls, imports);
         }
         if !(self.rust || self.ruby) {
             return layout;
