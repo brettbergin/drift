@@ -17,6 +17,13 @@ struct Session {
 }
 impl Session {
     fn new(port: &str, model: &str) -> Self {
+        Self::request(
+            json!({"provider":"local","port":port,"model":model,"mode":"ask",
+            "path":"","include_source":false,"prompt":"Reply with hello."}),
+            false,
+        )
+    }
+    fn request(draft: Value, deny: bool) -> Self {
         let temp = drift_gate::seal::Private::new().unwrap();
         let file = temp.file("sample.py", b"value = 1\n").unwrap();
         let root = file.parent().unwrap();
@@ -54,8 +61,10 @@ impl Session {
             .unwrap();
         let mut input = child.stdin.take().unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
-        let draft = json!({"provider":"local","port":port,"model":model,"mode":"ask",
-            "path":"","include_source":false,"prompt":"Reply with hello."});
+        if deny {
+            fs::create_dir_all(root.join(".config/drift")).unwrap();
+            fs::write(root.join(".config/drift/agent.toml"), "external='deny'\n").unwrap();
+        }
         writeln!(input, "{draft}").unwrap();
         Self {
             child,
@@ -235,4 +244,63 @@ fn text_without_completion_is_partial_and_tool_calls_are_rejected() {
         assert_eq!(session.read(), json!({"event":{"text":"hello"}}));
         assert!(session.read()["error"].is_string());
     }
+}
+
+#[test]
+fn catalog_is_a_standalone_get_with_no_context_and_no_cloud_models() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let draft = json!({"list_models":"local", "port":port});
+    let mut denied = Session::request(draft.clone(), true);
+    assert_eq!(
+        denied.read()["error"],
+        "External access is not permitted here."
+    );
+    for bad in [
+        json!({"list_models":"local", "port":port, "prompt":"secret"}),
+        json!({"list_models":"openai", "port":port}),
+        json!({"list_models":"local", "port":"1234/path"}),
+    ] {
+        assert!(Session::request(bad, false).read()["error"].is_string());
+    }
+    assert!(listener.accept().is_err());
+    let mut session = Session::request(draft, false);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut socket = loop {
+        if let Ok((connection, _)) = listener.accept() {
+            break connection;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    };
+    socket
+        .set_read_timeout(Some(Duration::from_secs(4)))
+        .unwrap();
+    let mut headers = String::new();
+    let mut reader = BufReader::new(&socket);
+    while !headers.ends_with("\r\n\r\n") {
+        assert!(reader.read_line(&mut headers).unwrap() > 0);
+    }
+    let headers = headers.to_lowercase();
+    assert!(headers.starts_with("get /v1/models http/"));
+    for forbidden in [
+        "authorization",
+        "x-unwanted",
+        "api-key",
+        "content-length",
+        "sample.py",
+        "secret",
+    ] {
+        assert!(!headers.contains(forbidden));
+    }
+    let data = json!({"data":[{"id":"qwen3:8b"},{"id":"qwen3:8b"},{"id":"qwen:cloud"},
+        {"id":"z-cloud"},{"id":"bad\nname"},{"id":"b/qwen-mlx","other":"secret"}]});
+    write!(
+        socket,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{data:#}"
+    )
+    .unwrap();
+    drop(socket);
+    assert_eq!(session.read(), json!({"models":["b/qwen-mlx","qwen3:8b"]}));
 }

@@ -63,17 +63,25 @@ fn line() -> Result<String, &'static str> {
     Ok(text)
 }
 
-fn session() -> Result<(), &'static str> {
-    let input: Draft = serde_json::from_str(&line()?).map_err(|_| INVALID)?;
-    let repo = Repo::discover(Path::new(".")).ok_or("Open a Git repository first.")?;
-    let root = repo.root();
-    let revision = repo
-        .commit_of("HEAD")
-        .map_err(|_| "Make a first commit before starting.")?;
-    if input.mode == Mode::Plan {
-        return plan::run(&repo, &revision, &input);
-    }
-    let local_port = match (input.provider.as_str(), input.port.as_deref()) {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Catalog {
+    list_models: String,
+    port: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Input {
+    Models(Catalog),
+    Chat(Draft),
+}
+
+fn port_for(
+    provider: &str,
+    value: Option<&str>,
+) -> Result<Option<std::num::NonZeroU16>, &'static str> {
+    let local_port = match (provider, value) {
         ("local", port) => {
             let port = port.unwrap_or("1234");
             Some(
@@ -86,6 +94,62 @@ fn session() -> Result<(), &'static str> {
         (_, None) => None,
         _ => return Err(INVALID),
     };
+    Ok(local_port)
+}
+
+// Load Models is an explicit permission for this one metadata request.
+// It cannot contain a chat draft or authorize sending anything else.
+fn catalog(root: &Path, revision: &str, request: Catalog) -> Result<(), &'static str> {
+    let provider = request.list_models.as_str();
+    let port = port_for(provider, request.port.as_deref())?;
+    let data = json!({"list_models":provider,"port":port}).to_string();
+    let operation = Operation {
+        action: Action::External,
+        revision,
+        path: "@models",
+        proposed: data.as_bytes(),
+    };
+    let profile = permissions::personal().map_err(|_| ACCESS)?;
+    let permission = permissions::review(root, &profile, &operation).map_err(|_| ACCESS)?;
+    if permission.decision() != permissions::Decision::Ask {
+        return Err(ACCESS);
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    thread::spawn(move || {
+        let _ = line();
+        flag.store(true, Ordering::Release);
+    });
+    let models = permissions::execute(root, &profile, &operation, permission.confirm(), || {
+        drift_chat::catalog::models(provider, port, &cancel)
+    })
+    .map_err(|_| ACCESS)?
+    .map_err(|e| match (provider, e) {
+        ("copilot", drift_chat::Failure::Offline) => {
+            "Check the Copilot SDK and CLI installation, then load models again."
+        }
+        (_, drift_chat::Failure::Invalid) => "The server returned an invalid model list.",
+        _ => e.message(),
+    })?;
+    emit(&json!({"models":models}));
+    Ok(())
+}
+
+fn session() -> Result<(), &'static str> {
+    let input: Input = serde_json::from_str(&line()?).map_err(|_| INVALID)?;
+    let repo = Repo::discover(Path::new(".")).ok_or("Open a Git repository first.")?;
+    let root = repo.root();
+    let revision = repo
+        .commit_of("HEAD")
+        .map_err(|_| "Make a first commit before starting.")?;
+    let input = match input {
+        Input::Models(request) => return catalog(root, &revision, request),
+        Input::Chat(input) => input,
+    };
+    if input.mode == Mode::Plan {
+        return plan::run(&repo, &revision, &input);
+    }
+    let local_port = port_for(&input.provider, input.port.as_deref())?;
     let agent = input.mode == Mode::Agent;
     let editing = input.mode == Mode::Edit || agent;
     if editing && (!input.include_source || input.path.trim().is_empty()) {

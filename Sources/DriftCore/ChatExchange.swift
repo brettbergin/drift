@@ -34,7 +34,7 @@ public final class ChatExchange: @unchecked Sendable {
                     let line = Data(buffer[..<end])
                     buffer.removeSubrange(...end)
                     guard let value = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-                    if value["edits"] != nil || value["handoff"] != nil || value["error"] != nil || value["event"] as? String == "done" { terminal = true }
+                    if value["models"] != nil || value["edits"] != nil || value["handoff"] != nil || value["error"] != nil || value["event"] as? String == "done" { terminal = true }
                     DispatchQueue.main.async {
                         if let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
                             receive(message)

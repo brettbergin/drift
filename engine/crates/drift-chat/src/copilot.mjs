@@ -16,7 +16,10 @@ try {
     const auth = await client.getAuthStatus();
     if (!auth.isAuthenticated || (auth.authType && auth.authType !== "user")) {
         emit({ failure: "auth" });
-    } else if (!(await client.listModels()).some(model => model.id === input.model)) {
+    } else if (input.list_models === true) {
+        const models = await client.listModels();
+        emit({ models: models.filter(m => m.policy?.state !== "disabled").map(m => m.id) });
+    } else if (!(await client.listModels()).some(model => model.id === input.model && model.policy?.state !== "disabled")) {
         emit({ failure: "model" });
     } else {
         const session = await client.createSession({
