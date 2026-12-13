@@ -67,7 +67,25 @@ pub fn labels(roots: &[PathBuf]) -> Vec<Label> {
                 .any(|(other, each)| other != index && *each == names[index]);
             Label {
                 name: names[index].clone(),
-                parent: clashes.then(|| name(root.parent().unwrap_or(Path::new("/")))),
+                parent: clashes.then(|| {
+                    let parent = root.parent().unwrap_or(Path::new("/"));
+                    let mut suffix = PathBuf::new();
+                    for part in parent.iter().rev() {
+                        suffix = Path::new(part).join(suffix);
+                        if !roots.iter().enumerate().any(|(i, p)| {
+                            i != index
+                                && names[i] == names[index]
+                                && p.parent().is_some_and(|dir| dir.ends_with(&suffix))
+                        }) {
+                            break;
+                        }
+                    }
+                    suffix
+                        .components()
+                        .collect::<PathBuf>()
+                        .to_string_lossy()
+                        .into_owned()
+                }),
             }
         })
         .collect()
@@ -218,6 +236,22 @@ mod tests {
 
     fn paths(all: &[&str]) -> Vec<PathBuf> {
         all.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn shared_suffixes_show_the_shortest_unique_parent() {
+        let roots = [
+            PathBuf::from("/one/src/api"),
+            PathBuf::from("/two/src/api"),
+            PathBuf::from("/two/dev/api"),
+        ];
+        for n in [2, 3] {
+            let labels = labels(&roots[..n]);
+            assert_eq!(
+                labels.iter().map(Label::text).collect::<Vec<_>>(),
+                ["api - one/src", "api - two/src", "api - dev"][..n]
+            );
+        }
     }
 
     #[test]
