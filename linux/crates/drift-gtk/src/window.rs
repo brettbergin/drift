@@ -136,6 +136,7 @@ struct Shown {
 struct Inner {
     grid: gtk::Box,
     split: SideSplit,
+    chat: crate::chat::Dock,
     /// The breadcrumbs over the panes.
     crumbs: crate::crumbs::Bar,
     /// The outline down the side, once the window is on a folder.
@@ -227,7 +228,7 @@ struct Inner {
     /// The tab only being looked at, from a search's results: the next
     /// file looked at takes its place (`tab_menu`).
     looked_at: Cell<Option<Doc>>,
-    /// The menus in the header bar, made again when what features added
+    /// The menus below the header bar, made again when what features added
     /// changes (the Features menu).
     menu_bar: gtk::PopoverMenuBar,
     /// What the Features menu held when the menus were last made.
@@ -313,10 +314,13 @@ impl Window {
         menu_button.set_icon_name("open-menu-symbolic");
         menu_button.set_tooltip_text(Some("Main Menu"));
         header.pack_end(&menu_button);
+        let chat_button = gtk::Button::with_label("Chat");
+        chat_button.set_tooltip_text(Some("Toggle Ask Drift (Ctrl+Alt+Shift+A)"));
+        chat_button.set_action_name(Some("win.flow.chat"));
+        header.pack_end(&chat_button);
         // A menu per area, made once the window has its actions.
         let menu_bar = gtk::PopoverMenuBar::from_model(None::<&gio::MenuModel>);
         menu_bar.add_css_class("drift-menubar");
-        header.pack_start(&menu_bar);
         let header_parts = crate::header::Header::new(&header, &title);
 
         let grid = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -385,7 +389,11 @@ impl Window {
 
         let body = adw::ToolbarView::new();
         body.add_top_bar(&header);
-        body.set_content(Some(split.widget()));
+        // Keep the right edge (including Chat) reachable on laptop
+        // displays even when the folder and branch names are long.
+        body.add_top_bar(&menu_bar);
+        let chat = crate::chat::Dock::new(split.widget());
+        body.set_content(Some(chat.widget()));
         body.add_bottom_bar(&find.revealer);
         body.add_bottom_bar(&status_line);
 
@@ -399,6 +407,7 @@ impl Window {
             inner: Rc::new(Inner {
                 grid,
                 split,
+                chat,
                 crumbs,
                 outline: RefCell::new(None),
                 task_panel,
@@ -654,7 +663,7 @@ impl Window {
     }
 
     /// Gives the keyboard to what the pane with it shows.
-    fn grab_focus(&self) {
+    pub(crate) fn grab_focus(&self) {
         let (focus, current) = {
             let tabs = self.inner.tabs.borrow();
             (tabs.focus(), tabs.current())
@@ -1624,6 +1633,7 @@ impl Window {
         let this = self.clone();
         self.window.connect_destroy(move |_| {
             this.inner.closed.set(true);
+            this.inner.chat.discard();
             crate::session::book();
             if let Some(search) = this.inner.search.take() {
                 search.close();
@@ -2412,6 +2422,10 @@ impl Window {
         Rc::clone(&self.inner.flows)
     }
 
+    pub(crate) fn chat(&self) -> &crate::chat::Dock {
+        &self.inner.chat
+    }
+
     /// The folder the window is on or has opened already, without opening
     /// one: what a check made by itself looks through.
     pub(crate) fn workspace_opened(&self) -> Option<(u64, PathBuf)> {
@@ -2647,6 +2661,7 @@ impl Window {
         if let Some(old) = self.inner.search.take() {
             old.close();
         }
+        self.inner.chat.discard();
         if let Some(old) = self.inner.sidebar.replace(Some(sidebar.clone())) {
             old.close();
         }

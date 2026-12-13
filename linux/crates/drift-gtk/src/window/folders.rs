@@ -318,6 +318,7 @@ impl Window {
         if let Some(search) = self.inner.search.take() {
             search.close();
         }
+        self.inner.chat.discard();
         self.inner.changes.replace(None);
         self.inner.outline.replace(None);
         self.inner.flows.close(&self.engine());
@@ -397,6 +398,7 @@ impl Window {
         if self.inner.folder.borrow().as_ref() == Some(&front) {
             return;
         }
+        self.inner.chat.discard();
         self.inner.folder.replace(Some(front));
         if let Some(changes) = self.inner.changes.borrow().as_ref() {
             changes.set_front(index);

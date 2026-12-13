@@ -18,6 +18,7 @@ public final class HeaderBarView: NSView {
     public let branchButton = HeaderBarView.button("header.branch")
     /// The field in the middle.
     public let paletteField = HeaderFieldView()
+    let chatButton = HeaderBarView.button("header.chat")
 
     public var onGate: ((NSView) -> Void)?
     public var onFolders: ((NSView) -> Void)?
@@ -56,6 +57,11 @@ public final class HeaderBarView: NSView {
         row.spacing = 10
         row.translatesAutoresizingMaskIntoConstraints = false
         paletteField.translatesAutoresizingMaskIntoConstraints = false
+        chatButton.image = Self.symbol("bubble.left.and.bubble.right", size: 14)
+        chatButton.setAccessibilityLabel("Toggle Ask Drift")
+        chatButton.toolTip = "Toggle Ask Drift (Command-Option-Shift-A)"
+        chatButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(chatButton)
         addSubview(row)
         addSubview(paletteField)
         let centered = paletteField.centerXAnchor.constraint(equalTo: centerXAnchor)
@@ -69,7 +75,7 @@ public final class HeaderBarView: NSView {
         clear.priority = NSLayoutConstraint.Priority(480)
         let least = paletteField.widthAnchor.constraint(greaterThanOrEqualToConstant: 120)
         least.priority = NSLayoutConstraint.Priority(470)
-        let rowFits = row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12)
+        let rowFits = row.trailingAnchor.constraint(lessThanOrEqualTo: chatButton.leadingAnchor, constant: -8)
         rowFits.priority = NSLayoutConstraint.Priority(460)
         row.setClippingResistancePriority(.defaultLow, for: .horizontal)
         row.setHuggingPriority(.defaultLow, for: .horizontal)
@@ -78,7 +84,10 @@ public final class HeaderBarView: NSView {
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
             paletteField.centerYAnchor.constraint(equalTo: centerYAnchor),
             paletteField.heightAnchor.constraint(equalToConstant: 22),
-            paletteField.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+            chatButton.widthAnchor.constraint(equalToConstant: 28),
+            chatButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chatButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            paletteField.trailingAnchor.constraint(lessThanOrEqualTo: chatButton.leadingAnchor, constant: -8),
             paletteField.widthAnchor.constraint(greaterThanOrEqualToConstant: 0),
             clear,
             least,

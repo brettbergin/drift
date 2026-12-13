@@ -1,4 +1,4 @@
-//! Native Ask sheet. A separate helper owns the single-use consent and
+//! The editor window owns a collapsible chat pane. A separate helper owns the single-use consent and
 //! provider stream. It has no editor command channel.
 use crate::window::Window;
 use gtk::{glib, prelude::*};
@@ -84,7 +84,7 @@ impl Panel {
     }
 
     fn send(&self) {
-        if self.host.folder().as_ref() != Some(&self.folder) {
+        if root(&self.host).as_ref() != Some(&self.folder) {
             self.clear();
             return;
         }
@@ -132,7 +132,12 @@ impl Panel {
             self.selection.set_text("");
             self.selection.set_visible(true);
             self.selection.set_sensitive(true);
-            self.selection.grab_focus();
+            // A background reply must not take focus away from an editor.
+            if let Some(view) = self.host.chat().split.end_child()
+                && GtkWindowExt::focus(&self.host.window).is_some_and(|w| w.is_ancestor(&view))
+            {
+                self.selection.grab_focus();
+            }
             self.view.set_sensitive(false);
             self.send.set_label("Check");
             self.send.set_sensitive(true);
@@ -209,7 +214,7 @@ impl Panel {
 
     fn preview(self: &Rc<Self>) {
         self.stop();
-        if self.host.folder().as_ref() != Some(&self.folder) {
+        if root(&self.host).as_ref() != Some(&self.folder) {
             self.clear();
             return;
         }
@@ -296,7 +301,7 @@ impl Panel {
             if panel.generation.get() != generation {
                 return glib::ControlFlow::Break;
             }
-            if panel.host.folder().as_ref() != Some(&panel.folder) {
+            if root(&panel.host).as_ref() != Some(&panel.folder) {
                 panel.clear();
                 return glib::ControlFlow::Break;
             }
@@ -379,47 +384,129 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
     panel
 }
 
+fn root(host: &Window) -> Option<PathBuf> {
+    host.folder()?;
+    host.workspace_opened().map(|(_, path)| path)
+}
+
+pub(crate) struct Dock {
+    split: gtk::Paned,
+    panel: RefCell<Option<Rc<Panel>>>,
+}
+
+impl Dock {
+    pub(crate) fn new(editor: &impl IsA<gtk::Widget>) -> Self {
+        let split = gtk::Paned::new(gtk::Orientation::Horizontal);
+        split.set_start_child(Some(editor));
+        split.set_resize_end_child(false);
+        split.set_shrink_end_child(false);
+        split.set_shrink_start_child(false);
+        Self {
+            split,
+            panel: RefCell::default(),
+        }
+    }
+
+    pub(crate) fn widget(&self) -> &gtk::Paned {
+        &self.split
+    }
+
+    pub(crate) fn discard(&self) {
+        if let Some(panel) = self.panel.take() {
+            panel.clear();
+            self.split.set_end_child(None::<&gtk::Widget>);
+            self.split.set_position(-1);
+        }
+    }
+}
+
 pub(crate) fn show(host: &Window) {
-    let Some(folder) = host.folder() else {
+    let Some(folder) = root(host) else {
         host.say("Open a Git repository before asking a question.");
         return;
     };
-    let dialog = gtk::Window::builder()
-        .title("Ask Drift")
-        .modal(true)
-        .transient_for(&host.window)
-        .default_width(680)
-        .default_height(555)
-        .build();
-    let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    body.set_margin_start(18);
-    body.set_margin_end(18);
-    body.set_margin_top(18);
-    body.set_margin_bottom(18);
-    let panel = controls(host, &folder);
-    if let Some(path) = host.front_path()
-        && let Ok(name) = path.strip_prefix(&folder)
+    let dock = host.chat();
+    if dock
+        .panel
+        .borrow()
+        .as_ref()
+        .is_some_and(|p| p.folder != folder)
     {
-        panel.file.set_text(&name.to_string_lossy());
+        dock.discard();
     }
-    let repo = gtk::Label::new(Some(&folder.to_string_lossy()));
+    if let Some(view) = dock.split.end_child() {
+        if view.get_visible() {
+            host.grab_focus();
+            view.set_visible(false);
+            return;
+        }
+        view.set_visible(true);
+    } else {
+        let panel = controls(host, &folder);
+        if let Some(path) = host.front_path()
+            && let Ok(name) = path.strip_prefix(&folder)
+        {
+            panel.file.set_text(&name.to_string_lossy());
+        }
+        let view = build(&panel);
+        dock.split.set_end_child(Some(&view));
+        dock.panel.replace(Some(panel));
+        if dock.split.width() > 0 {
+            dock.split.set_position((dock.split.width() - 390).max(0));
+        }
+    }
+    if let Some(panel) = dock.panel.borrow().as_ref() {
+        if panel.question.is_sensitive() {
+            panel.question.grab_focus();
+        } else if panel.selection.get_visible() && panel.selection.is_sensitive() {
+            panel.selection.grab_focus();
+        } else {
+            panel.transcript.grab_focus();
+        }
+    }
+}
+
+fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    body.set_margin_start(12);
+    body.set_margin_end(12);
+    body.set_margin_top(12);
+    body.set_margin_bottom(12);
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let title = gtk::Label::new(Some("Ask Drift"));
+    title.add_css_class("heading");
+    title.set_hexpand(true);
+    title.set_xalign(0.0);
+    header.append(&title);
+    let clear = gtk::Button::with_label("New Chat");
+    clear.set_tooltip_text(Some("Stop and clear the conversation and file selection"));
+    header.append(&clear);
+    let collapse = gtk::Button::with_label("Hide");
+    collapse.set_action_name(Some("win.flow.chat"));
+    header.append(&collapse);
+    body.append(&header);
+    let repo = gtk::Label::new(Some(&panel.folder.to_string_lossy()));
     repo.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     body.append(&repo);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.append(&panel.mode);
     row.append(&panel.provider);
+    body.append(&row);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.append(&panel.model);
     panel.port_label.set_mnemonic_widget(Some(&panel.port));
     row.append(&panel.port_label);
     row.append(&panel.port);
     body.append(&row);
     let files = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    files.append(&panel.file);
+    body.append(&panel.file);
     files.append(&panel.source);
+    files.append(&panel.view);
     body.append(&files);
     body.append(
         &gtk::ScrolledWindow::builder()
             .vexpand(true)
+            .min_content_height(110)
             .child(&panel.transcript)
             .build(),
     );
@@ -428,7 +515,7 @@ pub(crate) fn show(host: &Window) {
     body.append(&panel.question);
     body.append(&panel.selection);
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let clear = gtk::Button::with_label("Clear");
+    panel.status.set_max_width_chars(38);
     let retry = gtk::Button::with_label("Retry");
     let stop = gtk::Button::with_label("Stop");
     let preview = gtk::Button::with_label("Preview");
@@ -439,7 +526,7 @@ pub(crate) fn show(host: &Window) {
         (&stop, Panel::stop),
         (&panel.send, Panel::send),
     ] {
-        let weak = Rc::downgrade(&panel);
+        let weak = Rc::downgrade(panel);
         button.connect_clicked(move |_| {
             if let Some(p) = weak.upgrade() {
                 action(&p)
@@ -447,48 +534,46 @@ pub(crate) fn show(host: &Window) {
         });
     }
     for button in [&preview, &retry] {
-        let weak = Rc::downgrade(&panel);
+        let weak = Rc::downgrade(panel);
         button.connect_clicked(move |_| {
             if let Some(p) = weak.upgrade() {
                 p.preview()
             }
         });
     }
-    let weak = Rc::downgrade(&panel);
+    let weak = Rc::downgrade(panel);
     panel.question.connect_activate(move |_| {
         if let Some(p) = weak.upgrade() {
             p.preview()
         }
     });
-    let weak = Rc::downgrade(&panel);
+    let weak = Rc::downgrade(panel);
     panel.view.connect_clicked(move |_| {
         if let Some(p) = weak.upgrade() {
             p.append(&p.reference.borrow())
         }
     });
-    for button in [&clear, &panel.view, &stop, &retry, &preview, &panel.send] {
+    for button in [&stop, &retry, &preview, &panel.send] {
         buttons.append(button);
     }
     body.append(&buttons);
     let keys = gtk::EventControllerKey::new();
-    let weak_dialog = dialog.downgrade();
+    let weak = Rc::downgrade(panel);
     keys.connect_key_pressed(move |_, key, _, _| {
-        if key == gtk::gdk::Key::Escape {
-            if let Some(dialog) = weak_dialog.upgrade() {
-                dialog.close();
-            }
+        if key == gtk::gdk::Key::Escape
+            && let Some(panel) = weak.upgrade()
+        {
+            show(&panel.host);
             return glib::Propagation::Stop;
         }
         glib::Propagation::Proceed
     });
-    dialog.add_controller(keys);
-    dialog.set_child(Some(&body));
-    panel.question.grab_focus();
-    dialog.connect_close_request(move |_| {
-        panel.stop();
-        glib::Propagation::Proceed
-    });
-    dialog.present();
+    body.add_controller(keys);
+    gtk::ScrolledWindow::builder()
+        .min_content_width(350)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .child(&body)
+        .build()
 }
 
 #[cfg(test)]
@@ -507,6 +592,41 @@ mod tests {
         crate::config::start(Some(&engine));
         let doc = engine.run("doc.new", json!({})).unwrap();
         let host = Window::new(&app, &engine, &crate::config::colors(), &doc);
+        let project = std::env::temp_dir().join(format!("drift-chat-dock-{}", std::process::id()));
+        std::fs::create_dir(&project).unwrap();
+        host.open_folder(&project, &crate::sidebar::icon_folder());
+        show(&host);
+        assert!(
+            !app.windows()
+                .iter()
+                .any(|w| w.title().as_deref() == Some("Ask Drift"))
+        );
+        assert!(!gtk::Window::list_toplevels().iter().any(|w| {
+            w.downcast_ref::<gtk::Window>()
+                .is_some_and(|dialog| dialog.title().as_deref() == Some("Ask Drift"))
+        }));
+        let dock = host.chat();
+        let p = dock.panel.borrow().clone().unwrap();
+        let view = dock.split.end_child().unwrap();
+        assert!(view.is_ancestor(&host.window));
+        p.question.set_text("draft");
+        p.append("partial");
+        show(&host);
+        assert!(!view.get_visible());
+        p.append(" answer");
+        show(&host);
+        assert!(view.get_visible());
+        assert_eq!(p.question.text(), "draft");
+        assert_eq!(p.transcript.buffer().char_count(), 14);
+        p.model.set_text("fixture");
+        p.clear();
+        assert_eq!(p.model.text(), "fixture");
+        assert_eq!(p.transcript.buffer().char_count(), 0);
+        p.question.set_text("sensitive");
+        host.close_folder();
+        assert!(dock.panel.borrow().is_none() && dock.split.end_child().is_none());
+        assert!(p.question.text().is_empty());
+        std::fs::remove_dir(&project).unwrap();
         let p = controls(&host, &std::env::temp_dir());
         assert_eq!(p.provider.model().unwrap().n_items(), 4);
         for provider in 0..4 {

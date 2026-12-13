@@ -147,9 +147,22 @@ key at the provider. The optional smoke procedure above applies here too.
 
 ## Asking a question
 
-Open a Git repository and choose **Flow > Ask Drift...** or use the
-command palette. Select a provider, enter the model ID and a question,
-then choose Preview. The active tracked path is suggested. Clear the
+Open a Git repository and click the chat button at the top right of
+the editor. **Flow > Ask Drift...**, the command palette and the
+keyboard shortcut toggle the same right sidebar. Use Command-Option-Shift-A
+on Mac or Ctrl-Alt-Shift-A on Linux.
+
+Drag the divider to resize the pane. You can keep editing while a
+reply streams. **Hide** or Escape in the question field collapses the
+pane and returns focus to the editor. Reopen it to resume the same
+draft, reply or pending review. **New Chat** stops the exchange and
+clears the transcript, question, file selection and approvals while
+keeping the provider and model. Each window has its own conversation.
+Changing the active project folder or closing the window discards it.
+
+Select a provider, enter the model ID and a question, then choose
+Preview. The active path is suggested when the pane first opens.
+Switching tabs within a folder keeps the selected paths. Clear the
 path for a question without files. With a path selected, the preview
 includes the applicable rules, example references and findings. Check
 Include committed source only to share the file itself. View file opens
@@ -160,8 +173,7 @@ Review the displayed folder, commit, provider, model and exact prompt
 before choosing Send. The helper rechecks the revision and external
 permission. A stale preview needs a new review. Ask has no tools,
 editor commands or policy writes. Stop cancels the current exchange.
-Retry prepares a new preview. Clear removes the transcript and question
-and turns source sharing off. History is local to this panel. Previous
+Retry prepares a new preview. History is local to this pane. Previous
 turns are not automatically sent to the next provider.
 
 Provider access is optional. The editable checkout, saved settings and
@@ -177,7 +189,7 @@ order using the effective committed rules, available example paths and
 verification commands. Check the assumptions, add missing callers and
 edit the steps in the transcript. Stop rejects the plan. Approve carries
 the edited text into Ask with source sharing off. Preview and Send still
-require separate decisions. Clear removes the plan.
+require separate decisions. New Chat removes the plan.
 
 Planning uses no provider, runs no proposed commands and cannot modify
 the files. A changed HEAD, path list or policy ID requires a new review.
@@ -230,8 +242,8 @@ finish in private storage. A fresh Preview starts a separate task.
 ## Compatibility and verification
 
 Changing providers clears the previous context, transcript, model and
-approvals. Clear also removes the selected paths. Leave the model empty
-and close the dialog to continue editing without a provider.
+approvals. New Chat also turns source sharing off. The editor works
+with the chat pane open or hidden, even without a provider.
 
 | Service | Login | Shells | Ask | Plan | Edit | Agent |
 |---|---|---|---|---|---|---|
@@ -290,7 +302,7 @@ after the account owner opts into possible usage charges.
 4. Request an unauthorized print call in Agent. Check the proposed
    change. If it violates the rule, decline the repair and check that
    no buffers changed. Record refusals or invalid responses as such.
-5. Remove access as described above. Confirm Send fails, Clear resets
+5. Remove access as described above. Confirm Send fails, New Chat resets
    the panel and ordinary editing and local checks still work.
 
 Record platform, version, service, model, mode and outcome separately.
