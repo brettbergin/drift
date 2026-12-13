@@ -33,7 +33,7 @@ struct ChatSheetTests {
         #expect((pane.model as NSControl) is NSPopUpButton)
         pane.setModels(["qwen"])
         pane.model.selectItem(withTitle: "qwen")
-        pane.prompt.stringValue = "Explain this project"
+        pane.prompt.string = "Explain this project"
         pane.receive(["event": ["text": "Hello"]])
         window.layoutIfNeeded()
         host.header.chatButton.performClick(nil)
@@ -44,7 +44,7 @@ struct ChatSheetTests {
         host.showChat(nil)
         window.layoutIfNeeded()
         #expect(host.chat === pane)
-        #expect(pane.prompt.stringValue == "Explain this project")
+        #expect(pane.prompt.string == "Explain this project")
         #expect(pane.transcript.string == "Hello there")
         let before = host.chatDock.frame.width
         host.chatHandle.onBegin?()
@@ -64,12 +64,11 @@ struct ChatSheetTests {
         #expect(pane.model.frame.width > 80)
         #expect(pane.port.convert(pane.port.bounds, to: host.chatDock).maxX <= host.chatDock.frame.width)
         #expect(pane.prompt.delegate != nil)
-        #expect(pane.prompt.delegate?.control?(pane.prompt, textView: NSTextView(),
-                                               doCommandBy: #selector(NSResponder.cancelOperation(_:))) == true)
+        #expect(pane.prompt.delegate?.textView?(pane.prompt, doCommandBy: #selector(NSResponder.cancelOperation(_:))) == true)
         #expect(host.chatDock.isHidden)
         host.letGoOfFolder()
         #expect(host.chat == nil && host.chatDock.isHidden)
-        #expect(pane.transcript.string.isEmpty && pane.prompt.stringValue.isEmpty)
+        #expect(pane.transcript.string.isEmpty && pane.prompt.string.isEmpty)
     }
 
     @Test("Every mode discards the previous review and file context on a provider change")
@@ -86,7 +85,7 @@ struct ChatSheetTests {
                 sheet.mode.selectItem(withTitle: mode)
                 sheet.setModels(["private-model"])
                 sheet.model.selectItem(withTitle: "private-model")
-                sheet.prompt.stringValue = "question"
+                sheet.prompt.string = "question"
                 sheet.file.stringValue = "selected.py"
                 sheet.source.state = .on
                 if mode == "Plan" { sheet.receive(["plan": "local"]) }
@@ -98,7 +97,7 @@ struct ChatSheetTests {
                 #expect(sheet.port.stringValue == "1234")
                 #expect(!sheet.sendButton.isEnabled)
                 #expect(sheet.transcript.string.isEmpty && sheet.selectedModel == nil && sheet.model.numberOfItems == 1)
-                #expect(sheet.file.stringValue.isEmpty && sheet.prompt.stringValue.isEmpty)
+                #expect(sheet.file.stringValue.isEmpty && sheet.prompt.string.isEmpty)
                 #expect(sheet.source.state == .off)
             }
         }
@@ -114,7 +113,8 @@ struct ChatSheetTests {
         #expect(sheet.sendButton.title == "Send")
         #expect(sheet.transcript.string.contains("First proposal"))
         sheet.receive(["review": "Correction"])
-        #expect(sheet.transcript.string.contains("blocked check"))
+        #expect(sheet.details.string.contains("blocked check"))
+        #expect(!sheet.transcript.string.contains("Repair request"))
         sheet.stop(nil)
         #expect(!sheet.sendButton.isEnabled)
     }
@@ -194,7 +194,7 @@ struct ChatSheetTests {
         let sheet = ChatSheet(root: root.path, file: "", helper: script)
         sheet.provider.selectItem(withTitle: "Local")
         _ = sheet.provider.sendAction(sheet.provider.action, to: sheet.provider.target)
-        sheet.prompt.stringValue = "private draft"
+        sheet.prompt.string = "private draft"
         sheet.file.stringValue = "private.txt"
         #expect(!sheet.model.isEnabled)
         sheet.loadModels()
@@ -205,7 +205,7 @@ struct ChatSheetTests {
         sheet.loadModels()
         try await waitOnMain(seconds: 3) { sheet.model.isEnabled }
         #expect(sheet.selectedModel == "b")
-        #expect(sheet.prompt.stringValue == "private draft" && sheet.file.stringValue == "private.txt")
+        #expect(sheet.prompt.string == "private draft" && sheet.file.stringValue == "private.txt")
         sheet.port.stringValue = "11434"
         sheet.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: sheet.port))
         #expect(sheet.selectedModel == nil && !sheet.model.isEnabled)
@@ -217,6 +217,67 @@ struct ChatSheetTests {
         try await waitOnMain(seconds: 3) { sheet.reload.isEnabled }
         #expect(sheet.status.stringValue == "offline")
         #expect(sheet.transcript.string.isEmpty)
+    }
+
+    @Test("Editor attachments keep separate multiline, reversed and unsaved selections exact")
+    func excerpts() throws {
+        let doc = try EditorDocument.untitled(in: EngineSession())
+        try doc.insert("zero\none\ntwo\nomit\nfour\n")
+        func at(_ line: UInt64, _ column: UInt64 = 0) -> TextPosition { TextPosition(line: line, column: column) }
+        try doc.setCursors([TextCursor(anchor: at(3), head: at(1)), TextCursor(anchor: at(4, 1), head: at(4, 4)), TextCursor(at: at(5))])
+        let clips = try ChatExcerpt.capture(doc, path: "src/test.py")
+        #expect(clips.map(\.label) == ["src/test.py:2-3", "src/test.py:5"])
+        #expect(clips.map(\.text) == ["one\ntwo\n", "our"])
+        let sheet = ChatSheet(root: "/tmp", file: "")
+        sheet.selectedCode = { clips }
+        sheet.addSelection()
+        #expect(sheet.excerpts == clips)
+        sheet.clear()
+        #expect(sheet.excerpts.isEmpty)
+    }
+
+    @Test("Return sends only plain questions, keeps completed turns and isolates file review")
+    func conversation() async throws {
+        let root = try TestFolder([:])
+        let script = URL(fileURLWithPath: root.path).appendingPathComponent("fixture")
+        let stub = #"""
+        #!/bin/sh
+        read -r draft || exit 1
+        case "$draft" in
+            *second*) case "$draft" in *previous*) ;; *) exit 2 ;; esac ;;
+        esac
+        echo '{"preview":"private internals","path":"","revision":"abc"}'
+        read -r answer || exit 3
+        [ "$answer" = send ] || exit 4
+        echo '{"event":{"text":"prev"}}'
+        echo '{"event":{"text":"ious"}}'
+        echo '{"event":"done"}'
+        """#
+        try Data(stub.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let sheet = ChatSheet(root: root.path, file: "", helper: script)
+        sheet.setModels(["fixture", "other"])
+        sheet.model.selectItem(at: 1)
+        for question in ["first\nline", "second"] {
+            sheet.prompt.string = question
+            #expect(sheet.textView(sheet.prompt, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+            try await waitOnMain(seconds: 3) { sheet.provider.isEnabled }
+            #expect(sheet.transcript.string.components(separatedBy: question).count == 2)
+            #expect(!sheet.transcript.string.contains("internals"))
+            #expect(sheet.prompt.string.isEmpty)
+        }
+        #expect(sheet.history.turns.count == 2)
+        sheet.attach("sample.py")
+        sheet.prompt.string = "with files"
+        sheet.submit()
+        try await waitOnMain(seconds: 3) { sheet.sendButton.isEnabled }
+        #expect(!sheet.transcript.string.contains("with files"))
+        sheet.stop(nil)
+        sheet.model.selectItem(at: 2)
+        _ = sheet.model.sendAction(sheet.model.action, to: sheet.model.target)
+        #expect(sheet.history.turns.isEmpty)
+        sheet.clear()
+        #expect(sheet.details.string.isEmpty)
     }
 
     @Test("A fresh preview is required after stop, clear or a workspace change")
@@ -239,16 +300,19 @@ struct ChatSheetTests {
         let sheet = ChatSheet(root: root.path, file: "one.py", helper: script)
         sheet.setModels(["fixture"])
         sheet.model.selectItem(withTitle: "fixture")
-        sheet.prompt.stringValue = "Explain"
+        sheet.prompt.string = "Explain"
         #expect(sheet.source.state == .off)
         sheet.preview()
         try await waitOnMain(seconds: 3) { sheet.sendButton.isEnabled }
         #expect(sheet.sendButton.isEnabled)
         #expect(!sheet.transcript.isEditable)
+        #expect(!sheet.transcript.string.contains("Selected file"))
         #expect(!sheet.provider.isEnabled)
         sheet.send()
         try await waitOnMain(seconds: 3) { sheet.provider.isEnabled }
         #expect(sheet.transcript.string.contains("A response"))
+        #expect(sheet.prompt.string.isEmpty && sheet.history.turns.isEmpty)
+        sheet.prompt.string = "Next"
         sheet.preview()
         try await waitOnMain(seconds: 3) { sheet.sendButton.isEnabled }
         sheet.stop(nil)
@@ -258,7 +322,7 @@ struct ChatSheetTests {
         sheet.active = { false }
         sheet.send()
         #expect(sheet.transcript.string.isEmpty)
-        #expect(sheet.prompt.stringValue.isEmpty)
+        #expect(sheet.prompt.string.isEmpty)
         #expect(!sheet.sendButton.isEnabled)
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("one.py").path))
     }

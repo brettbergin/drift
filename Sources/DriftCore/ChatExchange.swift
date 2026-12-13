@@ -1,5 +1,40 @@
 import Foundation
 
+/// The exact characters selected in one editor view at attachment time.
+public struct ChatExcerpt: Equatable {
+    public let path: String
+    public let first, last: UInt64
+    public let text: String
+    public var label: String { first == last ? "\(path):\(first)" : "\(path):\(first)-\(last)" }
+    public var fields: [String: Any] { ["path": path, "first": first, "last": last, "text": text] }
+
+    public static func capture(_ document: EditorDocument, path: String) throws -> [ChatExcerpt] {
+        let cursors = try document.cursors().cursors
+        let texts = try document.selectedText()
+        guard cursors.count == texts.count else { throw EngineError.unavailable }
+        return zip(cursors, texts).compactMap { cursor, text in
+            guard !text.isEmpty else { return nil }
+            let first = min(cursor.anchor.line, cursor.head.line) + 1
+            let last = first + UInt64(text.utf8.filter { $0 == 10 }.count) - (text.utf8.last == 10 ? 1 : 0)
+            return ChatExcerpt(path: path, first: first, last: last, text: text)
+        }
+    }
+}
+
+/// One window's completed, file-free Ask replies. Never persist a conversation.
+public struct ChatHistory {
+    public private(set) var turns = [[String: String]]()
+    public init() {}
+
+    public mutating func remember(user: String, assistant: String) {
+        guard !user.isEmpty, !assistant.isEmpty else { return }
+        turns.append(["user": user, "assistant": assistant])
+        while turns.count > 6 || turns.flatMap({ $0.values }).reduce(0, { $0 + $1.utf8.count }) > 24576 {
+            turns.removeFirst()
+        }
+    }
+}
+
 /// One in-memory exchange with the signed helper. An exchange has no
 /// access to editor commands, documents, credentials or persistent history.
 public final class ChatExchange: @unchecked Sendable {
@@ -34,7 +69,7 @@ public final class ChatExchange: @unchecked Sendable {
                     let line = Data(buffer[..<end])
                     buffer.removeSubrange(...end)
                     guard let value = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-                    if value["models"] != nil || value["edits"] != nil || value["handoff"] != nil || value["error"] != nil || value["event"] as? String == "done" { terminal = true }
+                    if value["suggestions"] != nil || value["models"] != nil || value["edits"] != nil || value["handoff"] != nil || value["error"] != nil || value["event"] as? String == "done" { terminal = true }
                     DispatchQueue.main.async {
                         if let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
                             receive(message)

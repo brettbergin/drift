@@ -304,3 +304,55 @@ fn catalog_is_a_standalone_get_with_no_context_and_no_cloud_models() {
     drop(socket);
     assert_eq!(session.read(), json!({"models":["b/qwen-mlx","qwen3:8b"]}));
 }
+
+#[test]
+fn conversational_ask() {
+    let mut draft = json!({"provider":"local","port":"1234","model":"qwen","mode":"ask","path":"","include_source":false,"prompt":"What was my nickname?"});
+    let plain = Session::request(draft.clone(), false).read();
+    let prompt = plain["preview"].as_str().unwrap();
+    assert!(
+        prompt.contains("You are Drift")
+            && !prompt.contains("Answer using only the selected context")
+    );
+    draft["history"] = json!([{"user":"Call me Fox","assistant":"Hi Fox!"}]);
+    let follow = Session::request(draft.clone(), false).read();
+    let text = follow["preview"].as_str().unwrap();
+    assert!(
+        text.contains("Hi Fox!")
+            && text.contains("Call me Fox")
+            && text.contains("What was my nickname?")
+    );
+    assert_ne!(plain["id"], follow["id"]);
+    draft["history"][0]["assistant"] = json!("a".repeat(24577));
+    assert!(Session::request(draft, false).read()["error"].is_string());
+}
+#[test]
+fn conversational_suggestions() {
+    let found = Session::request(json!({"suggest":"What does sample do?"}), false).read();
+    assert_eq!(found, json!({"suggestions":["sample.py"]}));
+}
+
+#[test]
+fn selected_code_is_exact_and_only_available_in_reviewed_ask() {
+    let mut draft = json!({"provider":"local","port":"1234","model":"qwen","mode":"ask","path":"","include_source":false,"prompt":"Compare these",
+      "selections":[{"path":"sample.py","first":3,"last":4,"text":"unsaved()\nmore()\n"},{"path":"sample.py","first":7,"last":7,"text":"other()"}]});
+    let response = Session::request(draft.clone(), false).read();
+    let preview = response["preview"]
+        .as_str()
+        .expect("preview for selections");
+    assert!(preview.contains("sample.py:3-4") && preview.contains("sample.py:7-7"));
+    assert!(
+        preview.contains("unsaved()")
+            && preview.contains("other()")
+            && !preview.contains("value = 1")
+    );
+    assert_eq!(response["reference"], "");
+    assert!(Session::request(draft.clone(), true).read()["error"].is_string());
+    for path in ["../outside", ".env", ".ssh/secret", "/etc/hosts"] {
+        draft["selections"][0]["path"] = json!(path);
+        assert!(Session::request(draft.clone(), false).read()["error"].is_string());
+    }
+    draft["selections"][0]["path"] = json!("sample.py");
+    draft["selections"][0]["last"] = json!(9);
+    assert!(Session::request(draft, false).read()["error"].is_string());
+}

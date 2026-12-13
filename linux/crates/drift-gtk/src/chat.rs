@@ -25,7 +25,29 @@ struct Panel {
     file: gtk::Entry,
     selection: gtk::Entry,
     snapshot: RefCell<Value>,
-    question: gtk::Entry,
+    question: gtk::TextView,
+    add_code: gtk::Button,
+    attached: gtk::Box,
+    excerpts: RefCell<Vec<Value>>,
+    replacing_models: Cell<bool>,
+    primary: gtk::Button,
+    stop_button: gtk::Button,
+    preview_button: gtk::Button,
+    retry: gtk::Button,
+    copy: gtk::Button,
+    details: gtk::TextView,
+    inspector: gtk::ScrolledWindow,
+    inspect: gtk::Button,
+    files: gtk::Button,
+    context: gtk::Box,
+    matches: gtk::DropDown,
+    welcome: gtk::Label,
+    direct: Cell<bool>,
+    pending: RefCell<Option<String>>,
+    answer: RefCell<String>,
+    previous: RefCell<(String, String)>,
+    history: RefCell<Vec<Value>>,
+    payload: RefCell<String>,
     source: gtk::CheckButton,
     transcript: gtk::TextView,
     send: gtk::Button,
@@ -37,7 +59,236 @@ struct Panel {
     generation: Cell<u64>,
 }
 
+fn excerpt_label(clip: &Value) -> String {
+    let path = clip["path"].as_str().unwrap_or_default();
+    let first = &clip["first"];
+    let last = &clip["last"];
+    if first == last {
+        format!("{path}:{first}")
+    } else {
+        format!("{path}:{first}-{last}")
+    }
+}
+
 impl Panel {
+    fn draft(&self) -> glib::GString {
+        let buf = self.question.buffer();
+        buf.text(&buf.start_iter(), &buf.end_iter(), true)
+    }
+
+    fn plain(&self) -> bool {
+        self.mode.selected() == 0
+            && self.excerpts.borrow().is_empty()
+            && self.file.text().is_empty()
+            && !self.source.is_active()
+            && self.handoff.borrow().is_null()
+    }
+
+    fn actions(&self) {
+        let idle = self.question.is_editable();
+        self.primary.set_label(if self.plain() {
+            "Send"
+        } else if self.mode.selected() == 1 {
+            "Plan"
+        } else {
+            "Review"
+        });
+        self.mode
+            .set_sensitive(idle && self.excerpts.borrow().is_empty());
+        self.add_code
+            .set_visible(self.mode.selected() == 0 && self.handoff.borrow().is_null());
+        self.add_code.set_sensitive(idle);
+        self.attached.set_sensitive(idle);
+        self.attached
+            .set_visible(!self.excerpts.borrow().is_empty());
+        self.primary.set_visible(idle);
+        self.preview_button.set_visible(idle && self.plain());
+        self.stop_button.set_visible(!idle);
+        self.send.set_visible(!idle);
+        self.retry.set_visible(
+            idle && self.question.buffer().char_count() == 0
+                && !self.previous.borrow().0.is_empty(),
+        );
+        self.copy.set_visible(!self.previous.borrow().1.is_empty());
+        self.inspect.set_visible(!self.payload.borrow().is_empty());
+        self.files.set_label(if !self.context.get_visible() {
+            "+ Files"
+        } else if self.file.text().is_empty() {
+            "Done"
+        } else {
+            "Remove files"
+        });
+        self.welcome.set_visible(
+            self.transcript.buffer().char_count() == 0 && !self.transcript.is_editable(),
+        );
+    }
+
+    fn forget(&self) {
+        self.reference.take();
+        self.view.set_visible(false);
+        self.history.take();
+        self.previous.take();
+        self.payload.take();
+        self.inspector.set_visible(false);
+        self.details.buffer().set_text("");
+        self.matches.set_visible(false);
+        self.matches.set_model(None::<&gtk::StringList>);
+        self.actions();
+    }
+
+    fn capture(&self) -> Option<Vec<Value>> {
+        let editor = self.host.front_editor()?;
+        let path = match self.host.front_path() {
+            Some(path) => path.strip_prefix(&self.folder).ok()?.to_str()?.to_owned(),
+            None => "Untitled".to_owned(),
+        };
+        let cursors = self
+            .host
+            .engine()
+            .run("cursor.list", json!({"view":editor.view()}))
+            .ok()?;
+        let cursors = cursors["cursors"].as_array()?;
+        let parts = editor.selected_parts();
+        if parts.len() != cursors.len() {
+            return None;
+        }
+        let mut clips = Vec::new();
+        for (cursor, text) in cursors.iter().zip(parts) {
+            if text.is_empty() {
+                continue;
+            }
+            let first = cursor["anchor"]["line"]
+                .as_u64()?
+                .min(cursor["head"]["line"].as_u64()?)
+                + 1;
+            let last = first + text.lines().count() as u64 - 1;
+            clips.push(json!({"path":path,"first":first,"last":last,"text":text}));
+        }
+        Some(clips)
+    }
+
+    fn add_selection(self: &Rc<Self>) {
+        let batch = self.capture().unwrap_or_default();
+        if batch.is_empty() {
+            self.status
+                .set_label("Highlight code in a project tab, then choose + Selection.");
+            return;
+        }
+        let mut combined = self.excerpts.borrow().clone();
+        for clip in batch {
+            if !combined.contains(&clip) {
+                combined.push(clip);
+            }
+        }
+        if combined.len() > 8
+            || combined
+                .iter()
+                .map(|v| v["text"].as_str().unwrap_or_default().len())
+                .sum::<usize>()
+                > 65536
+        {
+            self.status
+                .set_label("Choose at most eight ranges totaling 64 KiB.");
+            return;
+        }
+        self.clear_excerpts();
+        self.excerpts.replace(combined);
+        for clip in self.excerpts.borrow().iter() {
+            let remove = gtk::Button::new();
+            let name = excerpt_label(clip);
+            let label = gtk::Label::builder()
+                .label(format!("×  {name}"))
+                .ellipsize(gtk::pango::EllipsizeMode::Middle)
+                .xalign(0.)
+                .build();
+            remove.set_child(Some(&label));
+            remove.set_tooltip_text(Some(&format!("Remove {name}")));
+            let weak = Rc::downgrade(self);
+            let selected = clip.clone();
+            remove.connect_clicked(move |button| {
+                if let Some(p) = weak.upgrade() {
+                    p.excerpts.borrow_mut().retain(|v| v != &selected);
+                    p.attached.remove(button);
+                    p.actions();
+                    p.status.set_label("Selection removed.");
+                }
+            });
+            self.attached.append(&remove);
+        }
+        self.actions();
+        self.status
+            .set_label("Selected text includes unsaved changes. Review before sending.");
+        self.question.grab_focus();
+    }
+
+    fn clear_excerpts(&self) {
+        self.excerpts.take();
+        while let Some(child) = self.attached.first_child() {
+            self.attached.remove(&child);
+        }
+    }
+
+    fn attach(&self, path: &str) {
+        let current = self.file.text();
+        let mut list: Vec<_> = current
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if path.is_empty()
+            || path.contains([',', '�'])
+            || path.trim() != path
+            || path.chars().any(char::is_control)
+            || list.contains(&path)
+            || list.len() >= 8
+        {
+            self.status
+                .set_label("Choose up to eight distinct tracked files without commas.");
+            return;
+        }
+        list.push(path);
+        self.file.set_text(&list.join(", "));
+        self.status
+            .set_label("Review before sending. Source stays local unless checked.");
+    }
+
+    fn heading(&self, name: &str) {
+        let buf = self.transcript.buffer();
+        let tag = buf.tag_table().lookup("speaker").unwrap_or_else(|| {
+            let tag = gtk::TextTag::builder()
+                .name("speaker")
+                .weight(700)
+                .pixels_above_lines(12)
+                .pixels_below_lines(4)
+                .build();
+            buf.tag_table().add(&tag);
+            tag
+        });
+        buf.insert_with_tags(&mut buf.end_iter(), name, &[&tag]);
+    }
+
+    fn remember(&self, user: String, assistant: String) {
+        if self.plain() && !assistant.is_empty() {
+            let mut history = self.history.borrow_mut();
+            history.push(json!({"user":user,"assistant":assistant}));
+            while history.len() > 6
+                || history
+                    .iter()
+                    .map(|v| {
+                        v["user"].as_str().unwrap().len() + v["assistant"].as_str().unwrap().len()
+                    })
+                    .sum::<usize>()
+                    > 24576
+            {
+                history.remove(0);
+            }
+        }
+        self.clear_excerpts();
+        self.previous.replace((user, assistant));
+        self.handoff.take();
+        self.question.buffer().set_text("");
+    }
+
     fn append(&self, text: &str) {
         let buffer = self.transcript.buffer();
         buffer.insert(&mut buffer.end_iter(), text);
@@ -62,10 +313,24 @@ impl Panel {
         self.port.set_sensitive(!busy);
         self.file.set_sensitive(!busy);
         self.source.set_sensitive(!busy);
-        self.question.set_sensitive(!busy);
+        self.question.set_editable(!busy);
+        self.files.set_sensitive(!busy);
+        self.context.set_sensitive(!busy);
+        self.view.set_sensitive(!self.reference.borrow().is_empty());
+        if !busy {
+            self.direct.set(false);
+            if let Some(user) = self.pending.take() {
+                self.question.buffer().set_text(&user);
+            }
+            self.answer.take();
+        }
+        self.actions();
     }
 
     fn stop(&self) {
+        if self.pending.borrow().is_some() {
+            self.append("\nStopped");
+        }
         self.generation.set(self.generation.get() + 1);
         if let Some(input) = self.input.take() {
             let _ = input.send("stop".to_owned());
@@ -76,14 +341,18 @@ impl Panel {
 
     fn clear(&self) {
         self.stop();
+        self.clear_excerpts();
         self.handoff.take();
         self.file.set_text("");
-        self.question.set_text("");
+        self.question.buffer().set_text("");
         self.reference.borrow_mut().clear();
+        self.view.set_visible(false);
         self.view.set_sensitive(false);
         self.source.set_active(false);
         self.transcript.buffer().set_text("");
-        self.status.set_label("Cleared.");
+        self.context.set_visible(false);
+        self.forget();
+        self.status.set_label("New chat • No files attached.");
     }
 
     fn send(&self) {
@@ -119,6 +388,23 @@ impl Panel {
             self.status.set_label("Checking the plan revision...");
             return;
         }
+        self.inspector.set_visible(false);
+        if self.mode.selected() == 0 {
+            self.pending.replace(Some(self.draft().to_string()));
+            if self.transcript.buffer().char_count() > 0 {
+                self.append("\n\n");
+            }
+            self.heading("You\n");
+            for clip in self.excerpts.borrow().iter() {
+                self.append(&format!("{}\n", excerpt_label(clip)));
+            }
+            self.append(&format!("{}\n", self.draft()));
+            self.question.buffer().set_text("");
+            self.heading(&format!(
+                "Drift  ·  {}\n",
+                self.selected_model().unwrap_or_default()
+            ));
+        }
         self.status.set_label("Waiting for provider...");
         if let Some(input) = self.input.borrow().as_ref() {
             let _ = input.send("send".to_owned());
@@ -126,6 +412,21 @@ impl Panel {
     }
 
     fn receive(&self, value: &Value) -> bool {
+        self.welcome.set_visible(false);
+        if let Some(paths) = value["suggestions"].as_array() {
+            let names: Vec<_> = std::iter::once("Matches")
+                .chain(paths.iter().filter_map(Value::as_str))
+                .collect();
+            self.matches.set_model(Some(&gtk::StringList::new(&names)));
+            self.matches.set_selected(0);
+            self.matches.set_visible(!paths.is_empty());
+            self.status.set_label(if paths.is_empty() {
+                "No matches. Try a filename in your question."
+            } else {
+                "Choose a file from Matches to attach it."
+            });
+            return false;
+        }
         if let Some(review) = value["review"].as_str() {
             if self.mode.selected() == 3 {
                 self.append(&format!("\n{review}\n"));
@@ -181,7 +482,7 @@ impl Panel {
             self.handoff.replace(value.clone());
             self.transcript.buffer().set_text(text);
             self.mode.set_selected(0);
-            self.question.set_text("Review the approved plan.");
+            self.question.buffer().set_text("Review the approved plan.");
             self.source.set_active(false);
             self.status
                 .set_label("Plan approved locally. Preview again before sharing.");
@@ -189,27 +490,52 @@ impl Panel {
         } else if let Some(preview) = value["preview"].as_str() {
             self.selection.set_visible(false);
             self.send.set_label("Send");
-            self.append(&format!("\n{preview}\n\n"));
-            self.reference.replace(format!(
-                "\nSnapshot {} @ {}\n{}\n",
-                value["path"],
-                value["revision"],
-                value["reference"].as_str().unwrap_or_default()
-            ));
-            self.view.set_sensitive(value["path"] != "");
+            self.payload.replace(preview.to_owned());
+            self.details.buffer().set_text(preview);
+            self.inspect.set_visible(true);
+            let has_files = value["path"].as_str().is_some_and(|p| !p.is_empty());
+            self.reference.replace(if has_files {
+                format!(
+                    "Snapshot {} @ {}\n{}\n",
+                    value["path"],
+                    value["revision"],
+                    value["reference"].as_str().unwrap_or_default()
+                )
+            } else {
+                String::new()
+            });
+            self.view.set_visible(has_files);
+            self.view.set_sensitive(has_files);
             self.send.set_sensitive(true);
-            self.status
-                .set_label("Review above. Send shares this turn with the selected provider.");
+            if self.direct.replace(false) && self.plain() && value["path"] == "" {
+                self.send();
+            } else {
+                self.inspector.set_visible(true);
+                self.status
+                    .set_label("Review the request. Send shares it with the selected provider.");
+            }
         } else if let Some(err) = value["error"].as_str() {
-            self.append(&format!("\n{err}\n"));
+            if self.pending.borrow().is_some() {
+                self.append("\nReply interrupted");
+            }
             self.status
                 .set_label(err.lines().next().unwrap_or("Stopped."));
             return false;
         } else if let Some(text) = value["event"]["text"].as_str() {
+            self.answer.borrow_mut().push_str(text);
             self.append(text);
         } else if value["event"] == "done" {
-            self.status
-                .set_label("Finished. Only the next preview is sent on a new turn.");
+            if let Some(user) = self.pending.take() {
+                self.remember(user, self.answer.take());
+            }
+            let count = self.history.borrow().len();
+            if count > 0 {
+                self.status.set_label(&format!(
+                    "Included in your next Ask message • {count} recent turns"
+                ));
+            } else {
+                self.status.set_label("Ready for your next question.");
+            }
             return false;
         }
         true
@@ -235,8 +561,13 @@ impl Panel {
             }
             list.append(id);
         }
+        self.replacing_models.set(true);
         self.model.set_model(Some(&list));
         self.model.set_selected(selected);
+        self.replacing_models.set(false);
+        if current != self.selected_model() {
+            self.forget();
+        }
         self.model.set_sensitive(!ids.is_empty());
         self.reload.set_label(if ids.is_empty() {
             "Load Models"
@@ -274,14 +605,19 @@ impl Panel {
         if provider == "local" {
             request["port"] = json!(self.port.text().as_str());
         }
-        self.model.set_sensitive(false);
-        self.reload.set_sensitive(false);
+        self.busy(true);
         self.status.set_label("Loading available models...");
         self.start(request, true);
     }
 
-    fn preview(self: &Rc<Self>) {
-        self.stop();
+    fn preview(self: &Rc<Self>, directly: bool) {
+        if self.input.borrow().is_some() {
+            return;
+        }
+        if self.draft().trim().is_empty() {
+            self.status.set_label("Type a message to get started.");
+            return;
+        }
         if root(&self.host).as_ref() != Some(&self.folder) {
             self.clear();
             return;
@@ -292,7 +628,7 @@ impl Panel {
         let selected = self.selected_model();
         if self.mode.selected() != 1 && selected.is_none() {
             self.status
-                .set_label("Load models and choose one before previewing.");
+                .set_label("Load models and choose one to start chatting.");
             return;
         }
         let mode = if self.mode.selected() == 1 {
@@ -324,11 +660,16 @@ impl Panel {
             "ask"
         };
         let mut draft = json!({"provider":provider,"model":selected.as_deref().unwrap_or_default(),"mode":mode,"handoff":*self.handoff.borrow(),
-            "path":self.file.text().as_str(),"include_source":self.source.is_active(),"prompt":self.question.text().as_str()});
+            "path":self.file.text().as_str(),"include_source":self.source.is_active(),"prompt":self.draft().as_str()});
         if provider == "local" {
             draft["port"] = json!(self.port.text().as_str());
         }
-        self.view.set_sensitive(false);
+        if mode == "ask" && self.handoff.borrow().is_null() {
+            draft["history"] = json!(*self.history.borrow());
+        }
+        draft["selections"] = json!(*self.excerpts.borrow());
+        self.direct.set(directly && self.plain());
+        self.reference.take();
         self.busy(true);
         self.status.set_label("Reading local policy...");
         self.start(draft, false);
@@ -422,11 +763,31 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
         selection: gtk::Entry::builder()
             .placeholder_text("Hunks or whole files, e.g. 1 3 F2")
             .build(),
-        question: gtk::Entry::builder()
-            .placeholder_text("Ask a question about this project")
-            .build(),
+        add_code: gtk::Button::with_label("+ Selection"),
+        attached:gtk::Box::new(gtk::Orientation::Vertical,3),
+        excerpts: RefCell::default(),
+        replacing_models: Cell::default(),
+        question: gtk::TextView::builder().wrap_mode(gtk::WrapMode::WordChar).top_margin(8).left_margin(8).right_margin(8).accepts_tab(false).tooltip_text("Message Drift. Return to send, Shift Return for a new line.").build(),
+        primary:gtk::Button::with_label("Send"),
+        stop_button:gtk::Button::with_label("Stop"),
+        preview_button:gtk::Button::with_label("Preview"),
+        retry:gtk::Button::with_label("Retry"),
+        copy:gtk::Button::with_label("Copy reply"),
+        details:gtk::TextView::builder().editable(false).monospace(true).wrap_mode(gtk::WrapMode::WordChar).build(),
+        inspector:gtk::ScrolledWindow::builder().min_content_height(128).visible(false).build(),
+        inspect:gtk::Button::with_label("Details"),
+        files:gtk::Button::with_label("+ Files"),
+        context:gtk::Box::new(gtk::Orientation::Vertical,6),
+        matches:gtk::DropDown::from_strings(&[]),
+        welcome:gtk::Label::builder().label("What can I help with?\n\nAsk a coding question, explore an idea or add files to discuss your project.").wrap(true).max_width_chars(32).justify(gtk::Justification::Center).can_target(false).build(),
+        direct:Cell::default(),
+        pending:RefCell::default(),
+        answer:RefCell::default(),
+        previous:RefCell::default(),
+        history:RefCell::default(),
+        payload:RefCell::default(),
         source: gtk::CheckButton::with_label("Include committed source"),
-        transcript: gtk::TextView::builder()
+        transcript: gtk::TextView::builder().left_margin(12).right_margin(12).bottom_margin(12).pixels_below_lines(3)
             .editable(false)
             .wrap_mode(gtk::WrapMode::WordChar)
             .build(),
@@ -486,6 +847,7 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
     panel.port.connect_changed(move |_| {
         if let Some(panel) = weak.upgrade() {
             panel.stop();
+            panel.forget();
             panel.set_models(&[]);
             panel
                 .status
@@ -570,11 +932,6 @@ pub(crate) fn show(host: &Window) {
         view.set_visible(true);
     } else {
         let panel = controls(host, &folder);
-        if let Some(path) = host.front_path()
-            && let Ok(name) = path.strip_prefix(&folder)
-        {
-            panel.file.set_text(&name.to_string_lossy());
-        }
         let view = build(&panel);
         dock.split.set_end_child(Some(&view));
         dock.panel.replace(Some(panel));
@@ -583,7 +940,7 @@ pub(crate) fn show(host: &Window) {
         }
     }
     if let Some(panel) = dock.panel.borrow().as_ref() {
-        if panel.question.is_sensitive() {
+        if panel.question.is_editable() {
             panel.question.grab_focus();
         } else if panel.selection.get_visible() && panel.selection.is_sensitive() {
             panel.selection.grab_focus();
@@ -626,32 +983,179 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     row.append(&panel.port_label);
     row.append(&panel.port);
     body.append(&row);
-    let files = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    body.append(&panel.file);
-    files.append(&panel.source);
-    files.append(&panel.view);
-    body.append(&files);
-    body.append(
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(
         &gtk::ScrolledWindow::builder()
             .vexpand(true)
             .min_content_height(110)
             .child(&panel.transcript)
             .build(),
-    );
+    ));
+    panel.welcome.add_css_class("dim-label");
+    overlay.add_overlay(&panel.welcome);
+    body.append(&overlay);
+    let tools = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    for btn in [&panel.files, &panel.add_code, &panel.copy, &panel.inspect] {
+        btn.add_css_class("flat");
+        tools.append(btn);
+    }
+    body.append(&tools);
+    body.append(&panel.attached);
+    panel
+        .add_code
+        .set_tooltip_text(Some("Attach selected text, including unsaved changes"));
+    let weak = Rc::downgrade(panel);
+    panel.add_code.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade() {
+            p.add_selection();
+        }
+    });
+    let current = gtk::Button::with_label("Current file");
+    let suggest = gtk::Button::with_label("Suggest");
+    suggest.set_tooltip_text(Some(
+        "Find committed filenames related to your question locally",
+    ));
+    let choices = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    choices.append(&current);
+    choices.append(&suggest);
+    panel.matches.set_visible(false);
+    panel.matches.set_factory(panel.model.factory().as_ref());
+    choices.append(&panel.matches);
+    panel.context.append(&choices);
+    panel.context.append(&panel.file);
+    panel.context.append(&panel.source);
+    panel.context.set_visible(false);
+    body.append(&panel.context);
+    panel.inspector.set_child(Some(&panel.details));
+    body.append(&panel.inspector);
     panel.status.set_wrap(true);
+    panel.status.add_css_class("dim-label");
+    panel.status.add_css_class("caption");
+    panel.status.set_xalign(0.);
     body.append(&panel.status);
-    body.append(&panel.question);
+    body.append(
+        &gtk::ScrolledWindow::builder()
+            .has_frame(true)
+            .min_content_height(74)
+            .child(&panel.question)
+            .build(),
+    );
     body.append(&panel.selection);
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     panel.status.set_max_width_chars(38);
-    let retry = gtk::Button::with_label("Retry");
-    let stop = gtk::Button::with_label("Stop");
-    let preview = gtk::Button::with_label("Preview");
-    panel.view.set_sensitive(false);
     panel.busy(false);
+    let weak = Rc::downgrade(panel);
+    panel.files.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade() {
+            if p.context.get_visible() {
+                p.file.set_text("");
+                p.source.set_active(false);
+                p.matches.set_visible(false);
+            }
+            p.context.set_visible(!p.context.get_visible());
+            p.actions();
+        }
+    });
+    let weak = Rc::downgrade(panel);
+    current.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade() {
+            if let Some(path) = p.host.front_path()
+                && let Ok(relative) = path.strip_prefix(&p.folder)
+            {
+                p.attach(&relative.to_string_lossy());
+            } else {
+                p.status.set_label("Open a file in this project first.");
+            }
+        }
+    });
+    let weak = Rc::downgrade(panel);
+    suggest.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade()
+            && p.input.borrow().is_none()
+        {
+            p.busy(true);
+            p.status.set_label("Finding related filenames locally…");
+            p.start(json!({"suggest":p.draft().as_str()}), false);
+        }
+    });
+    let weak = Rc::downgrade(panel);
+    panel.matches.connect_selected_notify(move |list| {
+        if let Some(p) = weak.upgrade()
+            && list.selected() > 0
+            && let Some(name) = list.selected_item().and_downcast::<gtk::StringObject>()
+        {
+            p.attach(&name.string());
+            list.set_selected(0);
+        }
+    });
+    let weak = Rc::downgrade(panel);
+    panel.copy.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade() {
+            p.copy.clipboard().set_text(&p.previous.borrow().1);
+            p.status.set_label("Reply copied.");
+        }
+    });
+    let weak = Rc::downgrade(panel);
+    panel.retry.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade() {
+            p.question.buffer().set_text(&p.previous.borrow().0);
+            p.question.grab_focus();
+        }
+    });
+    let weak = Rc::downgrade(panel);
+    panel.inspect.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade() {
+            let buffer = p.details.buffer();
+            let payload = p.payload.borrow();
+            let hide = p.inspector.get_visible()
+                && buffer
+                    .text(&buffer.start_iter(), &buffer.end_iter(), true)
+                    .as_str()
+                    == payload.as_str();
+            buffer.set_text(&payload);
+            p.inspector.set_visible(!hide);
+        }
+    });
+    let weak = Rc::downgrade(panel);
+    panel.mode.connect_selected_notify(move |mode| {
+        if let Some(p) = weak.upgrade() {
+            if mode.selected() != 0 {
+                p.context.set_visible(true);
+            }
+            p.actions();
+        }
+    });
+    let weak = Rc::downgrade(panel);
+    panel.model.connect_selected_notify(move |_| {
+        if let Some(p) = weak.upgrade()
+            && !p.replacing_models.get()
+        {
+            p.forget();
+        }
+    });
+    let weak = Rc::downgrade(panel);
+    panel.file.connect_changed(move |_| {
+        if let Some(p) = weak.upgrade() {
+            p.view.set_visible(false);
+            p.actions();
+        }
+    });
+    let weak = Rc::downgrade(panel);
+    panel.source.connect_toggled(move |_| {
+        if let Some(p) = weak.upgrade() {
+            p.actions();
+        }
+    });
+    let weak = Rc::downgrade(panel);
+    panel.question.buffer().connect_changed(move |_| {
+        if let Some(p) = weak.upgrade() {
+            p.matches.set_visible(false);
+            p.actions();
+        }
+    });
     for (button, action) in [
         (&clear, Panel::clear as fn(&Panel)),
-        (&stop, Panel::stop),
+        (&panel.stop_button, Panel::stop),
         (&panel.send, Panel::send),
     ] {
         let weak = Rc::downgrade(panel);
@@ -661,27 +1165,56 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
             }
         });
     }
-    for button in [&preview, &retry] {
+    for (button, direct) in [(&panel.preview_button, false), (&panel.primary, true)] {
         let weak = Rc::downgrade(panel);
         button.connect_clicked(move |_| {
             if let Some(p) = weak.upgrade() {
-                p.preview()
+                p.preview(direct);
             }
         });
     }
+    let submit = gtk::EventControllerKey::new();
+    submit.set_propagation_phase(gtk::PropagationPhase::Capture);
     let weak = Rc::downgrade(panel);
-    panel.question.connect_activate(move |_| {
-        if let Some(p) = weak.upgrade() {
-            p.preview()
+    submit.connect_key_pressed(move |_, key, _, state| {
+        if matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter)
+            && !state.contains(gtk::gdk::ModifierType::SHIFT_MASK)
+            && let Some(p) = weak.upgrade()
+        {
+            p.preview(true);
+            return glib::Propagation::Stop;
         }
+        glib::Propagation::Proceed
     });
+    panel.question.add_controller(submit);
     let weak = Rc::downgrade(panel);
     panel.view.connect_clicked(move |_| {
         if let Some(p) = weak.upgrade() {
-            p.append(&p.reference.borrow())
+            p.details.buffer().set_text(&p.reference.borrow());
+            p.inspector.set_visible(true);
         }
     });
-    for button in [&stop, &retry, &preview, &panel.send] {
+    body.insert_child_after(&panel.view, Some(&panel.context));
+    panel.view.add_css_class("flat");
+    panel.view.set_visible(false);
+    panel.primary.add_css_class("suggested-action");
+    panel.send.add_css_class("suggested-action");
+    let hint = gtk::Label::builder()
+        .label("Shift Return for a new line")
+        .hexpand(true)
+        .xalign(0.)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    hint.add_css_class("caption");
+    hint.add_css_class("dim-label");
+    buttons.append(&hint);
+    for button in [
+        &panel.stop_button,
+        &panel.retry,
+        &panel.preview_button,
+        &panel.primary,
+        &panel.send,
+    ] {
         buttons.append(button);
     }
     body.append(&buttons);
@@ -738,14 +1271,38 @@ mod tests {
         assert!(p.model.is::<gtk::DropDown>());
         let view = dock.split.end_child().unwrap();
         assert!(view.is_ancestor(&host.window));
-        p.question.set_text("draft");
+        p.question.buffer().set_text("draft");
+        p.receive(&json!({"preview":"internal request","path":""}));
+        assert_eq!(p.transcript.buffer().char_count(), 0);
+        p.stop();
+        p.busy(true);
+        let (tx, rx) = std::sync::mpsc::channel();
+        p.input.replace(Some(tx));
+        p.direct.set(true);
+        p.receive(&json!({"preview":"private","path":""}));
+        assert_eq!(rx.try_recv().unwrap(), "send");
+        p.receive(&json!({"event":{"text":"Hello"}}));
+        assert!(!p.receive(&json!({"event":"done"})));
+        assert_eq!(p.history.borrow()[0]["assistant"], "Hello");
+        assert!(p.draft().is_empty());
+        p.excerpts.replace(vec![
+            json!({"path":"file.py","first":3,"last":5,"text":"a\nb\nc"}),
+        ]);
+        assert!(!p.plain());
+        assert_eq!(excerpt_label(&p.excerpts.borrow()[0]), "file.py:3-5");
+        p.clear_excerpts();
+        p.attach("one.py");
+        assert!(!p.plain());
+        p.clear();
+        assert!(p.history.borrow().is_empty());
+        p.question.buffer().set_text("draft");
         p.append("partial");
         show(&host);
         assert!(!view.get_visible());
         p.append(" answer");
         show(&host);
         assert!(view.get_visible());
-        assert_eq!(p.question.text(), "draft");
+        assert_eq!(p.draft(), "draft");
         assert_eq!(p.transcript.buffer().char_count(), 14);
         p.set_models(&["fixture".into()]);
         p.model.set_selected(1);
@@ -768,10 +1325,42 @@ mod tests {
         p.catalog_result(&json!({"models":[]}));
         assert!(p.status.text().contains("No models"));
         assert_eq!(p.transcript.buffer().char_count(), 0);
-        p.question.set_text("sensitive");
+        let editor = host.front_editor().unwrap();
+        let view = editor.view();
+        engine
+            .run(
+                "edit.insert",
+                json!({"view":view,"text":"zero\none\ntwo\nomit\nfour"}),
+            )
+            .unwrap();
+        engine
+            .run(
+                "cursor.set_all",
+                json!({"view":view,"cursors":[
+                    {"anchor":{"line":3,"column":0},"head":{"line":1,"column":0}},
+                    {"anchor":{"line":4,"column":1},"head":{"line":4,"column":4}}
+                ]}),
+            )
+            .unwrap();
+        p.add_code.emit_clicked();
+        assert_eq!(p.excerpts.borrow().len(), 2);
+        assert_eq!(p.excerpts.borrow()[0]["text"], "one\ntwo\n");
+        assert_eq!(p.excerpts.borrow()[0]["last"], 3);
+        assert_eq!(p.excerpts.borrow()[1]["text"], "our");
+        assert_eq!(p.primary.label().as_deref(), Some("Review"));
+        p.attached
+            .first_child()
+            .unwrap()
+            .downcast::<gtk::Button>()
+            .unwrap()
+            .emit_clicked();
+        assert_eq!(p.excerpts.borrow().len(), 1);
+        p.clear();
+        engine.run("edit.undo", json!({"view":view})).unwrap();
+        p.question.buffer().set_text("sensitive");
         host.close_folder();
         assert!(dock.panel.borrow().is_none() && dock.split.end_child().is_none());
-        assert!(p.question.text().is_empty());
+        assert!(p.draft().is_empty());
         std::fs::remove_dir(&project).unwrap();
         let p = controls(&host, &std::env::temp_dir());
         assert_eq!(p.provider.model().unwrap().n_items(), 4);
@@ -787,7 +1376,7 @@ mod tests {
                 p.set_models(&["fixture".into()]);
                 p.model.set_selected(1);
                 p.file.set_text("one.py");
-                p.question.set_text("goal");
+                p.question.buffer().set_text("goal");
                 p.source.set_active(true);
                 let message = match mode {
                     0 => json!({"preview":"private"}),
@@ -803,7 +1392,7 @@ mod tests {
                         && !p.model.is_sensitive()
                         && p.file.text().is_empty()
                 );
-                assert!(!p.source.is_active() && p.question.text().is_empty());
+                assert!(!p.source.is_active() && p.draft().is_empty());
                 assert_eq!(p.transcript.buffer().char_count(), 0);
             }
         }

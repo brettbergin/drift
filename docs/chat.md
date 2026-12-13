@@ -4,13 +4,12 @@ The desktop client uses the separate `drift-chat` crate. The editor
 kernel and local gate do not depend on it. An unavailable provider
 cannot prevent editing, policy lookup or a commit check.
 
-The host displays the provider, model, mode, exact prompt, selected
-excerpts, paths and current commit before the person opts in. Only
-explicit selections go in a request. The preview identifies those
-inputs and its single-use consent covers their exact bytes. Changing
-any input invalidates the consent. A host must separately enforce
-the team external-access setting when dispatching the request.
-A provider cannot supply either decision.
+Send authorizes a single request to the selected provider and model.
+For ordinary Ask messages, Return also sends. Use Preview first to
+inspect the exact payload. With files, selected text, a plan handoff,
+Edit or Agent, a separate review is required before Send. The helper
+binds consent to the exact bytes, checks the current commit and
+enforces team and personal access permissions before dispatch.
 
 The transport advertises models and support for streaming, usage and
 tool proposals. It emits text deltas, optional token counts and a
@@ -37,7 +36,6 @@ Load Models authorizes a single lookup under the same project and
 personal access rules as chat. Opening the sidebar and switching
 providers do not contact a service. The lookup sends no prompt, file
 paths, source or transcript. It cannot approve a chat request.
-Preview and Send are still separate.
 
 - GitHub Copilot uses the signed-in [SDK model list](https://docs.github.com/en/copilot/how-tos/copilot-sdk/troubleshooting/compatibility)
   and skips models disabled by policy.
@@ -190,20 +188,49 @@ keeping the provider and model. Each window has its own conversation.
 Changing the active project folder or closing the window discards it.
 
 Select a provider, click **Load Models** and [choose a model](#choosing-a-model).
-Enter a question and choose Preview. The active path is suggested when the pane first opens.
-Switching tabs within a folder keeps the selected paths. Clear the
-path for a question without files. With a path selected, the preview
-includes the applicable rules, example references and findings. Check
-Include committed source only to share the file itself. View file opens
-the selected revision as a read-only snapshot in the conversation.
-It can differ from the current editor buffer.
+Ask general questions without attaching any files. Press Return to send
+or Shift-Return for another line. Preview lets you review first. Stop
+interrupts the reply and restores the question. Retry puts your last
+completed question back in the composer for editing. Copy reply copies
+the last completed answer. Details shows the latest request locally.
 
-Review the displayed folder, commit, provider, model and exact prompt
-before choosing Send. The helper rechecks the revision and external
-permission. A stale preview needs a new review. Ask has no tools,
-editor commands or policy writes. Stop cancels the current exchange.
-Retry prepares a new preview. History is local to this pane. Previous
-turns are not automatically sent to the next provider.
+### Referencing code
+
+1. Highlight code in the editor. Select as many lines as you need.
+   With multiple cursors, each nonempty selection becomes a separate
+   reference. You can also select one range at a time across tabs.
+2. In Ask, click **+ Selection** after each selection or group. Each
+   reference shows its file and one-based line numbers. Click it to
+   remove it. Only the characters you highlighted are included. This
+   is a snapshot and can include unsaved text. Reselect after edits.
+3. Ask a question, for example "Compare these two error handlers."
+   Press Return or click Review. Check the exact excerpts and recipient,
+   then click Send. Stop returns to your draft. The selected snapshots
+   clear after a completed reply. Attach again to discuss them further.
+
+Use up to eight ranges totaling 64 KiB per question. Only attach text
+you intend to share. A selected excerpt is shared even when Include
+committed source is off. That checkbox applies to whole files.
+
+For whole files, choose **+ Files**. Use Current file, type tracked
+paths or click Suggest to look up matching committed filenames locally
+from words in your question. Pick from Matches to attach. Suggestions
+send nothing to the provider. Review shows the applicable rules,
+example references and findings. Check Include committed source to
+also share the committed contents. View file opens a local snapshot.
+This can differ from the current editor buffer. File choices stay until
+removed. A stale preview needs a new review.
+
+### Conversation memory
+
+In Ask the next question includes up to six completed file-free Ask
+turns (24 KiB combined) from this window, project, provider, port and
+model. New Chat clears that history. Changing provider, model, port or
+project resets it. Nothing is saved to disk by the chat pane.
+File-bearing turns, selected code, plans, edited proposals and incomplete
+replies never enter automatic history. Preview lets you check what
+will be sent. The provider may retain messages it receives.
+Ask has no tools, editor commands or policy writes.
 
 Provider access is optional. The editable checkout, saved settings and
 gate work without the helper, an account or a network connection.
@@ -213,11 +240,11 @@ store, SDK or curl. An unavailable transport stops the exchange.
 ## Planning locally
 
 Select Plan and enter a goal and one to eight distinct tracked paths
-separated by commas. Choose Preview to build a local checklist in path
+separated by commas. Choose Plan to build a local checklist in path
 order using the effective committed rules, available example paths and
 verification commands. Check the assumptions, add missing callers and
 edit the steps in the transcript. Stop rejects the plan. Approve carries
-the edited text into Ask with source sharing off. Preview and Send still
+the edited text into Ask with source sharing off. Review and Send still
 require separate decisions. New Chat removes the plan.
 
 Planning uses no provider, runs no proposed commands and cannot modify
@@ -233,7 +260,7 @@ unrelated work yourself. Links, ambiguous matches, overlapping changes,
 missing files and stale documents stop the batch. Unsupported encodings
 stay untouched. Drift never converts a file for chat.
 
-Preview and Send request exact text replacements. Only a completed
+Review and Send request exact text replacements. Only a completed
 response can reach review. The transcript shows file and hunk IDs,
 line numbers, byte offsets and escaped old and new text. An empty
 selection accepts nothing. For example, enter `1 3 F2` to include
