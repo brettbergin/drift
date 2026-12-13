@@ -21,6 +21,15 @@ endif
 endif
 
 CARGO_FLAGS := --manifest-path engine/Cargo.toml
+
+# The oldest macOS drift runs on, written only in Package.swift
+# (Scripts/macos-target.sh). rustc, the C the engine's crates compile,
+# and the grammars (drift-grammars) all build for it, so nothing the
+# app carries needs a newer macOS than the app says it does; the
+# bundle is held to it (Scripts/minos-check.sh).
+ifeq ($(shell uname -s),Darwin)
+export MACOSX_DEPLOYMENT_TARGET := $(shell Scripts/macos-target.sh)
+endif
 ENGINE_LIB := engine/target/$(CONFIG)/libdrift.a
 LINKED_LIB := build/engine/libdrift.a
 

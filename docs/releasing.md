@@ -41,6 +41,24 @@ A Developer ID signature carries the hardened runtime and a secure
 timestamp on every executable, which notarization requires. Ad hoc
 builds (`make app`, `make check`) are signed as before.
 
+## The oldest macOS
+
+A build runs on the macOS `Package.swift` names (`.macOS(.v14)`) and
+on nothing older. That is the only place it is written:
+`Scripts/macos-target.sh` reads it, the Makefile builds the engine
+(rustc and the C its crates compile) and every grammar for it through
+`MACOSX_DEPLOYMENT_TARGET`, and `Scripts/bundle.sh` stamps it into
+both Info.plists as `LSMinimumSystemVersion`. A grammar built for
+another macOS is built again.
+
+Every build of the app (`make app`, `make check`, `make release`) ends
+with `Scripts/minos-check.sh`, which fails when any Mach-O file in the
+bundle (the executable, the helpers, the grammars, the Quick Look
+extension) says another minimum than the executable, when the
+executable says another than `Package.swift`, or when `libdrift.a`
+holds an object for a newer macOS. `xcrun vtool -show-build` shows what
+one file says. To move the floor, change `Package.swift` alone.
+
 ## Once: notary credentials
 
 A Developer ID release is notarized: `make release` sends a zip of the
