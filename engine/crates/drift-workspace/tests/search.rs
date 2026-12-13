@@ -606,3 +606,33 @@ fn utf16_search_decodes_both_orders_before_testing_for_binary_data() {
         vec!["be:1:1:1", "le:1:0:1"]
     );
 }
+
+#[test]
+fn repeated_unicode_prefixes_keep_utf16_columns_excerpts_and_exclusions() {
+    let input = "🙂éx".repeat(2000);
+    let tree = Tree::new(&[("wide.txt", &input)]);
+    let ws = tree.open();
+    let hits = found(&ws, literal("x"));
+    assert_eq!(hits[0].hits.len(), 2000);
+    for (i, hit) in hits[0].hits.iter().enumerate() {
+        assert_eq!(hit.column, 4 * i + 3);
+        assert_eq!(
+            hit.text.encode_utf16().nth(hit.text_column),
+            Some(u16::from(b'x'))
+        );
+        assert!(!hit.text.contains('\u{fffd}'));
+    }
+    let q = Query {
+        replacement: Some("y".into()),
+        left_out: HashMap::from([("wide.txt".into(), Some(vec![(0, 7999), (0, 3)]))]),
+        ..literal("x")
+    };
+    let result = ws
+        .replace(q, None, &std::collections::HashSet::new())
+        .unwrap();
+    assert_eq!(result.replacements, 1998);
+    assert_eq!(
+        std::fs::read_to_string(tree.path().join("wide.txt")).unwrap(),
+        format!("🙂éx{}🙂éx", "🙂éy".repeat(1998))
+    );
+}
