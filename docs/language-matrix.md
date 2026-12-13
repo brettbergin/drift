@@ -13,7 +13,7 @@ See [the fixture contract](conformance.md) for limits and reproduction.
 | Java | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
 | Kotlin | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
 | C# / .NET | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
-| Ruby | yes | yes | yes | yes | gap | yes | yes | yes |
+| Ruby | yes | yes | yes | yes | yes | yes | yes | yes |
 | PHP | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
 | Swift | yes | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
 | C | yes | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
