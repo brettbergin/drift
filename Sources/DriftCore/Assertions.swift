@@ -619,11 +619,15 @@ public enum Assertions {
                 .map(\.element)
         }
 
-        /// Its card's one line while shut: the counts, and the call it
-        /// makes most. "271 ways, 1679 uses  ·  mostly Digest::SHA256.hexdigest".
+        /// Summarize ties and distinguish a leading call from a majority.
         public var summary: String {
-            guard let most = calleesByCalls.first else { return counts }
-            return "\(counts)\(dot)\(callees.count == 1 ? "calls" : "mostly") \(most.said)"
+            let ranked = calleesByCalls
+            guard let most = ranked.first else { return counts }
+            if ranked.count == 1 { return "\(counts)\(dot)calls \(most.said)" }
+            let tied = ranked.prefix { $0.calls == most.calls }.count
+            if tied > 1 { return "\(counts)\(dot)\(tied) calls tied at \(most.calls) each" }
+            let qualifier = most.calls > calls / 2 ? "mostly" : "most frequent"
+            return "\(counts)\(dot)\(qualifier) \(most.said)"
         }
 
         /// "Read as the capability hashing", where it is read as one.

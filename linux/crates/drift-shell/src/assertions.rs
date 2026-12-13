@@ -1376,23 +1376,33 @@ impl Family {
         )
     }
 
-    /// Its row's one line while shut: the counts, and the call it
-    /// makes most. "271 ways, 1679 uses  ·  mostly Digest::SHA256.hexdigest".
+    /// Summarize ties and distinguish a leading call from a majority.
     #[must_use]
     pub fn summary(&self) -> String {
-        match callees_by_calls(self).first() {
-            None => self.counts(),
-            Some(most) => format!(
-                "{}  \u{b7}  {} {}",
+        let ranked = callees_by_calls(self);
+        let Some(most) = ranked.first() else {
+            return self.counts();
+        };
+        let tied = ranked.iter().take_while(|c| c.calls == most.calls).count();
+        if tied > 1 {
+            return format!(
+                "{}  \u{b7}  {tied} calls tied at {} each",
                 self.counts(),
-                if self.callees.len() == 1 {
-                    "calls"
-                } else {
-                    "mostly"
-                },
-                shown_or(&most.shown, &most.callee)
-            ),
+                most.calls
+            );
         }
+        let qualifier = if ranked.len() == 1 {
+            "calls"
+        } else if most.calls > self.calls / 2 {
+            "mostly"
+        } else {
+            "most frequent"
+        };
+        format!(
+            "{}  \u{b7}  {qualifier} {}",
+            self.counts(),
+            shown_or(&most.shown, &most.callee)
+        )
     }
 
     /// "Read as the capability hashing", where it is read as one.
