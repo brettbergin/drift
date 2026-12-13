@@ -141,3 +141,17 @@ import and an extension method. A different imported type is local.
 A call on a dynamic receiver with that method name is uncertain.
 The gate reads the source file. It does not run MSBuild, resolve
 assemblies, or attempt general overload selection.
+
+## Java and Kotlin
+
+The JVM packs check System.getenv with a name and with no arguments.
+Java controls include a static import and a fully qualified call.
+Kotlin controls include an imported type alias, a function alias
+and a read inside an extension function. A matching method of an
+unresolved receiver remains uncertain. A parameter or a different
+import named System cannot establish a runtime call. These fixtures
+do not resolve classpaths, wildcard imports or arbitrary overloads.
+
+For each partial pack the table declares configuration coverage.
+A policy for a different capability at that path reports an incomplete
+check. A folder that blocks unsupported inputs still refuses it.

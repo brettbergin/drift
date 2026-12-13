@@ -517,8 +517,8 @@ each told by a lookup and never by a list of names drift keeps:
 |---|---|---|
 | `encoding` | Is of a language drift reads, and is not UTF-8: one Latin-1 byte in a comment is enough. | A pack detects it (`[detect]` in its `language.toml`: its name, or for a name with no extension its `#!` line), the pack has a catalog (`flow.toml`), and its bytes are not UTF-8. |
 | `size` | Is of a language drift reads, and is over 2 MB: taken to be made by a program, not written. | The same, and its length. |
-| `language` | Is of a language drift has no table of effects for: Shell today. Under a requirement over a capability nothing can be held there. | A pack detects it, the pack says which of its files are tests (`[tests]`: its files are a program, where a pack of data or markup says no such thing), and it has no `effects.toml` (or no catalog at all). |
-| `unknown` | Is text of no language a pack knows: Java, Kotlin, a `.vue` component, a script with no extension and no `#!` line. | No pack detects it, and there is no NUL in its first 8000 bytes, which is how git tells text from a binary. |
+| `language` | Is of a language drift has no table of effects for: Shell today, or a partial effects table missing a required capability. | A pack detects it, the pack says which of its files are tests (`[tests]`: its files are a program, where a pack of data or markup says no such thing), and it has no `effects.toml` (or no catalog at all). |
+| `unknown` | Is text of no language a pack knows: Groovy, a `.vue` component, a script with no extension and no `#!` line. | No pack detects it, and there is no NUL in its first 8000 bytes, which is how git tells text from a binary. |
 
 What is none of these is not counted, by the same lookups: a file a
 pack of data or markup detects (JSON, YAML, TOML, Markdown, CSS, HTML,
@@ -535,7 +535,7 @@ file was not checked, on one line for all of them.
 ```
 Not checked: 3 files this change touches (1 not UTF-8, so not read; 1 of a language drift has no table of effects for; 1 text of no language drift knows).
   app/billing/ping.py (encoding)
-  tools/Ping.java (unknown)
+  tools/Ping.groovy (unknown)
   tools/ping.sh (language)
 ```
 
@@ -544,7 +544,7 @@ A hook that lets the commit through says the same on its own lines:
 ```
 drift gate: not checked: app/billing/ping.py (encoding: not UTF-8, so not read)
 drift gate: not checked: tools/ping.sh (language: a language drift has no table of effects for)
-drift gate: not checked: tools/Ping.java (unknown: text of no language drift knows)
+drift gate: not checked: tools/Ping.groovy (unknown: text of no language drift knows)
 drift gate: 3 files in this commit were not checked: no assertion was held there (drift check --staged --base HEAD lists them; [check] in .drift/flow.toml says whether that blocks).
 ```
 

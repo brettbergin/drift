@@ -365,3 +365,94 @@ pub(crate) fn dotnet(syntax: &Syntax, text: &Rope, calls: &[Call]) -> Bindings {
     }
     result
 }
+
+/// Java static imports and Kotlin import aliases. The syntax tree
+/// identifies declarations, so comments and strings cannot supply one.
+pub(crate) fn jvm(syntax: &Syntax, text: &Rope, calls: &[Call]) -> Bindings {
+    const TYPE: &str = "java.lang.System";
+    const FULL: &str = "java.lang.System.getenv";
+    let Some(tree) = syntax.tree() else {
+        return Bindings::new();
+    };
+    let file = tree.root_node().byte_range();
+    let mut rules = Vec::new();
+    let source = |range| text.slice_to_string(range);
+    let mut cursor = tree.walk();
+    'walk: loop {
+        let node = cursor.node();
+        match node.kind() {
+            "import_declaration" | "import_header" => {
+                let raw = source(node.byte_range());
+                let mut parts = raw.trim_end_matches(';').split_whitespace().skip(1);
+                let mut path = parts.next().unwrap_or_default();
+                if path == "static" {
+                    path = parts.next().unwrap_or_default();
+                }
+                let alias = parts
+                    .next()
+                    .filter(|s| *s == "as")
+                    .and_then(|_| parts.next());
+                let local = alias.unwrap_or_else(|| path.rsplit('.').next().unwrap_or(path));
+                let name = if path == TYPE || local == "System" {
+                    format!("{local}.getenv")
+                } else {
+                    local.to_string()
+                };
+                let meaning = if matches!(path, TYPE | FULL) {
+                    Binding::Direct(FULL.into())
+                } else {
+                    Binding::Local
+                };
+                rules.push(Rule {
+                    scope: file.clone(),
+                    name,
+                    meaning,
+                });
+            }
+            "formal_parameter"
+            | "parameter"
+            | "variable_declarator"
+            | "variable_declaration"
+            | "class_declaration" => {
+                let name = node
+                    .child_by_field_name("name")
+                    .or_else(|| node.named_child(0));
+                if name.is_some_and(|n| source(n.byte_range()) == "System") {
+                    let scope = if node.kind() == "class_declaration" {
+                        node.parent()
+                    } else {
+                        node.parent().and_then(|n| n.parent())
+                    };
+                    rules.push(Rule {
+                        scope: scope.map_or(file.clone(), |n| n.byte_range()),
+                        name: "System.getenv".into(),
+                        meaning: Binding::Possible(FULL.into()),
+                    });
+                }
+            }
+            _ => {}
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                continue 'walk;
+            }
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+        }
+    }
+    let mut result = resolve(&rules, calls);
+    for call in calls {
+        if let Some((receiver, "getenv")) = call.callee.rsplit_once('.')
+            && !matches!(receiver, "System" | TYPE)
+        {
+            result
+                .entry(call.bytes.start)
+                .or_insert_with(|| Binding::Possible(FULL.into()));
+        }
+    }
+    result
+}

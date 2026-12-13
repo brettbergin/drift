@@ -175,3 +175,73 @@ fn dotnet_aliases_extension_methods_and_overloads() {
         ],
     );
 }
+#[test]
+fn java_static_imports_shadowing_and_overloads() {
+    settings(
+        "java",
+        "class Config { static String read_config(String key) { return System.getenv(key); } }\n",
+        &[
+            (
+                "class App { String load(String key) { return Config.read_config(key); } }\n",
+                "",
+            ),
+            (
+                "import static java.lang.System.getenv;\nclass App { String load(String key) { return getenv(key); } }\n",
+                "confirmed",
+            ),
+            (
+                "class App { String load(String key) { return java.lang.System.getenv(key); } }\n",
+                "confirmed",
+            ),
+            (
+                "class App { Object load() { return System.getenv(); } }\n",
+                "confirmed",
+            ),
+            (
+                "class App { String load(Mock System, String key) { return System.getenv(key); } }\n",
+                "",
+            ),
+            (
+                "class App { String load(Provider p, String key) { return p.getenv(key); } }\n",
+                "unknown",
+            ),
+            (
+                "import static other.Source.getenv;\nclass App { String load(String key) { return getenv(key); } }\n",
+                "",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn kotlin_aliases_overloads_and_extension_functions() {
+    settings(
+        "kt",
+        "fun read_config(key: String) = System.getenv(key)\n",
+        &[
+            ("fun load(key: String) = read_config(key)\n", ""),
+            (
+                "import java.lang.System as Runtime\nfun load(key: String) = Runtime.getenv(key)\n",
+                "confirmed",
+            ),
+            (
+                "import java.lang.System.getenv as lookup\nfun load(key: String) = lookup(key)\n",
+                "confirmed",
+            ),
+            ("fun String.load() = System.getenv(this)\n", "confirmed"),
+            ("fun all() = System.getenv()\n", "confirmed"),
+            (
+                "fun load(System: Mock, key: String) = System.getenv(key)\n",
+                "",
+            ),
+            (
+                "fun load(provider: Provider, key: String) = provider.getenv(key)\n",
+                "unknown",
+            ),
+            (
+                "import other.Source as System\nfun load(key: String) = System.getenv(key)\n",
+                "",
+            ),
+        ],
+    );
+}

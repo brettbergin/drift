@@ -1,0 +1,14 @@
+coverage = ["config"]
+
+functions = '''
+(method_declaration name: (identifier) @name) @function
+(constructor_declaration name: (identifier) @name) @function
+'''
+
+calls = '''
+(method_invocation name: (identifier) @callee) @call
+'''
+
+spaces = '''
+(class_declaration name: (identifier) @name) @space @type
+'''

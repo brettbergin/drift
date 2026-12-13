@@ -10,8 +10,8 @@ See [the fixture contract](conformance.md) for limits and reproduction.
 | Python | yes | yes | yes | yes | yes | yes | yes | yes |
 | Go | yes | yes | yes | yes | yes | yes | yes | yes |
 | Rust | yes | yes | yes | yes | yes | yes | yes | yes |
-| Java | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
-| Kotlin | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
+| Java | yes | yes | yes | yes | yes | yes | yes | yes |
+| Kotlin | yes | yes | yes | yes | yes | yes | yes | yes |
 | C# / .NET | yes | yes | yes | yes | yes | yes | yes | yes |
 | Ruby | yes | yes | yes | yes | yes | yes | yes | yes |
 | PHP | yes | yes | yes | yes | yes | yes | yes | yes |

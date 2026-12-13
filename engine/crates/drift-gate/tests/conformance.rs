@@ -53,6 +53,11 @@ impl Language {
                     .replace("EXPR", &expression),
             );
         }
+        if self.ext == "java" {
+            let class = functions.first().map_or("Client", |(name, _)| *name);
+            code = code.replacen("class Client", &format!("class Client_{class}"), 1);
+            code.push_str("}\n");
+        }
         code
     }
 
@@ -299,10 +304,10 @@ fn languages() -> Vec<Language> {
             title: "Java",
             pack: "java",
             ext: "java",
-            header: "",
-            function: "class NAME { String value(String row) { return EXPR; } }\n",
+            header: "class Client {\n",
+            function: "static String NAME(String row) { return EXPR; }\n",
             env: "System.getenv(row)",
-            shadow: "",
+            shadow: "class Local { String get(Mock System, String key) { return System.getenv(key); } }\n",
         },
         Language {
             title: "Kotlin",
@@ -311,7 +316,7 @@ fn languages() -> Vec<Language> {
             header: "",
             function: "fun NAME(row: String) = EXPR\n",
             env: "System.getenv(row)",
-            shadow: "",
+            shadow: "fun local(System: Mock, key: String) = System.getenv(key)\n",
         },
         Language {
             title: "C# / .NET",
@@ -548,4 +553,9 @@ fn php_meets_the_common_contract() {
 #[test]
 fn dotnet_meets_the_common_contract() {
     contract(&["csharp"]);
+}
+
+#[test]
+fn jvm_meets_the_common_contract() {
+    contract(&["java", "kotlin"]);
 }

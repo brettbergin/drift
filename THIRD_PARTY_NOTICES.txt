@@ -1838,8 +1838,10 @@ Every one of these repositories is under the MIT License, below.
 | dockerfile | https://github.com/camdencheek/tree-sitter-dockerfile | (c) 2021 Camden Cheek |
 | go | https://github.com/tree-sitter/tree-sitter-go | (c) 2014 Max Brunsfeld |
 | html | https://github.com/tree-sitter/tree-sitter-html | (c) 2014 Max Brunsfeld |
+| java | https://github.com/tree-sitter/tree-sitter-java | (c) 2017 Ayman Nadeem |
 | javascript | https://github.com/tree-sitter/tree-sitter-javascript | (c) 2014 Max Brunsfeld |
 | json | https://github.com/tree-sitter/tree-sitter-json | (c) 2014 Max Brunsfeld |
+| kotlin | https://github.com/fwcd/tree-sitter-kotlin | (c) 2019 fwcd |
 | make | https://github.com/tree-sitter-grammars/tree-sitter-make | (c) 2021 Alexandre A. Muller |
 | markdown, markdown_inline | https://github.com/tree-sitter-grammars/tree-sitter-markdown | (c) 2021 Matthias Deiml |
 | php | https://github.com/tree-sitter/tree-sitter-php | (c) 2017 Josh Vera, GitHub and (c) 2019 Max Brunsfeld, Amaan Qureshi, Christian Frøystad, Caleb White |
