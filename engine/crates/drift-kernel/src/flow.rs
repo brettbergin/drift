@@ -245,6 +245,23 @@ impl Look {
         )
     }
 
+    /// The resolved function, including the name a caret lookup found.
+    pub(crate) fn question(&self) -> Option<AskArgs> {
+        let progress = self
+            .shared
+            .progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let item = progress.asked.as_ref()?;
+        Some(AskArgs {
+            what: item["what"].as_str()?.to_owned(),
+            file: item["file"].as_str()?.to_owned(),
+            name: item["function"].as_str().map(str::to_owned),
+            line: u32::try_from(item["at"]["line"].as_u64()?).ok()?,
+            column: 0,
+        })
+    }
+
     /// The path of `fingerprint` it found, once it is done: None if it
     /// is not done or found none.
     pub(crate) fn path(&self, fingerprint: &str) -> Option<drift_flow::Path> {
@@ -381,6 +398,7 @@ fn compare(
             languages,
             readers,
             &mut before.kept,
+            None,
             &|| !shared.cancelled.load(Ordering::Relaxed),
         )
         .map_err(|why| said(&why))?;
@@ -413,6 +431,7 @@ pub(crate) fn found_at(
     languages: &mut Languages,
     readers: &mut Readers,
     kept: &mut Kept,
+    question: Option<&AskArgs>,
     going: &(dyn Fn() -> bool + Sync),
 ) -> Result<Vec<drift_flow::Path>, String> {
     let said = |why: &dyn std::fmt::Display| why.to_string();
@@ -466,7 +485,23 @@ pub(crate) fn found_at(
     if read.stopped {
         return Err("the look was called off".to_string());
     }
-    let files: Vec<File> = read.files.iter().map(|file| File::clone(file)).collect();
+    let mut files: Vec<File> = read.files.iter().map(|file| File::clone(file)).collect();
+    if let Some(question) = question {
+        // Replay the same synthetic source or sink before comparing shapes.
+        // A function that did not exist yet cannot have this path.
+        let Ok(selected) = asked_of(&mut files, question, Path::new(""), &|path| {
+            texts.get(path).cloned()
+        }) else {
+            return Ok(Vec::new());
+        };
+        if question
+            .name
+            .as_ref()
+            .is_some_and(|name| selected["function"] != *name)
+        {
+            return Ok(Vec::new());
+        }
+    }
     Ok(paths_with(&files, bounds, &[]).paths)
 }
 
@@ -753,7 +788,7 @@ struct StartArgs {
 
 /// What to ask of one function, and which.
 #[derive(Deserialize)]
-struct AskArgs {
+pub(crate) struct AskArgs {
     /// `reaches` or `goes`.
     what: String,
     /// Its file, by its whole path or its path from the folder's root.
