@@ -113,6 +113,10 @@ files, git (staging, history, blame, worktrees), language servers,
 Markdown preview, several folders in one window, and seventeen
 languages out of the box.
 
+Save, Replace in Files and its Undo stop before replacing a file with
+multiple hard links. This keeps the names attached to the same data.
+Use Save As with a fresh name to make an independent copy.
+
 ## Install
 
 **macOS 14+ (Apple silicon).** Download `drift-<version>.dmg` from the
