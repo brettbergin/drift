@@ -549,6 +549,14 @@ install = "pip install python-lsp-server"
 enabled = false                                    # for the server above
 ```
 
+A server can set `root_markers = ["go.work", "go.mod"]`, as the Go
+pack does. Each marker is a file name. From the document's directory
+up to the opened folder, the nearest directory containing any marker
+becomes the server's working directory and sole workspace folder.
+Modules with different roots get separate servers. With no match or
+no markers the opened folder is used. Program lookup and folder
+settings stay with the opened folder. Closing it stops all its servers.
+
 ### Servers drift gets itself
 
 ```toml

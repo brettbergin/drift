@@ -64,6 +64,7 @@ command = ["pylsp"]
                 name: "pyright".to_string(),
                 command: vec!["pyright-langserver".to_string(), "--stdio".to_string()],
                 install: Some("npm install -g pyright".to_string()),
+                root_markers: Vec::new(),
                 provide: None,
                 settings: serde_json::Value::Null,
             },
@@ -71,6 +72,7 @@ command = ["pylsp"]
                 name: "pylsp".to_string(),
                 command: vec!["pylsp".to_string()],
                 install: None,
+                root_markers: Vec::new(),
                 provide: None,
                 settings: serde_json::Value::Null,
             },
@@ -118,6 +120,25 @@ fn a_server_that_could_not_be_started_or_told_apart_is_a_mistake_in_the_pack() {
         assert!(packs.pack("x").is_none(), "{why}: was taken");
         assert_eq!(problems.len(), 1, "{why}: {problems:?}");
         assert!(problems[0].contains("lsp"), "{why}: {}", problems[0]);
+    }
+    for bad in [
+        "",
+        "  ",
+        ".",
+        "..",
+        "nested/go.mod",
+        "/go.mod",
+        "../go.mod",
+        "go.mod/",
+    ] {
+        let (packs, problems) = one_pack(
+            "x",
+            &server(&format!(
+                "name = \"s\"\ncommand = [\"s\"]\nroot_markers = [{bad:?}]"
+            )),
+        );
+        assert!(packs.pack("x").is_none(), "{bad:?} was taken");
+        assert!(problems[0].contains("root marker"), "{problems:?}");
     }
     // Two servers of one name could not be told apart.
     let twice = "name = \"x\"\n\n[[lsp.servers]]\nname = \"s\"\ncommand = [\"a\"]\n\n[[lsp.servers]]\nname = \"s\"\ncommand = [\"b\"]\n";
@@ -341,6 +362,10 @@ fn the_packs_name_the_usual_server_for_each_language() {
     );
     assert_eq!(first("rust"), vec!["rust-analyzer"]);
     assert_eq!(first("go"), vec!["gopls"]);
+    assert_eq!(
+        packs.pack("go").unwrap().lsp.servers[0].root_markers,
+        ["go.work", "go.mod"]
+    );
     assert_eq!(first("c"), vec!["clangd"]);
     assert_eq!(first("swift"), vec!["sourcekit-lsp"]);
     // One server reads all of these, so one is started for them all.

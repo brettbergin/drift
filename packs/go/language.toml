@@ -23,6 +23,7 @@ extensions = ["go"]
 [[lsp.servers]]
 name = "gopls"
 command = ["gopls"]
+root_markers = ["go.work", "go.mod"]
 install = "go install golang.org/x/tools/gopls@latest"
 # drift gets it itself when it is found nowhere (docs/packs.md).
 provide = { by = "go", package = "golang.org/x/tools/gopls", version = "v0.24.0" }

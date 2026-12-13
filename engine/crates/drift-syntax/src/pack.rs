@@ -143,6 +143,8 @@ pub struct Server {
     /// for in the project and then on the search path, unless it is
     /// given with a folder.
     pub command: Vec<String>,
+    /// File names that select a nearer server root inside the open folder.
+    pub root_markers: Vec<String>,
     /// The command a person would run to get it. drift does not run
     /// it; it shows it when the program is not found.
     pub install: Option<String>,
@@ -449,6 +451,8 @@ struct LspFile {
 struct ServerFile {
     name: String,
     command: Vec<String>,
+    #[serde(default)]
+    root_markers: Vec<String>,
     install: Option<String>,
     provide: Option<Provide>,
     settings: Option<serde_json::Value>,
@@ -667,6 +671,16 @@ impl Pack {
             {
                 return Err(format!("lsp: {} has no program to run", server.name));
             }
+            for marker in &server.root_markers {
+                if marker.trim().is_empty()
+                    || Path::new(marker).file_name() != Some(std::ffi::OsStr::new(marker))
+                {
+                    return Err(format!(
+                        "lsp: {} needs a file name for each root marker",
+                        server.name
+                    ));
+                }
+            }
             if server
                 .install
                 .as_ref()
@@ -690,6 +704,7 @@ impl Pack {
             servers.push(Server {
                 name: server.name,
                 command: server.command,
+                root_markers: server.root_markers,
                 install: server.install,
                 provide: server.provide,
                 settings: server.settings.unwrap_or_default(),

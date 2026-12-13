@@ -427,7 +427,9 @@ struct Server {
     /// How it was started.
     program: PathBuf,
     arguments: Vec<String>,
-    /// The folder it serves.
+    /// The open folder that owns the server, its settings and program lookup.
+    workspace: PathBuf,
+    /// The folder it serves, possibly a module inside the open folder.
     root: PathBuf,
     /// How your settings said to start it, if it was started that way
     /// and not as its pack says.
@@ -770,13 +772,13 @@ impl Lsp {
         name: &str,
         program: PathBuf,
         arguments: Vec<String>,
-        root: PathBuf,
+        (workspace, root): (PathBuf, PathBuf),
         folders: &[PathBuf],
         (overridden, pack): (Option<Vec<String>>, Value),
     ) -> std::io::Result<usize> {
         // Its settings are given as its options when it starts, and
         // told to it before it is shown anything.
-        let settings = self.settings_for(name, &root, &pack);
+        let settings = self.settings_for(name, &workspace, &pack);
         let mut client = spawn(&program, &arguments, &root, folders, &settings)?;
         if !settings.is_null() {
             client.notify(
@@ -790,6 +792,7 @@ impl Lsp {
             name: name.to_owned(),
             program,
             arguments,
+            workspace,
             root,
             overridden,
             pack,
@@ -1307,8 +1310,8 @@ impl Engine {
         {
             return Ok(json!({"server": server.described()}));
         }
-        let root = self.lsp_root(&path);
-        let folders = self.lsp.folders(&root);
+        let workspace = self.lsp_root(&path);
+        let folders = self.lsp.folders(&workspace);
         for spec in &named.servers {
             // As your settings say to start it, if they say.
             let overridden = self
@@ -1317,15 +1320,28 @@ impl Engine {
                 .get(&spec.name)
                 .and_then(|mine| mine.command.clone());
             let command = overridden.as_ref().unwrap_or(&spec.command);
-            let Some(program) = find_program(&command[0], &root, &folders) else {
+            let Some(program) = find_program(&command[0], &workspace, &folders) else {
                 continue;
             };
             self.lsp
                 .missing
                 .retain(|missing| missing.language != language);
             let arguments = command[1..].to_vec();
+            let root = path
+                .ancestors()
+                .skip(1)
+                .take_while(|folder| folder.starts_with(&workspace))
+                .find(|folder| {
+                    spec.root_markers
+                        .iter()
+                        .any(|name| folder.join(name).is_file())
+                })
+                .unwrap_or(&workspace);
             let running = self.lsp.servers.iter().position(|server| {
-                server.program == program && server.arguments == arguments && server.root == root
+                server.program == program
+                    && server.arguments == arguments
+                    && server.workspace == workspace
+                    && server.root == root
             });
             let index = match running {
                 Some(index) => index,
@@ -1333,7 +1349,7 @@ impl Engine {
                     &spec.name,
                     program,
                     arguments,
-                    root.clone(),
+                    (workspace.clone(), root.to_path_buf()),
                     &folders,
                     (overridden, spec.settings.clone()),
                 ) {
@@ -1490,7 +1506,7 @@ impl Engine {
                 let server = &self.lsp.servers[index];
                 (
                     server.name.clone(),
-                    server.root.clone(),
+                    server.workspace.clone(),
                     server.pack.clone(),
                 )
             };
@@ -1564,7 +1580,7 @@ impl Engine {
 
     /// A folder is closing: the servers started for it are let go.
     pub(crate) fn lsp_folder_closing(&mut self, root: &Path) {
-        self.lsp.stop_where(|server| server.root == root);
+        self.lsp.stop_where(|server| server.workspace == root);
     }
 
     /// Makes an edit across files: to what is open, in place and as one
@@ -1995,7 +2011,7 @@ impl Engine {
     /// Starts server number `index` again, having gone without being
     /// told to, and shows it what it had been shown, as it is now.
     fn lsp_start_again(&mut self, index: usize) {
-        let folders = self.lsp.folders(&self.lsp.servers[index].root);
+        let folders = self.lsp.folders(&self.lsp.servers[index].workspace);
         let server = &mut self.lsp.servers[index];
         server.again_at = None;
         match spawn(

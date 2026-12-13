@@ -143,7 +143,9 @@ fn serve_until(
 
     while let Some(message) = read_message(&mut input)? {
         if let Some(log) = &mut log {
-            writeln!(log, "{message}")?;
+            // Several module servers can append to one log concurrently.
+            // Render the entire line before writing it to the shared file.
+            log.write_all(format!("{message}\n").as_bytes())?;
             log.flush()?;
         }
         let Some(method) = message["method"].as_str() else {
