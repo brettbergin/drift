@@ -565,10 +565,12 @@ fn rules_a_folder_switches_off_are_listed_with_their_language_and_kind() {
                  "framework": null, "as": "sink"})
         ]
     );
-    let languages: Vec<&str> = disabled
+    let (ruby, languages): (Vec<&str>, Vec<&str>) = disabled
         .iter()
         .filter_map(|rule| rule["language"].as_str())
-        .collect();
+        .partition(|language| *language == "ruby");
+    assert_eq!(ruby, ["ruby"]);
+    assert!(disabled.iter().any(|rule| rule==&json!({"name":"Code evaluation","language":"ruby","kind":"eval","framework":null,"as":"sink"})));
     assert_eq!(
         languages,
         ["bash", "javascript", "python", "tsx", "typescript"],
@@ -1050,4 +1052,48 @@ fn one_function_can_be_asked_about_without_a_rule_what_reaches_it_and_where_it_g
     // A look that asks nothing says so.
     let all = looked(&mut engine, workspace, json!({}));
     assert_eq!(all["asked"], Value::Null);
+}
+
+#[test]
+fn ruby_controller_can_ask_where_a_parameter_goes_and_inspect_the_catalog() {
+    let tree = Tree::new(&[
+        (
+            "items_controller.rb",
+            "class ItemsController\n  def show\n    Files.load_item(params[:name])\n  end\nend\n",
+        ),
+        (
+            "files.rb",
+            "class Files\n  def self.load_item(name)\n    File.open(name)\n  end\nend\n",
+        ),
+    ]);
+    let (mut engine, workspace) = tree.open();
+    let config = run(&mut engine, "flow.catalog", json!({"workspace":workspace}));
+    assert_eq!(config["problems"], json!([]));
+    let ruby = config["languages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["pack"] == "ruby")
+        .unwrap();
+    assert!(
+        ruby["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "Rails request data")
+    );
+    assert!(
+        ruby["sinks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "File path")
+    );
+    let goes = looked(
+        &mut engine,
+        workspace,
+        json!({"ask":{"what":"goes","file":"items_controller.rb","line":2,"column":20}}),
+    );
+    assert_eq!(goes["paths"][0]["sink"]["file"], "files.rb", "{goes}");
+    assert_eq!(goes["paths"][0]["sink"]["rule"], "File path");
 }

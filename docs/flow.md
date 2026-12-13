@@ -656,7 +656,15 @@ The kinds the packs use: sources `request`, `environment`, `argv`,
 (Architecture rules, Only here) `cipher`, `password-hash`, `hash`,
 `token`, `random`, `sql-connect`, `http-client`, `subprocess`,
 `deserialize`.
-Ruby's catalog has only families yet: a look finds no path in Ruby.
+Ruby also has a `redirect` sink. The Ruby catalog follows Rails
+parameters and request accessors, environment lookups, command-line
+arguments, standard input and file contents. It lists file operations,
+process calls, code evaluation, dynamic method selection, SQL,
+outbound HTTP and redirects. For `where` and `order` the SQL rule looks
+for interpolation in the first string. A static method symbol in `send`
+is outside the dynamic dispatch rule. These are possible paths based on
+syntax and call resolution. They do not establish how a value is used
+at runtime.
 
 ## Effects
 

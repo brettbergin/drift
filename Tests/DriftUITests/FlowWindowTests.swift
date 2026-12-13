@@ -376,7 +376,11 @@ struct FlowWindowTests {
         #expect(FlowConsole.detail(of: flask).hasPrefix("request"))
         #expect(console.control("\(FlowConsoleTab.key(flask)).switch") != nil)
         let sql = config.rules.filter { $0.name == "SQL execution" }.compactMap(\.language)
-        #expect(sql == ["bash", "go", "javascript", "python", "rust", "tsx", "typescript"])
+        #expect(sql == ["bash", "go", "javascript", "python", "ruby", "rust", "tsx", "typescript"])
+        for name in ["Rails request data", "SQL execution"] {
+            let rule = try #require(config.rules.first { $0.language == "ruby" && $0.name == name })
+            #expect(console.control("\(FlowConsoleTab.key(rule)).switch") != nil)
+        }
         // Chosen again from elsewhere in the console, it goes back to
         // Sources & Sinks, in the same tab.
         console.show(.look)

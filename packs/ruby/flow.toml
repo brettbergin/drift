@@ -1,8 +1,6 @@
-# What flow needs to know of Ruby: what a method and a call are, and
-# the families of calls a folder can say where may be made (`calls =
-# "cipher"`, docs/flow.md, Architecture rules). It has no sources and
-# no sinks yet, so a look finds no path in Ruby. docs/flow.md says how
-# a catalog is read.
+# The methods and calls of a Ruby project, the inputs and operations
+# to follow in Flow, and the families of calls a folder can restrict.
+# See docs/flow.md for how a catalog is read.
 #
 # A call in Ruby is what it is sent to and what it sends, apart: a
 # call is known here by the method's name alone, and each family finds
@@ -111,3 +109,130 @@ query = '''
   (#any-of? @to "Oj" "::Oj")
   (#eq? @sent "object_load")) @mark
 '''
+
+# Inputs. Match the operation that reads the value rather than every
+# occurrence of a name like request or params.
+[[source]]
+name = "Rails request data"
+kind = "request"
+framework = "rails"
+query = '''
+(element_reference object: (identifier) @obj
+  (#eq? @obj "params")) @source
+(call receiver: (identifier) @obj method: (identifier) @method
+  (#eq? @obj "params")
+  (#any-of? @method "fetch" "dig" "require" "permit" "expect" "values_at")) @source
+(call receiver: (identifier) @obj method: (identifier) @method
+  (#eq? @obj "request")
+  (#any-of? @method "params" "parameters" "query_parameters" "request_parameters"
+    "path_parameters" "headers" "cookies" "body" "raw_post" "query_string")) @source
+'''
+
+[[source]]
+name = "Environment"
+kind = "environment"
+query = '''
+(element_reference object: (_) @env (#any-of? @env "ENV" "::ENV")) @source
+(call receiver: (_) @env method: (identifier) @method
+  (#any-of? @env "ENV" "::ENV") (#any-of? @method "fetch" "values_at" "dig")) @source
+'''
+
+[[source]]
+name = "Command line"
+kind = "argv"
+query = '''
+((constant) @source (#eq? @source "ARGV"))
+'''
+
+[[source]]
+name = "Standard input"
+kind = "input"
+query = '''
+((identifier) @source (#eq? @source "gets"))
+(call receiver: (_) @obj method: (identifier) @method
+  (#any-of? @obj "STDIN" "$stdin") (#any-of? @method "read" "readline" "readlines")) @source
+'''
+
+[[source]]
+name = "File contents"
+kind = "file"
+query = '''
+(call receiver: (_) @obj method: (identifier) @method
+  (#any-of? @obj "File" "::File") (#any-of? @method "read" "binread" "readlines")) @source
+'''
+
+[[sink]]
+name = "File path"
+kind = "path"
+argument = 0
+query = '''
+(call receiver: (_) @obj method: (identifier) @method
+  (#any-of? @obj "File" "::File") (#any-of? @method "read" "binread" "readlines" "open" "write" "binwrite")) @sink
+(call method: (identifier) @method (#eq? @method "send_file")) @sink
+'''
+
+[[sink]]
+name = "Command execution"
+kind = "command"
+query = '''
+(call !receiver method: (identifier) @method (#any-of? @method "system" "exec" "spawn")) @sink
+(call receiver: (_) @obj method: (identifier) @method
+  (#any-of? @obj "Kernel" "::Kernel" "Process" "::Process")
+  (#any-of? @method "system" "exec" "spawn")) @sink
+(call receiver: (_) @obj method: (identifier) @method
+  (#any-of? @obj "Open3" "::Open3")
+  (#match? @method "^(capture|popen|pipeline)")) @sink
+(call receiver: (_) @obj method: (identifier) @method
+  (#any-of? @obj "IO" "::IO") (#eq? @method "popen")) @sink
+(subshell (interpolation)) @sink
+'''
+
+[[sink]]
+name = "Code evaluation"
+kind = "eval"
+argument = 0
+query = '''
+(call method: (identifier) @method arguments: (argument_list)
+  (#any-of? @method "eval" "instance_eval" "class_eval" "module_eval")) @sink
+'''
+
+[[sink]]
+name = "Dynamic dispatch"
+kind = "eval"
+argument = 0
+query = '''
+(call method: (identifier) @method
+  arguments: (argument_list . [(identifier) (call) (element_reference) (string (interpolation))])
+  (#any-of? @method "send" "public_send" "__send__")) @sink
+'''
+
+[[sink]]
+name = "SQL execution"
+kind = "sql"
+argument = 0
+query = '''
+(call method: (identifier) @method (#eq? @method "find_by_sql")) @sink
+(call receiver: (_) @obj method: (identifier) @method
+  (#match? @obj "(^|[.])connection$") (#eq? @method "execute")) @sink
+(call method: (identifier) @method arguments: (argument_list . (string (interpolation)))
+  (#any-of? @method "where" "order")) @sink
+'''
+
+[[sink]]
+name = "Outbound request"
+kind = "outbound"
+argument = 0
+query = '''
+(call receiver: (_) @obj method: (identifier) @method
+  (#any-of? @obj "Net::HTTP" "::Net::HTTP")
+  (#any-of? @method "get" "get_response" "get_print" "post" "post_form" "start" "new")) @sink
+(call receiver: (_) @obj method: (identifier) @method
+  (#any-of? @obj "URI" "::URI" "OpenURI" "::OpenURI")
+  (#any-of? @method "open" "open_uri")) @sink
+'''
+
+[[sink]]
+name = "Redirect"
+kind = "redirect"
+argument = 0
+symbols = ["redirect_to"]

@@ -390,3 +390,98 @@ eval \"$10\"
         ]
     );
 }
+
+#[test]
+fn ruby_catalog_finds_web_and_runtime_boundaries_without_static_dispatch_or_plain_sql() {
+    let (sources, sinks) = found_by_the_pack(
+        "ruby",
+        r##"def show
+  key = params[:id]
+  query = request.query_parameters
+  token = ENV["TOKEN"]
+  argument = ARGV[0]
+  line = gets
+  File.read(key)
+  send_file key
+  redirect_to key
+  Net::HTTP.get(key)
+  URI.open(key)
+  connection.execute(query)
+  Record.find_by_sql(query)
+  Record.where("name = #{key}")
+  Record.order("name #{key}")
+  Record.where("name = ?", key)
+  Record.order(:name)
+  item.public_send(:fixed, key)
+  item.public_send(key)
+  item.send(key)
+  eval(line)
+  item.instance_eval(line)
+  Item.class_eval(line)
+  system(argument)
+  exec(argument)
+  spawn(argument)
+  Open3.capture3(argument)
+  IO.popen(argument)
+  `#{argument}`
+end
+"##,
+    );
+    assert_eq!(
+        sources,
+        [
+            "2 Rails request data",
+            "3 Rails request data",
+            "4 Environment",
+            "5 Command line",
+            "6 Standard input",
+            "7 File contents"
+        ]
+    );
+    assert_eq!(
+        sinks,
+        [
+            "7 File path",
+            "8 File path",
+            "9 Redirect",
+            "10 Outbound request",
+            "11 Outbound request",
+            "12 SQL execution",
+            "13 SQL execution",
+            "14 SQL execution",
+            "15 SQL execution",
+            "19 Dynamic dispatch",
+            "20 Dynamic dispatch",
+            "21 Code evaluation",
+            "22 Code evaluation",
+            "23 Code evaluation",
+            "24 Command execution",
+            "25 Command execution",
+            "26 Command execution",
+            "27 Command execution",
+            "28 Command execution",
+            "29 Command execution",
+        ]
+    );
+}
+
+#[test]
+fn ruby_controller_paths_reach_the_sink_in_another_file() {
+    let paths = common::really_told(&[
+        (
+            "app/controllers/items_controller.rb",
+            "class ItemsController\n  def show\n    Files.load_item(params[:name])\n  end\nend\n",
+        ),
+        (
+            "app/services/files.rb",
+            "class Files\n  def self.load_item(name)\n    File.open(name)\n  end\nend\n",
+        ),
+    ]);
+    assert!(
+        paths.iter().any(
+            |path| path.first().unwrap().contains("items_controller.rb:3")
+                && path.last().unwrap().contains("files.rb:3")
+        ),
+        "{paths:?}"
+    );
+}
