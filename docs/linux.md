@@ -1040,9 +1040,10 @@ Each is usable on its own; screenshots go in the PR that lands it.
   `drift-shell::capabilities`; what it does is in docs/flow.md,
   "Capabilities" under The Flow Console). The census ranked, the quiet
   ones folded; a capability's ways grouped by what they go through,
-  ten at first and fifty more at a time from the engine, each with
-  Why; Make This the Standard, Also Allow Here and Stop
-  Holding, and Sign Off where the change waits for a seal; the
+  ten at first and fifty more at a time from the engine, each a line
+  cut short with the whole of it on hover, and Why and Make Standard
+  in a column of their own at the end of the row; Also Allow Here and
+  Stop Holding, and Sign Off where the change waits for a seal; the
   folder's packages with the unrecorded, unknown and stale, and
   Record in the Lock; Not Recorded, what the manifests list that the
   lock does not, each with Record as None

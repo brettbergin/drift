@@ -3537,12 +3537,14 @@ capabilities (The census over capabilities, above) when opened, and
 it is doing and the last census stays shown.
 
 - **The census, ranked.** Each capability done in the folder, the
-  most spread first, as "HTTP calls: 4 ways in 3 files", then how
-  many of its ways are sure and how many not, and through how many
-  things (`vias`). Under that, whether it is held: "Held: only in
-  shop/net/client.py::request. 3 accepted as debt, 1 broken, 2 not
-  sure" (from the last check), or "Not held: nothing stops another
-  way". The quiet ones (files read, logging, the clock) are folded
+  most spread first, as "HTTP calls: 4 ways in 3 files", then on
+  the same line how many of its ways are sure (how many not, only
+  when some are) and through how many things (`vias`), and at its
+  end whether it is enforced: "Enforced", "Enforced, 1 violated"
+  (from the last check), or "Not enforced". Hovering says each in
+  full: "Enforced: only in shop/net/client.py::request. 3 allowed as
+  exceptions, 1 violated, 2 not sure", or "Not enforced: nothing
+  stops another way". The quiet ones (files read, logging, the clock) are folded
   under Everywhere by Nature, hidden until **Show**: they are counted
   like the rest, and are seldom what to hold to one way. A
   capability whose sanctioned place no longer names a function says
@@ -3552,14 +3554,20 @@ it is doing and the last census stays shown.
   urllib (python's runtime): 2 ways", "python's own names", "pointed
   at by a person". The first ten ways come with the census; **Show N
   More** asks the engine for the next fifty (`offset`, `limit`), the
-  ways in rank order. A way is its function, then where it is,
-  whether it is a wrapper, its callers and who reaches it, its first
-  three sites each a link to the line, and "not sure" with why where
-  drift is not. Choosing a way goes to it. **Why** asks the census
+  ways in rank order. A way is its function, then a line of where it
+  is, whether it is a wrapper, how many call it and how many places
+  reach it, and "not sure" where drift is not, then its first three
+  sites each a link to the line. Each is one line, cut short where it
+  is too long; hovering shows the whole of it (the line under the
+  name says the callers' files, how many are sure, and why drift is
+  not sure). Its buttons, **Why** and **Make Standard**, are small
+  and at the end of the row, in a column as wide on every row, so
+  that they line up. Choosing a way goes to it. **Why** asks the census
   for that way's chains (`chains`) and shows how each site gets to
   the runtime, each step a link. Nothing of a capability's ways is
   built until it is opened, and an opened one is drawn again alone.
-- **Make This the Standard to <does>** on a way
+- **Make Standard** on a way (its tooltip: "Make this the standard
+  way to <does>: ...")
   (`flow.capabilities_propose`, nothing written) shows what would be
   written: the TOML for `.drift/flow.toml`, the lock entries the
   requirement needs, how many calls are there today and so accepted

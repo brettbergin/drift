@@ -523,9 +523,20 @@ extension FlowConsoleTab {
         title.isBordered = false
         title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
         if held != nil { title.toolTip = "Enforced as the standard by a rule" }
-        let counts = smallWrapping("\(capability.counts)\n\(held?.said ?? CapabilitiesConsole.notHeld)", width: contentWidth - 260)
+        title.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // One line: how sure and through what beside the heading, and at
+        // its end whether it is enforced; each in full on hover.
+        let counts = small(capability.summary)
+        counts.toolTip = capability.counts
+        shrinks(counts)
         register(counts, "\(key).counts")
-        views.append(row((held.map { [icon($0.broken == 0 ? .good : .attention)] } ?? []) + [title, counts]))
+        let enforced = small(CapabilitiesConsole.enforcedSaid(held))
+        enforced.toolTip = held?.said ?? CapabilitiesConsole.notHeld
+        if let held, held.checked, held.broken > 0 { enforced.textColor = .systemOrange }
+        enforced.setContentCompressionResistancePriority(.required, for: .horizontal)
+        register(enforced, "\(key).enforced")
+        let marked = held.map { [icon($0.broken == 0 ? .good : .attention)] } ?? []
+        views.append(spread(marked + [title, counts], [enforced], alignment: .firstBaseline))
         guard open else { return views }
         views.append(separator())
         if let held {
@@ -544,9 +555,12 @@ extension FlowConsoleTab {
         for group in capability.groups {
             let through = small(group.heading)
             through.font = .boldSystemFont(ofSize: NSFont.smallSystemFontSize)
-            views.append(through)
+            // A little room above each group, more than between its ways.
+            let spaced = NSStackView(views: [through])
+            spaced.edgeInsets = NSEdgeInsets(top: 6, left: 0, bottom: 0, right: 0)
+            views.append(spaced)
             for way in group.ways {
-                views += wayViews(capability, way, held: held != nil, key: "\(key).way.\(index)", width: width)
+                views += wayViews(capability, way, held: held != nil, key: "\(key).way.\(index)")
                 index += 1
             }
         }
@@ -669,42 +683,76 @@ extension FlowConsoleTab {
         return views
     }
 
-    /// A way: its name, where it is and who calls it, its first sites,
-    /// and Why and Make This the One Way.
+    /// How wide the column of a way's buttons is: the same on every row,
+    /// so that they line up.
+    static let wayActionsWidth: CGFloat = 200
+
+    /// A way: its name, a line of where it is and who calls it, its first
+    /// sites, each one line cut short with the whole of it on hover; and
+    /// at the end of the row, in a column as wide on every row, Why and
+    /// Make Standard.
     private func wayViews(
-        _ capability: CapabilitiesConsole.Capability, _ way: CapabilitiesConsole.Way, held: Bool, key: String, width: CGFloat
+        _ capability: CapabilitiesConsole.Capability, _ way: CapabilitiesConsole.Way, held: Bool, key: String
     ) -> [NSView] {
+        // The card's whole width: the text, then the buttons at its end.
+        let textWidth = contentWidth - Self.wayActionsWidth - 12
         let name = way.sanctioned ? "\(way.name)  (standard)" : way.name
-        let go = ClickLabel(Assertions.soft(name), wraps: true, width: width) { [weak self] in
+        let go = ClickLabel(Assertions.soft(name)) { [weak self] in
             if let at = way.jump { self?.onGo(way.file, Int(at.line)) }
         }
-        go.toolTip = "Go to it"
+        go.toolTip = "Go to \(way.name)"
+        shrinks(go)
+        // A long name keeps its start and its function's own name.
+        go.cell?.lineBreakMode = .byTruncatingMiddle
         register(go, key)
         var lines: [NSView] = [go]
-        let detail = smallWrapping(Assertions.soft(way.detail), width: width)
+        let detail = small(Assertions.soft(way.summary))
+        detail.toolTip = [way.detail, way.notSureSaid].compactMap(\.self).joined(separator: "\n")
+        shrinks(detail)
         register(detail, "\(key).detail")
         lines.append(detail)
-        if let notSure = way.notSureSaid { lines.append(smallWrapping(notSure, width: width)) }
         let sites = way.siteLines
         for (number, site) in sites.sites.enumerated() {
             let line = ClickLabel(site.line) { [weak self] in self?.onGo(way.file, Int(site.at.line)) }
             line.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-            line.toolTip = "Go to this call"
+            line.toolTip = site.line
             shrinks(line)
             register(line, "\(key).site.\(number)")
             lines.append(line)
         }
         if let left = sites.more { lines.append(small(left)) }
+        let text = column(lines)
+        text.spacing = 3
+        for line in lines { line.widthAnchor.constraint(lessThanOrEqualToConstant: textWidth).isActive = true }
+        text.widthAnchor.constraint(equalToConstant: textWidth).isActive = true
+
         let found = caps.whys["\(capability.name)#\(way.key)"]
-        var actions: [NSView] = [
-            button(found == nil ? "Why" : "Hide Why", "\(key).why") { [weak self] in self?.toggleWhy(capability.name, way) },
-        ]
+        let why = button(found == nil ? "Why" : "Hide Why", "\(key).why") { [weak self] in self?.toggleWhy(capability.name, way) }
+        why.toolTip = "Why this is a way to \(capability.does): the calls from it to the edge of the runtime"
+        // Why last, at the end of the card, where it is on every row.
+        var actions: [NSView] = [why]
         if !way.sanctioned, !way.pointed {
-            let title = held ? "Also Allow Here" : "Make This the Standard Way to \(capability.does)"
-            actions.append(button(title, "\(key).choose") { [weak self] in self?.chooseWay(capability.name, place: way.place) })
+            let choose = button(CapabilitiesConsole.chooseLabel(held: held), "\(key).choose") { [weak self] in
+                self?.chooseWay(capability.name, place: way.place)
+            }
+            choose.toolTip = CapabilitiesConsole.chooseTip(does: capability.does, held: held)
+            actions.insert(choose, at: 0)
         }
-        var views: [NSView] = [row([column(lines), column(actions)])]
-        if let found { views += whyViews(found, key: "\(key).chain", width: width) }
+        for case let action as NSButton in actions { action.controlSize = .small }
+        let buttons = row(actions)
+        buttons.alignment = .centerY
+        buttons.spacing = 6
+        let side = NSStackView(views: [buttons])
+        side.orientation = .vertical
+        side.alignment = .trailing
+        side.widthAnchor.constraint(equalToConstant: Self.wayActionsWidth).isActive = true
+
+        let across = NSStackView(views: [text, side])
+        across.orientation = .horizontal
+        across.alignment = .top
+        across.spacing = 12
+        var views: [NSView] = [across]
+        if let found { views += whyViews(found, key: "\(key).chain", width: textWidth) }
         return views
     }
 

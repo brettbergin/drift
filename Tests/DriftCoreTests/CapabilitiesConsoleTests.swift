@@ -163,6 +163,40 @@ struct CapabilitiesConsoleTests {
         #expect(top.at == nil)
     }
 
+    @Test("A way's line under its name is short; its detail says it in full")
+    func aWaysSummaryIsShort() throws {
+        let census = try Self.census()
+        let http = try #require(census.capability("http"))
+        let request = http.groups[0].ways[0]
+        #expect(request.summary == "shop/net/client.py:6  \u{b7}  wrapper  \u{b7}  3 callers  \u{b7}  reached from 4 places")
+        let push = http.groups[1].ways[0]
+        #expect(push.summary == "shop/billing/sync.py:6  \u{b7}  direct  \u{b7}  no callers  \u{b7}  reached from 1 place  \u{b7}  not sure")
+        var standard = request
+        standard.sanctioned = true
+        #expect(standard.summary.hasPrefix("the standard way  \u{b7}  shop/net/client.py:6"))
+    }
+
+    @Test("A capability's heading line is short: how sure, through what, and whether it is enforced")
+    func aCapabilitysSummaryIsShort() throws {
+        let census = try Self.census()
+        let http = try #require(census.capability("http"))
+        #expect(http.summary == "2 sure, 1 not sure  \u{b7}  through 2 things")
+        var allSure = http
+        allSure.waysSure = allSure.waysTotal
+        #expect(allSure.summary == "3 sure  \u{b7}  through 2 things")
+        #expect(CapabilitiesConsole.enforcedSaid(nil) == "Not enforced")
+    }
+
+    @Test("Choosing a way is said short on its button, in full in its tooltip")
+    func choosingAWayIsSaidShort() {
+        #expect(CapabilitiesConsole.chooseLabel(held: false) == "Make Standard")
+        #expect(CapabilitiesConsole.chooseLabel(held: true) == "Also Allow Here")
+        #expect(CapabilitiesConsole.chooseTip(does: "hash", held: false)
+            == "Make this the standard way to hash: what is there today is allowed as an exception, and the commit check refuses only a new way")
+        #expect(CapabilitiesConsole.chooseTip(does: "hash", held: true)
+            == "Make this one of the places the standard way to hash may be done too")
+    }
+
     @Test("Ways come a page at a time, and each knows its page")
     func waysComeAPageAtATime() throws {
         var census = try Self.census()
@@ -234,6 +268,8 @@ struct CapabilitiesConsoleTests {
         """)
         let held = try #require(CapabilitiesConsole.held("config", config: config, checked: checked))
         #expect(held.said == "Enforced: only in shop/settings.py::setting. 3 allowed as exceptions, 1 violated, 2 not sure")
+        #expect(CapabilitiesConsole.enforcedSaid(unchecked) == "Enforced")
+        #expect(CapabilitiesConsole.enforcedSaid(held) == "Enforced, 1 violated")
         #expect(config.requirements[0].sentence == "Calls that carry config are made only in shop/settings.py::setting")
         #expect(checked.requirements[0].said == "Calls that carry config are made only in shop/settings.py::setting")
         #expect(ArchRules.standing(of: "one way to read configuration", in: checked) == "1 call violates it")

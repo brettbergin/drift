@@ -185,6 +185,27 @@ public enum CapabilitiesConsole {
     /// What is said of a capability no requirement holds.
     public static let notHeld = "Not enforced: nothing stops another way"
 
+    /// Whether a capability is enforced, in a word or two: what its
+    /// heading carries at its end. `Held.said` and `notHeld` say it in
+    /// full.
+    public static func enforcedSaid(_ held: Held?) -> String {
+        guard let held else { return "Not enforced" }
+        return held.checked && held.broken > 0 ? "Enforced, \(held.broken) violated" : "Enforced"
+    }
+
+    /// What the button that chooses a way says: short, as the rows
+    /// repeat it.
+    public static func chooseLabel(held: Bool) -> String {
+        held ? "Also Allow Here" : "Make Standard"
+    }
+
+    /// What choosing a way does, in full: the button's tooltip.
+    public static func chooseTip(does: String, held: Bool) -> String {
+        held
+            ? "Make this one of the places the standard way to \(does) may be done too"
+            : "Make this the standard way to \(does): what is there today is allowed as an exception, and the commit check refuses only a new way"
+    }
+
     /// How the capability `name` is held, if a requirement of the
     /// folder's holds it: by `config`'s rules, counted by `checked`, the
     /// last check.
@@ -441,6 +462,18 @@ public enum CapabilitiesConsole {
             return parts.joined(separator: CapabilitiesConsole.dot)
         }
 
+        /// The line under its name, short enough for one line: where,
+        /// what kind, how many call it and reach it. `detail` says it in
+        /// full, for a tooltip.
+        public var summary: String {
+            var parts = [whereSaid, kindSaid]
+            if !pointed { parts.append(callers > 0 ? count(callers, "caller", "callers") : "no callers") }
+            if users > 0 { parts.append("reached from \(count(users, "place", "places"))") }
+            if sanctioned { parts.insert("the standard way", at: 0) }
+            if notSure { parts.append("not sure") }
+            return parts.joined(separator: CapabilitiesConsole.dot)
+        }
+
         /// Whether none of its sites holds: said, and never counted.
         public var notSure: Bool { !pointed && sureSites == 0 }
 
@@ -604,6 +637,14 @@ public enum CapabilitiesConsole {
         /// "3 sure, 1 not sure  .  through 2 things".
         public var counts: String {
             "\(waysSure) sure, \(max(waysTotal - waysSure, 0)) not sure\(CapabilitiesConsole.dot)through \(count(vias, "thing", "things"))"
+        }
+
+        /// The line beside its heading: "3 sure  .  through 2 things",
+        /// with how many are not sure only when some are.
+        public var summary: String {
+            let notSure = max(waysTotal - waysSure, 0)
+            let sure = notSure == 0 ? "\(waysSure) sure" : "\(waysSure) sure, \(notSure) not sure"
+            return "\(sure)\(CapabilitiesConsole.dot)through \(count(vias, "thing", "things"))"
         }
 
         /// The ways it has, page after page, in the engine's order within
