@@ -35,6 +35,27 @@ fn typing_goes_to_every_cursor() {
     assert_eq!(after("[a|]x[b|]", |b| b.insert("long")), "long|xlong|");
 }
 
+/// The text holds a line break as `\n` alone, however it arrives: a
+/// file's `\r\n` is put back when it is written (issue 233).
+#[test]
+fn windows_line_endings_that_come_in_are_held_as_plain_line_breaks() {
+    assert_eq!(after("a|b", |b| b.insert("x\r\ny")), "ax\ny|b");
+    assert_eq!(after("a|b", |b| b.paste("x\r\ny\r\n")), "ax\ny\n|b");
+    assert_eq!(
+        after("a|b|", |b| b.paste("x\r\ny\r\nz")),
+        "ax\ny\nz|bx\ny\nz|"
+    );
+    assert_eq!(after("|ab", |b| b.replace(1..1, "\r\n")), "a\n|b");
+    assert_eq!(
+        after("|ab", |b| {
+            b.apply_edits(vec![(1..1, "x\r\n".to_owned())]);
+        }),
+        "|ax\nb"
+    );
+    // A carriage return on its own is a character, as it is in a file.
+    assert_eq!(after("a|", |b| b.insert("\r")), "a\r|");
+}
+
 #[test]
 fn a_new_line_keeps_the_indentation() {
     assert_eq!(after("a|", Buffer::newline), "a\n|");

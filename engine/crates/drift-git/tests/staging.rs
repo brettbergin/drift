@@ -469,3 +469,47 @@ fn unstaging_lines_of_a_renamed_file_leaves_it_renamed() {
         ours.state()
     );
 }
+
+#[test]
+fn selected_paths_are_literal_even_when_a_sibling_matches_as_a_pattern() {
+    for (selected, other) in [
+        ("file[1].txt", "file1.txt"),
+        ("text?.md", "text2.md"),
+        ("a*b", "axb"),
+        (":!other", "other"),
+        ("nested/[id].ts", "nested/i.ts"),
+    ] {
+        let f = Fixture::new();
+        for name in [selected, other] {
+            f.write(name, "old\n");
+        }
+        f.commit("base");
+        for name in [selected, other] {
+            f.write(name, "changed\n");
+        }
+        let repo = f.repo();
+        assert_eq!(repo.diff(selected, Side::Worktree).unwrap().path, selected);
+        repo.stage(&[selected]).unwrap();
+        assert_eq!(
+            f.git(&["diff", "--cached", "--name-only", "-z"]),
+            format!("{selected}\0")
+        );
+        repo.stage(&[other]).unwrap();
+        repo.unstage(&[selected]).unwrap();
+        assert_eq!(
+            f.git(&["diff", "--cached", "--name-only", "-z"]),
+            format!("{other}\0")
+        );
+        repo.unstage(&[other]).unwrap();
+        repo.discard(&[selected]).unwrap();
+        assert_eq!(f.read(selected), "old\n");
+        assert_eq!(f.read(other), "changed\n");
+        f.write(selected, "again\n");
+        assert!(
+            repo.stash_some(Some("one"), false, &[selected.to_owned()])
+                .unwrap()
+        );
+        assert_eq!(f.read(selected), "old\n");
+        assert_eq!(f.read(other), "changed\n");
+    }
+}

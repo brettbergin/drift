@@ -709,24 +709,28 @@ impl SearchPanel {
     /// fainter; a file that had no match and has changed may have one
     /// now, and has no row to show it.
     pub fn check_stale(&self) {
+        self.current_preview();
+    }
+
+    fn current_preview(&self) -> bool {
         let inner = &self.inner;
         let Some(search) = inner.search.get() else {
-            return;
+            return false;
         };
         {
             let results = inner.results.borrow();
             if !results.progress.done || results.files.is_empty() {
-                return;
+                return false;
             }
         }
         let Ok(answer) = inner
             .engine
             .run("search.stale", json!({ "search": search }))
         else {
-            return;
+            return false;
         };
         if !inner.results.borrow_mut().mark_stale(&answer) {
-            return;
+            return !inner.results.borrow().is_stale();
         }
         inner.stale.set_visible(inner.results.borrow().is_stale());
         // Every row is made again, fainter or not: the list would keep
@@ -745,6 +749,7 @@ impl SearchPanel {
             inner.selection.set_selected(selected);
         }
         inner.filling.set(false);
+        !inner.results.borrow().is_stale()
     }
 
     /// Shows the selected row's match in the editor.
@@ -823,9 +828,20 @@ impl SearchPanel {
     fn ask_replace(&self) {
         let inner = &self.inner;
         let query = inner.query.borrow().clone();
-        if query.pattern.is_empty() {
+        let Some(preview) = inner.search.get() else {
+            return;
+        };
+        if query.pattern.is_empty() || query != self.query_now() || !self.current_preview() {
             return;
         }
+        if inner.results.borrow().progress.truncated || inner.results.borrow().progress.cancelled {
+            self.tell(
+                "The preview is incomplete",
+                "Narrow the search to preview every replacement.",
+            );
+            return;
+        }
+        let excluded = inner.left_out.borrow().clone();
         let replacement = inner.replace.text().to_string();
         let (heading, body) = search::replace_question(
             &query.pattern,
@@ -844,13 +860,21 @@ impl SearchPanel {
                 return;
             }
             if let Some(inner) = weak.upgrade() {
-                Self { inner }.replace(&query, &replacement);
+                let panel = Self { inner };
+                if panel.inner.search.get() == Some(preview)
+                    && panel.query_now() == query
+                    && panel.inner.replace.text().as_str() == replacement.as_str()
+                    && *panel.inner.left_out.borrow() == excluded
+                    && panel.current_preview()
+                {
+                    panel.replace(&query, &replacement, preview);
+                }
             }
         });
         alert.present(Some(&inner.widget));
     }
 
-    fn replace(&self, query: &Query, replacement: &str) {
+    fn replace(&self, query: &Query, replacement: &str, preview: u64) {
         let inner = &self.inner;
         let folders = inner.folders.borrow().clone();
         let several = folders.len() > 1;
@@ -862,7 +886,8 @@ impl SearchPanel {
             } else {
                 inner.left_out.borrow().clone()
             };
-            let args = query.replace(*workspace, replacement, &left_out);
+            let mut args = query.replace(*workspace, replacement, &left_out);
+            args["search"] = json!(preview);
             match inner.engine.run("search.replace", args) {
                 Ok(answer) => {
                     undos.extend(answer.get("undo").and_then(Value::as_u64));

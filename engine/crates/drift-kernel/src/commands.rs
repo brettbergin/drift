@@ -352,6 +352,17 @@ fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     // What it holds is only the file's first lines: written out, they
     // would take the place of the whole file.
     still_loading(document, "saved")?;
+    // An explicit destination comes from Save As, whose panel confirms
+    // overwrites. Never let an ordinary Save silently make that choice.
+    if path.is_none()
+        && let Some(open) = &document.file
+        && file::disk_state(&open.path, &open.stamp) == file::DiskState::Changed
+    {
+        return Err(CommandError::new(
+            "disk_changed",
+            "The file changed on disk. Reload it or use Save As to choose what to overwrite.",
+        ));
+    }
     let before = document.path().map(Path::to_path_buf);
     let file = match (path, document.path()) {
         (Some(path), _) => PathBuf::from(path),

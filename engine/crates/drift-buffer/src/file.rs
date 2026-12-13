@@ -11,7 +11,7 @@
 //!   temporary file beside the target, which then replaces it in one
 //!   rename.
 //! - **A file changed by something else is noticed**, by comparing its
-//!   size and modification time with a [`FileStamp`] taken when drift last
+//!   identity, size and modification time with a [`FileStamp`] taken when drift last
 //!   read or wrote it.
 //!
 //! Inside drift, text always uses `\n`. A file that uses CR LF throughout
@@ -20,7 +20,7 @@
 
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -75,9 +75,11 @@ pub struct Decoded {
     pub is_binary: bool,
 }
 
-/// A file's size and modification time at one moment.
+/// A file's identity, size and modification time at one moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileStamp {
+    device: u64,
+    inode: u64,
     len: u64,
     modified: Option<SystemTime>,
 }
@@ -85,6 +87,8 @@ pub struct FileStamp {
 impl FileStamp {
     fn of(metadata: &Metadata) -> Self {
         Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
             len: metadata.len(),
             modified: metadata.modified().ok(),
         }
@@ -94,7 +98,7 @@ impl FileStamp {
 /// What has happened to a file since a [`FileStamp`] was taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiskState {
-    /// Same size and modification time.
+    /// Same identity, size and modification time.
     Unchanged,
     /// Something wrote to it.
     Changed,
@@ -514,60 +518,75 @@ pub fn save(path: &Path, text: &Rope, format: FileFormat) -> io::Result<Saved> {
     };
     // Save through a symbolic link to the file it names, keeping the link.
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    replace_file(&target, &bytes)?;
+    let existing = match fs::metadata(&target) {
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    match replace_file(&target, &bytes, existing.as_ref()) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied && existing.is_some() => {
+            // A file we may write in a directory we may not: write in place.
+            fs::write(&target, &bytes)?;
+        }
+        result => result?,
+    }
     Ok(Saved {
         format,
         stamp: FileStamp::of(&fs::metadata(&target)?),
     })
 }
 
-/// Puts `bytes` at `target` by writing a temporary file beside it and
-/// renaming that over it. An existing file keeps its permissions.
-fn replace_file(target: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Atomically updates an existing file at its resolved path.
+///
+/// # Errors
+/// If the target is absent or cannot be replaced.
+pub fn replace_existing(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace_file(target, bytes, Some(&fs::metadata(target)?))
+}
+
+/// Write beside the target and rename. Only clean up a name we created.
+fn replace_file(target: &Path, bytes: &[u8], existing: Option<&Metadata>) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let name = target
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file path"))?;
-    let directory = target
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let existing = fs::metadata(target).ok();
-    if existing.as_ref().is_some_and(Metadata::is_dir) {
+    if target.file_name().is_none() || existing.is_some_and(Metadata::is_dir) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "is a directory",
+            "not a file path",
         ));
     }
-    let temporary = directory.join(format!(
-        ".{}.drift-{}-{}.tmp",
-        name.to_string_lossy(),
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let written = (|| {
-        let mut file = OpenOptions::new()
+    for _ in 0..128 {
+        let temporary = target.with_file_name(format!(
+            ".drift-{}-{}.tmp",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        if temporary == target {
+            continue;
+        }
+        let mut file = match OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&temporary)?;
-        file.write_all(bytes)?;
-        if let Some(existing) = &existing {
-            file.set_permissions(existing.permissions())?;
+            .open(&temporary)
+        {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            result => result?,
+        };
+        let written = (|| {
+            file.write_all(bytes)?;
+            if let Some(metadata) = existing {
+                file.set_permissions(metadata.permissions())?;
+            }
+            file.sync_all()?;
+            fs::rename(&temporary, target)
+        })();
+        if written.is_err() {
+            let _ = fs::remove_file(&temporary);
         }
-        // On disk before it takes the old file's place.
-        file.sync_all()?;
-        fs::rename(&temporary, target)
-    })();
-    let Err(error) = written else {
-        return Ok(());
-    };
-    let _ = fs::remove_file(&temporary);
-    if error.kind() == io::ErrorKind::PermissionDenied && existing.is_some() {
-        // A file we may write in a directory we may not: write in place.
-        // Not atomic, but the alternative is not saving at all.
-        return fs::write(target, bytes);
+        return written;
     }
-    Err(error)
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free temporary name",
+    ))
 }
 
 /// What has happened to the file at `path` since `stamp` was taken.
