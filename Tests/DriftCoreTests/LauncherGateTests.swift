@@ -35,9 +35,9 @@ struct LauncherGateTests {
                 .appendingPathComponent("Scripts/drift")
         }
 
-        func launch(_ words: [String], input: String = "") throws -> (status: Int32, said: String) {
+        func launch(_ words: [String], input: String = "", via launcher: URL = StandIn.launcher) throws -> (status: Int32, said: String) {
             let process = Process()
-            process.executableURL = Self.launcher
+            process.executableURL = launcher
             process.arguments = words
             process.environment = ["DRIFT_APP": app.path, "PATH": "/usr/bin:/bin"]
             process.currentDirectoryURL = folder
@@ -91,9 +91,26 @@ struct LauncherGateTests {
     @Test("drift gate install names the launcher, by its whole path, as the program the hooks run")
     func installNamesTheLauncher() throws {
         let drift = try StandIn(status: 0)
-        let ran = try drift.launch(["gate", "install", "--if-missing", "allow"])
-        #expect(ran.status == 0)
-        #expect(ran.said == "<gate>\n<install>\n<--if-missing>\n<allow>\n<--program>\n<\(StandIn.launcher.path)>\n")
+        let alias = drift.folder.appendingPathComponent("Scripts alias")
+        try FileManager.default.createSymbolicLink(
+            at: alias, withDestinationURL: StandIn.launcher.deletingLastPathComponent()
+        )
+        for path in [StandIn.launcher, alias.appendingPathComponent("drift")] {
+            let ran = try drift.launch(["gate", "install", "--if-missing", "allow"], via: path)
+            #expect(ran.status == 0)
+            let prefix = "<gate>\n<install>\n<--if-missing>\n<allow>\n<--program>\n<"
+            try #require(ran.said.hasPrefix(prefix) && ran.said.hasSuffix(">\n"))
+            let program = String(ran.said.dropFirst(prefix.count).dropLast(2))
+            try #require(program.hasPrefix("/") && !program.contains("\n"))
+            let url = URL(fileURLWithPath: program)
+            #expect(url.lastPathComponent == StandIn.launcher.lastPathComponent)
+            func parent(_ file: URL) throws -> String {
+                let resolved = try #require(realpath(file.deletingLastPathComponent().path, nil))
+                defer { free(resolved) }
+                return String(cString: resolved)
+            }
+            #expect(try parent(url) == parent(StandIn.launcher))
+        }
         // One asked for is kept.
         let asked = try drift.launch(["gate", "install", "--program", "/opt/drift-check"])
         #expect(asked.said == "<gate>\n<install>\n<--program>\n</opt/drift-check>\n")
