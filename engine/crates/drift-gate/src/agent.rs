@@ -1,0 +1,226 @@
+//! The common read boundary for local agent integrations. Callers choose
+//! one file and the expected revision. Neither a command nor arbitrary
+//! engine arguments, a folder or a rules file can be supplied.
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::Write as _;
+use std::path::Path;
+
+use drift_flow::{Project, Requirement, policy};
+use serde_json::{Value, json};
+
+use crate::git::Repo;
+use crate::{drive, resources, seal, sha256};
+
+type Answer<T> = Result<T, &'static str>;
+const UNAVAILABLE: &str = "snapshot_unavailable";
+const LIMIT: &str = "limit_exceeded";
+
+fn canonical(name: &str) -> bool {
+    policy::valid_path(name)
+        && !name.chars().any(char::is_control)
+        && !name
+            .split('/')
+            .any(|part| part.eq_ignore_ascii_case(".git"))
+}
+
+// Read raw objects. A checkout could run a configured smudge filter,
+// resolve a link, or read a different version than the one requested.
+fn materialize(repo: &Repo, revision: &str, root: &Path) -> Answer<BTreeSet<String>> {
+    let git = repo.local_reader();
+    let listing = git
+        .run(repo.root(), &["ls-tree", "-rlz", revision])
+        .map_err(|_| UNAVAILABLE)?;
+    let listing = std::str::from_utf8(&listing).map_err(|_| UNAVAILABLE)?;
+    let mut files = BTreeSet::new();
+    let mut blobs = Vec::new();
+    let mut input = String::new();
+    let mut budget = 128 * 1024 * 1024_usize;
+    for entry in listing.split_terminator('\0') {
+        let (meta, file) = entry.split_once('\t').ok_or(UNAVAILABLE)?;
+        let mut fields = meta.split_ascii_whitespace();
+        if !matches!(fields.next(), Some("100644" | "100755"))
+            || fields.next() != Some("blob")
+            || !canonical(file)
+        {
+            return Err(UNAVAILABLE);
+        }
+        let id = fields.next().ok_or(UNAVAILABLE)?;
+        let size: usize = fields
+            .next()
+            .and_then(|s| s.parse().ok())
+            .ok_or(UNAVAILABLE)?;
+        budget = budget.checked_sub(size).ok_or(LIMIT)?;
+        if files.len() >= 50_000 {
+            return Err(LIMIT);
+        }
+        files.insert(file.to_owned());
+        blobs.push((file, id, size));
+        input.push_str(id);
+        input.push('\n');
+    }
+    let output = git
+        .feed(repo.root(), &["cat-file", "--batch"], input.as_bytes())
+        .map_err(|_| UNAVAILABLE)?;
+    let mut rest = output.as_slice();
+    for (file, id, size) in blobs {
+        rest = rest
+            .strip_prefix(format!("{id} blob {size}\n").as_bytes())
+            .ok_or(UNAVAILABLE)?;
+        let (bytes, next) = rest.split_at_checked(size).ok_or(UNAVAILABLE)?;
+        rest = next.strip_prefix(b"\n").ok_or(UNAVAILABLE)?;
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().ok_or(UNAVAILABLE)?).map_err(|_| UNAVAILABLE)?;
+        fs::File::create_new(path)
+            .and_then(|mut out| out.write_all(bytes))
+            .map_err(|_| UNAVAILABLE)?;
+    }
+    Ok(files)
+}
+
+fn rule_info(rule: &Requirement, files: &BTreeSet<String>) -> Value {
+    let mut places = rule.only_in.clone();
+    if let Some((defined, name)) = &rule.secure {
+        places.push(format!("{}::{name}", defined.file));
+    }
+    let examples: Vec<_> = places
+        .iter()
+        .filter_map(|place| {
+            let file = place.split("::").next()?;
+            if !canonical(file) || file.contains(['*', '?', '[']) {
+                return None;
+            }
+            Some(json!({"path": file, "available": files.contains(file)}))
+        })
+        .collect();
+    json!({
+        "name":rule.name, "scope":rule.scope, "capability":rule.capability,
+        "from":rule.from,"to":rule.to,"through":rule.through,"by":rule.by,
+        "calls":rule.calls,"only_in":rule.only_in,"no_unrecorded":rule.no_unrecorded,
+        "secure":rule.secure.as_ref().map(|(d,s)|json!({"path":d.file,"line":d.line,"symbol":s})),
+        "examples":examples
+    })
+}
+
+// Expose only fixed, described read operations. Do not forward the
+// engine's full results, which include source lines and custom messages.
+fn sources() -> Answer<Vec<Value>> {
+    let mut engine = drift_kernel::Engine::new();
+    ["flow.config", "arch.poll"]
+        .into_iter()
+        .map(|name| {
+            let description = engine
+                .run("commands.describe", json!({"command":name}))
+                .map_err(|_| UNAVAILABLE)?;
+            let command = &description["commands"][0];
+            if command["access"] != "read" {
+                return Err(UNAVAILABLE);
+            }
+            Ok(json!({"name":name,"title":command["title"],"access":"read"}))
+        })
+        .collect()
+}
+
+fn inspect_tree(
+    root: &Path,
+    files: &BTreeSet<String>,
+    revision: &str,
+    path: &str,
+) -> Answer<Value> {
+    if !files.contains(path) {
+        return Err("invalid_path");
+    }
+    let input = seal::Files::in_folder(root).map_err(|_| UNAVAILABLE)?;
+    let text = std::str::from_utf8(input.flow.as_deref().unwrap_or_default())
+        .map_err(|_| "invalid_policy")?;
+    let project = Project::parse(text).map_err(|_| "invalid_policy")?;
+    let (packs, _) = resources::of(&resources::Asked::default());
+    let digest = resources::packs_digest(&packs.packs).ok_or(UNAVAILABLE)?;
+    let mut identity = vec![digest];
+    for bytes in [
+        input.flow,
+        input.accepted,
+        input.owners,
+        input.seal,
+        input.lock,
+    ] {
+        identity.push(seal::hash(bytes.as_deref()));
+    }
+    let rules = project.requirements();
+    let effective: Vec<_> = rules
+        .iter()
+        .filter(|rule| policy::applies(rule, rules, path))
+        .map(|rule| rule_info(rule, files))
+        .collect();
+    let sources = sources()?;
+    let found =
+        drive::check_tree(&packs, root, false, false, true).map_err(|_| "analysis_unavailable")?;
+    let diagnostics: Vec<_> = found
+        .broken
+        .iter()
+        .filter(|b| b["file"] == path)
+        .map(|b| {
+            json!({"rule":b["requirement"],"line":b["at"]["line"].as_u64().unwrap_or(0)+1,
+               "column":b["at"]["column"].as_u64().unwrap_or(0)+1,
+               "confidence":b["evidence"]["confidence"]})
+        })
+        .collect();
+    let omitted = crate::output::LeftOut::read(&found.left_out, None);
+    let incomplete = found.truncated
+        || !found.problems.is_empty()
+        || omitted.files.iter().any(|(file, _)| file == path);
+    let response = json!({
+        "schema":1, "revision":revision, "policy":sha256::hex(identity.join("\n").as_bytes()),
+        "path":path,"sources":sources,"rules":effective,"diagnostics":diagnostics,
+        "analysis":if incomplete {"incomplete"} else {"complete"}
+    });
+    if response.to_string().len() > 64 * 1024 {
+        return Err(LIMIT);
+    }
+    Ok(response)
+}
+
+pub(crate) fn inspect(repo: &Repo, revision: &str, path: &str) -> Answer<Value> {
+    if !canonical(path) || path.starts_with(".drift/") {
+        return Err("invalid_path");
+    }
+    let current = || {
+        if repo.commit_of("HEAD").as_deref() == Ok(revision) {
+            Ok(())
+        } else {
+            Err("stale_revision")
+        }
+    };
+    current()?;
+    let tree = seal::Private::new().map_err(|_| UNAVAILABLE)?;
+    let files = materialize(repo, revision, tree.root())?;
+    let result = inspect_tree(tree.root(), &files, revision, path)?;
+    current()?;
+    Ok(result)
+}
+
+fn request(args: &[String]) -> Answer<Value> {
+    let [verb, key, a, other, b] = args else {
+        return Err("invalid_request");
+    };
+    let (revision, path) = match (verb.as_str(), key.as_str(), other.as_str()) {
+        ("inspect", "--revision", "--path") => (a, b),
+        ("inspect", "--path", "--revision") => (b, a),
+        _ => return Err("invalid_request"),
+    };
+    let repo = Repo::discover(Path::new(".")).ok_or("no_repository")?;
+    inspect(&repo, revision, path)
+}
+
+pub(crate) fn main(args: &[String]) -> i32 {
+    match request(args) {
+        Ok(value) => {
+            println!("{value}");
+            crate::EXIT_CLEAN
+        }
+        Err(code) => {
+            println!("{}", json!({"schema":1,"error":code}));
+            crate::EXIT_BAD
+        }
+    }
+}

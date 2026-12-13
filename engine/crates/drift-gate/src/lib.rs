@@ -27,6 +27,7 @@
 //!   does not look at who that is), as JSON, and as SARIF.
 
 pub mod accepted;
+mod agent;
 mod authority;
 mod baseline;
 pub mod breaks;
@@ -63,6 +64,7 @@ pub const EXIT_TRUNCATED: i32 = 3;
 #[must_use]
 pub fn main(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
+        Some("agent") => agent::main(&args[1..]),
         Some("check") => check::main(&args[1..]),
         Some("gate") => gate::main(&args[1..]),
         Some("capabilities") => capabilities::main(&args[1..]),

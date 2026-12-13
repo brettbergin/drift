@@ -84,6 +84,14 @@ impl Repo {
         self.repo.root()
     }
 
+    // No implicit fetches or replacement objects when reading a named tree.
+    pub(crate) fn local_reader(&self) -> Git {
+        self.git
+            .clone()
+            .with_env("GIT_NO_LAZY_FETCH", "1")
+            .with_env("GIT_NO_REPLACE_OBJECTS", "1")
+    }
+
     fn run(&self, args: &[&str]) -> Result<String, Error> {
         self.git
             .run(self.root(), args)
