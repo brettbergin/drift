@@ -7,6 +7,15 @@ import Testing
 /// row of a tree of several folders comes from.
 @Suite("Window folders")
 struct WindowFoldersTests {
+    @Test("Shared suffixes show the shortest unique parent")
+    func sharedSuffixes() {
+        let roots = ["/one/src/api", "/two/src/api", "/two/dev/api"]
+        for n in [2, 3] {
+            let labels = WindowFolders.labels(for: Array(roots.prefix(n)))
+            #expect(labels.map(\.text) == Array(["api - one/src", "api - two/src", "api - dev"].prefix(n)))
+        }
+    }
+
     // MARK: Names
 
     @Test("Each folder is called by its name, and the parent's name is added only where two names are the same")

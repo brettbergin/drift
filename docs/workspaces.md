@@ -42,8 +42,9 @@ window in front, as `code --add` does in VS Code.
 - The tree has one top row for each folder, in the order they were
   added, and they can be dragged to reorder. Each top row shows the
   folder's name, with its parent folder's name in grey when two names
-  are the same (`api - work`, `api - fork`). Each one opens and closes
-  like any other folder row, and its context menu adds Remove Folder
+  are the same (`api - work`, `api - fork`). If those still collide, drift
+  shows enough of each parent path to tell them apart. Each one opens
+  and closes like any other folder row, and its context menu adds Remove Folder
   from Window.
 - A window with one folder shows no top row, just as today, so nothing
   changes for single-folder windows.

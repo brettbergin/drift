@@ -42,9 +42,17 @@ public enum WindowFolders {
     /// The labels of the folders at `roots`, in their order.
     public static func labels(for roots: [String]) -> [Label] {
         let names = roots.map(name(of:))
+        let parents = roots.map { parent(of: $0).split(separator: "/") }
         return roots.indices.map { index in
-            let clashes = names.indices.contains { $0 != index && names[$0] == names[index] }
-            return Label(name: names[index], parent: clashes ? name(of: parent(of: roots[index])) : nil)
+            let peers = names.indices.filter { $0 != index && names[$0] == names[index] }
+            guard !peers.isEmpty else { return Label(name: names[index], parent: nil) }
+            let parts = parents[index]
+            var depth = 1
+            while depth <= parts.count && peers.contains(where: { parents[$0].suffix(depth) == parts.suffix(depth) }) {
+                depth += 1
+            }
+            let parent = depth > parts.count ? Self.parent(of: roots[index]) : parts.suffix(depth).joined(separator: "/")
+            return Label(name: names[index], parent: parent)
         }
     }
 
