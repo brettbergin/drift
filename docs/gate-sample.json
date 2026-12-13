@@ -1,0 +1,522 @@
+{
+  "checks": {
+    "flask ci": {
+      "cold_median_p95_ms": [
+        714,
+        992
+      ],
+      "errors": 0,
+      "false_blocks": 0,
+      "incomplete": 0,
+      "misses": 0,
+      "outcomes": {
+        "approved": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 27,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 6
+        },
+        "direct": {
+          "analysis": "complete",
+          "blocked_by": [
+            "one way to read configuration"
+          ],
+          "confirmed": 28,
+          "exit": 1,
+          "expected": "refuse",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 6
+        },
+        "installed": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 27,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 6
+        },
+        "legacy": {
+          "analysis": "complete",
+          "blocked_by": [
+            "one way to read configuration"
+          ],
+          "confirmed": 28,
+          "exit": 1,
+          "expected": "refuse",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 6
+        },
+        "refactor": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 27,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 6
+        },
+        "unknown": {
+          "analysis": "complete",
+          "blocked_by": [
+            "New packages are recorded"
+          ],
+          "confirmed": 28,
+          "exit": 1,
+          "expected": "refuse",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 7
+        },
+        "upstream": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 27,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 6
+        }
+      },
+      "skipped": 0,
+      "uncertain": 28,
+      "valid": 4,
+      "violations": 3,
+      "warm_median_p95_ms": [
+        478,
+        615
+      ]
+    },
+    "flask scan": {
+      "cold_median_p95_ms": [
+        291,
+        293
+      ],
+      "errors": 0,
+      "false_blocks": 1,
+      "incomplete": 1,
+      "misses": 0,
+      "outcomes": {
+        "adoption": {
+          "analysis": "incomplete",
+          "blocked_by": [
+            "New packages are recorded"
+          ],
+          "confirmed": 27,
+          "exit": 1,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 6
+        }
+      },
+      "skipped": 149,
+      "uncertain": 4,
+      "valid": 1,
+      "violations": 0,
+      "warm_median_p95_ms": [
+        215,
+        226
+      ]
+    },
+    "flask staged": {
+      "cold_median_p95_ms": [
+        668,
+        718
+      ],
+      "errors": 0,
+      "false_blocks": 0,
+      "incomplete": 0,
+      "misses": 0,
+      "outcomes": {
+        "approved": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 27,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 6
+        },
+        "direct": {
+          "analysis": "complete",
+          "blocked_by": [
+            "one way to read configuration"
+          ],
+          "confirmed": 28,
+          "exit": 1,
+          "expected": "refuse",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 6
+        },
+        "installed": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 27,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 6
+        },
+        "legacy": {
+          "analysis": "complete",
+          "blocked_by": [
+            "one way to read configuration"
+          ],
+          "confirmed": 28,
+          "exit": 1,
+          "expected": "refuse",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 6
+        },
+        "refactor": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 27,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 6
+        },
+        "unknown": {
+          "analysis": "complete",
+          "blocked_by": [
+            "New packages are recorded"
+          ],
+          "confirmed": 28,
+          "exit": 1,
+          "expected": "refuse",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 7
+        },
+        "upstream": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 27,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 4,
+          "unrecorded": 6
+        }
+      },
+      "skipped": 0,
+      "uncertain": 28,
+      "valid": 4,
+      "violations": 3,
+      "warm_median_p95_ms": [
+        431,
+        487
+      ]
+    },
+    "requests ci": {
+      "cold_median_p95_ms": [
+        694,
+        930
+      ],
+      "errors": 0,
+      "false_blocks": 0,
+      "incomplete": 0,
+      "misses": 0,
+      "outcomes": {
+        "approved": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 16,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 0
+        },
+        "direct": {
+          "analysis": "complete",
+          "blocked_by": [
+            "one way to read configuration"
+          ],
+          "confirmed": 17,
+          "exit": 1,
+          "expected": "refuse",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 0
+        },
+        "installed": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 16,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 0
+        },
+        "legacy": {
+          "analysis": "complete",
+          "blocked_by": [
+            "one way to read configuration"
+          ],
+          "confirmed": 17,
+          "exit": 1,
+          "expected": "refuse",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 0
+        },
+        "refactor": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 16,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 0
+        },
+        "unknown": {
+          "analysis": "complete",
+          "blocked_by": [
+            "New packages are recorded"
+          ],
+          "confirmed": 17,
+          "exit": 1,
+          "expected": "refuse",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 1
+        },
+        "upstream": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 16,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 0
+        }
+      },
+      "skipped": 0,
+      "uncertain": 21,
+      "valid": 4,
+      "violations": 3,
+      "warm_median_p95_ms": [
+        463,
+        640
+      ]
+    },
+    "requests scan": {
+      "cold_median_p95_ms": [
+        376,
+        392
+      ],
+      "errors": 0,
+      "false_blocks": 0,
+      "incomplete": 1,
+      "misses": 0,
+      "outcomes": {
+        "adoption": {
+          "analysis": "incomplete",
+          "blocked_by": [],
+          "confirmed": 16,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 0
+        }
+      },
+      "skipped": 61,
+      "uncertain": 3,
+      "valid": 1,
+      "violations": 0,
+      "warm_median_p95_ms": [
+        271,
+        273
+      ]
+    },
+    "requests staged": {
+      "cold_median_p95_ms": [
+        640,
+        853
+      ],
+      "errors": 0,
+      "false_blocks": 0,
+      "incomplete": 0,
+      "misses": 0,
+      "outcomes": {
+        "approved": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 16,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 0
+        },
+        "direct": {
+          "analysis": "complete",
+          "blocked_by": [
+            "one way to read configuration"
+          ],
+          "confirmed": 17,
+          "exit": 1,
+          "expected": "refuse",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 0
+        },
+        "installed": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 16,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 0
+        },
+        "legacy": {
+          "analysis": "complete",
+          "blocked_by": [
+            "one way to read configuration"
+          ],
+          "confirmed": 17,
+          "exit": 1,
+          "expected": "refuse",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 0
+        },
+        "refactor": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 16,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 0
+        },
+        "unknown": {
+          "analysis": "complete",
+          "blocked_by": [
+            "New packages are recorded"
+          ],
+          "confirmed": 17,
+          "exit": 1,
+          "expected": "refuse",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 1
+        },
+        "upstream": {
+          "analysis": "complete",
+          "blocked_by": [],
+          "confirmed": 16,
+          "exit": 0,
+          "expected": "valid",
+          "problems": 0,
+          "suspected": 0,
+          "truncated": false,
+          "unknown": 3,
+          "unrecorded": 0
+        }
+      },
+      "skipped": 0,
+      "uncertain": 21,
+      "valid": 4,
+      "violations": 3,
+      "warm_median_p95_ms": [
+        411,
+        571
+      ]
+    }
+  },
+  "repeats": 5,
+  "sizes": {
+    "flask": {
+      "bytes": 1787493,
+      "files": 236
+    },
+    "requests": {
+      "bytes": 5190837,
+      "files": 130
+    }
+  },
+  "version": "drift check 0.1.80"
+}

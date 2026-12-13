@@ -1,5 +1,8 @@
 # Capabilities, held to real code
 
+See the [0.1.80 labeled changes](gate-sample.md) for staged and CI
+results, latency and an anonymous reporting template.
+
 ## Ten applications, with the 0.1.68 rules (2026-12-12)
 
 No false block in any of ten applications, adopted the way a new
