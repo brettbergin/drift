@@ -20,7 +20,7 @@
 //!    nothing there.
 //! 3. No pack detects it, and it is text: no NUL in its first
 //!    [`SNIFFED`] bytes, as git tells text from a binary
-//!    ([`NotRead::Unknown`]). Java, PHP, Kotlin, C#, a `.vue`
+//!    ([`NotRead::Unknown`]). Java, Kotlin, C#, a `.vue`
 //!    component, a script with no extension and no `#!` line; and
 //!    also a `.txt`, a `.csv`, a template. drift has no table that
 //!    says which of those is a program, so it does not say: it is

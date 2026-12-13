@@ -99,3 +99,37 @@ fn cpp_namespaces_and_using_declarations() {
         ],
     );
 }
+
+#[test]
+fn php_import_aliases_namespaces_and_dynamic_method_calls() {
+    settings(
+        "php",
+        "<?php\nfunction read_config($key) { return getenv($key); }\n",
+        &[
+            (
+                "<?php\nnamespace App;\nfunction load($key) { return \\getenv($key); }\n",
+                "confirmed",
+            ),
+            (
+                "<?php\nnamespace App;\nuse function getenv as lookup;\nfunction load($key) { return lookup($key); }\n",
+                "confirmed",
+            ),
+            (
+                "<?php\nnamespace App;\nuse function Test\\getenv;\nfunction load($key) { return getenv($key); }\n",
+                "",
+            ),
+            (
+                "<?php\nnamespace App;\nuse function read_config as lookup;\nfunction load($key) { return lookup($key); }\n",
+                "",
+            ),
+            (
+                "<?php\nnamespace App;\nfunction getenv($key) { return $key; }\nfunction load($key) { return getenv($key); }\n",
+                "",
+            ),
+            (
+                "<?php\nfunction load($source, $key) { $method = 'getenv'; return $source->$method($key); }\n",
+                "unknown",
+            ),
+        ],
+    );
+}

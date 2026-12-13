@@ -14,7 +14,7 @@ See [the fixture contract](conformance.md) for limits and reproduction.
 | Kotlin | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
 | C# / .NET | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
 | Ruby | yes | yes | yes | yes | yes | yes | yes | yes |
-| PHP | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
+| PHP | yes | yes | yes | yes | yes | yes | yes | yes |
 | Swift | yes | yes | yes | yes | yes | yes | yes | yes |
 | C | yes | yes | yes | yes | yes | yes | yes | yes |
 | C++ | yes | yes | yes | yes | yes | yes | yes | yes |

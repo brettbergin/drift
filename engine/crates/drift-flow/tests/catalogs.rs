@@ -173,6 +173,7 @@ fn the_packs_own_catalogs_are_read_and_every_query_in_them_is_right() {
             "cpp",
             "go",
             "javascript",
+            "php",
             "python",
             "ruby",
             "rust",

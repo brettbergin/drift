@@ -1,0 +1,27 @@
+<?php
+^^^^^ keyword
+// Read a value once.
+^^^^^^^^^^^^^^^^^^^^^ comment
+function greeting($name) {
+^^^^^^^^ keyword
+         ^^^^^^^^ function
+                 ^ punctuation
+                  ^^^^^ variable
+                       ^ punctuation
+                         ^ punctuation
+    if ($name) { return 'hello'; }
+    ^^ keyword
+       ^ punctuation
+        ^^^^^ variable
+             ^ punctuation
+               ^ punctuation
+                 ^^^^^^ keyword
+                        ^^^^^^^ string
+                               ^ punctuation
+                                 ^ punctuation
+    return 42;
+    ^^^^^^ keyword
+           ^^ number
+             ^ punctuation
+}
+^ punctuation

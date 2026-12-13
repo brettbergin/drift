@@ -121,3 +121,14 @@ binding tests can be rerun together with the following command.
 ```sh
 cargo test --offline --manifest-path engine/Cargo.toml -p drift-gate --test conformance --test language_bindings
 ```
+
+## PHP
+
+The PHP pack checks getenv, including a leading namespace separator
+and a direct function import with an alias. A local function or an
+import from another namespace can have the same name. Calling a
+variable method bound to the string 'getenv' is uncertain. The
+secure write control follows a parameter with its dollar sign.
+These checks cover direct imports in one file and literal method
+names. They do not reconstruct an autoloader, expand group imports
+or resolve arbitrary names computed at runtime.
