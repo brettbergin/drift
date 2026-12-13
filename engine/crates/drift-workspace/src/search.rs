@@ -168,7 +168,14 @@ fn digest(bytes: &[u8]) -> u64 {
 /// it is gone. Never 0, which stands for a file not searched.
 fn stamp(root: &Path, path: &str, unsaved: &HashMap<String, String>) -> u64 {
     let mut hasher = DefaultHasher::new();
-    match unsaved.get(path) {
+    let target;
+    let key = if unsaved.is_empty() {
+        path
+    } else {
+        target = target_of(&root.join(path));
+        buffer_path(root, path, &target, unsaved)
+    };
+    match unsaved.get(key) {
         Some(text) => {
             hasher.write_u8(1);
             hasher.write(text.as_bytes());
@@ -225,7 +232,7 @@ pub(crate) struct Plan {
     unsaved: HashMap<String, String>,
     limit: usize,
     /// What a replace leaves as it is ([`Query::left_out`]).
-    left_out: HashMap<String, Option<Vec<(usize, usize)>>>,
+    left_out: HashMap<PathBuf, Option<Vec<(usize, usize)>>>,
 }
 
 /// Part of a word, for telling a whole word from a piece of one.
@@ -548,6 +555,19 @@ impl Plan {
             }
             Some(globs.build().map_err(|error| error.to_string())?)
         };
+        // Exclusions belong to the destination. Merge the positions
+        // from all spellings. A whole-file exclusion always wins.
+        let mut left_out: HashMap<PathBuf, Option<Vec<(usize, usize)>>> = HashMap::new();
+        for (path, places) in query.left_out {
+            let entry = left_out
+                .entry(target_of(&root.join(path)))
+                .or_insert_with(|| Some(Vec::new()));
+            match (entry.as_mut(), places) {
+                (Some(all), Some(more)) => all.extend(more),
+                (_, None) => *entry = None,
+                (None, Some(_)) => {}
+            }
+        }
         Ok(Self {
             pattern,
             replacement: query
@@ -555,7 +575,7 @@ impl Plan {
                 .map(|replacement| (replacement.into_bytes(), query.regex)),
             only,
             unsaved: query.unsaved,
-            left_out: query.left_out,
+            left_out,
             limit: if query.limit == 0 {
                 USUAL_LIMIT
             } else {
@@ -724,15 +744,22 @@ impl Plan {
     /// The matches in the file at `path`, from `root`. None if it has
     /// none, is not text, or cannot be read.
     /// With them, a digest of the text they were found in.
-    fn search(&self, root: &Path, path: &str, most: usize) -> Option<(FileHits, u64)> {
-        let text = self.read(&root.join(path), path)?;
+    fn search(&self, root: &Path, path: &str, most: usize) -> Option<(FileHits, Snapshot)> {
+        let target = target_of(&root.join(path));
+        let text = self.read(&target, buffer_path(root, path, &target, &self.unsaved))?;
         let hits = self.hits(&searchable(&text)?.0, most);
         (!hits.is_empty()).then(|| {
             let file = FileHits {
                 path: path.to_string(),
                 hits,
             };
-            (file, digest(&text))
+            (
+                file,
+                Snapshot {
+                    digest: digest(&text),
+                    target,
+                },
+            )
         })
     }
 }
@@ -781,6 +808,30 @@ fn encoded(bytes: Vec<u8>, format: Option<FileFormat>) -> Option<Vec<u8>> {
     file::encode(&text.as_str().into(), format)
 }
 
+/// Clean results retain their display path. The editor keys unsaved
+/// documents by their resolved names, including when only a link matches.
+fn buffer_path<'a>(
+    root: &Path,
+    path: &'a str,
+    target: &'a Path,
+    unsaved: &HashMap<String, String>,
+) -> &'a str {
+    if unsaved.is_empty() || unsaved.contains_key(path) {
+        return path;
+    }
+    target
+        .strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .unwrap_or(path)
+}
+
+#[derive(Clone)]
+pub(crate) struct Snapshot {
+    target: PathBuf,
+    digest: u64,
+}
+
 /// What the threads of a search share.
 struct Shared {
     criteria: Criteria,
@@ -798,14 +849,14 @@ struct Shared {
 struct State {
     /// What each finished handful found, until the handfuls before it
     /// have been handed out.
-    waiting: BTreeMap<usize, Vec<(FileHits, u64)>>,
+    waiting: BTreeMap<usize, Vec<(FileHits, Snapshot)>>,
     /// The next handful to hand out.
     due: usize,
     /// Everything handed out so far, in the order of the files.
     found: Vec<FileHits>,
-    /// A digest of the text each file in `found` was searched as, in
-    /// the same order.
-    digests: Vec<u64>,
+    /// Resolved destinations and bytes represented by the displayed rows.
+    snapshots: Vec<Snapshot>,
+    seen: HashSet<PathBuf>,
     /// A stamp of each file of the search, in the order of its files,
     /// as it was searched; 0 for one not searched. Made when the first
     /// handful is in.
@@ -864,7 +915,12 @@ impl Shared {
                     break;
                 };
                 state.due += 1;
-                for (mut file, digest) in files {
+                for (mut file, snapshot) in files {
+                    // Commit in listing order so thread order cannot choose
+                    // which name the user sees or count the same hit twice.
+                    if !state.seen.insert(snapshot.target.clone()) {
+                        continue;
+                    }
                     let room = self.plan.limit - state.matches;
                     if file.hits.len() > room {
                         file.hits.truncate(room);
@@ -873,7 +929,7 @@ impl Shared {
                     state.matches += file.hits.len();
                     if !file.hits.is_empty() {
                         state.found.push(file);
-                        state.digests.push(digest);
+                        state.snapshots.push(snapshot);
                     }
                     if state.truncated || state.matches >= self.plan.limit {
                         // No more is wanted, from this handful or any.
@@ -905,7 +961,7 @@ impl Search {
         only: Option<&[String]>,
         leave: &HashSet<String>,
     ) -> Result<Replaced, String> {
-        let (paths, digests) = {
+        let (paths, snapshots) = {
             let state = self.shared.state();
             if self.shared.criteria != query.criteria()
                 || state.working != 0
@@ -915,7 +971,7 @@ impl Search {
                 return Err("the search is incomplete or has changed; search again".into());
             }
             let paths: Vec<_> = state.found.iter().map(|file| file.path.clone()).collect();
-            (paths, state.digests.clone())
+            (paths, state.snapshots.clone())
         };
         replace(
             &self.shared.root,
@@ -923,7 +979,7 @@ impl Search {
             query,
             only,
             leave,
-            Some(&digests),
+            Some(&snapshots),
         )
     }
 
@@ -951,22 +1007,25 @@ impl Search {
     /// [`unmatched_changed`](Self::unmatched_changed).
     #[must_use]
     pub fn stale(&self, unsaved: &HashMap<String, String>) -> Vec<String> {
-        let (paths, digests): (Vec<String>, Vec<u64>) = {
+        let (paths, snapshots): (Vec<String>, Vec<Snapshot>) = {
             let state = self.shared.state();
             let paths = state.found.iter().map(|file| file.path.clone()).collect();
-            (paths, state.digests.clone())
+            (paths, state.snapshots.clone())
         };
         paths
             .into_iter()
-            .zip(digests)
+            .zip(snapshots)
             .filter(|(path, was)| {
-                let now = match unsaved.get(path) {
+                let target = target_of(&self.shared.root.join(path));
+                if target != was.target {
+                    return true;
+                }
+                let key = buffer_path(&self.shared.root, path, &target, unsaved);
+                let now = match unsaved.get(key) {
                     Some(text) => Some(digest(text.as_bytes())),
-                    None => fs::read(self.shared.root.join(path))
-                        .ok()
-                        .map(|bytes| digest(&bytes)),
+                    None => fs::read(&target).ok().map(|bytes| digest(&bytes)),
                 };
-                now != Some(*was)
+                now != Some(was.digest)
             })
             .map(|(path, _)| path)
             .collect()
@@ -1121,7 +1180,7 @@ pub(crate) fn replace(
     query: Query,
     only: Option<&[String]>,
     leave: &HashSet<String>,
-    preview: Option<&[u64]>,
+    preview: Option<&[Snapshot]>,
 ) -> Result<Replaced, String> {
     if query.replacement.is_none() {
         return Err("there is nothing to replace it with".to_string());
@@ -1139,12 +1198,6 @@ pub(crate) fn replace(
         if only.is_some_and(|only| !only.contains(path)) || !plan.wants(root, path) {
             continue;
         }
-        // Left out whole, or only where some of its matches are.
-        let left_out = match plan.left_out.get(path) {
-            Some(None) => continue,
-            Some(Some(places)) => places.as_slice(),
-            None => &[],
-        };
         let conflict = || {
             (
                 path.clone(),
@@ -1156,6 +1209,16 @@ pub(crate) fn replace(
                 done.failed.push(conflict());
             }
             continue;
+        };
+        if preview.is_some_and(|snapshots| snapshots[index].target != target) {
+            done.failed.push(conflict());
+            continue;
+        }
+        // Left out whole, or only where some of its matches are.
+        let left_out = match plan.left_out.get(&target) {
+            Some(None) => continue,
+            Some(Some(places)) => places.as_slice(),
+            None => &[],
         };
         if !seen.insert(target.clone()) {
             continue;
@@ -1170,7 +1233,7 @@ pub(crate) fn replace(
             }
             continue;
         };
-        if preview.is_some_and(|digests| digest(&before) != digests[index]) {
+        if preview.is_some_and(|snapshots| digest(&before) != snapshots[index].digest) {
             done.failed.push(conflict());
             continue;
         }

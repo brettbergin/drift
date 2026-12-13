@@ -700,3 +700,88 @@ fn utf16_matches_characters_only_and_keeps_the_byte_order() {
     assert_eq!(bytes("be"), b"\xfe\xffaabb");
     assert_eq!(bytes("le"), b"\xff\xfeaabb");
 }
+
+#[test]
+fn aliases_share_one_preview_and_one_set_of_exclusions_in_either_order() {
+    for (name, alias) in [("z", "a"), ("a", "z")] {
+        let tree = Tree::new(&[(name, "old old")]);
+        std::os::unix::fs::symlink(name, tree.path().join(alias)).unwrap();
+        let ws = tree.open();
+        ws.wait_indexed();
+        for spelling in [name, alias] {
+            let mut query = replacing("old", "new");
+            let preview = ws.search(query.clone()).unwrap();
+            preview.wait();
+            let shown = preview.poll(0);
+            assert_eq!((shown.matched_files, shown.matches), (1, 2));
+            assert_eq!(shown.files[0].path, "a");
+            query.left_out.insert(spelling.into(), None);
+            let done = preview
+                .replace_preview(query.clone(), None, &HashSet::new())
+                .unwrap();
+            assert!(done.files.is_empty());
+            assert_eq!(read(&tree, name), "old old");
+            query.left_out.insert(spelling.into(), Some(vec![(0, 0)]));
+            let done = preview
+                .replace_preview(query, None, &HashSet::new())
+                .unwrap();
+            assert_eq!(done.replacements, 1);
+            assert_eq!(read(&tree, name), "old new");
+            assert_eq!(ws.restore(&done.undo, &HashSet::new()).files, ["a"]);
+        }
+    }
+}
+
+#[test]
+fn direct_replace_combines_exclusions_for_all_names_of_one_file() {
+    let tree = Tree::new(&[("z", "old old")]);
+    std::os::unix::fs::symlink("z", tree.path().join("a")).unwrap();
+    let ws = tree.open();
+    ws.wait_indexed();
+    let mut q = replacing("old", "new");
+    q.left_out.insert("z".into(), None);
+    assert_eq!(
+        ws.replace(q.clone(), None, &HashSet::new())
+            .unwrap()
+            .replacements,
+        0
+    );
+    q.left_out.insert("a".into(), Some(vec![(0, 0)]));
+    q.left_out.insert("z".into(), Some(vec![(0, 4)]));
+    assert_eq!(
+        ws.replace(q, None, &HashSet::new()).unwrap().replacements,
+        0
+    );
+    assert_eq!(read(&tree, "z"), "old old");
+}
+
+#[test]
+fn alias_preview_uses_the_open_text_and_detects_same_bytes_at_another_target() {
+    let tree = Tree::new(&[("z", "old"), ("other", "old")]);
+    let link = tree.path().join("a");
+    std::os::unix::fs::symlink("z", &link).unwrap();
+    let ws = tree.open();
+    ws.wait_indexed();
+    let mut q = replacing("old", "new");
+    q.include = vec!["a".into()];
+    q.unsaved.insert("z".into(), "local".into());
+    let preview = ws.search(q.clone()).unwrap();
+    preview.wait();
+    assert_eq!(preview.poll(0).matches, 0);
+    q.unsaved.clear();
+    let preview = ws.search(q.clone()).unwrap();
+    preview.wait();
+    assert_eq!(preview.poll(0).matches, 1);
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("other", &link).unwrap();
+    assert_eq!(preview.stale(&Default::default()), ["a"]);
+    assert_eq!(
+        preview
+            .replace_preview(q, None, &HashSet::new())
+            .unwrap()
+            .failed
+            .len(),
+        1
+    );
+    assert_eq!(read(&tree, "other"), "old");
+}
