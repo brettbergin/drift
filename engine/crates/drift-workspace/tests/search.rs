@@ -469,3 +469,16 @@ fn an_unmatched_file_replaced_with_the_same_timestamp_can_now_match() {
     std::fs::rename(&b, &path).unwrap();
     assert_eq!(search.unmatched_changed(&HashMap::new()), ["a"]);
 }
+
+#[test]
+fn utf16_search_decodes_both_orders_before_testing_for_binary_data() {
+    let tree = Tree::new(&[("be", ""), ("le", "")]);
+    std::fs::write(tree.path().join("le"), b"\xff\xfeaabb").unwrap();
+    std::fs::write(tree.path().join("be"), b"\xfe\xff\0xaa").unwrap();
+    let ws = tree.open();
+    assert!(found(&ws, literal("aa")).is_empty());
+    assert_eq!(
+        places(&found(&ws, literal("慡"))),
+        vec!["be:1:1:1", "le:1:0:1"]
+    );
+}
