@@ -3872,7 +3872,7 @@ const ALL: &[Described] = &[
                 "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
             ),
         ],
-        result: "`{changed, written, failed, created, renamed, deleted}`: the open documents changed, the files written, the files that could not be, each with `why`, and the files made, renamed (`from`, `to`, and the `doc` that followed), and deleted. With `asked` (`message`, `detail`) and nothing done, when it would delete a file or put one over another and was not `confirmed`.",
+        result: "`{changed, written, failed, created, renamed, deleted}`: the open documents changed, the files written, the files that could not be, each with `why`, and the files made, renamed (`from`, `to`, and the `doc` that followed), and deleted. With `asked` (`message`, `detail`) and nothing done, when it would delete a file or put one over another and was not `confirmed`. A file made or moved over one that is open is read again into its document before what follows is written; that is refused, in `failed`, when the document has unsaved changes or what is moved is open too. A link that is moved takes no document with it.",
     },
     Described {
         name: "lsp.call_hierarchy",
