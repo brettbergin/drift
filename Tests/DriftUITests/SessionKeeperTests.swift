@@ -110,7 +110,7 @@ struct SessionKeeperTests {
         controller.editor.insertText(" two", replacementRange: noRange)
         try keeper.save([controller])
         #expect(store.readDraft(named: controller.draftName) == "one two")
-        for _ in 0..<4 { controller.editor.doCommand(by: Selector(("deleteBackward:"))) }
+        for _ in 0..<4 { controller.editor.doCommand(by: #selector(NSResponder.deleteBackward(_:))) }
         try keeper.save([controller])
         #expect(store.readDraft(named: controller.draftName) == "one")
         #expect(drafts(store) == [controller.draftName], "one file for the document, however often it is kept")
@@ -126,7 +126,7 @@ struct SessionKeeperTests {
         // Something else in the file would be written over by a rewrite.
         try store.writeDraft("a mark", named: controller.draftName)
 
-        controller.editor.doCommand(by: Selector(("moveUp:")))
+        controller.editor.doCommand(by: #selector(NSResponder.moveUp(_:)))
         try keeper.save([controller])
         #expect(store.readDraft(named: controller.draftName) == "a mark", "the caret moved; the text did not")
         #expect(store.load()?.windows.first?.caret.line == 0, "the session file was written all the same")

@@ -370,7 +370,7 @@ struct GitTests {
         #expect(try answered(git) { try git.dropStash(0, in: workspace, confirmed: true, then: $0) }.get() == .done)
         #expect(try fixture.git("stash", "list") == "")
         // Popped: back, and let go.
-        try answered(git) { try git.stash(message: nil, untracked: true, in: workspace, then: $0) }.get()
+        _ = try answered(git) { try git.stash(message: nil, untracked: true, in: workspace, then: $0) }.get()
         try answered(git) { try git.popStash(0, in: workspace, then: $0) }.get()
         #expect(try fixture.read("f.txt") != GitFixture.twenty)
         #expect(try fixture.git("stash", "list") == "")

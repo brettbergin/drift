@@ -123,7 +123,8 @@ struct GitFoldersWindowTests {
         }
         controller.showChanges(nil)
         let list = controller.changesPanel.list
-        list.changes.select(try #require(list.changes.rows.firstIndex { $0.repository == 1 }))
+        let beforeStage = try #require(list.changes.rows.firstIndex { $0.repository == 1 })
+        list.changes.select(beforeStage)
         controller.window?.makeFirstResponder(list)
         controller.stageSelection(nil)
         try settle(controller)
@@ -132,7 +133,8 @@ struct GitFoldersWindowTests {
         list.toggleSelected()
         try settle(controller)
         #expect(try b.short() == [" M a.txt"], "unstaged again")
-        list.changes.select(try #require(list.changes.rows.firstIndex { $0.repository == 1 }))
+        let beforeDiscard = try #require(list.changes.rows.firstIndex { $0.repository == 1 })
+        list.changes.select(beforeDiscard)
         a.agree = true
         list.discardSelected()
         try settle(controller)

@@ -26,7 +26,7 @@ enum TestWindows {
 
     /// Makes one window unseen, in a test run: for a window that can
     /// come on screen without being ordered in, as a panel's parent does.
-    static func keepOffScreen(_ window: NSWindow?) {
+    @MainActor static func keepOffScreen(_ window: NSWindow?) {
         guard isTestRun else { return }
         window?.drift_unseen()
     }

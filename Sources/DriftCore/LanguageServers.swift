@@ -977,7 +977,7 @@ public final class LanguageServers {
     /// Pumps on a timer for as long as there is a server to hear from.
     public func listen(every interval: TimeInterval = 0.05) {
         guard timer == nil, hasServers else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+        timer = EnginePoll.schedule(every: interval) { [weak self] in
             guard let self else { return }
             _ = try? pump()
             if !hasServers { stopListening() }
