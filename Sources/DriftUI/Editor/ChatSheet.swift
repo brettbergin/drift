@@ -90,8 +90,14 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private var direct = false
     private var pending: String?
     private var answer = ""
+    private var replyStart = 0
+    private var lastRender = TimeInterval.zero
+    private let heading = NSTextField(labelWithString: "Ask Drift")
+    let setup = NSButton(title: "Model settings", target: nil, action: nil)
+    private var settingsRows: [NSView] = []
+    private var composerHeight: NSLayoutConstraint?
     private var payload = ""
-    private let placeholder = ComposerHint(labelWithString: "Message Drift…")
+    let placeholder: NSTextField = ComposerHint(labelWithString: "Message Drift…")
     private var lastReply = ""
     private var lastQuestion = ""
     private let inspect = NSButton(title: "Details", target: nil, action: nil)
@@ -103,7 +109,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private let retry = NSButton(title: "Retry", target: nil, action: nil)
     private let previewButton = NSButton(title: "Preview", target: nil, action: nil)
     private let copyReply = NSButton(title: "Copy reply", target: nil, action: nil)
-    private let welcome = NSTextField(wrappingLabelWithString: "What can I help with?\n\nAsk a coding question, explore an idea or add files to discuss your project.")
+    let welcome = NSTextField(wrappingLabelWithString: "What can I help with?\n\nAsk a coding question, explore an idea or add files to discuss your project.")
     let transcript: NSTextView = ChatTranscript()
     let status = NSTextField(labelWithString: "Choose a provider and load models. Plan works offline.")
     let root: String
@@ -168,33 +174,50 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             scroll.layer?.cornerRadius = 9
             return scroll
         }
-        let scroll = textArea(transcript, editable: false)
-        let composer = textArea(prompt, editable: true)
+        // NSScrollView tiles its own subviews. Keep hints in the fixed
+        // viewport as siblings of the scroll view, outside the document.
+        func withHint(_ scroll: NSScrollView, _ hint: NSTextField) -> NSView {
+            let container = NSView()
+            scroll.translatesAutoresizingMaskIntoConstraints = false
+            hint.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(scroll)
+            container.addSubview(hint)
+            NSLayoutConstraint.activate([
+                scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                scroll.topAnchor.constraint(equalTo: container.topAnchor),
+                scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+            ])
+            return container
+        }
+        let conversation = withHint(textArea(transcript, editable: false), welcome)
+        let composer = withHint(textArea(prompt, editable: true), placeholder)
         let inspector = textArea(details, editable: false)
         details.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         details.setAccessibilityLabel("Request details")
         inspector.isHidden = true
         inspector.heightAnchor.constraint(equalToConstant: 132).isActive = true
-        composer.heightAnchor.constraint(equalToConstant: 74).isActive = true
+        composerHeight = composer.heightAnchor.constraint(equalToConstant: 40)
+        composerHeight?.isActive = true
         prompt.setAccessibilityLabel("Message Drift. Return to send, Shift Return for a new line.")
         prompt.delegate = self
-        placeholder.translatesAutoresizingMaskIntoConstraints = false
+        placeholder.font = prompt.font
         placeholder.textColor = .placeholderTextColor
-        composer.addSubview(placeholder)
+        let inset = prompt.textContainerInset
+        let padding = prompt.textContainer?.lineFragmentPadding ?? 0
         NSLayoutConstraint.activate([
-            placeholder.leadingAnchor.constraint(equalTo: composer.leadingAnchor, constant: 12),
-            placeholder.topAnchor.constraint(equalTo: composer.topAnchor, constant: 9)
+            placeholder.leadingAnchor.constraint(equalTo: composer.leadingAnchor, constant: inset.width + padding),
+            placeholder.topAnchor.constraint(equalTo: composer.topAnchor, constant: inset.height)
         ])
         transcript.setAccessibilityLabel("Conversation")
-        welcome.translatesAutoresizingMaskIntoConstraints = false
+        welcome.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         welcome.textColor = .secondaryLabelColor
         welcome.alignment = .center
         welcome.font = .systemFont(ofSize: 13, weight: .medium)
-        scroll.addSubview(welcome)
         NSLayoutConstraint.activate([
-            welcome.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
-            welcome.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
-            welcome.widthAnchor.constraint(equalTo: scroll.widthAnchor, constant: -44)
+            welcome.centerYAnchor.constraint(equalTo: conversation.centerYAnchor),
+            welcome.leadingAnchor.constraint(equalTo: conversation.leadingAnchor, constant: 22),
+            welcome.trailingAnchor.constraint(equalTo: conversation.trailingAnchor, constant: -22)
         ])
         model.target = self
         model.action = #selector(changeModel)
@@ -202,13 +225,17 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         mode.action = #selector(modeChanged)
         source.target = self
         source.action = #selector(updateAction)
-        let heading = NSTextField(labelWithString: "Ask Drift")
+        setup.target = self
+        setup.action = #selector(toggleSetup)
+        setup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        setup.cell?.lineBreakMode = .byTruncatingMiddle
+        setup.setAccessibilityLabel("Show or hide chat settings")
         heading.font = .boldSystemFont(ofSize: 14)
         let dismiss = NSButton(title: "Hide", target: self, action: #selector(close))
         dismiss.toolTip = "Collapse chat"
         let reset = NSButton(title: "New Chat", target: self, action: #selector(clear))
         reset.toolTip = "Stop this request and clear the conversation and file selection"
-        let title = NSStackView(views: [heading, NSView(), reset, dismiss])
+        let title = NSStackView(views: [heading, setup, NSView(), reset, dismiss])
         let folder = NSTextField(labelWithString: URL(fileURLWithPath: root).lastPathComponent)
         folder.toolTip = root
         folder.lineBreakMode = .byTruncatingMiddle
@@ -276,11 +303,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
         selection.placeholderString = "Hunks or whole files, e.g. 1 3 F2"
         selection.setAccessibilityLabel("Hunks or file IDs to check")
-        let stack = NSStackView(views: [title, folder, row, server, scroll, paths, attached, choices, file, fileActions, inspector, status, composer, selection, controls])
+        let stack = NSStackView(views: [title, folder, row, server, conversation, paths, attached, choices, file, fileActions, inspector, status, composer, selection, controls])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        stack.spacing = 5
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.documentView = stack
         let clip = view.contentView
@@ -291,16 +318,32 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             stack.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
             stack.widthAnchor.constraint(equalTo: clip.widthAnchor),
             stack.heightAnchor.constraint(greaterThanOrEqualTo: clip.heightAnchor),
-            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 100),
+            conversation.heightAnchor.constraint(greaterThanOrEqualToConstant: 100),
             fit,
         ])
         for child in stack.arrangedSubviews {
             child.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
         }
         referenceButton.isEnabled = false
+        settingsRows = [folder, row, server]
+        showSetup(true)
         fileChoices = choices
         showFiles(!path.isEmpty)
         idle()
+    }
+
+    @objc private func toggleSetup() {
+        showSetup(heading.isHidden)
+    }
+
+    private func showSetup(_ visible: Bool) {
+        let expanded = visible || selectedModel == nil
+        heading.isHidden = !expanded
+        setup.isHidden = selectedModel == nil
+        let name = [mode.titleOfSelectedItem, provider.titleOfSelectedItem, selectedModel].compactMap { $0 }.joined(separator: " · ")
+        setup.title = expanded ? "Done" : "⌄  " + name
+        setup.toolTip = name + "\n" + root
+        for row in settingsRows { row.isHidden = !expanded }
     }
 
     private var fileChoices = NSStackView()
@@ -310,6 +353,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc private func updateAction() {
+        if let layout = prompt.layoutManager, let container = prompt.textContainer {
+            layout.ensureLayout(for: container)
+            let height = ceil(layout.usedRect(for: container).height) + 2 * prompt.textContainerInset.height
+            composerHeight?.constant = min(92, max(40, height))
+        }
         placeholder.isHidden = !prompt.string.isEmpty || !prompt.isEditable
         addCode.isHidden = mode.indexOfSelectedItem != 0 || handoff != nil
         addCode.isEnabled = exchange == nil
@@ -353,9 +401,9 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private func append(_ text: String, heading: Bool = false, user: Bool = false) {
         welcome.isHidden = true
         let style = NSMutableParagraphStyle()
-        style.lineSpacing = 3
+        style.lineSpacing = 1
         style.tailIndent = user ? -6 : 0
-        style.paragraphSpacingBefore = heading ? 10 : 2
+        style.paragraphSpacingBefore = heading ? 6 : 0
         style.alignment = user ? .right : .left
         var attributes: [NSAttributedString.Key: Any] = [
             .foregroundColor: heading ? NSColor.controlAccentColor : NSColor.textColor,
@@ -479,6 +527,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         model.addItems(withTitles: ids)
         if let previous, ids.contains(previous) { model.selectItem(withTitle: previous) }
         if previous != selectedModel { forget() }
+        if selectedModel == nil { showSetup(true) }
         model.isEnabled = !ids.isEmpty
         reload.title = ids.isEmpty ? "Load Models" : "Refresh"
     }
@@ -612,6 +661,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             handoff = value
             transcript.string = text
             mode.selectItem(withTitle: "Ask")
+            showSetup(false)
             prompt.string = "Review the approved plan."
             source.state = .off
             status.stringValue = "Plan approved locally. Preview again before sharing."
@@ -641,11 +691,19 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             idle()
         } else if let event = value["event"] as? [String: Any], let text = event["text"] as? String {
             answer += text
-            append(text)
+            // Reflow a bounded partial answer at most eight times a second.
+            // The original provider text stays intact for copy and history.
+            let now = ProcessInfo.processInfo.systemUptime
+            if pending != nil && now - lastRender >= 0.125 && answer.utf8.count <= 32768 {
+                renderReply()
+                lastRender = now
+            } else {
+                append(text)
+            }
         } else if value["event"] as? String == "done" {
             if let pending {
                 if plain { history.remember(user: pending, assistant: answer) }
-                (transcript as? ChatTranscript)?.styleCode(in: answer)
+                renderReply()
                 lastReply = answer
                 lastQuestion = pending
                 self.pending = nil
@@ -654,7 +712,9 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 prompt.string = ""
                 handoff = nil
             }
-            status.stringValue = history.turns.isEmpty ? "Ready for your next question." : "Included in your next Ask message • \(history.turns.count) recent turns"
+            let count = history.turns.count
+            status.stringValue = count == 0 ? "Ready for your next question."
+                : "Next Ask includes \(count) recent \(count == 1 ? "turn" : "turns")."
             idle()
         }
     }
@@ -683,14 +743,49 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         details.enclosingScrollView?.isHidden = true
         if mode.indexOfSelectedItem == 0 {
             pending = prompt.string
-            append(transcript.string.isEmpty ? "You\n" : "\n\nYou\n", heading: true, user: true)
+            append(transcript.string.isEmpty ? "You\n" : "\nYou\n", heading: true, user: true)
             let references = excerpts.map(\.label).joined(separator: ", ")
             append((references.isEmpty ? "" : references + "\n") + prompt.string + "\n", user: true)
             prompt.string = ""
             updateAction()
             append("Drift  ·  \(selectedModel ?? "")\n", heading: true)
+            replyStart = transcript.textStorage?.length ?? 0
+            lastRender = 0
         }
         exchange?.send()
+    }
+
+    private func renderReply() {
+        guard let storage = transcript.textStorage, replyStart <= storage.length else { return }
+        let styled = MarkdownPreview.styled(answer)
+        let reply = NSMutableAttributedString(attributedString: TipStyle.attributed(
+            styled, theme: .standard, size: 13, headingScale: 1.16
+        ))
+        // Use the native chat colors and keep provider links inert.
+        let whole = NSRange(location: 0, length: reply.length)
+        reply.removeAttribute(.link, range: whole)
+        reply.addAttribute(.foregroundColor, value: NSColor.textColor, range: whole)
+        for run in styled.runs {
+            switch run.style {
+            case .code, .block:
+                reply.addAttributes([.backgroundColor: NSColor.quaternaryLabelColor,
+                                     .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)],
+                                    range: NSRange(location: run.range.lowerBound, length: run.range.count))
+            default: break
+            }
+        }
+        // Preserve paragraph breaks for selection, with a smaller visual gap.
+        let text = reply.string as NSString
+        var search = whole
+        while search.length > 0 {
+            let gap = text.range(of: "\n\n", range: search)
+            guard gap.location != NSNotFound else { break }
+            reply.addAttribute(.font, value: NSFont.systemFont(ofSize: 6),
+                               range: NSRange(location: gap.location + 1, length: 1))
+            search = NSRange(location: NSMaxRange(gap), length: reply.length - NSMaxRange(gap))
+        }
+        storage.replaceCharacters(in: NSRange(location: replyStart, length: storage.length - replyStart), with: reply)
+        transcript.scrollToEndOfDocument(nil)
     }
 
     @objc func stop(_ sender: Any?) {
@@ -747,10 +842,12 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     @objc private func changeModel() {
         forget()
+        showSetup(false)
         status.stringValue = "Previous messages stay local. Review any attachments."
     }
 
     @objc private func modeChanged() {
+        showSetup(!heading.isHidden)
         if mode.indexOfSelectedItem != 0 { showFiles(true) }
         updateAction()
     }
@@ -827,27 +924,6 @@ private final class ChatTranscript: NSTextView {
                 .offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -8, dy: -4)
             NSColor.controlAccentColor.withAlphaComponent(0.16).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
-        }
-    }
-
-    func styleCode(in answer: String) {
-        guard let storage = textStorage else { return }
-        let length = answer.utf16.count
-        guard length <= storage.length else { return }
-        let start = storage.length - length
-        var fenced = false
-        storage.beginEditing()
-        defer { storage.endEditing() }
-        var index = start
-        for line in answer.components(separatedBy: "\n") {
-            let fence = line.trimmingCharacters(in: .whitespaces).hasPrefix("```")
-            if fenced || fence {
-                storage.addAttributes([.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
-                                       .backgroundColor: NSColor.quaternaryLabelColor],
-                                      range: NSRange(location: index, length: line.utf16.count))
-            }
-            if fence { fenced.toggle() }
-            index += line.utf16.count + 1
         }
     }
 }
