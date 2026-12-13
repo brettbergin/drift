@@ -368,3 +368,38 @@ fn languages() -> Vec<Language> {
         },
     ]
 }
+
+#[test]
+fn exported_aliases_obey_the_staged_freeze_for_all_three_script_packs() {
+    for ext in ["js", "ts", "tsx"] {
+        let repo = Repo::new();
+        let original = format!("src/settings.{ext}");
+        repo.write(&original, "export function setting(key) { return process.env[key]; }\nfunction old(key) { return process.env[key]; }\nexport { old as previous };\n");
+        repo.commit("settings");
+        let chosen = repo.check(&[
+            "gate",
+            "init",
+            "--capability",
+            &format!("config={original}::setting"),
+            "--freeze",
+            &format!("config={original}::old"),
+        ]);
+        assert_eq!(chosen.code, 0, "{chosen:?}");
+        repo.commit("freeze");
+        for (name, code) in [("setting", 0), ("previous", 1)] {
+            let render = if ext == "tsx" {
+                "<b>{lookup('MODE')}</b>"
+            } else {
+                "lookup('MODE')"
+            };
+            repo.write(&format!("src/app.{ext}"), &format!("import {{ {name} as lookup }} from './settings';\nexport function show() {{ return {render}; }}\n"));
+            repo.git(&["add", "-A"]);
+            let report = repo.check(&["check", "--staged", "--base", "HEAD", "--json"]);
+            assert_eq!(report.code, code, "{ext} {name} {report:?}");
+            if code == 1 {
+                assert_eq!(report.json()["counts"]["blocking"], 1);
+                assert!(report.out.contains("::setting"));
+            }
+        }
+    }
+}

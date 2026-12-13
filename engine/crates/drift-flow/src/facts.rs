@@ -348,6 +348,7 @@ pub struct Reader {
     /// their functions are their own.
     rust: bool,
     ruby: bool,
+    javascript: bool,
     python: bool,
     doors: Doors,
     builtins: Vec<String>,
@@ -646,6 +647,7 @@ impl Reader {
                 spaces,
                 rust: language.name() == "rust",
                 ruby: language.name() == "ruby",
+                javascript: matches!(language.name(), "javascript" | "typescript" | "tsx"),
                 python: language.name() == "python",
                 doors,
                 builtins: catalog.builtins.clone(),
@@ -1179,6 +1181,9 @@ impl Reader {
             layout
                 .spaces
                 .sort_by_key(|space| (space.bytes.start, Reverse(space.bytes.end)));
+        }
+        if self.javascript {
+            layout.exports = layout::exports(syntax, text);
         }
         if self.python {
             layout.local_targets = layout::python_bindings(syntax, text);

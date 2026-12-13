@@ -161,3 +161,90 @@ fn a_wrapper_in_ruby_is_sure_where_it_is_sent_to_nothing_or_to_its_own() {
         ]
     );
 }
+
+#[test]
+fn named_exports_and_import_aliases_work_in_js_ts_and_tsx() {
+    for ext in ["js", "ts", "tsx"] {
+        let source = format!("src/settings.{ext}");
+        let caller = format!("src/view.{ext}");
+        let lines = summed(&[
+            (
+                &source,
+                "function load(key) { return process.env[key]; }\nexport { load as read };\n",
+            ),
+            (
+                &caller,
+                "import { read as setting } from './settings';\nexport function show() { return setting('MODE'); }\nexport function local(process) { return process.env.MODE; }\n",
+            ),
+        ]);
+        assert_eq!(
+            lines,
+            [
+                format!("{source}::load env sure 0"),
+                format!("{caller}::show env sure 1 by import")
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_receiver_with_an_imported_methods_name_is_only_possible() {
+    let lines = summed(&[
+        (
+            "src/settings.ts",
+            "export function read(key: string) { return process.env[key]; }\n",
+        ),
+        (
+            "src/view.tsx",
+            "import { read as setting } from './settings';\nexport function Title() { return <h1>{setting('TITLE')}</h1>; }\nexport function Other(source: any) { return source.read('TITLE'); }\n",
+        ),
+    ]);
+    assert_eq!(
+        lines,
+        [
+            "src/settings.ts::read env sure 0",
+            "src/view.tsx::Title env sure 1 by import",
+            "src/view.tsx::Other env unsure 1 by name"
+        ]
+    );
+}
+
+#[test]
+fn a_reexport_does_not_authorize_an_unrelated_local_function() {
+    let lines = summed(&[
+        (
+            "src/settings.ts",
+            "function hidden(key) { return process.env[key]; }\nexport { hidden as read } from './other';\n",
+        ),
+        (
+            "src/other.ts",
+            "export function hidden(key) { return key; }\n",
+        ),
+        (
+            "src/view.ts",
+            "import { read } from './settings';\nexport function show() { return read('MODE'); }\n",
+        ),
+    ]);
+    assert_eq!(lines, ["src/settings.ts::hidden env sure 0"]);
+}
+
+#[test]
+fn conflicting_exports_never_prove_a_unique_binding() {
+    let lines = summed(&[
+        (
+            "src/settings.js",
+            "function first(key) { return process.env[key]; }\nfunction second(key) { return key; }\nexport { first as read, second as read };\n",
+        ),
+        (
+            "src/view.js",
+            "import { read } from './settings';\nfunction show() { return read('MODE'); }\n",
+        ),
+    ]);
+    assert_eq!(
+        lines,
+        [
+            "src/settings.js::first env sure 0",
+            "src/view.js::show env unsure 1 by import"
+        ]
+    );
+}

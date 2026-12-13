@@ -923,23 +923,34 @@ impl<'a> Map<'a> {
         if files.is_empty() {
             return Some(Vec::new());
         }
-        let meant: Vec<Node> = self
-            .named
-            .get(&(self.files[file].family.as_str(), called))?
-            .iter()
-            .copied()
-            .filter(|node| files.contains(&node.file))
-            .collect();
+        let mut meant = Vec::new();
+        let mut candidates = 0;
+        for &target in files {
+            let aliases = &self.files[target].facts.layout.exports;
+            let mut names = aliases
+                .iter()
+                .filter(|(public, _)| public == called)
+                .map(|(_, local)| local.as_str())
+                .peekable();
+            let direct = names.peek().is_none().then_some(called);
+            for local in names.chain(direct) {
+                let before = meant.len();
+                if let Some(nodes) = self.named.get(&(self.files[file].family.as_str(), local)) {
+                    meant.extend(nodes.iter().copied().filter(|node| node.file == target));
+                }
+                // An unresolved alternative export still makes the binding
+                // ambiguous. Ordinary package files need not each define it.
+                candidates += (meant.len() - before).max(usize::from(direct.is_none()));
+            }
+        }
         if meant.is_empty() {
             return None;
         }
-        if meant.len() > bounds.ambiguity {
+        if candidates > bounds.ambiguity {
             return Some(Vec::new());
         }
-        let resolved = Resolved::Import {
-            candidates: meant.len(),
-        };
-        let confidence = IMPORTED / meant.len() as f32;
+        let resolved = Resolved::Import { candidates };
+        let confidence = IMPORTED / candidates as f32;
         Some(
             meant
                 .into_iter()
