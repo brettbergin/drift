@@ -489,3 +489,38 @@ fn escapes_in_a_quoted_name_are_read_as_git_writes_them() {
     let files = FileDiff::parse(patch.as_bytes());
     assert_eq!(files[0].path, "caf\u{e9} \"x\"\t\\.txt");
 }
+
+/// `old.txt` committed and since staged as renamed to `new.txt`, with
+/// its line 10 changed too if `edited`.
+fn staged_rename(edited: bool) -> Fixture {
+    let fixture = Fixture::new();
+    fixture.write("old.txt", &twenty());
+    fixture.commit("first");
+    fixture.git(&["mv", "old.txt", "new.txt"]);
+    if edited {
+        fixture.write("new.txt", &with_line(&twenty(), 10, "line ten"));
+        fixture.git(&["add", "new.txt"]);
+    }
+    fixture
+}
+
+#[test]
+fn a_staged_rename_shows_where_it_came_from_and_no_lines_changed() {
+    let fixture = staged_rename(false);
+    let staged = fixture.repo().diff("new.txt", Side::Index).unwrap();
+    assert_eq!(staged.path, "new.txt");
+    assert_eq!(staged.from.as_deref(), Some("old.txt"));
+    assert!(staged.hunks.is_empty(), "{:?}", staged.hunks);
+}
+
+#[test]
+fn a_staged_rename_that_changed_shows_only_the_lines_that_changed() {
+    let fixture = staged_rename(true);
+    let staged = fixture.repo().diff("new.txt", Side::Index).unwrap();
+    assert_eq!(staged.path, "new.txt");
+    assert_eq!(staged.from.as_deref(), Some("old.txt"));
+    assert_eq!(staged.hunks.len(), 1, "{:?}", staged.hunks);
+    assert_eq!(kinds(&staged.hunks[0].lines), "   -+   ");
+    assert_eq!(staged.hunks[0].lines[3].text, "line 10");
+    assert_eq!(staged.hunks[0].lines[4].text, "line ten");
+}

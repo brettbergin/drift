@@ -2215,7 +2215,7 @@ Compare a Document with the Index: Has the engine keep what the index holds of a
 
 ### `git.unstage`
 
-Unstage: Takes files out of what is staged.
+Unstage: Takes files out of what is staged. A file staged as renamed is named by its new path, and its old one comes out with it.
 
 - Access: `git`
 - Changes: everything
