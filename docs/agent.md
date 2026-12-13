@@ -143,3 +143,56 @@ check-only guidance are read-only. An editor integrating the host API
 must call `permissions::execute` at the point of action. Ordinary manual
 editor commands and programs run outside Drift remain outside this
 boundary. The commit gate and CI are independent.
+
+## Edit hooks
+
+Run `drift-check agent hook` from the repository with a single JSON
+object on stdin. In the sample above a provider-neutral adapter can send
+
+```sh
+printf '{"schema":1,"event":"proposed","revision":"%s","path":"main.py","content":"print(2)\\n"}\n' "$(git rev-parse HEAD)" | drift-check agent hook
+```
+
+For a `completed` event omit content. Drift reads the file from disk and
+checks that it hasn't changed during analysis. A `cancelled` event stops
+before analysis. Requests are limited to 1 MiB. The response includes
+the decision and reason. Successful checks and gate refusals include
+the revision, relative path, findings and available repair references.
+Exit 0 allows, 1 blocks, 2 means unavailable, denied or unsupported,
+and 3 means cancelled. Only zero permits proceeding.
+
+Each event compares one tracked file on top of HEAD with that same
+commit. It uses the gate's baseline, acceptance and enforcement logic.
+It cannot simulate a multi-file transaction or see other unsaved edits.
+The adapter cannot stage, write, accept, or override a finding. Proposed
+edits need edit and check permission. Completed events need check
+permission. Unsupported input and missing approval stop the adapter.
+
+### Claude Code
+
+In a disposable checkout, merge these two entries into the existing
+hook arrays of `.claude/settings.local.json`. Keep the other entries
+intact. Use the absolute path to your installed checker. Review the
+configuration in Claude Code before enabling it.
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {"matcher":"Edit|Write","hooks":[{"type":"command","command":"/absolute/path/to/drift-check agent claude"}]}
+    ],
+    "PostToolUse": [
+      {"matcher":"Edit|Write","hooks":[{"type":"command","command":"/absolute/path/to/drift-check agent claude"}]}
+    ]
+  }
+}
+```
+
+The [Claude Code hook contract](https://code.claude.com/docs/en/hooks)
+uses exit 2 for a pre-tool refusal. Success emits no permission override.
+Post-tool feedback cannot undo an edit. This adapter accepts exact Edit
+replacements and Write on existing tracked text files, with an absolute
+path under the repository. It cannot intercept shell tools, new files,
+disabled hooks or edits outside that client. To remove it, delete only
+the two added entries and review the resulting hook list. Keep the
+independent Git hook and CI check enabled.
