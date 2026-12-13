@@ -143,3 +143,42 @@ fn a_file_outside_what_a_crate_is_made_of_is_told_by_name_as_before() {
         ]
     );
 }
+
+#[test]
+fn configuration_paths_and_use_aliases_do_not_prove_trait_dispatch() {
+    let files = folder(&[
+        (
+            "Cargo.toml",
+            "[package]\nname=\"shop\"\nversion=\"1.0.0\"\n",
+        ),
+        (
+            "src/settings.rs",
+            "pub fn read(k: &str) -> String { std::env::var(k).unwrap_or_default() }\npub fn default_name(k: &str) -> String { k.to_string() }\n",
+        ),
+        (
+            "src/lib.rs",
+            "mod settings;\nuse crate::settings::{read as get, default_name as name};\nfn direct() -> String { crate::settings::read(\"KEY\") }\nfn alias() -> String { get(\"KEY\") }\nfn allowed() -> String { name(\"KEY\") }\ntrait Reader { fn read(&self, key: &str) -> String; }\nfn from_trait(r: &dyn Reader) -> String { r.read(\"KEY\") }\n",
+        ),
+    ]);
+    let effects = summed(&files);
+    for name in ["direct", "alias"] {
+        assert!(
+            effects.contains(&format!("src/lib.rs::{name} env sure 1 by import")),
+            "{effects:?}"
+        );
+    }
+    assert!(
+        !effects.iter().any(|s| s.contains("::allowed ")),
+        "{effects:?}"
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|s| s.starts_with("src/lib.rs::from_trait env unsure ")),
+        "{effects:?}"
+    );
+    assert!(
+        !effects.iter().any(|s| s.contains("::from_trait env sure ")),
+        "{effects:?}"
+    );
+}

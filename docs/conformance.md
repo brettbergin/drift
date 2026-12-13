@@ -79,3 +79,10 @@ parent package with a similar path and a harmless helper is the
 control. When a parameter hides the import, matching the receiver's
 method by name provides only uncertain evidence. The fixture does
 not infer concrete interface implementations or evaluate build tags.
+
+## Rust
+
+The Rust fixture identifies environment reads by a crate path and
+a use alias, with a separate alias for a harmless helper. A call
+through a trait object with a matching method name remains uncertain.
+This check does not specialize generics or expand macros.
