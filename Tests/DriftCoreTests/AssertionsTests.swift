@@ -1024,4 +1024,22 @@ struct AssertionsTests {
         #expect(held.byCapability && held.isChosen(seal))
         #expect(Assertions.chosen(family, requirements: [over]) == nil)
     }
+
+    @Test("A family whose standard is chosen leaves the list of what to choose: it is listed after, and not counted")
+    func aFamilyAlreadyStandardizedIsListedLast() throws {
+        let families = try Self.census().families
+        let at = try #require(families.firstIndex { $0.kind == "cipher" })
+        let seal = try #require(families[at].ways.first { $0.function == "seal" })
+        let none = Assertions.listed(families, requirements: [])
+        #expect(none.map(\.number) == Array(families.indices) && none.allSatisfy { $0.chosen == nil })
+        #expect(Assertions.toChoose(families, requirements: []) == families.count)
+        let one = FlowConfig.Requirement(name: "One way to encrypt", from: "", to: "", calls: "cipher", onlyIn: [seal.place])
+        let listed = Assertions.listed(families, requirements: [one])
+        // The rest keep their order and their numbers; the one chosen is last.
+        #expect(listed.map(\.number) == families.indices.filter { $0 != at } + [at])
+        #expect(listed.last?.chosen?.requirement == "One way to encrypt")
+        #expect(listed.dropLast().allSatisfy { $0.chosen == nil })
+        #expect(Assertions.toChoose(families, requirements: [one]) == families.count - 1)
+        #expect(Assertions.alreadyStandardized(1) == "Already standardized (1)")
+    }
 }

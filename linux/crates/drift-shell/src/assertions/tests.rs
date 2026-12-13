@@ -1680,6 +1680,57 @@ fn each_strip_has_a_summary() {
 }
 
 #[test]
+fn a_family_already_standardized_is_listed_last() {
+    let census = census();
+    let families = &census.families;
+    let at = families
+        .iter()
+        .position(|family| family.kind == "cipher")
+        .unwrap();
+    let seal = families[at]
+        .ways
+        .iter()
+        .find(|way| way.function.as_deref() == Some("seal"))
+        .unwrap();
+    let none = listed(families, &[]);
+    assert_eq!(
+        none.iter().map(|one| one.number).collect::<Vec<_>>(),
+        (0..families.len()).collect::<Vec<_>>()
+    );
+    assert!(none.iter().all(|one| one.chosen.is_none()));
+    assert_eq!(to_choose(families, &[]), families.len());
+    let one = Requirement {
+        name: "One way to encrypt".to_owned(),
+        calls: Some("cipher".to_owned()),
+        only_in: vec![seal.place.clone()],
+        ..Requirement::default()
+    };
+    let requirements = [one];
+    let listed = listed(families, &requirements);
+    // The rest keep their order and their numbers; the one chosen is last.
+    let mut numbers: Vec<usize> = (0..families.len()).filter(|number| *number != at).collect();
+    numbers.push(at);
+    assert_eq!(
+        listed.iter().map(|one| one.number).collect::<Vec<_>>(),
+        numbers
+    );
+    let last = listed.last().unwrap();
+    assert_eq!(
+        last.chosen
+            .as_ref()
+            .map(|chosen| chosen.requirement.as_str()),
+        Some("One way to encrypt")
+    );
+    assert!(
+        listed[..listed.len() - 1]
+            .iter()
+            .all(|one| one.chosen.is_none())
+    );
+    assert_eq!(to_choose(families, &requirements), families.len() - 1);
+    assert_eq!(already_standardized(1), "Already standardized (1)");
+}
+
+#[test]
 fn a_family_whose_way_is_chosen_does_not_offer_it_again() {
     let census = census();
     let family = census
