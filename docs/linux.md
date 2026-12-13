@@ -76,7 +76,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
 | L1 | **The editor, whole** | Multiple cursors, input methods (preedit), find and replace in a file, folding gutter, git change marks beside lines, long lines in slices, soft wrap with the row estimate, bracket marks, font size keys, every editor command in keys.md |
 | L2 | **Folder tree with icons** | Open a folder (argument or Open Folder...), `workspace.children` tree in a sidebar with the Material icons from `icons/`, open on click, file watching, git status colors in the tree, sidebar width remembered |
 | L3 | **Tabs and split panes** | Tab bar per pane, pane grid (split right/down, move, close, zoom), the same session restore as the Mac |
-| L4 | **Commands and keys** | Command palette, file finder (`workspace.find`), `keys.toml`, a menu per area in the header bar, jump list, breadcrumbs, outline |
+| L4 | **Commands and keys** | Command palette, file finder (`workspace.find`), `keys.toml`, a menu per area below the header bar, jump list, breadcrumbs, outline |
 | L5 | **Search** | Search across folders with the Mac's options, results panel, replace across files with undo |
 | L6 | **Git** | Changes panel (stage, unstage, discard, by hunk and line), commit, branches, stashes, worktrees, blame, history, function history, diff views, fetch/pull/push |
 | L7 | **Flow** | Find flows, where does this go, the flow graph, archaeology, architecture rules, review |
@@ -346,10 +346,10 @@ Each is usable on its own; screenshots go in the PR that lands it.
     several); a window on no folder looks through the git repository its
     file is in, or the file's folder. A file it opens is a tab of the
     window (L3).
-  - **The menus.** The header bar has a menu per area, as the Mac's
-    menu bar: File, Edit, Selection, View, Go, Project, Git, Flow and
-    Window, and the app's own (Settings, About, Quit) behind the
-    button at its end. They are made from the command table
+  - **The menus.** The menu bar below the header contains File, Edit,
+    Selection, View, Go, Project, Git, Flow and Window. The header
+    keeps the Chat toggle and the app menu (Settings, About, Quit)
+    within reach on smaller displays. They are made from the command table
     (`drift-shell::menus::main_menu`): each command that has an action
     in the window or the app, in its area's menu, grouped where the
     Mac has separators, so a command given an action shows by itself.
@@ -804,7 +804,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
   run as GIO subprocesses with a token of their own, are started again
   with the Mac's backoff, and are read again when the folder changes.
   A feature's commands and Show <panel> are in the Features menu of the
-  header bar, before Window, while features have added something (the
+  menu bar, before Window, while features have added something (the
   Mac's `FeaturesMenu`, `drift_shell::menus::features_menu`; an item
   runs `app.feature-run` or `win.feature-panel` with the id), and in
   the palette. A feature's command has the key keys.toml gives its id

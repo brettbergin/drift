@@ -1,4 +1,4 @@
-//! The menus: a menu per area in the header bar, made from the command
+//! The menus: a menu per area below the header bar, made from the command
 //! table as the Mac's menu bar is (`drift_shell::menus::main_menu`), and
 //! the editor's right-click menu (`drift_shell::menus::editor_menu`, the
 //! Mac's `EditorMenu`). Every item is a command's action, so GTK shows

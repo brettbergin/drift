@@ -186,7 +186,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The root of the folder in front when the window last looked:
     /// when another file's folder comes in front, what follows the
     /// folder in front follows it.
-    var frontRoot: String?
+    var frontRoot: String? {
+        didSet {
+            if oldValue != frontRoot { discardChat() }
+        }
+    }
+    let chatDock = NSView()
+    let chatHandle = SidebarHandleView()
+    var chat: ChatSheet?
+    var chatWidth: CGFloat = 380
+    private var chatWidthNow: NSLayoutConstraint?
     /// The folder's tree, down the left side while the window is on a
     /// folder and the sidebar has not been put away.
     public let sidebar = NSScrollView()
@@ -570,15 +579,21 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Shows the sidebar if there is a folder and it is wanted, and
     /// gives the panes the room if not.
-    private func layOutSidebar() {
-        let shows = hasSide && wantsSidebar
+    func layOutSidebar() {
+        // Give the editor room on small screens. Restore both preferred
+        // widths when the window grows or the chat is collapsed.
+        let available = window?.contentView?.bounds.width ?? 0
+        let right = chatDock.isHidden ? 0 : min(chatWidth, max(330, available - 220))
+        chatWidthNow?.constant = right
+        let room = right > 0 ? available - right - 210 : CGFloat.greatestFiniteMagnitude
+        let shows = hasSide && wantsSidebar && room >= 160
         sidebar.isHidden = !(shows && sideMode == .files)
         searchPanel.isHidden = !(shows && sideMode == .search)
         changesPanel.isHidden = !(shows && sideMode == .changes)
         flowPanel.isHidden = !(shows && sideMode == .flows)
         featurePanel.isHidden = !(shows && sideMode == .feature)
         // As much wider as the look draws what is in it bigger.
-        sidebarWidthNow?.constant = shows ? theme.scaled(width(of: sideMode)) : 0
+        sidebarWidthNow?.constant = shows ? min(room, theme.scaled(width(of: sideMode))) : 0
         sidebarHandle.isHidden = !shows
         sideSwitcher.isHidden = !shows
         updateSideSwitcher()
@@ -1025,6 +1040,23 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             sidebarHandle.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
             sidebarHandle.widthAnchor.constraint(equalToConstant: SidebarHandleView.width),
         ])
+        let chatWidthNow = chatDock.widthAnchor.constraint(equalToConstant: 0)
+        self.chatWidthNow = chatWidthNow
+        for view in [chatDock, chatHandle] {
+            view.isHidden = true
+            view.translatesAutoresizingMaskIntoConstraints = false
+            glass.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            chatWidthNow,
+            chatDock.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            chatDock.topAnchor.constraint(equalTo: sidebar.topAnchor),
+            chatDock.bottomAnchor.constraint(equalTo: findBar.bottomAnchor),
+            chatHandle.widthAnchor.constraint(equalToConstant: SidebarHandleView.width),
+            chatHandle.centerXAnchor.constraint(equalTo: chatDock.leadingAnchor),
+            chatHandle.topAnchor.constraint(equalTo: chatDock.topAnchor),
+            chatHandle.bottomAnchor.constraint(equalTo: chatDock.bottomAnchor),
+        ])
         let tabBarHeight = tabBar.heightAnchor.constraint(equalToConstant: 0)
         self.tabBarHeight = tabBarHeight
         let findBarHeight = findBar.heightAnchor.constraint(equalToConstant: 0)
@@ -1089,16 +1121,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             featurePanel.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             featurePanel.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
             tabBar.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            tabBar.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: chatDock.leadingAnchor),
             tabBarHeight,
             // Then the breadcrumbs, when there are any.
             grid.topAnchor.constraint(equalTo: breadcrumbBar.bottomAnchor),
             grid.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            grid.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            grid.trailingAnchor.constraint(equalTo: chatDock.leadingAnchor),
             // Under the panes, the find bar when it is wanted.
             grid.bottomAnchor.constraint(equalTo: findBar.topAnchor),
             findBar.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            findBar.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            findBar.trailingAnchor.constraint(equalTo: chatDock.leadingAnchor),
             findBarHeight,
             updateButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
             versionField.firstBaselineAnchor.constraint(equalTo: status.firstBaselineAnchor),
@@ -1119,6 +1151,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         TestWindows.keepOffScreen(window)
         window.delegate = self
         placeHeader()
+        header.chatButton.target = self
+        header.chatButton.action = #selector(showChat(_:))
+        var startWidth: CGFloat = 0
+        chatHandle.onBegin = { [weak self] in startWidth = self?.chatDock.frame.width ?? 0 }
+        chatHandle.onDrag = { [weak self] distance in
+            guard let self else { return }
+            chatWidth = min(720, max(330, (startWidth - distance).rounded()))
+            layOutSidebar()
+        }
         window.center()
         window.initialFirstResponder = editor
         adopt(editor)
@@ -2991,6 +3032,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     public func windowDidResize(_: Notification) {
+        if !chatDock.isHidden { layOutSidebar() }
         onStateChange?()
     }
 
@@ -3120,6 +3162,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     public func windowWillClose(_: Notification) {
+        discardChat()
         for entry in running.values { stop(entry) }
         running = [:]
         stopHearingServers()

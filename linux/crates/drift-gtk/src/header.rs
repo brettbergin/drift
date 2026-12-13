@@ -133,6 +133,9 @@ impl Header {
         let gate_dot = gtk::Label::new(Some("\u{25CF}"));
         gate_dot.add_css_class("drift-gate-dot");
         let gate_label = gtk::Label::new(None);
+        for label in [&branch_label, &folders_label, &gate_label] {
+            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        }
         let gate_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         gate_row.append(&gate_dot);
         gate_row.append(&gate_label);

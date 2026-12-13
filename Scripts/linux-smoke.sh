@@ -230,8 +230,8 @@ window=$(xdotool search --name " - drift" | head -1)
 [[ -n "$window" ]] || { echo "linux-smoke: no window on the folder" >&2; exit 1; }
 pause 0.8
 # Rows: src, Makefile, then only.txt, from the top of the tree under the
-# header bar.
-xdotool mousemove --window "$window" 90 100 click 1
+# header and menu bars.
+xdotool mousemove --window "$window" 90 127 click 1
 for _ in $(seq 25); do
     xdotool search --name "only.txt" >/dev/null 2>&1 && break
     pause 0.2
@@ -359,24 +359,39 @@ xdotool search --name "elsewhere.md" >/dev/null || {
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-folders.png" 2>/dev/null || true
 echo "linux-smoke: Duplicate copied a file, and a folder added with --add was searched; picture in $out/linux-smoke-folders.png"
 
-# Chat opens offline, without access to a key or an external provider.
+# The dock keeps an offline draft while hidden. Copy it back into
+# the disposable document to prove focus returns to the editor.
+editor_window=$(xdotool getwindowfocus)
+editor_width=$(xdotool getwindowgeometry --shell "$editor_window" | sed -n 's/^WIDTH=//p')
 xdotool key --delay 60 ctrl+alt+shift+a
-for _ in $(seq 25); do
-    xdotool search --onlyvisible --name '^Ask Drift$' >/dev/null 2>&1 && break
-    pause 0.2
-done
-xdotool search --onlyvisible --name '^Ask Drift$' >/dev/null || {
-    echo "linux-smoke: Ask Drift did not open" >&2
-    exit 1
-}
-import -window root -crop 1100x760+0+0 "$out/linux-smoke-chat.png" 2>/dev/null || true
-xdotool key --delay 60 Escape
-pause 0.4
-if xdotool search --onlyvisible --name '^Ask Drift$' >/dev/null 2>&1; then
-    echo "linux-smoke: Escape did not dismiss Ask Drift" >&2
+pause 0.6
+if [[ $(xdotool getwindowfocus) != "$editor_window" ]] || xdotool search --onlyvisible --name '^Ask Drift$' >/dev/null; then
+    echo "linux-smoke: Ask Drift left the editor window" >&2
     exit 1
 fi
-echo "linux-smoke: Ask Drift opened and closed offline"
+chat_width=$(xdotool getwindowgeometry --shell "$editor_window" | sed -n 's/^WIDTH=//p')
+if (( chat_width > 1280 || chat_width != editor_width )); then
+    echo "linux-smoke: chat changed the window width or is off screen ($editor_width to $chat_width)" >&2
+    exit 1
+fi
+xdotool type --delay 40 'sidebar draft'
+import -window "$editor_window" "$out/linux-smoke-chat.png" 2>/dev/null || true
+xdotool key --delay 60 ctrl+alt+shift+a
+pause 0.3
+xdotool key --delay 60 ctrl+alt+shift+a
+pause 0.3
+xdotool key --delay 60 ctrl+a ctrl+c Escape
+pause 0.4
+xdotool key --delay 60 ctrl+a ctrl+v ctrl+s
+for _ in $(seq 25); do
+    [[ $(cat "$second/elsewhere.md") == "sidebar draft" ]] && break
+    pause 0.2
+done
+[[ $(cat "$second/elsewhere.md") == "sidebar draft" ]] || {
+    echo "linux-smoke: chat lost the draft or did not return focus to the editor" >&2
+    exit 1
+}
+echo "linux-smoke: Ask Drift kept the draft and returned focus to the same editor"
 
 # The window's two folders, and how wide its side was, are kept with the
 # session: Ctrl+Q, then drift started with nothing named puts the window

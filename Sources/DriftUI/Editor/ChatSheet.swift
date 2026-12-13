@@ -3,24 +3,62 @@ import DriftCore
 
 extension EditorWindowController {
     @objc public func showChat(_ sender: Any?) {
-        guard let parent = window, let root = workspace?.root else {
+        if !chatDock.isHidden {
+            collapseChat()
+            return
+        }
+        guard let root = workspace?.root else {
             say("Open a Git repository before asking a question.")
             return
         }
-        let current = currentTab.path ?? ""
-        let relative = current.hasPrefix(root + "/") ? String(current.dropFirst(root.count + 1)) : ""
-        let sheet = ChatSheet(root: root, file: relative)
-        sheet.active = { [weak self] in self?.workspace?.root == root }
-        sheet.session = editorDocument.session
-        sheet.didApply = { [weak self] in self?.engineWasAskedFromOutside() }
-        parent.beginSheet(sheet.window) { _ in sheet.stop(nil) }
+        if chat?.root != root {
+            discardChat()
+            let current = currentTab.path ?? ""
+            let relative = current.hasPrefix(root + "/") ? String(current.dropFirst(root.count + 1)) : ""
+            let pane = ChatSheet(root: root, file: relative)
+            pane.active = { [weak self] in self?.workspace?.root == root }
+            pane.session = editorDocument.session
+            pane.didApply = { [weak self] in self?.engineWasAskedFromOutside() }
+            pane.onCollapse = { [weak self] in self?.collapseChat() }
+            chat = pane
+        }
+        guard let chat else { return }
+        chatDock.isHidden = false
+        chatHandle.isHidden = false
+        header.chatButton.contentTintColor = .controlAccentColor
+        layOutSidebar()
+        chatDock.addSubview(chat.view)
+        NSLayoutConstraint.activate([
+            chat.view.leadingAnchor.constraint(equalTo: chatDock.leadingAnchor),
+            chat.view.trailingAnchor.constraint(equalTo: chatDock.trailingAnchor),
+            chat.view.topAnchor.constraint(equalTo: chatDock.topAnchor),
+            chat.view.bottomAnchor.constraint(equalTo: chatDock.bottomAnchor),
+        ])
+        chat.focus()
+    }
+
+    private func collapseChat() {
+        guard !chatDock.isHidden else { return }
+        window?.makeFirstResponder(editor)
+        chat?.view.removeFromSuperview()
+        chatDock.isHidden = true
+        chatHandle.isHidden = true
+        header.chatButton.contentTintColor = nil
+        layOutSidebar()
+    }
+
+    func discardChat() {
+        guard let chat else { return }
+        collapseChat()
+        chat.clear()
+        self.chat = nil
     }
 }
 
 @MainActor
-final class ChatSheet: NSObject {
-    let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 680, height: 555),
-                         styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+final class ChatSheet: NSObject, NSTextFieldDelegate {
+    let view = NSScrollView()
+    var onCollapse: () -> Void = {}
     let provider = NSPopUpButton()
     let mode = NSPopUpButton()
     let model = NSTextField()
@@ -51,8 +89,12 @@ final class ChatSheet: NSObject {
         self.helper = helper
         self.root = root
         super.init()
-        window.title = "Ask Drift"
-        window.minSize = NSSize(width: 650, height: 430)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.hasVerticalScroller = true
+        view.autohidesScrollers = true
+        view.scrollerStyle = .overlay
+        view.backgroundColor = .windowBackgroundColor
+        view.setAccessibilityLabel("Ask Drift")
         provider.addItems(withTitles: ["GitHub Copilot", "Anthropic", "OpenAI", "Local"])
         provider.target = self
         provider.action = #selector(changeProvider)
@@ -77,47 +119,72 @@ final class ChatSheet: NSObject {
         scroll.hasVerticalScroller = true
         scroll.documentView = transcript
         scroll.borderType = .bezelBorder
-        let heading = NSTextField(labelWithString: root)
-        heading.lineBreakMode = .byTruncatingMiddle
-        heading.font = .boldSystemFont(ofSize: 13)
-        status.lineBreakMode = .byTruncatingTail
+        let heading = NSTextField(labelWithString: "Ask Drift")
+        heading.font = .boldSystemFont(ofSize: 14)
+        let dismiss = NSButton(title: "Hide", target: self, action: #selector(close))
+        dismiss.toolTip = "Collapse chat"
+        let reset = NSButton(title: "New Chat", target: self, action: #selector(clear))
+        reset.toolTip = "Stop this request and clear the conversation and file selection"
+        let title = NSStackView(views: [heading, NSView(), reset, dismiss])
+        let folder = NSTextField(labelWithString: root)
+        folder.toolTip = root
+        folder.lineBreakMode = .byTruncatingMiddle
+        folder.font = .systemFont(ofSize: 11)
+        folder.textColor = .secondaryLabelColor
+        status.lineBreakMode = .byWordWrapping
+        status.maximumNumberOfLines = 3
+        status.font = .systemFont(ofSize: 12)
         status.textColor = .secondaryLabelColor
+        for field in [folder, file, model, prompt, selection, status] {
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        }
+        for field in [file, model, prompt, selection, port] {
+            field.usesSingleLineMode = true
+            field.delegate = self
+        }
         port.setAccessibilityLabel("Local server port")
         port.toolTip = "127.0.0.1 only. LM Studio uses 1234 and Ollama uses 11434."
         port.widthAnchor.constraint(equalToConstant: 66).isActive = true
-        let row = NSStackView(views: [mode, provider, model, portLabel, port])
+        let row = NSStackView(views: [mode, provider, NSView()])
+        let server = NSStackView(views: [model, portLabel, port])
         port.isHidden = true
         portLabel.isHidden = true
-        let paths = NSStackView(views: [file, source])
-        let dismiss = NSButton(title: "Close", target: self, action: #selector(close))
-        dismiss.keyEquivalent = "\u{1b}"
+        let paths = NSStackView(views: [source, NSView(), referenceButton])
         sendButton.target = self
         sendButton.action = #selector(send)
         referenceButton.target = self
         referenceButton.action = #selector(showReference)
         let controls = NSStackView(views: [
-            dismiss, NSButton(title: "Clear", target: self, action: #selector(clear)),
-            referenceButton, NSView(), NSButton(title: "Stop", target: self, action: #selector(stop)),
-            NSButton(title: "Retry", target: self, action: #selector(preview)),
+            NSButton(title: "Stop", target: self, action: #selector(stop)),
+            NSButton(title: "Retry", target: self, action: #selector(preview)), NSView(),
             NSButton(title: "Preview", target: self, action: #selector(preview)), sendButton
         ])
+        controls.spacing = 4
+        for case let button as NSButton in controls.arrangedSubviews { button.controlSize = .small }
         selection.placeholderString = "Hunks or whole files, e.g. 1 3 F2"
         selection.setAccessibilityLabel("Hunks or file IDs to check")
-        let stack = NSStackView(views: [heading, row, paths, scroll, status, prompt, selection, controls])
+        let stack = NSStackView(views: [title, folder, row, server, file, paths, scroll, status, prompt, selection, controls])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        guard let content = window.contentView else { return }
-        content.addSubview(stack)
+        view.documentView = stack
+        let clip = view.contentView
+        let fit = stack.heightAnchor.constraint(equalTo: clip.heightAnchor)
+        fit.priority = .defaultLow
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -18)
+            stack.topAnchor.constraint(equalTo: clip.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            stack.widthAnchor.constraint(equalTo: clip.widthAnchor),
+            stack.heightAnchor.constraint(greaterThanOrEqualTo: clip.heightAnchor),
+            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 100),
+            fit,
         ])
-        for view in stack.arrangedSubviews { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
-        window.initialFirstResponder = prompt
+        for child in stack.arrangedSubviews {
+            child.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
+        }
         referenceButton.isEnabled = false
         idle()
     }
@@ -187,7 +254,9 @@ final class ChatSheet: NSObject {
             selection.stringValue = ""
             selection.isHidden = false
             selection.isEnabled = true
-            window.makeFirstResponder(selection)
+            if let focus = view.window?.firstResponder as? NSView, focus.isDescendant(of: view) {
+                view.window?.makeFirstResponder(selection)
+            }
             referenceButton.isEnabled = false
             sendButton.title = "Check"
             sendButton.isEnabled = true
@@ -301,8 +370,17 @@ final class ChatSheet: NSObject {
         append("\nSnapshot · \(location)\n\(reference)\n")
     }
 
-    @objc private func close() {
-        clear()
-        window.sheetParent?.endSheet(window)
+    func focus() {
+        if prompt.isEnabled { view.window?.makeFirstResponder(prompt) }
+        else if !selection.isHidden && selection.isEnabled { view.window?.makeFirstResponder(selection) }
+        else { view.window?.makeFirstResponder(transcript) }
     }
+
+    func control(_: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        onCollapse()
+        return true
+    }
+
+    @objc private func close() { onCollapse() }
 }
