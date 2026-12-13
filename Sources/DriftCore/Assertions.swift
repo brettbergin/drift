@@ -611,10 +611,65 @@ public enum Assertions {
             capability.map { "\(counts)\(dot)read as the capability \($0)" } ?? counts
         }
 
+        /// What it calls, the most called first; those called as often
+        /// keep the engine's order.
+        public var calleesByCalls: [Callee] {
+            callees.enumerated()
+                .sorted { ($0.element.calls, -$0.offset) > ($1.element.calls, -$1.offset) }
+                .map(\.element)
+        }
+
+        /// Its card's one line while shut: the counts, and the call it
+        /// makes most. "271 ways, 1679 uses  ·  mostly Digest::SHA256.hexdigest".
+        public var summary: String {
+            guard let most = calleesByCalls.first else { return counts }
+            return "\(counts)\(dot)\(callees.count == 1 ? "calls" : "mostly") \(most.said)"
+        }
+
+        /// "Read as the capability hashing", where it is read as one.
+        public var readAs: String? {
+            capability.map { "Read as the capability \($0)" }
+        }
+
         /// What it calls in all: "AES.new 2, Fernet 2".
         public var called: String {
             callees.map { "\($0.said) \($0.calls)" }.joined(separator: ", ")
         }
+    }
+
+    // MARK: A family in Standardize
+
+    /// How many of what a family calls are listed until all are asked
+    /// for.
+    public static let calleesAtFirst = 5
+
+    /// What a family calls, as its card lists it when open.
+    public struct CalleeRows: Equatable, Sendable {
+        /// The most called first.
+        public var rows: [Callee]
+        /// The button under them, where there are more than a few:
+        /// "Show All 34", or "Show Top 5" once all are shown.
+        public var toggle: String?
+    }
+
+    /// What `family` calls, the most called first and those called as
+    /// often in the engine's order: a few, or `all` of them.
+    public static func calleeRows(_ family: Family, all: Bool) -> CalleeRows {
+        let sorted = family.calleesByCalls
+        guard sorted.count > calleesAtFirst else { return CalleeRows(rows: sorted, toggle: nil) }
+        return all
+            ? CalleeRows(rows: sorted, toggle: "Show Top \(calleesAtFirst)")
+            : CalleeRows(rows: Array(sorted.prefix(calleesAtFirst)), toggle: "Show All \(sorted.count)")
+    }
+
+    /// The heading over what a family calls: "What it calls (34)".
+    public static func whatItCalls(_ family: Family) -> String {
+        "What it calls (\(family.callees.count))"
+    }
+
+    /// The heading over a family's ways: "Ways (271)".
+    public static func waysHeading(_ family: Family) -> String {
+        "Ways (\(family.ways.count))"
     }
 
     /// The way already chosen for a family: the assertion that holds its

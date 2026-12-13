@@ -1376,6 +1376,33 @@ impl Family {
         )
     }
 
+    /// Its row's one line while shut: the counts, and the call it
+    /// makes most. "271 ways, 1679 uses  ·  mostly Digest::SHA256.hexdigest".
+    #[must_use]
+    pub fn summary(&self) -> String {
+        match callees_by_calls(self).first() {
+            None => self.counts(),
+            Some(most) => format!(
+                "{}  \u{b7}  {} {}",
+                self.counts(),
+                if self.callees.len() == 1 {
+                    "calls"
+                } else {
+                    "mostly"
+                },
+                shown_or(&most.shown, &most.callee)
+            ),
+        }
+    }
+
+    /// "Read as the capability hashing", where it is read as one.
+    #[must_use]
+    pub fn read_as(&self) -> Option<String> {
+        self.capability
+            .as_ref()
+            .map(|capability| format!("Read as the capability {capability}"))
+    }
+
     /// What it calls in all: "AES.new 2, Fernet 2".
     #[must_use]
     pub fn called(&self) -> String {
@@ -1391,6 +1418,76 @@ impl Family {
             .collect::<Vec<_>>()
             .join(", ")
     }
+}
+
+/// How many of what a family calls are listed until all are asked
+/// for.
+pub const CALLEES_AT_FIRST: usize = 5;
+
+/// One thing a family calls, as its row lists it when open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalleeRow {
+    /// What is called, with what it is sent to where the engine says.
+    pub said: String,
+    pub calls: u64,
+}
+
+/// What a family calls, as its row lists it when open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalleeRows {
+    /// The most called first.
+    pub rows: Vec<CalleeRow>,
+    /// The button under them, where there are more than a few: "Show
+    /// All 34", or "Show Top 5" once all are shown.
+    pub toggle: Option<String>,
+}
+
+/// What `family` calls, the most called first; those called as often
+/// keep the engine's order.
+fn callees_by_calls(family: &Family) -> Vec<&Callee> {
+    let mut sorted: Vec<&Callee> = family.callees.iter().collect();
+    // Stable: equal counts stay as the engine gave them.
+    sorted.sort_by_key(|callee| std::cmp::Reverse(callee.calls));
+    sorted
+}
+
+/// What `family` calls, the most called first: a few, or `all` of
+/// them.
+#[must_use]
+pub fn callee_rows(family: &Family, all: bool) -> CalleeRows {
+    let sorted = callees_by_calls(family);
+    let count = sorted.len();
+    let several = count > CALLEES_AT_FIRST;
+    let shown = if all { count } else { CALLEES_AT_FIRST };
+    CalleeRows {
+        rows: sorted
+            .into_iter()
+            .take(shown)
+            .map(|callee| CalleeRow {
+                said: shown_or(&callee.shown, &callee.callee).to_owned(),
+                calls: callee.calls,
+            })
+            .collect(),
+        toggle: several.then(|| {
+            if all {
+                format!("Show Top {CALLEES_AT_FIRST}")
+            } else {
+                format!("Show All {count}")
+            }
+        }),
+    }
+}
+
+/// The heading over what a family calls: "What it calls (34)".
+#[must_use]
+pub fn what_it_calls(family: &Family) -> String {
+    format!("What it calls ({})", family.callees.len())
+}
+
+/// The heading over a family's ways: "Ways (271)".
+#[must_use]
+pub fn ways_heading(family: &Family) -> String {
+    format!("Ways ({})", family.ways.len())
 }
 
 /// What `flow.census_poll` says.

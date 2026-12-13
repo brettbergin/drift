@@ -1783,3 +1783,66 @@ fn a_family_whose_way_is_chosen_does_not_offer_it_again() {
     assert!(held.by_capability && held.is_chosen(seal));
     assert_eq!(chosen(family, &[over]), None);
 }
+
+#[test]
+fn a_family_shut_says_itself_in_a_line_and_open_lists_what_it_calls() {
+    let mut family: Family = serde_json::from_str(
+        r#"{"kind": "hash", "title": "Hashing", "calls": 26, "uses": 26, "capability": "hashing",
+            "callees": [{"callee": "a", "calls": 1},
+                        {"callee": "hexdigest", "shown": "Digest::SHA256.hexdigest", "calls": 9},
+                        {"callee": "c", "calls": 3}, {"callee": "d", "calls": 3},
+                        {"callee": "e", "calls": 2}, {"callee": "f", "calls": 1},
+                        {"callee": "g", "calls": 7}]}"#,
+    )
+    .unwrap();
+    // Shut: the counts and the call made most, on one line.
+    assert_eq!(
+        family.summary(),
+        "0 ways, 26 uses  \u{b7}  mostly Digest::SHA256.hexdigest"
+    );
+    assert_eq!(
+        family.read_as().as_deref(),
+        Some("Read as the capability hashing")
+    );
+    // Open: the most called first, those called as often in the
+    // engine's order.
+    let top = callee_rows(&family, false);
+    let said = |rows: &CalleeRows| -> Vec<(String, u64)> {
+        rows.rows
+            .iter()
+            .map(|row| (row.said.clone(), row.calls))
+            .collect()
+    };
+    assert_eq!(
+        said(&top),
+        [
+            ("Digest::SHA256.hexdigest".to_owned(), 9),
+            ("g".to_owned(), 7),
+            ("c".to_owned(), 3),
+            ("d".to_owned(), 3),
+            ("e".to_owned(), 2)
+        ]
+    );
+    assert_eq!(top.toggle.as_deref(), Some("Show All 7"));
+    let all = callee_rows(&family, true);
+    assert_eq!(all.rows.len(), 7);
+    assert_eq!(all.rows[5].said, "a");
+    assert_eq!(all.toggle.as_deref(), Some("Show Top 5"));
+    assert_eq!(what_it_calls(&family), "What it calls (7)");
+    assert_eq!(ways_heading(&family), "Ways (0)");
+
+    // One call is the whole of it; few are all shown, with nothing to
+    // ask for.
+    family.callees.truncate(2);
+    family.callees.remove(0);
+    family.capability = None;
+    assert_eq!(
+        family.summary(),
+        "0 ways, 26 uses  \u{b7}  calls Digest::SHA256.hexdigest"
+    );
+    assert_eq!(family.read_as(), None);
+    assert_eq!(callee_rows(&family, false).toggle, None);
+    family.callees.clear();
+    assert_eq!(family.summary(), "0 ways, 26 uses");
+    assert!(callee_rows(&family, false).rows.is_empty());
+}

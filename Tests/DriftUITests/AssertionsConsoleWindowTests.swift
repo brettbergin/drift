@@ -131,6 +131,19 @@ struct AssertionsConsoleWindowTests {
         try click(console, "census.take")
         try console.finishCensus()
         let family = try #require((0 ..< 20).first { (console.control("census.\($0)") as? NSButton)?.title.contains("(cipher)") == true })
+        // Shut until asked for: one line says it, and none of its ways is drawn.
+        let found = try #require(console.census?.families[family])
+        #expect((console.control("census.\(family)") as? NSButton)?.title.hasPrefix("\u{25B8}") == true)
+        #expect(text(console, "census.\(family).counts") == Assertions.soft(found.summary))
+        #expect(console.control("census.\(family).way.0") == nil && console.control("census.\(family).callee.0") == nil)
+        try click(console, "census.\(family)")
+        #expect((console.control("census.\(family)") as? NSButton)?.title.hasPrefix("\u{25BE}") == true)
+        // Open: what it calls, most called first with how often, then its ways.
+        let calls = Assertions.calleeRows(found, all: false)
+        #expect(text(console, "census.\(family).callees") == Assertions.whatItCalls(found))
+        #expect(text(console, "census.\(family).callee.0") == Assertions.soft(calls.rows[0].said))
+        #expect(text(console, "census.\(family).callee.0.calls") == "\(calls.rows[0].calls)")
+        #expect(text(console, "census.\(family).ways") == Assertions.waysHeading(found))
         let way = try #require((0 ..< 5).first { (console.control("census.\(family).way.\($0)") as? ClickLabel)?.stringValue == "seal" })
         #expect(text(console, "census.\(family).way.\(way).file") == Assertions.soft("app/crypto.py"))
         var asked: Assertions.Confirm?
@@ -321,6 +334,7 @@ struct AssertionsConsoleWindowTests {
         try click(console, "census.take")
         try console.finishCensus()
         let family = try #require((0 ..< 20).first { (console.control("census.\($0)") as? NSButton)?.title.contains("(cipher)") == true })
+        try click(console, "census.\(family)")
         let way = try #require((0 ..< 5).first { (console.control("census.\(family).way.\($0)") as? ClickLabel)?.stringValue == "seal" })
         console.confirmProposal = { _ in true }
         try click(console, "census.\(family).way.\(way).choose")
@@ -378,6 +392,40 @@ struct AssertionsConsoleWindowTests {
         view.subviews.reduce(view is NSButton ? 1 : 0) { $0 + buttons(in: $1) }
     }
 
+    @Test("What a family calls is listed five at first, most called first, and all of it on asking")
+    func whatAFamilyCallsIsListed() throws {
+        let names = ["md5", "sha1", "sha224", "sha256", "sha384", "sha512", "blake2b"]
+        var source = "import hashlib\n\n"
+        for (index, name) in names.enumerated() {
+            source += "\ndef digest\(index)(data):\n"
+            // The later the more often: the list is not the order written.
+            for _ in 0 ... index { source += "    hashlib.\(name)(data)\n" }
+            source += "    return data\n"
+        }
+        let (controller, _) = try window(["app/digests.py": source])
+        let console = try console(controller)
+        try click(console, "census.take")
+        try console.finishCensus()
+        let family = try #require(console.census?.families.firstIndex { $0.callees.count > Assertions.calleesAtFirst })
+        let found = try #require(console.census?.families[family])
+        try click(console, "census.\(family)")
+        let top = Assertions.calleeRows(found, all: false)
+        let all = Assertions.calleeRows(found, all: true)
+        #expect(top.rows.map(\.calls) == top.rows.map(\.calls).sorted(by: >))
+        for (index, row) in top.rows.enumerated() {
+            #expect(text(console, "census.\(family).callee.\(index)") == Assertions.soft(row.said))
+            #expect(text(console, "census.\(family).callee.\(index).calls") == "\(row.calls)")
+        }
+        #expect(console.control("census.\(family).callee.\(Assertions.calleesAtFirst)") == nil)
+        #expect((console.control("census.\(family).callees.more") as? NSButton)?.title == "Show All \(all.rows.count)")
+        try click(console, "census.\(family).callees.more")
+        #expect(text(console, "census.\(family).callee.\(all.rows.count - 1)") == Assertions.soft(all.rows[all.rows.count - 1].said))
+        #expect((console.control("census.\(family).callees.more") as? NSButton)?.title == "Show Top \(Assertions.calleesAtFirst)")
+        try click(console, "census.\(family).callees.more")
+        #expect(console.control("census.\(family).callee.\(Assertions.calleesAtFirst)") == nil)
+        #expect(kept.told == [])
+    }
+
     @Test("A scan of hundreds of ways is shown ten at a time, with more on asking, and drawn once")
     func aLargeCensus() throws {
         let (controller, _) = try many(240)
@@ -388,6 +436,7 @@ struct AssertionsConsoleWindowTests {
         #expect(text(console, "census.progress")?.hasPrefix("Counting the ways") == true)
         try console.finishCensus()
         let family = try #require((0 ..< 20).first { (console.control("census.\($0)") as? NSButton)?.title.contains("(cipher)") == true })
+        try click(console, "census.\(family)")
         // The most called first, ten of them, and what is left said.
         #expect(console.control("census.\(family).way.9") != nil)
         #expect(console.control("census.\(family).way.10") == nil)
@@ -415,6 +464,7 @@ struct AssertionsConsoleWindowTests {
         try click(console, "census.take")
         try console.finishCensus()
         let family = try #require((0 ..< 20).first { (console.control("census.\($0)") as? NSButton)?.title.contains("(cipher)") == true })
+        try click(console, "census.\(family)")
         var asked: Assertions.Confirm?
         console.confirmProposal = { confirm in
             asked = confirm
@@ -456,6 +506,7 @@ struct AssertionsConsoleWindowTests {
         try click(console, "census.take")
         try console.finishCensus()
         let family = try #require((0 ..< 20).first { (console.control("census.\($0)") as? NSButton)?.title.contains("(cipher)") == true })
+        try click(console, "census.\(family)")
         console.confirmProposal = { _ in true }
         try click(console, "census.\(family).way.0.choose")
         try settle(controller)

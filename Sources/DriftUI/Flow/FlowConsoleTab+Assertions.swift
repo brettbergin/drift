@@ -42,7 +42,7 @@ extension FlowConsoleTab {
                             return [said]
                         }
                     }
-                    let key: [AnyHashable] = [censusDrawn, folded.contains(one.family.kind), unfolded.contains(one.family.kind), waysAsked[one.family.kind] ?? 0, one.chosen]
+                    let key: [AnyHashable] = [censusDrawn, unfolded.contains(one.family.kind), calleesAll.contains(one.family.kind), waysAsked[one.family.kind] ?? 0, one.chosen]
                     views += part("census.\(one.number)", key: key) {
                         [card { familyViews(one.family, number: one.number, chosen: one.chosen) }]
                     }
@@ -810,24 +810,22 @@ extension FlowConsoleTab {
         let width = contentWidth - 200
         do {
             let key = "census.\(number)"
-            // One with its standard chosen is shut until asked for; the rest are open.
-            let open = chosen == nil ? !folded.contains(family.kind) : unfolded.contains(family.kind)
+            // Shut until asked for: a line says it, and what is under it waits.
+            let open = unfolded.contains(family.kind)
             let title = button("\(open ? "\u{25BE}" : "\u{25B8}") \(family.heading)", key) { [weak self] in
                 guard let self else { return }
-                if chosen != nil {
-                    if open { unfolded.remove(family.kind) } else { unfolded.insert(family.kind) }
-                } else if open {
-                    folded.insert(family.kind)
-                } else {
-                    folded.remove(family.kind)
-                }
+                if open { unfolded.remove(family.kind) } else { unfolded.insert(family.kind) }
                 rebuild(keepScroll: true)
             }
             title.isBordered = false
             title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-            let counts = smallWrapping(Assertions.soft("\(family.countsReadAs)\(Assertions.dot)calls \(family.called)"), width: contentWidth - 260)
+            title.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let counts = small(Assertions.soft(family.summary))
             register(counts, "\(key).counts")
-            views.append(row([title, counts]))
+            shrinks(counts)
+            let head = row([title, counts])
+            head.widthAnchor.constraint(lessThanOrEqualToConstant: contentWidth).isActive = true
+            views.append(head)
             guard open || chosen != nil else { return views }
             if let chosen {
                 let said = smallWrapping(Assertions.soft(chosen.said), width: width)
@@ -843,6 +841,12 @@ extension FlowConsoleTab {
                 guard open else { return views }
                 views.append(separator())
             }
+            if chosen == nil { views.append(separator()) }
+            views += calleeViews(family, key: key)
+            views.append(separator())
+            let ways = sectionHeading(Assertions.waysHeading(family))
+            register(ways, "\(key).ways")
+            views.append(ways)
             let paged = Assertions.paged(family.ways.count, asked: waysAsked[family.kind] ?? 0)
             for (index, way) in family.ways.prefix(paged.shown).enumerated() {
                 let go = ClickLabel(Assertions.soft(way.name), wraps: true, width: width - 60) { [weak self] in
@@ -877,6 +881,64 @@ extension FlowConsoleTab {
             if let more = paged.more {
                 views.append(self.more(more, "\(key).more") { [weak self] in self?.waysAsked[family.kind, default: 0] += 1 })
             }
+        }
+        return views
+    }
+
+    /// What heads a part of an open family: small, and not dim.
+    private func sectionHeading(_ text: String) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        return label
+    }
+
+    /// What an open family calls: a table of each call and how often,
+    /// the most called first, a few until all are asked for; and the
+    /// capability it is read as.
+    private func calleeViews(_ family: Assertions.Family, key: String) -> [NSView] {
+        var views: [NSView] = []
+        if let readAs = family.readAs {
+            let said = small(readAs)
+            register(said, "\(key).readAs")
+            views.append(said)
+        }
+        let calls = Assertions.calleeRows(family, all: calleesAll.contains(family.kind))
+        guard !calls.rows.isEmpty else { return views }
+        let heading = sectionHeading(Assertions.whatItCalls(family))
+        register(heading, "\(key).callees")
+        views.append(heading)
+        let digits = NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        let rows: [[NSView]] = calls.rows.enumerated().map { index, callee in
+            let name = NSTextField(labelWithString: Assertions.soft(callee.said))
+            name.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+            name.lineBreakMode = .byTruncatingMiddle
+            name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            name.toolTip = callee.said
+            register(name, "\(key).callee.\(index)")
+            let count = NSTextField(labelWithString: "\(callee.calls)")
+            count.font = digits
+            count.textColor = .secondaryLabelColor
+            count.setContentCompressionResistancePriority(.required, for: .horizontal)
+            register(count, "\(key).callee.\(index).calls")
+            return [name, count]
+        }
+        let grid = NSGridView(views: rows)
+        grid.rowSpacing = 3
+        grid.columnSpacing = 24
+        grid.column(at: 1).xPlacement = .trailing
+        grid.rowAlignment = .firstBaseline
+        // As wide as its longest name, the counts beside them.
+        grid.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        grid.widthAnchor.constraint(lessThanOrEqualToConstant: contentWidth).isActive = true
+        views.append(grid)
+        if let toggle = calls.toggle {
+            let more = button(toggle, "\(key).callees.more") { [weak self] in
+                guard let self else { return }
+                if calleesAll.contains(family.kind) { calleesAll.remove(family.kind) } else { calleesAll.insert(family.kind) }
+                rebuild(keepScroll: true)
+            }
+            more.controlSize = .small
+            views.append(more)
         }
         return views
     }
@@ -926,6 +988,8 @@ extension FlowConsoleTab {
             }
         }
         message = said
+        // Its standard chosen, the family is shut until asked for.
+        unfolded.remove(kind)
         // Where the assertion just written is.
         pane = .assertions
         reload()

@@ -129,6 +129,7 @@ struct ConsoleCaptures {
         for kind in ["(hash)", "(token)", "(mac)"] {
             guard let family = (0 ..< 20).first(where: { (console.control("census.\($0)") as? NSButton)?.title.contains(kind) == true })
             else { continue }
+            (console.control("census.\(family)") as? NSButton)?.performClick(nil)
             (console.control("census.\(family).way.0.choose") as? NSButton)?.performClick(nil)
             console.show(pane: .ways)
             if console.census == nil || console.census?.done != true {
@@ -168,6 +169,14 @@ struct ConsoleCaptures {
             console.show(pane: pane)
             settle(controller, seconds: 0.3)
             try write(controller, "requirements-\(pane.rawValue).png")
+        }
+        // A family opened: what it calls, and its ways.
+        if let census = console.census,
+           let family = census.families.indices.max(by: { census.families[$0].callees.count < census.families[$1].callees.count }) {
+            (console.control("census.\(family)") as? NSButton)?.performClick(nil)
+            settle(controller, seconds: 0.3)
+            try write(controller, "requirements-ways-open.png")
+            (console.control("census.\(family)") as? NSButton)?.performClick(nil)
         }
         console.show(pane: .assertions)
     }
