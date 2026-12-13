@@ -17,8 +17,8 @@
 //!   which side. What it finds is a commit at which the path is there
 //!   and at whose first parent it is not. A path that came and went and
 //!   came again may have come in at more than one; this is one of them.
-//! - A path not there at the last commit came in with what is not
-//!   committed; one there at the first came in with it.
+//! - A missing path is inconclusive unless one of its files changed.
+//!   A path present at the first commit came in with that commit.
 //!
 //! What a file holds at a commit is read once each look, by its text: a
 //! file no commit in between changed is not read through again.
@@ -105,6 +105,8 @@ struct Asked {
     bounds: Bounds,
     /// The path's shape.
     shape: String,
+    question: Option<crate::flow::AskArgs>,
+    files: std::collections::HashSet<String>,
     /// Where what is found in files is kept beyond this run, if it is.
     lasting: Option<Arc<dyn drift_flow::Lasting>>,
 }
@@ -135,6 +137,7 @@ fn there_at(
         &mut reading.languages,
         &mut reading.readers,
         &mut reading.kept,
+        asked.question.as_ref(),
         &|| shared.going(),
     )?;
     shared.change(|progress| progress.checked += 1);
@@ -170,8 +173,19 @@ fn trace(asked: &Asked, shared: &Shared) -> Result<(), String> {
     let mut there = |commit: &str| there_at(asked, &repo, &prefix, commit, &mut reading, shared);
     let (mut newest, mut oldest) = (0, commits.len() - 1);
     if !there(&commits[newest])? {
+        let changed = repo
+            .changed_since(&commits[newest])
+            .map_err(|why| why.to_string())?
+            .into_iter()
+            .any(|change| {
+                change
+                    .path
+                    .strip_prefix(&prefix)
+                    .is_some_and(|name| asked.files.contains(name))
+            });
         shared.finish(|progress| {
-            progress.uncommitted = true;
+            progress.uncommitted=changed;
+            if !changed {progress.problems.push("Could not trace this path at HEAD. Check the selected function and analysis limits.".to_owned());}
             progress.problems.extend(problems);
         });
         return Ok(());
@@ -227,6 +241,7 @@ fn origin_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         )
     })?;
     let (tests, bounds) = look.how();
+    let question = look.question();
     let asked = Asked {
         root: look.root().to_path_buf(),
         git: engine.git.git(),
@@ -234,6 +249,11 @@ fn origin_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         tests,
         bounds,
         shape: shape(&path),
+        question,
+        files: [path.source.file, path.sink.file]
+            .into_iter()
+            .chain(path.hops.into_iter().map(|hop| hop.file))
+            .collect(),
         lasting: engine.lasting(),
     };
     let shared = Arc::new(Shared {

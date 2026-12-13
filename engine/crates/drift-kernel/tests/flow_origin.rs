@@ -198,3 +198,47 @@ fn a_functions_history_is_its_versions_newest_first() {
     assert_eq!(versions[0]["lines"][2]["came"], true);
     assert_eq!(versions[1]["born"], true);
 }
+
+#[test]
+fn origin_replays_a_function_question_in_both_directions() {
+    for (what, file, line) in [("goes", "app.py", 6), ("reaches", "store/db.py", 0)] {
+        let fixture = repository();
+        fixture.write("app.py", SAFE);
+        fixture.write("store/db.py", DB);
+        fixture.commit("initial");
+        fixture.write("app.py", RISKY);
+        let changed = fixture.commit("connect the database");
+        fixture.write("unrelated.txt", "working changes");
+        let (mut engine, workspace) = open(&fixture);
+        let flow = run(
+            &mut engine,
+            "flow.start",
+            json!({"workspace":workspace,"ask":{"what":what,"file":file,"line":line,"column":5}}),
+        )["flow"]
+            .as_u64()
+            .unwrap();
+        run(&mut engine, "flow.wait", json!({"flow":flow}));
+        let result = run(&mut engine, "flow.poll", json!({"flow":flow}));
+        let fingerprint = result["paths"][0]["fingerprint"].as_str().expect("path");
+        let answer = origin(&mut engine, flow, fingerprint);
+        assert_eq!(answer["uncommitted"], false, "{what} {answer}");
+        assert_eq!(answer["commit"]["id"], changed.as_str());
+    }
+}
+
+#[test]
+fn origin_replays_a_stale_result_without_blaming_an_unrelated_change() {
+    let fixture = repository();
+    fixture.write("app.py", SAFE);
+    fixture.write("store/db.py", DB);
+    fixture.commit("initial");
+    fixture.write("app.py", RISKY);
+    let (mut engine, workspace) = open(&fixture);
+    let (flow, fingerprint) = one_path(&mut engine, workspace);
+    fixture.write("app.py", SAFE);
+    fixture.write("unrelated.txt", "new local file");
+    let result = origin(&mut engine, flow, &fingerprint);
+    assert_eq!(result["uncommitted"], false);
+    assert!(result["commit"].is_null());
+    assert!(result["problems"][0].as_str().unwrap().contains("HEAD"));
+}
