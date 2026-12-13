@@ -1180,3 +1180,48 @@ def show(target):
         ]
     );
 }
+
+#[test]
+fn configuration_aliases_and_shadowed_builtins_have_separate_bindings() {
+    let files = real(&[(
+        "names.py",
+        r#"import os as runtime
+from os import getenv as setting
+def load(key):
+    return runtime.getenv(key), setting(key)
+def local(runtime, setting):
+    return runtime.getenv('PORT'), setting('PORT')
+def output(convert, items):
+    print = convert
+    return [print(item) for item in items]
+def display(items):
+    return [print(1) for print in items], print(2)
+"#,
+    )]);
+    assert_eq!(
+        lines(&of(&files, "names.py").facts),
+        [
+            "4 env os:getenv call import",
+            "4 env os:getenv call import",
+            "11 stream :print call global"
+        ]
+    );
+}
+
+#[test]
+fn a_runtime_choice_of_config_reader_is_uncertain() {
+    let files = real(&[(
+        "names.py",
+        r#"try:
+    from os import getenv as setting
+except ImportError:
+    from other import get as setting
+def load():
+    return setting('PORT')
+"#,
+    )]);
+    assert_eq!(
+        lines(&of(&files, "names.py").facts),
+        ["6 env os:getenv call import unsure"]
+    );
+}
