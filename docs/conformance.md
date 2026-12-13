@@ -53,3 +53,12 @@ cover direct assignments in a class or module body. Reopening a
 class in another file and runtime constant mutation remain outside
 the fixture. The effects_ruby and mentions tests also exercise a
 local helper and public_send with a literal or variable method name.
+
+## JavaScript, TypeScript and TSX
+
+The script packs follow a local named export through an import
+alias, including a call inside JSX. The staged gate compares calls
+to the approved helper with new calls to the frozen export.
+Conflicting exports and methods of an unknown receiver are uncertain.
+An export with a source module does not count as a local alias. The
+control does not claim to follow arbitrary re-export chains.

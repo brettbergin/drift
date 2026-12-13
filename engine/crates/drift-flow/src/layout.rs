@@ -60,6 +60,9 @@ pub struct Space {
 /// Where a file's names are.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layout {
+    /// Exported and local identifiers of JavaScript named aliases.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) exports: Vec<(String, String)>,
     /// Ruby constant bindings, in source order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) ruby_environment: Vec<Environment>,
@@ -302,4 +305,48 @@ pub(crate) fn ruby_environment(
         }
     }
     entries
+}
+
+/// Local named exports only. An export with a source module is a
+/// re-export and cannot identify a function in this file.
+pub(crate) fn exports(
+    syntax: &drift_syntax::Syntax,
+    text: &drift_rope::Rope,
+) -> Vec<(String, String)> {
+    let Some(tree) = syntax.tree() else {
+        return Vec::new();
+    };
+    let mut exports = Vec::new();
+    let root = tree.root_node();
+    for statement in root.named_children(&mut root.walk()) {
+        if statement.kind() != "export_statement"
+            || statement.child_by_field_name("source").is_some()
+        {
+            continue;
+        }
+        for clause in statement
+            .named_children(&mut statement.walk())
+            .filter(|node| node.kind() == "export_clause")
+        {
+            for spec in clause.named_children(&mut clause.walk()) {
+                if let Some(alias) = spec.child_by_field_name("alias")
+                    && let Some(name) = spec.child_by_field_name("name")
+                    && name.kind() == "identifier"
+                    && alias.kind() == "identifier"
+                    && !spec
+                        .children(&mut spec.walk())
+                        .any(|part| part.kind() == "type")
+                    && !statement
+                        .children(&mut statement.walk())
+                        .any(|part| part.kind() == "type")
+                {
+                    exports.push((
+                        text.slice_to_string(alias.byte_range()),
+                        text.slice_to_string(name.byte_range()),
+                    ));
+                }
+            }
+        }
+    }
+    exports
 }
