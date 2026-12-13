@@ -180,11 +180,20 @@ impl Manifest {
 pub struct Version(u64, u64, u64);
 
 impl Version {
-    /// `1.2.3` or `v1.2.3`; nothing else.
+    /// Three ASCII decimal numbers, no leading zeroes, one optional v.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let mut parts = text.trim().trim_start_matches('v').split('.');
-        let mut next = || parts.next()?.parse::<u64>().ok();
+        let mut parts = text.strip_prefix('v').unwrap_or(text).split('.');
+        let mut next = || {
+            let part = parts.next()?;
+            if part.is_empty()
+                || (part.len() > 1 && part.starts_with('0'))
+                || !part.bytes().all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
+            part.parse::<u64>().ok()
+        };
         let version = Self(next()?, next()?, next()?);
         parts.next().is_none().then_some(version)
     }
@@ -474,6 +483,31 @@ pub fn due(last: Option<u64>, now: u64, interval_minutes: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_comparison_and_parser_reject_invalid_versions() {
+        for bad in [
+            "vv1.2.3",
+            "1.+2.3",
+            "+1.2.3",
+            "01.02.03",
+            "1.0.00",
+            " 2.0.0",
+            "2.0.0\n",
+            "2..0",
+            "1.2.3.4",
+            "18446744073709551616.0.0",
+        ] {
+            assert!(Version::parse(bad).is_none(), "{bad:?}");
+            let feed = serde_json::json!({"version":bad,"tarballs":{},"notes":""});
+            assert!(Manifest::parse(&feed.to_string()).is_err());
+            assert!(!is_newer(bad, "0.1.1"));
+            assert!(!is_newer("4.0.0", bad));
+        }
+        for valid in ["1.2.3", "v1.2.3", "v0.0.0"] {
+            assert!(Version::parse(valid).is_some());
+        }
+    }
 
     #[test]
     fn versions_compare_as_numbers() {
