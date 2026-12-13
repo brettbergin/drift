@@ -1103,10 +1103,8 @@ fn find_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     drop(looked);
     // From the last to the first, so that the places of the ones still
     // to do are not moved by the ones done.
-    let mut after = selected.end();
     document.buffer.begin_undo_group();
     for ((start, end), becomes) in chosen.iter().zip(&becomes).rev() {
-        after = start + becomes.len();
         document.buffer.replace(*start..*end, becomes);
     }
     document.buffer.end_undo_group();
@@ -1123,7 +1121,9 @@ fn find_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         answer["index"] = json!(0);
         answer
     } else {
-        // On to the next one.
+        // The buffer normalizes CRLF in the replacement. Use its actual
+        // caret, or the original selection when there was no edit.
+        let after = document.selections(view).primary().end();
         let mut answer = select_match(document, view, &matches, after, false);
         answer["changed"] = json!(!chosen.is_empty());
         answer
