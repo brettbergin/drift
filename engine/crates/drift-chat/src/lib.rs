@@ -1,0 +1,277 @@
+//! Optional provider client for the desktop shells. No transport or
+//! credential is required to build or run the enforcement engine.
+//! Providers own authentication. The host owns every tool decision.
+use drift_gate::sha256;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Modes select what may be proposed. No mode executes model output.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Read and answer.
+    Ask,
+    /// Suggest an ordered plan.
+    Plan,
+    /// Suggest text changes for review.
+    Edit,
+    /// Suggest actions for the host to authorize.
+    Agent,
+}
+
+/// One explicit, previewable context selection.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Context {
+    /// Canonical path in the selected repository.
+    pub path: String,
+    /// Only the text the person selected.
+    pub text: String,
+}
+
+/// Exact request. Credentials, transport headers and parameters are
+/// deliberately absent. No Debug implementation prints the prompt.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    /// Selected service.
+    pub provider: String,
+    /// Selected, advertised model.
+    pub model: String,
+    /// Interaction mode.
+    pub mode: Mode,
+    /// Commit from which context was selected.
+    pub revision: String,
+    /// User message.
+    pub prompt: String,
+    /// Selected excerpts only.
+    pub files: Vec<Context>,
+}
+
+/// What one client can actually provide.
+#[derive(Serialize, Clone)]
+pub struct Capabilities {
+    /// Stable provider name.
+    pub provider: String,
+    /// Available model identifiers.
+    pub models: Vec<String>,
+    /// Whether text can arrive incrementally.
+    pub streaming: bool,
+    /// Whether structured tool suggestions can arrive.
+    pub tools: bool,
+    /// Whether token counts are reported.
+    pub usage: bool,
+}
+
+/// A provider event. A tool suggestion is inert data.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Event {
+    /// Additional text.
+    Text(String),
+    /// Proposed action. Only delivered to Agent mode.
+    Tool {
+        /// Suggested tool identifier.
+        name: String,
+        /// Untrusted input, subject to independent validation.
+        input: Value,
+    },
+    /// Token counts for this request.
+    Usage {
+        /// Tokens in.
+        input: u64,
+        /// Tokens out.
+        output: u64,
+    },
+    /// The response finished normally.
+    Done,
+}
+
+/// Sanitized failures. Do not propagate raw HTTP bodies or headers.
+#[derive(Debug, PartialEq, Eq, Copy, Clone)]
+pub enum Failure {
+    /// Explicit review required.
+    Consent,
+    /// Missing or expired authorization.
+    Auth,
+    /// Throttled.
+    Rate,
+    /// Connection unavailable.
+    Offline,
+    /// No complete response.
+    Interrupted,
+    /// Request cancelled.
+    Cancelled,
+    /// Model unavailable.
+    Model,
+    /// Invalid or oversized data.
+    Invalid,
+    /// Operation outside the advertised capabilities.
+    Unsupported,
+}
+
+impl Failure {
+    /// A fixed, actionable description safe to show in either shell.
+    #[must_use]
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Consent => "Review the selected provider and context again.",
+            Self::Auth => "Sign in again or replace the provider key.",
+            Self::Rate => "Rate limit reached. Wait before retrying.",
+            Self::Offline => "Provider unavailable. Check connectivity or continue locally.",
+            Self::Interrupted => "Response interrupted. Review partial output before retrying.",
+            Self::Cancelled => "Request stopped.",
+            Self::Model => "Select a model offered by this provider.",
+            Self::Invalid => "Check the request size, file selection and response format.",
+            Self::Unsupported => "This provider or mode cannot perform that operation.",
+        }
+    }
+}
+
+/// Transport boundary. The callback's first error ends the stream.
+pub trait Provider {
+    /// Discover supported operations without sending the prompt.
+    fn capabilities(&self) -> Capabilities;
+    /// Emit ordered, credential-free events until finished or cancelled.
+    ///
+    /// # Errors
+    /// Return sanitized failures only, including callback errors.
+    fn stream(
+        &mut self,
+        request: &Request,
+        cancel: &AtomicBool,
+        send: &mut dyn FnMut(Event) -> Result<(), Failure>,
+    ) -> Result<(), Failure>;
+}
+
+/// A preview of the exact request before any network activity.
+pub struct Preview {
+    summary: String,
+    binding: String,
+}
+
+/// An opaque, single-use decision. Cannot be supplied by JSON.
+pub struct Consent(String);
+
+impl Preview {
+    /// Provider, model, revision, mode and selected paths.
+    #[must_use]
+    pub fn summary(&self) -> &str {
+        &self.summary
+    }
+    /// The trusted UI invokes this only after the person opts in.
+    #[must_use]
+    pub fn confirm(self) -> Consent {
+        Consent(self.binding)
+    }
+}
+
+/// Construct the consent prompt without invoking a provider.
+///
+/// # Errors
+/// Unknown model, unsafe file scope or an oversized request.
+pub fn review(caps: &Capabilities, req: &Request) -> Result<Preview, Failure> {
+    if caps.provider != req.provider || !caps.models.contains(&req.model) {
+        return Err(Failure::Model);
+    }
+    if req.revision.is_empty()
+        || req.prompt.trim().is_empty()
+        || req.files.len() > 16
+        || req.files.iter().any(|f| {
+            !drift_flow::policy::valid_path(&f.path)
+                || f.path.chars().any(char::is_control)
+                || f.path.split('/').any(|p| {
+                    matches!(
+                        p.to_ascii_lowercase().as_str(),
+                        ".git" | ".drift" | ".ssh" | ".env"
+                    ) || p.starts_with(".env.")
+                })
+        })
+    {
+        return Err(Failure::Invalid);
+    }
+    let data = serde_json::to_vec(req).map_err(|_| Failure::Invalid)?;
+    if data.len() > 256 * 1024 {
+        return Err(Failure::Invalid);
+    }
+    let paths = req
+        .files
+        .iter()
+        .map(|f| f.path.as_str())
+        .collect::<Vec<_>>();
+    let summary = format!(
+        "{} / {} · {:?} · {} · {} bytes · files {:?}",
+        req.provider,
+        req.model,
+        req.mode,
+        req.revision,
+        data.len(),
+        paths
+    );
+    Ok(Preview {
+        summary,
+        binding: sha256::hex(&data),
+    })
+}
+
+/// Transfer only the reviewed request. The caller enforces the local
+/// external-access ceiling before entering the transport.
+///
+/// # Errors
+/// Missing approval, failed validation or an interrupted stream.
+pub fn run(
+    provider: &mut dyn Provider,
+    req: &Request,
+    approved: Option<Consent>,
+    cancel: &AtomicBool,
+    mut emit: impl FnMut(Event),
+) -> Result<(), Failure> {
+    let caps = provider.capabilities();
+    let current = review(&caps, req)?;
+    if !approved.is_some_and(|yes| yes.0 == current.binding) {
+        return Err(Failure::Consent);
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err(Failure::Cancelled);
+    }
+    let mut done = false;
+    let mut bytes = 0;
+    let mut count = 0;
+    provider.stream(req, cancel, &mut |event| {
+        if cancel.load(Ordering::Acquire) {
+            return Err(Failure::Cancelled);
+        }
+        if done {
+            return Err(Failure::Invalid);
+        }
+        match &event {
+            Event::Tool { .. } if !caps.tools || req.mode != Mode::Agent => {
+                return Err(Failure::Unsupported);
+            }
+            Event::Usage { .. } if !caps.usage => return Err(Failure::Unsupported),
+            Event::Done => {
+                done = true;
+                return Ok(());
+            }
+            _ => (),
+        }
+        count += 1;
+        bytes += serde_json::to_vec(&event)
+            .map_err(|_| Failure::Invalid)?
+            .len();
+        if bytes > 1024 * 1024 || count > 32768 {
+            return Err(Failure::Invalid);
+        }
+        emit(event);
+        Ok(())
+    })?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(Failure::Cancelled);
+    }
+    if !done {
+        return Err(Failure::Interrupted);
+    }
+    emit(Event::Done);
+    Ok(())
+}

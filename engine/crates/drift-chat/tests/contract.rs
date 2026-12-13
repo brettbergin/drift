@@ -1,0 +1,153 @@
+//! Synthetic transports only. A provider cannot execute a tool request.
+use drift_chat::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+struct Fake {
+    calls: usize,
+    online: bool,
+    tools: bool,
+}
+
+impl Provider for Fake {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            provider: "scripted".into(),
+            models: vec!["local".into()],
+            streaming: true,
+            tools: self.tools,
+            usage: true,
+        }
+    }
+    fn stream(
+        &mut self,
+        _: &Request,
+        _: &AtomicBool,
+        send: &mut dyn FnMut(Event) -> Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        self.calls += 1;
+        if !self.online {
+            return Err(Failure::Offline);
+        }
+        send(Event::Text("hello".into()))?;
+        if self.tools {
+            send(Event::Tool {
+                name: "inspect".into(),
+                input: serde_json::json!({}),
+            })?;
+        }
+        send(Event::Usage {
+            input: 10,
+            output: 2,
+        })?;
+        send(Event::Done)
+    }
+}
+
+fn request() -> Request {
+    Request {
+        provider: "scripted".into(),
+        model: "local".into(),
+        mode: Mode::Ask,
+        revision: "abc".into(),
+        prompt: "what is this?".into(),
+        files: vec![Context {
+            path: "lib.py".into(),
+            text: "example".into(),
+        }],
+    }
+}
+
+#[test]
+fn cancellation_missing_consent_changed_payload_and_unavailable_model_never_send() {
+    let mut p = Fake {
+        calls: 0,
+        online: true,
+        tools: false,
+    };
+    let mut req = request();
+    let cancel = AtomicBool::new(false);
+    let caps = p.capabilities();
+    let preview = review(&caps, &req).unwrap();
+    assert!(preview.summary().contains("scripted") && preview.summary().contains("lib.py"));
+    assert_eq!(
+        run(&mut p, &req, None, &cancel, |_| {}),
+        Err(Failure::Consent)
+    );
+    let yes = preview.confirm();
+    req.files[0].text.push('X');
+    assert_eq!(
+        run(&mut p, &req, Some(yes), &cancel, |_| {}),
+        Err(Failure::Consent)
+    );
+    let yes = review(&caps, &req).unwrap().confirm();
+    cancel.store(true, Ordering::Release);
+    assert_eq!(
+        run(&mut p, &req, Some(yes), &cancel, |_| {}),
+        Err(Failure::Cancelled)
+    );
+    req.model = "other".into();
+    assert!(matches!(review(&caps, &req), Err(Failure::Model)));
+    assert_eq!(p.calls, 0);
+}
+
+#[test]
+fn text_and_usage_stream_but_tools_cannot_run_in_ask() {
+    let mut p = Fake {
+        calls: 0,
+        online: true,
+        tools: false,
+    };
+    let req = request();
+    let cancel = AtomicBool::new(false);
+    let mut events = Vec::new();
+    let yes = review(&p.capabilities(), &req).unwrap().confirm();
+    run(&mut p, &req, Some(yes), &cancel, |e| events.push(e)).unwrap();
+    assert_eq!(
+        events,
+        vec![
+            Event::Text("hello".into()),
+            Event::Usage {
+                input: 10,
+                output: 2
+            },
+            Event::Done
+        ]
+    );
+    p.tools = true;
+    let yes = review(&p.capabilities(), &req).unwrap().confirm();
+    assert_eq!(
+        run(&mut p, &req, Some(yes), &cancel, |e| assert!(!matches!(
+            e,
+            Event::Tool { .. }
+        ))),
+        Err(Failure::Unsupported)
+    );
+}
+
+#[test]
+fn offline_and_cancelled_streams_do_not_report_completion() {
+    let mut p = Fake {
+        calls: 0,
+        online: false,
+        tools: false,
+    };
+    let req = request();
+    let cancel = AtomicBool::new(false);
+    let yes = review(&p.capabilities(), &req).unwrap().confirm();
+    assert_eq!(
+        run(&mut p, &req, Some(yes), &cancel, |_| panic!()),
+        Err(Failure::Offline)
+    );
+    p.online = true;
+    let yes = review(&p.capabilities(), &req).unwrap().confirm();
+    let mut events = Vec::new();
+    assert_eq!(
+        run(&mut p, &req, Some(yes), &cancel, |e| {
+            events.push(e);
+            cancel.store(true, Ordering::Release);
+        }),
+        Err(Failure::Cancelled)
+    );
+    assert_eq!(events.len(), 1);
+    assert_ne!(Failure::Auth.message(), Failure::Rate.message());
+}
