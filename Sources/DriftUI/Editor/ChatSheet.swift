@@ -28,6 +28,7 @@ extension EditorWindowController {
             }
             pane.active = { [weak self] in self?.workspace?.root == root }
             pane.session = editorDocument.session
+            pane.codeTheme = { [weak self] in self?.theme ?? .standard }
             pane.didApply = { [weak self] in self?.engineWasAskedFromOutside() }
             pane.onCollapse = { [weak self] in self?.collapseChat() }
             chat = pane
@@ -90,6 +91,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private var direct = false
     private var pending: String?
     private var answer = ""
+    var codeTheme: () -> EditorTheme = { .standard }
+    private var replyLanguage: String?
     private var replyStart = 0
     private var lastRender = TimeInterval.zero
     private let heading = NSTextField(labelWithString: "Ask Drift")
@@ -723,7 +726,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         } else if value["event"] as? String == "done" {
             if let pending {
                 if plain { history.remember(user: pending, assistant: answer) }
-                renderReply()
+                renderReply(finished: true)
                 lastReply = answer
                 lastQuestion = pending
                 self.pending = nil
@@ -774,31 +777,74 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             prompt.string = ""
             updateAction()
             append("Drift  ·  \(selectedModel ?? "")\n", heading: true)
+            // Remember the language hint even if the user changes tabs while waiting.
+            let path = excerpts.first?.path ?? file.stringValue.split(separator: ",").first.map(String.init) ?? currentFile()
+            replyLanguage = path.map { ($0.trimmingCharacters(in: .whitespaces) as NSString).pathExtension }
             replyStart = transcript.textStorage?.length ?? 0
             lastRender = 0
         }
         exchange?.send()
     }
 
-    private func renderReply() {
+    private func renderReply(finished: Bool = false) {
         guard let storage = transcript.textStorage, replyStart <= storage.length else { return }
         let styled = MarkdownPreview.styled(answer)
+        // Parse once on completion, with bounded work for model-generated text.
+        let theme = codeTheme()
+        var packs: [LanguageNames]?
+        var remaining = 32768
+        var blocks = 24
         let reply = NSMutableAttributedString(attributedString: TipStyle.attributed(
-            styled, theme: .standard, size: 13, headingScale: 1.16
-        ))
-        // Use the native chat colors and keep provider links inert.
+            styled, theme: theme, size: 13, headingScale: 1.16
+        ) { language, code in
+            guard finished, let session, blocks > 0, code.utf8.count <= remaining else { return [] }
+            if packs == nil { packs = (try? session.languageNames()) ?? [] }
+            guard let pack = HoverText.pack(forFence: language ?? replyLanguage, among: packs ?? []) else { return [] }
+            blocks -= 1
+            remaining -= code.utf8.count
+            return (try? session.syntaxRoles(of: code, as: pack)) ?? []
+        })
         let whole = NSRange(location: 0, length: reply.length)
         reply.removeAttribute(.link, range: whole)
-        reply.addAttribute(.foregroundColor, value: NSColor.textColor, range: whole)
+        // Only prose uses the system text color. Keep the editor palette on
+        // its own background so a light sidebar can show a dark editor theme.
+        var proseStart = 0
         for run in styled.runs {
+            let range = NSRange(location: run.range.lowerBound, length: run.range.count)
             switch run.style {
-            case .code, .block:
+            case .code:
                 reply.addAttributes([.backgroundColor: NSColor.quaternaryLabelColor,
-                                     .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)],
-                                    range: NSRange(location: run.range.lowerBound, length: run.range.count))
+                                     .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)], range: range)
+            case .block:
+                reply.addAttribute(.foregroundColor, value: NSColor.textColor,
+                                   range: NSRange(location: proseStart, length: range.location - proseStart))
+                proseStart = NSMaxRange(range)
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.firstLineHeadIndent = 9
+                paragraph.headIndent = 32
+                paragraph.tailIndent = -9
+                paragraph.lineSpacing = 1
+                reply.addAttributes([ChatTranscript.block: theme.background.withAlphaComponent(1),
+                                     .paragraphStyle: paragraph], range: range)
+                let text = styled.text as NSString
+                let first = NSIntersectionRange(range, text.lineRange(for: NSRange(location: range.location, length: 0)))
+                let last = NSIntersectionRange(range, text.lineRange(for: NSRange(location: NSMaxRange(range) - 1, length: 0)))
+                let top = NSMutableParagraphStyle()
+                top.setParagraphStyle(paragraph)
+                top.paragraphSpacingBefore = 6
+                if first == last { top.paragraphSpacing = 6 }
+                reply.addAttribute(.paragraphStyle, value: top, range: first)
+                if first != last {
+                    let bottom = NSMutableParagraphStyle()
+                    bottom.setParagraphStyle(paragraph)
+                    bottom.paragraphSpacing = 6
+                    reply.addAttribute(.paragraphStyle, value: bottom, range: last)
+                }
             default: break
             }
         }
+        reply.addAttribute(.foregroundColor, value: NSColor.textColor,
+                           range: NSRange(location: proseStart, length: whole.length - proseStart))
         // Preserve paragraph breaks for selection, with a smaller visual gap.
         let text = reply.string as NSString
         var search = whole
@@ -933,6 +979,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 /// Paint behind native, selectable text. Resizing the dock reflows the bubbles.
 private final class ChatTranscript: NSTextView {
     static let question = NSAttributedString.Key("DriftQuestion")
+    static let block = NSAttributedString.Key("DriftCodeBlock")
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
@@ -940,6 +987,18 @@ private final class ChatTranscript: NSTextView {
         let origin = textContainerOrigin
         let visible = layout.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: container)
         let range = layout.characterRange(forGlyphRange: visible, actualGlyphRange: nil)
+        storage.enumerateAttribute(Self.block, in: range) { value, part, _ in
+            guard let color = value as? NSColor else { return }
+            var full = NSRange()
+            _ = storage.attribute(Self.block, at: part.location, longestEffectiveRange: &full,
+                                  in: NSRange(location: 0, length: storage.length))
+            let glyphs = layout.glyphRange(forCharacterRange: full, actualCharacterRange: nil)
+            let bounds = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            let box = NSRect(x: origin.x, y: origin.y + bounds.minY - 3,
+                             width: container.containerSize.width, height: bounds.height + 6)
+            color.setFill()
+            NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
+        }
         storage.enumerateAttribute(Self.question, in: range) { value, part, _ in
             guard value != nil else { return }
             var full = NSRange()

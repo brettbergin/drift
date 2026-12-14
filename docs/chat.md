@@ -196,7 +196,12 @@ or Shift-Return for another line. Preview lets you review first. Stop
 interrupts the reply and restores the question. Retry puts your last
 completed question back in the composer for editing. Replies use the
 editor's Markdown preview formatting, including headings, emphasis,
-lists, inline code and fenced blocks. Links in answers are inactive.
+lists, inline code and fenced blocks. Completed replies use the editor's
+syntax colors for recognized code fences. If the language is omitted,
+Drift tries the extension of the first selected excerpt, attached file
+or active file. Unknown languages and examples beyond the highlighting
+budget (24 blocks or 32 KiB per reply) stay monospaced. Long lines wrap
+with an indent. Links in answers are inactive.
 Copy reply copies the original Markdown of the last completed answer.
 Details shows the latest request locally.
 

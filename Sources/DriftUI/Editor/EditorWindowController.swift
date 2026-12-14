@@ -370,6 +370,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public internal(set) var gitStatus: Git.Status?
     /// The header across the top (EditorWindowController+Header.swift).
     public let header = HeaderBarView()
+    var titleBarConstraints: [NSLayoutConstraint] = []
+    var fullScreenHeaderConstraints: [NSLayoutConstraint] = []
     /// The gate's program; nil where the app carries none, as in tests
     /// until one gives it.
     public var gateHelper: Assertions.GateHelper? = Assertions.GateHelper.of(app: Bundle.main.bundleURL)
@@ -1089,12 +1091,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // No version until one is given.
         updateAfterVersion.isActive = false
         NSLayoutConstraint.activate([
-            // Below the transparent title bar: the tabs, when there are
-            // any to show, and then the panes.
-            tabBar.topAnchor.constraint(equalTo: glass.safeAreaLayoutGuide.topAnchor),
-            // The folder's tree down the left, when there is one, and
-            // the tabs and the panes beside it.
-            sidebar.topAnchor.constraint(equalTo: glass.safeAreaLayoutGuide.topAnchor),
+            // placeHeader() pins both the sidebar and the tab strip below the header.
             sidebar.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
             sidebarWidthNow,
             // The row of symbols under whatever is down the side.

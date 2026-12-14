@@ -16,17 +16,45 @@ extension EditorWindowController {
         window.titleVisibility = .hidden
         header.translatesAutoresizingMaskIntoConstraints = false
         glass.addSubview(header)
-        NSLayoutConstraint.activate([
+        // The transparent title bar can disappear entirely in full screen.
+        // Give the header its own row there and follow the system safe area.
+        titleBarConstraints = [
             header.topAnchor.constraint(equalTo: glass.topAnchor),
             header.bottomAnchor.constraint(equalTo: glass.safeAreaLayoutGuide.topAnchor),
+        ]
+        fullScreenHeaderConstraints = [
+            header.topAnchor.constraint(equalTo: glass.safeAreaLayoutGuide.topAnchor),
+            header.heightAnchor.constraint(equalToConstant: 32),
+        ]
+        NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            tabBar.topAnchor.constraint(equalTo: header.bottomAnchor),
+            sidebar.topAnchor.constraint(equalTo: header.bottomAnchor),
         ])
+        layoutHeader(fullScreen: window.styleMask.contains(.fullScreen))
         header.onPalette = { [weak self] in self?.showCommandPalette(nil) }
         header.onBranch = { [weak self] _ in self?.switchBranch(nil) }
         header.onFolders = { [weak self] view in self?.showFoldersMenu(under: view) }
         header.onGate = { [weak self] view in self?.showGateMenu(under: view) }
         header.paletteField.keys = Self.paletteKeys() ?? header.paletteField.keys
+    }
+
+    private func layoutHeader(fullScreen: Bool) {
+        NSLayoutConstraint.deactivate(fullScreen ? titleBarConstraints : fullScreenHeaderConstraints)
+        NSLayoutConstraint.activate(fullScreen ? fullScreenHeaderConstraints : titleBarConstraints)
+    }
+
+    public func windowWillEnterFullScreen(_ notification: Notification) {
+        layoutHeader(fullScreen: true)
+    }
+
+    public func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        layoutHeader(fullScreen: false)
+    }
+
+    public func windowDidExitFullScreen(_ notification: Notification) {
+        layoutHeader(fullScreen: false)
     }
 
     /// The palette's keys as the menu has them now.

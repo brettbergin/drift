@@ -31,6 +31,7 @@ struct Panel {
     heading_label: gtk::Label,
     settings: gtk::Box,
     reply_start: Cell<i32>,
+    reply_language: RefCell<Option<String>>,
     last_render: Cell<Option<Instant>>,
     add_code: gtk::Button,
     attached: gtk::Box,
@@ -103,7 +104,7 @@ impl Panel {
 
     // Rebuild only the current reply. Buffer offsets and Markdown runs are
     // counted in Unicode characters. Provider links are never activated.
-    fn render_reply(&self) {
+    fn render_reply(&self, finished: bool) {
         use drift_shell::markdown::{self, Style};
         let buffer = self.transcript.buffer();
         let start = self.reply_start.get();
@@ -128,9 +129,15 @@ impl Panel {
             }
             newline = ch == '\n';
         }
+        let colors = crate::config::colors();
+        let fallback = self.reply_language.borrow();
+        let mut characters = None;
+        let mut remaining = 32768;
+        let mut blocks = 24;
         for run in styled.runs {
-            let name = match run.style {
-                Style::Code | Style::Table | Style::Block(_) => "code",
+            let name = match &run.style {
+                Style::Block(_) => "block",
+                Style::Code | Style::Table => "code",
                 Style::Heading => "heading",
                 Style::Strong => "strong",
                 Style::Emphasis => "emphasis",
@@ -141,6 +148,15 @@ impl Panel {
                 let tag = gtk::TextTag::builder().name(name);
                 let tag = match name {
                     "code" => tag.family("monospace"),
+                    "block" => tag
+                        .family("monospace")
+                        .left_margin(10)
+                        .right_margin(10)
+                        .indent(-16)
+                        .pixels_above_lines(1)
+                        .pixels_below_lines(1)
+                        .paragraph_background(colors.background.written())
+                        .foreground(colors.foreground.written()),
                     "heading" => tag.weight(700).scale(1.16),
                     "strong" => tag.weight(700),
                     "item" => tag.left_margin(16).indent(-14),
@@ -155,6 +171,43 @@ impl Panel {
                 &buffer.iter_at_offset(start + run.start as i32),
                 &buffer.iter_at_offset(start + run.end as i32),
             );
+            // Only parse completed examples and bound work on the UI thread.
+            if finished
+                && blocks > 0
+                && run.end - run.start <= remaining
+                && let Style::Block(language) = &run.style
+            {
+                let chars =
+                    characters.get_or_insert_with(|| styled.text.chars().collect::<Vec<_>>());
+                let code: String = chars[run.start..run.end].iter().collect();
+                if code.len() > remaining {
+                    continue;
+                }
+                remaining -= code.len();
+                blocks -= 1;
+                let hint = language.as_deref().or(fallback.as_deref());
+                for (from, to, role) in
+                    crate::preview::chat_colors(&self.host.engine(), hint, &code)
+                {
+                    let name = format!("syntax-{role}");
+                    let syntax = table.lookup(&name).unwrap_or_else(|| {
+                        let tag = gtk::TextTag::builder()
+                            .name(&name)
+                            .foreground(colors.role_color(role).written())
+                            .build();
+                        if colors.role_is_italic(role) {
+                            tag.set_style(gtk::pango::Style::Italic);
+                        }
+                        table.add(&tag);
+                        tag
+                    });
+                    buffer.apply_tag(
+                        &syntax,
+                        &buffer.iter_at_offset(start + (run.start + from) as i32),
+                        &buffer.iter_at_offset(start + (run.start + to) as i32),
+                    );
+                }
+            }
         }
         self.transcript
             .scroll_to_iter(&mut buffer.end_iter(), 0., false, 0., 0.);
@@ -512,6 +565,23 @@ impl Panel {
                 "Drift  ·  {}\n",
                 self.selected_model().unwrap_or_default()
             ));
+            let path = self
+                .excerpts
+                .borrow()
+                .first()
+                .and_then(|clip| clip["path"].as_str())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    self.file
+                        .text()
+                        .split(',')
+                        .map(str::trim)
+                        .find(|p| !p.is_empty())
+                        .map(PathBuf::from)
+                })
+                .or_else(|| self.host.front_path());
+            self.reply_language
+                .replace(path.and_then(|p| p.extension()?.to_str().map(str::to_owned)));
             self.reply_start.set(self.transcript.buffer().char_count());
             self.last_render.set(None);
         }
@@ -648,13 +718,13 @@ impl Panel {
                     .get()
                     .is_none_or(|last| last.elapsed() >= Duration::from_millis(125))
             {
-                self.render_reply();
+                self.render_reply(false);
             } else {
                 self.append(text);
             }
         } else if value["event"] == "done" {
             if let Some(user) = self.pending.take() {
-                self.render_reply();
+                self.render_reply(true);
                 self.remember(user, self.answer.take());
             }
             let count = self.history.borrow().len();
@@ -901,6 +971,7 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
         settings:gtk::Box::new(gtk::Orientation::Vertical,4),
         heading_label:gtk::Label::new(Some("Ask Drift")),
         reply_start:Cell::default(),
+        reply_language:RefCell::default(),
         last_render:Cell::default(),
         add_code: gtk::Button::with_label("+ Selection"),
         attached:gtk::Box::new(gtk::Orientation::Vertical,3),
@@ -1460,6 +1531,41 @@ mod tests {
         assert!(rendered.contains("Runs as git.") && rendered.contains("• Check the result 🦀"));
         assert!(rendered.contains("#!/bin/sh\n  echo 'a * b'") && !rendered.contains("```"));
         assert_eq!(p.history.borrow()[1]["assistant"], raw);
+        p.busy(false);
+        p.question.buffer().set_text("Explain");
+        p.busy(true);
+        p.direct.set(true);
+        p.receive(&json!({"preview":"private","path":""}));
+        assert_eq!(rx.try_recv().unwrap(), "send");
+        let ruby = "🦀 Example\n\n```rb\ndef connect\n  puts \"hello\"\nend\n```\n\nMore";
+        p.receive(&json!({"event":{"text":ruby}}));
+        assert!(!p.receive(&json!({"event":"done"})));
+        let rendered = buf.text(&buf.start_iter(), &buf.end_iter(), true);
+        let tags_at = |word: &str| {
+            let before = &rendered[..rendered.find(word).unwrap()];
+            buf.iter_at_offset(before.chars().count() as i32).tags()
+        };
+        assert!(
+            tags_at("def connect")
+                .iter()
+                .any(|tag| tag.name().as_deref() == Some("syntax-keyword"))
+        );
+        assert!(
+            tags_at("hello")
+                .iter()
+                .any(|tag| tag.name().as_deref() == Some("syntax-string"))
+        );
+        assert!(
+            tags_at("def connect")
+                .iter()
+                .any(|tag| tag.indent() < 0 && tag.paragraph_background_rgba().is_some())
+        );
+        assert!(
+            !tags_at("Example")
+                .iter()
+                .any(|tag| tag.name().as_deref() == Some("syntax-keyword"))
+        );
+        assert_eq!(p.history.borrow()[2]["assistant"], ruby);
         assert!(p.draft().is_empty());
         p.excerpts.replace(vec![
             json!({"path":"file.py","first":3,"last":5,"text":"a\nb\nc"}),
