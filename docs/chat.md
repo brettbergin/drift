@@ -5,9 +5,10 @@ kernel and local gate do not depend on it. An unavailable provider
 cannot prevent editing, policy lookup or a commit check.
 
 Send authorizes a single request to the selected provider and model.
-For ordinary Ask messages, Return also sends. Use Preview first to
-inspect the exact payload. With files, selected text, a plan handoff,
-Edit or Agent, a separate review is required before Send. The helper
+In Ask, click **Send** or press Return to send the question and any
+attached files or selected text immediately. **Preview** is optional.
+It shows the exact payload and waits for Send. Plan handoffs, Edit
+and Agent still require a separate review before Send. The helper
 binds consent to the exact bytes, checks the current commit and
 enforces team and personal access permissions before dispatch.
 
@@ -163,7 +164,7 @@ prevents another send. Do not use private repository data for this test.
 ## OpenAI
 
 The OpenAI client uses the [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
-with a personal API key and an account model ID. It sends the reviewed
+with a personal API key and an account model ID. It sends the approved
 prompt with `store` set to false and an empty tool list. Streamed text
 is provisional until [response completion](https://developers.openai.com/api/docs/guides/streaming-responses).
 The adapter reports token counts when provided. It stops on an incomplete
@@ -215,9 +216,10 @@ Details shows the latest request locally.
    remove it. Only the characters you highlighted are included. This
    is a snapshot and can include unsaved text. Reselect after edits.
 3. Ask a question, for example "Compare these two error handlers."
-   Press Return or click Review. Check the exact excerpts and recipient,
-   then click Send. Stop returns to your draft. The selected snapshots
-   clear after a completed reply. Attach again to discuss them further.
+   Press Return or click Send. To check the exact excerpts and recipient
+   first, click Preview. Stop returns to your draft. The selected
+   snapshots clear after a completed reply. Attach again to discuss them
+   further.
 
 Use up to eight ranges totaling 64 KiB per question. Only attach text
 you intend to share. A selected excerpt is shared even when Include
@@ -230,16 +232,16 @@ Choose up to eight regular UTF-8 text files of at most 64 KiB each.
 The entire request, including history and JSON, must fit within 256 KiB.
 
 **Include committed source** starts checked when you open an empty
-file picker in Ask. Review shows exactly what Send will share, using
+file picker in Ask. Preview shows exactly what Send will share, using
 the last commit (HEAD). Use **+ Selection** for newer or unsaved code.
 Uncheck the box to share rules, example references and findings for
 the files instead. **View file** always shows a local snapshot, even
 when the provider receives only rules. Selected excerpts are separate.
 
 File paths and the checkbox choice stay for follow-up questions.
-Review each request before Send. Use **Remove files** to clear the
-list, or **New Chat** to clear the conversation and its attachments.
-A stale preview needs a new review.
+Each Send includes those files again. Use **Remove files** to clear
+the list, or **New Chat** to clear the conversation and its attachments.
+If the commit changes during a request, send again with the new context.
 
 ### Conversation memory
 

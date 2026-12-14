@@ -219,17 +219,21 @@ impl Panel {
         buf.text(&buf.start_iter(), &buf.end_iter(), true)
     }
 
+    fn can_send_directly(&self) -> bool {
+        self.mode.selected() == 0 && self.handoff.borrow().is_null()
+    }
+
+    // Only attachment-free questions belong in automatic conversation history.
     fn plain(&self) -> bool {
-        self.mode.selected() == 0
+        self.can_send_directly()
             && self.excerpts.borrow().is_empty()
             && self.file.text().is_empty()
             && !self.source.is_active()
-            && self.handoff.borrow().is_null()
     }
 
     fn actions(&self) {
         let idle = self.question.is_editable();
-        self.primary.set_label(if self.plain() {
+        self.primary.set_label(if self.can_send_directly() {
             "Send"
         } else if self.mode.selected() == 1 {
             "Plan"
@@ -245,7 +249,8 @@ impl Panel {
         self.attached
             .set_visible(!self.excerpts.borrow().is_empty());
         self.primary.set_visible(idle);
-        self.preview_button.set_visible(idle && self.plain());
+        self.preview_button
+            .set_visible(idle && self.can_send_directly());
         self.stop_button.set_visible(!idle);
         self.send.set_visible(!idle);
         self.retry.set_visible(
@@ -360,7 +365,7 @@ impl Panel {
         }
         self.actions();
         self.status
-            .set_label("Selected text includes unsaved changes. Review before sending.");
+            .set_label("Send includes selected text, even unsaved changes.");
         self.question.grab_focus();
     }
 
@@ -398,7 +403,7 @@ impl Panel {
         self.actions();
         if self.mode.selected() == 0 {
             self.status.set_label(if self.source.is_active() {
-                "Review committed contents. Use + Selection for unsaved text."
+                "Send includes committed contents. Use + Selection for unsaved text."
             } else {
                 "File rules and findings only. Selected excerpts are separate."
             });
@@ -413,6 +418,11 @@ impl Panel {
                 .weight(700)
                 .pixels_above_lines(6)
                 .pixels_below_lines(2)
+                .build();
+            adw::StyleManager::default()
+                .bind_property("dark", &tag, "foreground")
+                .transform_to(|_, dark: bool| Some(if dark { "#c6a0ff" } else { "#7126b5" }))
+                .sync_create()
                 .build();
             buf.tag_table().add(&tag);
             tag
@@ -687,7 +697,10 @@ impl Panel {
             self.view.set_visible(has_files);
             self.view.set_sensitive(has_files);
             self.send.set_sensitive(true);
-            if self.direct.replace(false) && self.plain() && value["path"] == "" {
+            if self.direct.replace(false)
+                && self.can_send_directly()
+                && value["path"].as_str() == Some(self.file.text().trim())
+            {
                 self.send();
             } else {
                 self.inspector.set_visible(true);
@@ -871,7 +884,7 @@ impl Panel {
             draft["history"] = json!(*self.history.borrow());
         }
         draft["selections"] = json!(*self.excerpts.borrow());
-        self.direct.set(directly && self.plain());
+        self.direct.set(directly && self.can_send_directly());
         self.reference.take();
         self.busy(true);
         self.status.set_label("Reading local policy...");
@@ -1566,19 +1579,49 @@ mod tests {
                 .any(|tag| tag.name().as_deref() == Some("syntax-keyword"))
         );
         assert_eq!(p.history.borrow()[2]["assistant"], ruby);
+        let speaker = buf.tag_table().lookup("speaker").unwrap();
+        assert!(tags_at("You").contains(&speaker) && tags_at("Drift").contains(&speaker));
+        assert!(!tags_at("Example").contains(&speaker));
+        let purple = speaker.foreground_rgba().unwrap();
+        assert!(purple.blue() > purple.red() && purple.red() > purple.green());
         assert!(p.draft().is_empty());
         p.excerpts.replace(vec![
             json!({"path":"file.py","first":3,"last":5,"text":"a\nb\nc"}),
         ]);
         assert!(!p.plain());
         assert_eq!(excerpt_label(&p.excerpts.borrow()[0]), "file.py:3-5");
-        p.clear_excerpts();
+        p.busy(false);
+        p.question.buffer().set_text("What does this code do?");
+        p.busy(true);
+        p.direct.set(true);
+        p.receive(&json!({"preview":"private","path":""}));
+        assert_eq!(rx.try_recv().unwrap(), "send");
+        assert!(!p.inspector.get_visible());
+        p.receive(&json!({"event":{"text":"selected"}}));
+        assert!(!p.receive(&json!({"event":"done"})));
+        assert!(p.excerpts.borrow().is_empty());
+        assert_eq!(p.history.borrow().len(), 3);
         p.busy(false);
         p.files.emit_clicked();
         p.attach("one.py");
         assert!(p.source.is_active());
         assert!(!p.plain());
-        assert_eq!(p.primary.label().as_deref(), Some("Review"));
+        assert_eq!(p.primary.label().as_deref(), Some("Send"));
+        assert!(p.preview_button.get_visible());
+        p.question.buffer().set_text("Explain the file");
+        p.busy(true);
+        p.receive(&json!({"preview":"private","path":"one.py"}));
+        assert!(p.inspector.get_visible() && rx.try_recv().is_err());
+        p.busy(false);
+        p.busy(true);
+        p.direct.set(true);
+        p.receive(&json!({"preview":"private","path":"one.py"}));
+        assert_eq!(rx.try_recv().unwrap(), "send");
+        assert!(!p.inspector.get_visible() && rx.try_recv().is_err());
+        p.receive(&json!({"event":{"text":"file answer"}}));
+        assert!(!p.receive(&json!({"event":"done"})));
+        assert_eq!(p.history.borrow().len(), 3);
+        p.busy(false);
         p.source.set_active(false);
         p.attach("two.py");
         assert!(!p.source.is_active());
@@ -1646,7 +1689,8 @@ mod tests {
         assert_eq!(p.excerpts.borrow()[0]["text"], "one\ntwo\n");
         assert_eq!(p.excerpts.borrow()[0]["last"], 3);
         assert_eq!(p.excerpts.borrow()[1]["text"], "our");
-        assert_eq!(p.primary.label().as_deref(), Some("Review"));
+        assert_eq!(p.primary.label().as_deref(), Some("Send"));
+        assert!(p.preview_button.get_visible());
         p.attached
             .first_child()
             .unwrap()

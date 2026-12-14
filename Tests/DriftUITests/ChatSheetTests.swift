@@ -371,7 +371,7 @@ struct ChatSheetTests {
         #expect(sheet.excerpts.isEmpty)
     }
 
-    @Test("Return sends only plain questions, keeps completed turns and isolates file review")
+    @Test("Return keeps completed plain turns and optional file previews stay local")
     func conversation() async throws {
         let root = try TestFolder([:])
         let script = URL(fileURLWithPath: root.path).appendingPathComponent("fixture")
@@ -404,7 +404,7 @@ struct ChatSheetTests {
         #expect(sheet.history.turns.count == 2)
         sheet.attach("sample.py")
         sheet.prompt.string = "with files"
-        sheet.submit()
+        sheet.preview()
         try await waitOnMain(seconds: 3) { sheet.sendButton.isEnabled }
         #expect(!sheet.transcript.string.contains("with files"))
         sheet.stop(nil)
@@ -415,7 +415,7 @@ struct ChatSheetTests {
         #expect(sheet.details.string.isEmpty)
     }
 
-    @Test("Explicit Ask attachments prepare source, require review and retain a metadata opt-out")
+    @Test("Explicit Ask previews wait for Send and retain a metadata opt-out")
     func fileAttachments() async throws {
         let root = try TestFolder([:])
         let script = URL(fileURLWithPath: root.path).appendingPathComponent("fixture")
@@ -441,7 +441,7 @@ struct ChatSheetTests {
         #expect(sheet.source.state == .on)
         for question in ["Explain this", "What does it return?"] {
             sheet.prompt.string = question
-            sheet.submit()
+            sheet.preview()
             try await waitOnMain(seconds: 3) { sheet.sendButton.isEnabled }
             #expect(sheet.details.string.contains("value = 42"))
             #expect(!sheet.transcript.string.contains(question))
@@ -454,7 +454,7 @@ struct ChatSheetTests {
         sheet.attach("another.py")
         #expect(sheet.source.state == .off)
         sheet.prompt.string = "Policy?"
-        sheet.submit()
+        sheet.preview()
         try await waitOnMain(seconds: 3) { sheet.sendButton.isEnabled }
         #expect(sheet.details.string == "Policy only")
         #expect(sheet.status.stringValue.contains("without file contents"))
@@ -463,6 +463,88 @@ struct ChatSheetTests {
         sheet.mode.selectItem(withTitle: "Plan")
         sheet.attach("demo.py")
         #expect(sheet.source.state == .off)
+    }
+
+    @Test("Send and Return dispatch attached Ask turns once without opening the inspector")
+    func directAttachments() async throws {
+        let root = try TestFolder([:])
+        let script = URL(fileURLWithPath: root.path).appendingPathComponent("fixture")
+        let stub = #"""
+        #!/bin/sh
+        read -r draft || exit 1
+        case "$draft" in
+            *mixed*) case "$draft" in *selected_value*) ;; *) exit 2 ;; esac ;;
+            *selection*) case "$draft" in *selected_value*) ;; *) exit 3 ;; esac ;;
+        esac
+        case "$draft" in
+            *mismatch*) path=unexpected.py ;;
+            *demo.py*) path=demo.py ;;
+            *) path= ;;
+        esac
+        printf '{"preview":"private internals","path":"%s"}\n' "$path"
+        read -r answer || exit 4
+        [ "$answer" = send ] || exit 5
+        echo '{"event":{"text":"answered"}}'
+        echo '{"event":"done"}'
+        """#
+        try Data(stub.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let sheet = ChatSheet(root: root.path, file: "", helper: script)
+        sheet.setModels(["fixture"])
+        sheet.model.selectItem(at: 1)
+        let doc = try EditorDocument.untitled(in: EngineSession(), text: "selected_value")
+        try doc.setCursors([TextCursor(anchor: TextPosition(line: 0, column: 0), head: TextPosition(line: 0, column: 14))])
+        let clips = try ChatExcerpt.capture(doc, path: "part.py")
+        sheet.selectedCode = { clips }
+        for (index, question) in ["selection", "file", "mixed", "follow-up"].enumerated() {
+            if index == 0 || index == 2 { sheet.addSelection() }
+            if index == 1 { sheet.attach("demo.py") }
+            sheet.prompt.string = question
+            if index.isMultiple(of: 2) {
+                #expect(sheet.textView(sheet.prompt, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+            } else {
+                sheet.submit()
+            }
+            try await waitOnMain(seconds: 3) { sheet.provider.isEnabled || sheet.sendButton.isEnabled }
+            try #require(sheet.provider.isEnabled)
+            #expect(sheet.details.enclosingScrollView?.isHidden == true)
+            #expect(sheet.details.string == "private internals")
+            #expect(sheet.transcript.string.components(separatedBy: "answered").count == index + 2)
+            #expect(sheet.excerpts.isEmpty && sheet.history.turns.isEmpty)
+        }
+        sheet.prompt.string = "mismatch"
+        sheet.submit()
+        try await waitOnMain(seconds: 3) { sheet.provider.isEnabled || sheet.sendButton.isEnabled }
+        #expect(!sheet.transcript.string.contains("mismatch"))
+        sheet.clear()
+    }
+
+    @Test("Both speaker labels use the same purple in light and dark appearances")
+    func speakerLabels() throws {
+        let pane = ChatSheet(root: "/tmp", file: "")
+        pane.prompt.string = "Hello"
+        pane.receive(["preview": "private", "path": ""])
+        pane.send()
+        pane.receive(["event": ["text": "Welcome"]])
+        pane.receive(["event": "done"])
+        let storage = try #require(pane.transcript.textStorage)
+        func color(_ word: String) throws -> NSColor {
+            let at = (storage.string as NSString).range(of: word).location
+            try #require(at != NSNotFound)
+            return try #require(storage.attribute(.foregroundColor, at: at, effectiveRange: nil) as? NSColor)
+        }
+        let speaker = try color("You")
+        #expect(try color("Drift") == speaker)
+        #expect(try color("Hello") != speaker)
+        #expect(try color("Welcome") != speaker)
+        for name: NSAppearance.Name in [.aqua, .darkAqua] {
+            let appearance = try #require(NSAppearance(named: name))
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance { resolved = speaker.usingColorSpace(.sRGB) }
+            let rgb = try #require(resolved)
+            #expect(rgb.blueComponent > rgb.redComponent && rgb.redComponent > rgb.greenComponent)
+            #expect(name == .aqua ? rgb.redComponent < 0.6 : rgb.redComponent > 0.7)
+        }
     }
 
     @Test("A fresh preview is required after stop, clear or a workspace change")
