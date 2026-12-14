@@ -114,7 +114,7 @@ pub(crate) fn take_census(window: &Window, then: Option<Then>) {
             state.adopt.then.extend(then);
         }
         Err(failure) => {
-            window.say(&format!("The scan could not be run: {failure}"));
+            window.say(&format!("Project scan failed. {failure}"));
             return;
         }
     }
@@ -477,15 +477,15 @@ pub(super) fn function_here(window: &Window, root: &Path) -> Option<(String, Fun
 /// has said which families it calls.
 pub(super) fn sanction(window: &Window) {
     let Some((_, root)) = folder(window) else {
-        window.say("The standard way is a folder's: open one, or a file in one");
+        window.say("Open a project folder to set a standard function.");
         return;
     };
     let Some((file, function)) = function_here(window, &root) else {
-        window.say("Put the caret on or in a function's definition, in a file of the folder");
+        window.say("Place the cursor inside a function defined in this project.");
         return;
     };
     window.say(&format!(
-        "Looking at what {} calls, to ask what it is the standard way to do",
+        "Checking which functions {} calls…",
         function.name
     ));
     take_census(
@@ -565,7 +565,7 @@ fn ask_what(window: &Window, file: &str, function: &Function) {
 /// assertion itself is the person's to finish: none is guessed.
 fn mark_in_words(window: &Window, file: &str, function: &Function, words: &str) {
     let Some(own) = assertions::own_words(file, function, words) else {
-        window.say("Not marked: say in a word or two what it is the standard way to do");
+        window.say("Enter a short name for the standard function.");
         return;
     };
     let Some((workspace, _)) = folder(window) else {
