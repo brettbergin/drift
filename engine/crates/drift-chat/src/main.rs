@@ -159,12 +159,9 @@ fn catalog(root: &Path, revision: &str, request: Catalog) -> Result<(), &'static
         drift_chat::catalog::models(provider, port, &cancel)
     })
     .map_err(|_| ACCESS)?
-    .map_err(|e| match (provider, e) {
-        ("copilot", drift_chat::Failure::Offline) => {
-            "Check the Copilot SDK and CLI installation, then load models again."
-        }
-        (_, drift_chat::Failure::Invalid) => "The server returned an invalid model list.",
-        _ => e.message(),
+    .map_err(|e| match e {
+        drift_chat::Failure::Invalid => "The server returned an invalid model list.",
+        _ => e.provider_message(provider),
     })?;
     emit(&json!({"models":models}));
     Ok(())
@@ -575,7 +572,7 @@ fn session() -> Result<(), &'static str> {
             )
         })
         .map_err(|_| ACCESS)?
-        .map_err(|e| e.message())?;
+        .map_err(|e| e.provider_message(&request.provider))?;
         if input.save_chat {
             saved["assistant"] = Value::String(response);
             match log.as_mut().ok_or(LOG_ERROR)?.append(input.chat_id, &saved) {

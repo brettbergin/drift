@@ -37,6 +37,8 @@ windows and restarts. Keep API keys in the system credential store.
 
 In Ask Drift, click **Load Models** and choose a model from the list.
 **Refresh** repeats the lookup and keeps your choice if still available.
+If a refresh fails, you keep your model and conversation context.
+A successful refresh removes models the provider no longer offers.
 Each window has its own model list. Click the compact chat header to
 show the model and mode pickers again. Click the provider name to open
 **Settings > AI** directly. Plan works without loading models.

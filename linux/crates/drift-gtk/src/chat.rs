@@ -865,15 +865,27 @@ impl Panel {
     }
 
     fn catalog_result(&self, value: &Value) {
-        let ids =
-            serde_json::from_value::<Vec<String>>(value["models"].clone()).unwrap_or_default();
-        self.set_models(&ids);
-        self.status
-            .set_label(value["error"].as_str().unwrap_or(if ids.is_empty() {
-                "No models available. Check the provider and try again."
+        if let Some(error) = value["error"].as_str() {
+            if self.selected_model().is_some() {
+                self.status.set_label(&format!("Refresh failed. {error}"));
             } else {
-                "Models loaded. Review your selection before sending."
-            }));
+                self.status.set_label(error);
+            }
+            return;
+        }
+        let Ok(ids) = serde_json::from_value::<Vec<String>>(value["models"].clone()) else {
+            self.status
+                .set_label("Couldn’t read the model list. Try loading it again.");
+            return;
+        };
+        self.set_models(&ids);
+        self.status.set_label(if ids.is_empty() {
+            "No models available. Check the provider in Settings > AI."
+        } else if self.selected_model().is_none() {
+            "Choose a model to start chatting."
+        } else {
+            "Model list updated."
+        });
     }
 
     fn configure(&self, provider: (&'static str, &'static str), port: u16) {
@@ -1629,6 +1641,12 @@ mod tests {
         assert!(!p.receive(&json!({"event":"done"})));
         assert_eq!(p.history.borrow()[0]["assistant"], "Hello");
         p.busy(false);
+        p.busy(true);
+        p.catalog_result(&json!({"error":"offline"}));
+        p.busy(false);
+        assert_eq!(p.selected_model().as_deref(), Some("fixture"));
+        assert!(p.status.text().contains("offline") && p.model.is_sensitive());
+        assert_eq!(p.history.borrow()[0]["assistant"], "Hello");
         p.question.buffer().set_text("Explain **this**");
         p.busy(true);
         p.direct.set(true);

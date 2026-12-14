@@ -121,6 +121,26 @@ pub enum Failure {
 }
 
 impl Failure {
+    /// Offer only known recovery steps. Never display a provider body or credentials.
+    #[must_use]
+    pub fn provider_message(self, provider: &str) -> &'static str {
+        match (provider, self) {
+            ("copilot", Self::Auth) => {
+                "Check your Copilot access and sign in with copilot auth login."
+            }
+            ("copilot", Self::Offline) => {
+                "Can’t connect to Copilot. Check your connection and the Copilot CLI and SDK."
+            }
+            ("anthropic" | "openai", Self::Auth) if cfg!(target_os = "macos") => {
+                "Check the provider’s API key in Keychain Access and your account’s model access."
+            }
+            ("anthropic" | "openai", Self::Auth) => {
+                "Check the provider’s API key in your system keyring and your account’s model access."
+            }
+            _ => self.message(),
+        }
+    }
+
     /// A fixed, actionable description safe to show in either shell.
     #[must_use]
     pub fn message(self) -> &'static str {
@@ -128,13 +148,17 @@ impl Failure {
             Self::Consent => "Review the selected provider and context again.",
             Self::Auth => "Sign in again or replace the provider key.",
             Self::Rate => "Rate limit reached. Wait before retrying.",
-            Self::Offline => "Provider unavailable. Check connectivity or continue locally.",
-            Self::LocalOffline => "Start your local model server on 127.0.0.1 and check the port.",
+            Self::Offline => "Can’t reach the provider. Check your connection and try again.",
+            Self::LocalOffline => {
+                "Can’t reach the local server. Check that it’s running and the port matches Settings > AI."
+            }
             Self::LocalAuth => "Local requires a server that accepts requests without an API key.",
             Self::EmptyReply => "The model returned no text. Try again or choose another model.",
-            Self::Interrupted => "Response interrupted. Review partial output before retrying.",
+            Self::Interrupted => {
+                "The connection ended before the reply finished. Try sending again."
+            }
             Self::Cancelled => "Request stopped.",
-            Self::Model => "Select a model offered by this provider.",
+            Self::Model => "Refresh the model list and choose an available model.",
             Self::Invalid => "Check the request size, file selection and response format.",
             Self::Unsupported => "This provider or mode cannot perform that operation.",
         }
