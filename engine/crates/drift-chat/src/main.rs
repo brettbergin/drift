@@ -69,7 +69,8 @@ struct Draft {
 const INVALID: &str = "Check provider, model, file and prompt.";
 const STALE: &str = "Context changed. Preview again.";
 const ACCESS: &str = "External access is not permitted here.";
-const NO_FILE: &str = "Choose a tracked text file under 64 KiB.";
+const NO_FILE: &str =
+    "Choose a committed UTF-8 file up to 64 KiB. For new or unsaved code use + Selection.";
 
 fn emit(value: &Value) {
     println!("{value}");
@@ -306,32 +307,39 @@ fn session() -> Result<(), &'static str> {
         if files.len() >= 8 || !seen.insert(path) {
             return Err(INVALID);
         }
-        let evidence = drift_gate::agent::inspect(&repo, &revision, path).map_err(|_| NO_FILE)?;
-        if input
-            .handoff
-            .as_ref()
-            .is_some_and(|h| h["policy"] != evidence["policy"])
-        {
-            return Err(STALE);
-        }
-        let spec = format!("{revision}:{path}");
-        let size = repo
-            .git(&["--no-replace-objects", "cat-file", "-s", &spec])
-            .map_err(|_| NO_FILE)?;
-        if size.parse::<usize>().map_err(|_| NO_FILE)? > 65536 {
+        if !drift_chat::allowed_path(path) {
             return Err(NO_FILE);
         }
-        let source = repo
-            .git_raw(&["--no-replace-objects", "cat-file", "blob", &spec])
-            .map_err(|_| NO_FILE)?;
-        if source.contains(['\0', '�']) {
+        let bytes = repo.committed_file(&revision, path, 65536).ok_or(NO_FILE)?;
+        let source = String::from_utf8(bytes).map_err(|_| NO_FILE)?;
+        if source.contains('\0') {
             return Err(NO_FILE);
         }
         if path != input.path.trim() {
             reference.push_str(&format!("\n{path}\n"));
         }
         reference.push_str(&source);
-        let mut selected = serde_json::to_string_pretty(&evidence).map_err(|_| INVALID)?;
+        // Ordinary Ask needs only the chosen blobs. Collecting findings
+        // materializes the whole tree and can fail on unrelated entries.
+        // External permission review below still applies to every request.
+        let mut selected = if input.mode == Mode::Ask
+            && input.include_source
+            && input.handoff.is_none()
+        {
+            format!("Committed file contents at {revision}")
+        } else {
+            let evidence = drift_gate::agent::inspect(&repo, &revision, path).map_err(|_| {
+                "Cannot inspect repository rules. In Ask, attach committed source or use + Selection."
+            })?;
+            if input
+                .handoff
+                .as_ref()
+                .is_some_and(|h| h["policy"] != evidence["policy"])
+            {
+                return Err(STALE);
+            }
+            serde_json::to_string_pretty(&evidence).map_err(|_| INVALID)?
+        };
         if input.include_source {
             selected.push_str("\nSource\n");
             selected.push_str(&source);

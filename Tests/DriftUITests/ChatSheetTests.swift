@@ -374,6 +374,56 @@ struct ChatSheetTests {
         #expect(sheet.details.string.isEmpty)
     }
 
+    @Test("Explicit Ask attachments prepare source, require review and retain a metadata opt-out")
+    func fileAttachments() async throws {
+        let root = try TestFolder([:])
+        let script = URL(fileURLWithPath: root.path).appendingPathComponent("fixture")
+        let stub = #"""
+        #!/bin/sh
+        read -r draft || exit 1
+        case "$draft" in
+            *'"include_source":true'*) echo '{"preview":"Committed source: value = 42","path":"demo.py"}' ;;
+            *) echo '{"preview":"Policy only","path":"demo.py"}' ;;
+        esac
+        read -r answer || exit 2
+        [ "$answer" = send ] || exit 3
+        echo '{"event":{"text":"42"}}'
+        echo '{"event":"done"}'
+        """#
+        try Data(stub.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let sheet = ChatSheet(root: root.path, file: "", helper: script)
+        sheet.setModels(["fixture"])
+        sheet.model.selectItem(at: 1)
+        #expect(sheet.source.state == .off)
+        sheet.attach("demo.py")
+        #expect(sheet.source.state == .on)
+        for question in ["Explain this", "What does it return?"] {
+            sheet.prompt.string = question
+            sheet.submit()
+            try await waitOnMain(seconds: 3) { sheet.sendButton.isEnabled }
+            #expect(sheet.details.string.contains("value = 42"))
+            #expect(!sheet.transcript.string.contains(question))
+            sheet.send()
+            try await waitOnMain(seconds: 3) { sheet.provider.isEnabled }
+            #expect(sheet.transcript.string.contains("demo.py"))
+            #expect(sheet.history.turns.isEmpty)
+        }
+        sheet.source.performClick(nil)
+        sheet.attach("another.py")
+        #expect(sheet.source.state == .off)
+        sheet.prompt.string = "Policy?"
+        sheet.submit()
+        try await waitOnMain(seconds: 3) { sheet.sendButton.isEnabled }
+        #expect(sheet.details.string == "Policy only")
+        #expect(sheet.status.stringValue.contains("without file contents"))
+        sheet.clear()
+        #expect(sheet.source.state == .off && sheet.file.stringValue.isEmpty)
+        sheet.mode.selectItem(withTitle: "Plan")
+        sheet.attach("demo.py")
+        #expect(sheet.source.state == .off)
+    }
+
     @Test("A fresh preview is required after stop, clear or a workspace change")
     func previewScope() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

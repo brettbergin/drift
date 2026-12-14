@@ -218,14 +218,23 @@ Use up to eight ranges totaling 64 KiB per question. Only attach text
 you intend to share. A selected excerpt is shared even when Include
 committed source is off. That checkbox applies to whole files.
 
-For whole files, choose **+ Files**. Use Current file, type tracked
-paths or click Suggest to look up matching committed filenames locally
-from words in your question. Pick from Matches to attach. Suggestions
-send nothing to the provider. Review shows the applicable rules,
-example references and findings. Check Include committed source to
-also share the committed contents. View file opens a local snapshot.
-This can differ from the current editor buffer. File choices stay until
-removed. A stale preview needs a new review.
+In Ask, open **+ Files** to attach committed contents. Use Current
+file, type project-relative paths separated by commas, or click Suggest
+and pick from Matches. Suggestions search committed filenames locally.
+Choose up to eight regular UTF-8 text files of at most 64 KiB each.
+The entire request, including history and JSON, must fit within 256 KiB.
+
+**Include committed source** starts checked when you open an empty
+file picker in Ask. Review shows exactly what Send will share, using
+the last commit (HEAD). Use **+ Selection** for newer or unsaved code.
+Uncheck the box to share rules, example references and findings for
+the files instead. **View file** always shows a local snapshot, even
+when the provider receives only rules. Selected excerpts are separate.
+
+File paths and the checkbox choice stay for follow-up questions.
+Review each request before Send. Use **Remove files** to clear the
+list, or **New Chat** to clear the conversation and its attachments.
+A stale preview needs a new review.
 
 ### Conversation memory
 

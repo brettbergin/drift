@@ -24,6 +24,9 @@ impl Session {
         )
     }
     fn request(draft: Value, deny: bool) -> Self {
+        Self::fixture(draft, deny, false)
+    }
+    fn fixture(draft: Value, deny: bool, mixed: bool) -> Self {
         let temp = drift_gate::seal::Private::new().unwrap();
         let file = temp.file("sample.py", b"value = 1\n").unwrap();
         let root = file.parent().unwrap();
@@ -37,9 +40,15 @@ impl Session {
                 .env("TMPDIR", std::env::temp_dir());
             cmd
         };
+        if mixed {
+            std::os::unix::fs::symlink("sample.py", root.join("other-link")).unwrap();
+            fs::write(root.join("read me.txt"), "unrelated contents").unwrap();
+            fs::write(root.join("large"), vec![b'x'; 65537]).unwrap();
+            fs::write(root.join("bin"), b"foo\0bar").unwrap();
+        }
         for args in [
             &["init", "-q"][..],
-            &["add", "sample.py"],
+            &["add", if mixed { "." } else { "sample.py" }],
             &[
                 "-c",
                 "user.name=Test",
@@ -51,6 +60,10 @@ impl Session {
             ],
         ] {
             assert!(command("git").args(args).status().unwrap().success());
+        }
+        if mixed {
+            fs::write(root.join("sample.py"), "private working version").unwrap();
+            fs::remove_file(root.join("other-link")).unwrap();
         }
         fs::write(root.join(".curlrc"), "header = \"X-Unwanted: secret\"\n").unwrap();
         let mut child = command(env!("CARGO_BIN_EXE_drift-chat"))
@@ -355,4 +368,70 @@ fn selected_code_is_exact_and_only_available_in_reviewed_ask() {
     draft["selections"][0]["path"] = json!("sample.py");
     draft["selections"][0]["last"] = json!(9);
     assert!(Session::request(draft, false).read()["error"].is_string());
+}
+
+#[test]
+fn ask_files_reach_the_provider_without_reading_unrelated_entries() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let draft = json!({"provider":"local","port":listener.local_addr().unwrap().port().to_string(),"model":"qwen","mode":"ask","path":"sample.py","include_source":true,"prompt":"What is value?"});
+    let mut session = Session::fixture(draft.clone(), false, true);
+    let preview = session.read();
+    assert_eq!(preview["reference"], "value = 1\n", "{preview}");
+    let text = preview["preview"].as_str().unwrap();
+    assert!(text.contains("sample.py") && text.contains("value = 1"));
+    assert!(!text.contains("private working version") && !text.contains("unrelated contents"));
+    assert!(listener.accept().is_err());
+    writeln!(session.input, "send").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let (socket, _) = loop {
+        if let Ok(s) = listener.accept() {
+            break s;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    };
+    socket.set_nonblocking(false).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut input = BufReader::new(&socket);
+    let mut header = String::new();
+    while !header.ends_with("\r\n\r\n") {
+        assert!(input.read_line(&mut header).unwrap() > 0);
+    }
+    let size = header
+        .to_lowercase()
+        .lines()
+        .find_map(|s| s.strip_prefix("content-length: "))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut body = vec![0; size];
+    input.read_exact(&mut body).unwrap();
+    let packet: Value = serde_json::from_slice(&body).unwrap();
+    let prompt = packet["messages"][0]["content"].as_str().unwrap();
+    assert!(text.ends_with(prompt) && prompt.contains("value = 1"));
+    assert!(Session::fixture(draft.clone(), true, true).read()["error"].is_string());
+    for path in [
+        "other-link",
+        "large",
+        "bin",
+        "*.py",
+        "missing",
+        "../sample.py",
+        ".env",
+    ] {
+        let mut bad = draft.clone();
+        bad["path"] = json!(path);
+        assert!(
+            Session::fixture(bad, false, true).read()["error"].is_string(),
+            "{path}"
+        );
+    }
+    let mut both = draft;
+    both["path"] = json!("sample.py, read me.txt");
+    let multiple = Session::fixture(both, false, true).read();
+    let payload = multiple["preview"].as_str().unwrap();
+    assert!(payload.contains("unrelated contents") && payload.contains("value = 1"));
 }

@@ -224,7 +224,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         mode.target = self
         mode.action = #selector(modeChanged)
         source.target = self
-        source.action = #selector(updateAction)
+        source.action = #selector(fileChanged)
         setup.target = self
         setup.action = #selector(toggleSetup)
         setup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -428,8 +428,21 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             file.stringValue = ""
             source.state = .off
             matches.isHidden = true
+            status.stringValue = "Whole files removed."
+        } else if file.stringValue.isEmpty && mode.indexOfSelectedItem == 0 && handoff == nil {
+            source.state = .on
+            fileChanged()
         }
         showFiles(file.isHidden)
+    }
+
+    @objc private func fileChanged() {
+        referenceButton.isEnabled = false
+        updateAction()
+        guard mode.indexOfSelectedItem == 0 else { return }
+        status.stringValue = source.state == .on
+            ? "Review committed contents. Use + Selection for unsaved text."
+            : "File rules and findings only. Selected excerpts are separate."
     }
 
     @objc func addSelection() {
@@ -481,10 +494,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             status.stringValue = "Choose up to eight distinct tracked paths without commas."
             return
         }
+        if file.isHidden { toggleFiles() }
         list.append(path)
         file.stringValue = list.joined(separator: ", ")
-        showFiles(true)
-        status.stringValue = "Review before sending. Source stays local unless checked."
+        fileChanged()
     }
 
     @objc private func addCurrent() {
@@ -533,8 +546,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     func controlTextDidChange(_ notification: Notification) {
+        if notification.object as? NSTextField === file { fileChanged(); return }
         updateAction()
-        if notification.object as? NSTextField === file { referenceButton.isEnabled = false }
         guard notification.object as? NSTextField === port else { return }
         stop(nil)
         forget()
@@ -683,7 +696,14 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 send()
             } else {
                 details.enclosingScrollView?.isHidden = false
-                status.stringValue = "Review the request. Send shares it with \(provider.titleOfSelectedItem ?? "")."
+                let recipient = provider.titleOfSelectedItem ?? ""
+                if mode.indexOfSelectedItem == 0 && !file.stringValue.isEmpty {
+                    status.stringValue = source.state == .on
+                        ? "Send shares committed file contents with \(recipient)."
+                        : "Review for \(recipient) includes file rules without file contents."
+                } else {
+                    status.stringValue = "Review the request. Send shares it with \(recipient)."
+                }
             }
         } else if let error = value["error"] as? String {
             if pending != nil { append("\nReply interrupted", heading: true) }
@@ -744,7 +764,12 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         if mode.indexOfSelectedItem == 0 {
             pending = prompt.string
             append(transcript.string.isEmpty ? "You\n" : "\nYou\n", heading: true, user: true)
-            let references = excerpts.map(\.label).joined(separator: ", ")
+            var labels = excerpts.map(\.label)
+            if !file.stringValue.isEmpty {
+                let kind = source.state == .on ? "Committed" : "Rules only"
+                labels.insert("\(kind) · \(file.stringValue)", at: 0)
+            }
+            let references = labels.joined(separator: ", ")
             append((references.isEmpty ? "" : references + "\n") + prompt.string + "\n", user: true)
             prompt.string = ""
             updateAction()
