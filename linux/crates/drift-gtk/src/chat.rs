@@ -39,6 +39,9 @@ struct Panel {
     summary: gtk::Label,
     heading_label: gtk::Label,
     settings: gtk::Box,
+    latest: gtk::Button,
+    follow: Cell<bool>,
+    scroll_queued: Cell<bool>,
     reply_start: Cell<Option<i32>>,
     reply_language: RefCell<Option<String>>,
     last_render: Cell<Option<Instant>>,
@@ -119,9 +122,32 @@ impl Panel {
         let Some(start) = self.reply_start.get() else {
             return;
         };
+        let position = self.reading_position();
         let styled = markdown::styled(&self.answer.borrow());
-        buffer.delete(&mut buffer.iter_at_offset(start), &mut buffer.end_iter());
-        buffer.insert(&mut buffer.end_iter(), &styled.text);
+        // Keep existing paragraphs anchored while the user reads a long reply.
+        let shared = if position.is_some() {
+            let from = buffer.iter_at_offset(start);
+            let to = buffer.end_iter();
+            let previous = buffer.text(&from, &to, true);
+            buffer.remove_all_tags(&from, &to);
+            previous
+                .chars()
+                .zip(styled.text.chars())
+                .take_while(|(a, b)| a == b)
+                .count()
+        } else {
+            0
+        };
+        buffer.delete(
+            &mut buffer.iter_at_offset(start + shared as i32),
+            &mut buffer.end_iter(),
+        );
+        let offset = styled
+            .text
+            .char_indices()
+            .nth(shared)
+            .map_or(styled.text.len(), |(i, _)| i);
+        buffer.insert(&mut buffer.end_iter(), &styled.text[offset..]);
         let table = buffer.tag_table();
         let gap = table.lookup("gap").unwrap_or_else(|| {
             let tag = gtk::TextTag::builder().name("gap").scale(0.45).build();
@@ -220,8 +246,7 @@ impl Panel {
                 }
             }
         }
-        self.transcript
-            .scroll_to_iter(&mut buffer.end_iter(), 0., false, 0., 0.);
+        self.restore_position(position);
         self.last_render.set(Some(Instant::now()));
     }
 
@@ -487,11 +512,30 @@ impl Panel {
         self.question.buffer().set_text("");
     }
 
+    fn above_latest(adj: &gtk::Adjustment) -> bool {
+        adj.upper() - adj.page_size() - adj.value() > 20.
+    }
+
+    fn reading_position(&self) -> Option<f64> {
+        self.pending.borrow().as_ref()?;
+        if self.follow.get() {
+            return None;
+        }
+        Some(self.transcript.vadjustment()?.value())
+    }
+
+    fn restore_position(&self, position: Option<f64>) {
+        self.follow.set(position.is_none());
+        if let Some(adj) = self.transcript.vadjustment() {
+            adj.set_value(position.unwrap_or_else(|| adj.upper() - adj.page_size()));
+        }
+    }
+
     fn append(&self, text: &str) {
+        let position = self.reading_position();
         let buffer = self.transcript.buffer();
         buffer.insert(&mut buffer.end_iter(), text);
-        self.transcript
-            .scroll_to_iter(&mut buffer.end_iter(), 0.0, false, 0.0, 0.0);
+        self.restore_position(position);
     }
 
     fn busy(&self, busy: bool) {
@@ -595,7 +639,7 @@ impl Panel {
         }
         self.inspector.set_visible(false);
         if self.mode.selected() == 0 {
-            self.pending.replace(Some(self.draft().to_string()));
+            let question = self.draft().to_string();
             if self.transcript.buffer().char_count() > 0 {
                 self.append("\n");
             }
@@ -615,6 +659,7 @@ impl Panel {
                 self.append(&format!("History · {} matches\n", self.log.matches.get()));
             }
             self.append(&format!("{}\n", self.draft()));
+            self.pending.replace(Some(question));
             self.question.buffer().set_text("");
             self.reply_start.set(None);
             let path = self
@@ -800,8 +845,10 @@ impl Panel {
                     .set_label("The model returned no text. Try again or choose another model.");
                 return false;
             }
-            if let Some(user) = self.pending.take() {
+            if self.pending.borrow().is_some() {
                 self.render_reply(true);
+            }
+            if let Some(user) = self.pending.take() {
                 self.remember(user, self.answer.take());
                 if let Some(id) = value["chat_id"].as_i64() {
                     self.log.current.set(Some(id));
@@ -1081,6 +1128,9 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
         summary: gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::Middle).build(),
         settings:gtk::Box::new(gtk::Orientation::Vertical,4),
         heading_label:gtk::Label::new(Some("Ask Drift")),
+        latest:gtk::Button::with_label("↓ Latest"),
+        follow:Cell::new(true),
+        scroll_queued:Cell::new(false),
         reply_start:Cell::default(),
         reply_language:RefCell::default(),
         last_render:Cell::default(),
@@ -1534,6 +1584,50 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
         .build();
     hint.add_css_class("caption");
     hint.add_css_class("dim-label");
+    panel.latest.set_visible(false);
+    panel
+        .latest
+        .set_tooltip_text(Some("Jump to the latest message"));
+    if let Some(adj) = panel.transcript.vadjustment() {
+        // The text view computes its height asynchronously. Follow each
+        // layout pass until the reader scrolls away from the bottom.
+        let weak = Rc::downgrade(panel);
+        adj.connect_changed(move |adj| {
+            if let Some(p) = weak.upgrade() {
+                if p.follow.get() && !p.scroll_queued.replace(true) {
+                    let weak = weak.clone();
+                    gtk::glib::idle_add_local_once(move || {
+                        if let Some(p) = weak.upgrade() {
+                            p.scroll_queued.set(false);
+                            if p.follow.get() {
+                                p.restore_position(None);
+                            }
+                        }
+                    });
+                }
+                p.latest
+                    .set_visible(!p.follow.get() && Panel::above_latest(adj));
+            }
+        });
+        let weak = Rc::downgrade(panel);
+        let last_y = Cell::new(adj.value());
+        adj.connect_value_changed(move |adj| {
+            if let Some(p) = weak.upgrade() {
+                let reading = Panel::above_latest(adj);
+                // GTK can extend the range during a programmatic scroll.
+                // Only an upward move should interrupt an active follow.
+                let previous = last_y.replace(adj.value());
+                if !reading || adj.value() < previous {
+                    p.follow.set(!reading);
+                }
+                p.latest.set_visible(reading && !p.follow.get());
+            }
+        });
+        panel
+            .latest
+            .connect_clicked(move |_| adj.set_value(adj.upper() - adj.page_size()));
+    }
+    buttons.append(&panel.latest);
     buttons.append(&hint);
     for button in [
         &panel.stop_button,
@@ -1829,6 +1923,54 @@ mod tests {
         assert_eq!(p.excerpts.borrow().len(), 1);
         p.clear();
         engine.run("edit.undo", json!({"view":view})).unwrap();
+        // Keep the reading position through a raw delta and the final Markdown layout.
+        host.window.present();
+        let settle = || {
+            let context = gtk::glib::MainContext::default();
+            for _ in 0..25 {
+                while context.pending() {
+                    context.iteration(false);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        p.mode.set_selected(0);
+        p.set_models(&["fixture".into()]);
+        p.model.set_selected(1);
+        p.question.buffer().set_text("Long answer");
+        p.busy(true);
+        p.direct.set(true);
+        p.receive(&json!({"preview":"private","path":""}));
+        assert!(p.pending.borrow().is_some());
+        settle();
+        p.receive(&json!({"event":{"text":"paragraph\n\n".repeat(120)}}));
+        settle();
+        let adj = p.transcript.vadjustment().unwrap();
+        assert!(adj.page_size() > 0.);
+        assert!(
+            !Panel::above_latest(&adj),
+            "reply should follow to the end, at {} of {}",
+            adj.value(),
+            adj.upper()
+        );
+        assert!(adj.upper() > adj.page_size() + 300.);
+        adj.set_value(140.);
+        p.receive(&json!({"event":{"text":"more"}}));
+        settle();
+        assert!((adj.value() - 140.).abs() < 2., "stream at {}", adj.value());
+        assert!(!p.receive(&json!({"event":"done"})));
+        p.busy(false);
+        settle();
+        assert!(
+            (adj.value() - 140.).abs() < 2.,
+            "completion at {}",
+            adj.value()
+        );
+        assert!(p.latest.is_visible());
+        p.latest.emit_clicked();
+        settle();
+        assert!(!p.latest.is_visible() && !Panel::above_latest(&adj));
+        p.clear();
         p.question.buffer().set_text("sensitive");
         host.close_folder();
         assert!(dock.panel.borrow().is_none() && dock.split.end_child().is_none());

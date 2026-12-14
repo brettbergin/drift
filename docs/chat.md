@@ -18,7 +18,9 @@ terminal event. The host reports success only on normal completion.
 Ask shows the question immediately and the Drift heading with the
 first nonblank text. If the provider returns no answer, stops or
 disconnects, the question returns to the composer. Partial replies
-remain visible but are not added to conversation history. No transport
+remain visible but are not added to conversation history. Scroll up to
+read earlier messages while a reply arrives. Choose **Latest** or scroll
+back to the end to follow the reply again. No transport
 executes a tool. Only Agent mode can surface structured proposals to
 the host for a new permission decision.
 

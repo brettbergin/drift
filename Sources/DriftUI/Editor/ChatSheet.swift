@@ -110,6 +110,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private var replyStart: Int?
     private var lastRender = TimeInterval.zero
     private let heading = NSTextField(labelWithString: "Ask Drift")
+    let latest = NSButton(title: "↓ Latest", target: nil, action: nil)
     let setup = NSButton(title: "Model settings", target: nil, action: nil)
     private var settingsRows: [NSView] = []
     private var composerHeight: NSLayoutConstraint?
@@ -214,7 +215,16 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             ])
             return container
         }
-        let conversation = withHint(textArea(transcript, editable: false), welcome)
+        let transcriptScroll = textArea(transcript, editable: false)
+        let conversation = withHint(transcriptScroll, welcome)
+        latest.isHidden = true
+        latest.toolTip = "Jump to the latest message"
+        latest.setAccessibilityLabel("Jump to the latest message")
+        let viewport = transcriptScroll.contentView
+        viewport.postsBoundsChangedNotifications = true
+        transcript.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(updateLatest), name: NSView.boundsDidChangeNotification, object: viewport)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateLatest), name: NSView.frameDidChangeNotification, object: transcript)
         let composer = withHint(textArea(prompt, editable: true), placeholder)
         let inspector = textArea(details, editable: false)
         details.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
@@ -306,7 +316,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             (sendButton, #selector(send)), (primary, #selector(submit)), (cancel, #selector(stop)),
             (retry, #selector(restore)), (previewButton, #selector(preview)), (files, #selector(toggleFiles)),
             (inspect, #selector(toggleInspector)), (referenceButton, #selector(showReference)),
-            (copyReply, #selector(copyAnswer))
+            (copyReply, #selector(copyAnswer)), (latest, #selector(jumpToLatest))
         ] {
             button.target = self
             button.action = action
@@ -318,7 +328,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         hint.textColor = .secondaryLabelColor
         hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         hint.lineBreakMode = .byTruncatingTail
-        let controls = NSStackView(views: [hint, NSView(), retry, previewButton, primary, cancel, sendButton])
+        let controls = NSStackView(views: [latest, hint, NSView(), retry, previewButton, primary, cancel, sendButton])
         for group in [controls, paths, choices, fileActions, title] {
             group.spacing = 4
             for case let button as NSButton in group.arrangedSubviews { button.controlSize = .small }
@@ -448,6 +458,34 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         return NSColor(srgbRed: 0x71 / 255, green: 0x26 / 255, blue: 0xb5 / 255, alpha: 1)
     }
 
+    // Follow the tail within one line. Preserve the reading position across
+    // both raw deltas and replacements of the current Markdown reply.
+    private var readingPosition: NSPoint? {
+        guard let clip = transcript.enclosingScrollView?.contentView,
+              transcript.frame.height - clip.bounds.maxY > 20 else { return nil }
+        return clip.bounds.origin
+    }
+
+    @objc private func updateLatest() {
+        latest.isHidden = readingPosition == nil
+    }
+
+    @objc private func jumpToLatest() {
+        transcript.scrollToEndOfDocument(nil)
+        updateLatest()
+    }
+
+    private func restorePosition(_ position: NSPoint?) {
+        if let position {
+            // Settle pending glyph metrics before restoring the clip origin.
+            if let container = transcript.textContainer { transcript.layoutManager?.ensureLayout(for: container) }
+            transcript.enclosingScrollView?.contentView.scroll(to: position)
+            updateLatest()
+        } else {
+            jumpToLatest()
+        }
+    }
+
     private func append(_ text: String, headingColor: NSColor? = nil, user: Bool = false) {
         let heading = headingColor != nil
         welcome.isHidden = true
@@ -462,8 +500,9 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             .paragraphStyle: style
         ]
         if user && !heading { attributes[ChatTranscript.question] = true }
+        let position = pending != nil && !user ? readingPosition : nil
         transcript.textStorage?.append(NSAttributedString(string: text, attributes: attributes))
-        transcript.scrollToEndOfDocument(nil)
+        restorePosition(position)
     }
 
     private func showFiles(_ visible: Bool) {
@@ -1004,8 +1043,9 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                                range: NSRange(location: gap.location + 1, length: 1))
             search = NSRange(location: NSMaxRange(gap), length: reply.length - NSMaxRange(gap))
         }
+        let position = pending == nil ? nil : readingPosition
         storage.replaceCharacters(in: NSRange(location: replyStart, length: storage.length - replyStart), with: reply)
-        transcript.scrollToEndOfDocument(nil)
+        restorePosition(position)
     }
 
     @objc func stop(_ sender: Any?) {
