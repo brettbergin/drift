@@ -51,6 +51,7 @@ const WAY_ACTIONS_WIDTH: i32 = 220;
 /// What the section has asked of the engine, and what it answered.
 #[derive(Default)]
 pub(super) struct Caps {
+    expected: Option<Value>,
     /// The census under way or last taken, by the engine's number.
     census: Option<u64>,
     /// How the census under way is getting on.
@@ -142,7 +143,15 @@ impl Console {
 
     /// Takes a census over capabilities, in place of the one the folder
     /// had; what the last one found stays drawn meanwhile.
+    pub(crate) fn review_standard(self: &Rc<Self>, expected: Value) {
+        self.take_capabilities();
+        if self.caps.borrow().working.is_some() {
+            self.caps.borrow_mut().expected = Some(expected);
+        }
+    }
+
     fn take_capabilities(self: &Rc<Self>) {
+        self.caps.borrow_mut().expected = None;
         let Some(window) = self.window.upgrade() else {
             return;
         };
@@ -244,6 +253,31 @@ impl Console {
             }
         }
         self.draw();
+        let pending = self.caps.borrow_mut().expected.take();
+        if let Some(expected) = pending {
+            let cap = expected["capability"].as_str().unwrap_or_default();
+            let place = expected["place"].as_str().unwrap_or_default();
+            let valid = self.caps.borrow().found.as_ref().is_some_and(|c| {
+                c.done
+                    && !c.cancelled
+                    && !c.truncated
+                    && c.problems.is_empty()
+                    && c.capabilities.iter().any(|item| {
+                        item.name == cap
+                            && item.sanctioned.is_empty()
+                            && item
+                                .groups
+                                .iter()
+                                .flat_map(|g| &g.ways)
+                                .any(|w| w.place == place && w.sure)
+                    })
+            });
+            if valid && self.caps.borrow().done == Some(id) {
+                self.choose_checked(cap, place, Some(&expected));
+            } else {
+                self.say("The standard no longer matches this folder. Check the current scan.");
+            }
+        }
         // The packages are read once the census has read the folder:
         // the two do not read it at once.
         self.read_packages();
@@ -774,6 +808,9 @@ impl Console {
     /// `place` for `capability` would write and break, shown before
     /// anything is written.
     fn choose(self: &Rc<Self>, capability: &str, place: &str) {
+        self.choose_checked(capability, place, None);
+    }
+    fn choose_checked(self: &Rc<Self>, capability: &str, place: &str, expected: Option<&Value>) {
         let Some(window) = self.window.upgrade() else {
             return;
         };
@@ -786,7 +823,36 @@ impl Console {
             json!({ "capabilities": id, "capability": capability, "sanctioned": [place] }),
         );
         match answer.map(serde_json::from_value::<Proposal>) {
-            Ok(Ok(proposal)) => self.confirm_choice(proposal, place.to_owned()),
+            Ok(Ok(proposal)) => {
+                if let Some(preview) = expected
+                    && (proposal.already.is_some()
+                        || !proposal.problems.is_empty()
+                        || preview["written"] != proposal.written
+                        || preview["blocking"]
+                            != json!(
+                                proposal
+                                    .blocking
+                                    .iter()
+                                    .map(|b| &b.fingerprint)
+                                    .collect::<Vec<_>>()
+                            )
+                        || preview["uncertain"]
+                            != json!(
+                                proposal
+                                    .not_sure
+                                    .iter()
+                                    .map(|b| &b.fingerprint)
+                                    .collect::<Vec<_>>()
+                            ))
+                {
+                    self.tell(
+                        "The rule or findings changed",
+                        "Review the working folder and run the simulation again.",
+                    );
+                    return;
+                }
+                self.confirm_choice(proposal, place.to_owned());
+            }
             Ok(Err(error)) => {
                 crate::log::problem(
                     "flow.capabilities_propose answered what was not understood",
@@ -889,15 +955,20 @@ impl Console {
         alert.set_extra_child(Some(&column));
         alert.add_responses(&[("cancel", "Cancel"), ("write", &confirm.button)]);
         alert.set_response_appearance("write", adw::ResponseAppearance::Suggested);
-        alert.set_default_response(Some("write"));
+        alert.set_default_response(Some("cancel"));
         alert.set_close_response("cancel");
         let weak = Rc::downgrade(self);
+        let reviewed = self.caps.borrow().done;
         let capability = proposal.capability.clone();
         alert.connect_response(None, move |_, response| {
             if response != "write" {
                 return;
             }
             if let Some(console) = weak.upgrade() {
+                if console.caps.borrow().done != reviewed {
+                    console.say("The scan changed. Review the standard again.");
+                    return;
+                }
                 let freeze: Vec<_> = choices
                     .iter()
                     .filter(|(_, button)| button.is_active())

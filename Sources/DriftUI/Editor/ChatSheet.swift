@@ -8,6 +8,11 @@ extension EditorWindowController {
         chat?.configure(chatProvider, port: localPort)
     }
 
+    @objc public func showProjectRules(_ sender: Any?) {
+        if chatDock.isHidden { showChat(sender) }
+        chat?.openRules()
+    }
+
     @objc public func showChat(_ sender: Any?) {
         if !chatDock.isHidden {
             collapseChat()
@@ -20,6 +25,11 @@ extension EditorWindowController {
         if chat?.root != root {
             discardChat()
             let pane = ChatSheet(root: root, file: "", destination: chatProvider, port: localPort)
+            pane.manageRules = { [weak self] in self?.showGateStatus(nil) }
+            pane.openPatterns = { [weak self] in self?.showCapabilities(nil) }
+            pane.reviewRule = { [weak self] proposal in
+                self?.openFlowConsole(at: .capabilities)?.reviewStandard(proposal)
+            }
             pane.onAISettings = { [weak self] in self?.onAISettings() }
             pane.currentFile = { [weak self] in
                 guard let path = self?.currentTab.path, path.hasPrefix(root + "/") else { return nil }
@@ -75,7 +85,13 @@ extension EditorWindowController {
 
 @MainActor
 final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
-    let view = NSScrollView()
+    let view = NSView()
+    let chatScroll = NSScrollView()
+    var manageRules: () -> Void = {}
+    var openPatterns: () -> Void = {}
+    var reviewRule: (RulePreview) -> Void = { _ in }
+    private lazy var rules = RuleAssistant(self, helper: helper)
+    private let ruleButton = NSButton(title: "Rules", target: nil, action: nil)
     var onCollapse: () -> Void = {}
     var onAISettings: () -> Void = {}
     let provider = NSButton(title: "", target: nil, action: nil)
@@ -153,6 +169,17 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         self.root = root
         super.init()
         view.translatesAutoresizingMaskIntoConstraints = false
+        for child in [chatScroll, rules.view] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(child)
+            NSLayoutConstraint.activate([
+                child.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                child.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                child.topAnchor.constraint(equalTo: view.topAnchor),
+                child.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            ])
+        }
+        let view = chatScroll
         view.hasVerticalScroller = true
         view.autohidesScrollers = true
         view.scrollerStyle = .overlay
@@ -272,7 +299,12 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         logView.request = { [weak self] in self?.manage($0) }
         logView.toggle.target = self
         logView.toggle.action = #selector(toggleLog)
-        let title = NSStackView(views: [heading, setup, NSView(), logView.toggle, reset, dismiss])
+        ruleButton.target = self
+        ruleButton.action = #selector(openRules)
+        ruleButton.toolTip = "Inspect rules, compare patterns and simulate a standard"
+        heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        heading.lineBreakMode = .byTruncatingTail
+        let title = NSStackView(views: [heading, setup, NSView(), ruleButton, logView.toggle, reset, dismiss])
         let folder = NSTextField(labelWithString: URL(fileURLWithPath: root).lastPathComponent)
         folder.toolTip = root
         folder.lineBreakMode = .byTruncatingMiddle
@@ -364,6 +396,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         idle()
     }
 
+    @objc func openRules() {
+        guard exchange == nil else { status.stringValue = "Finish or stop the current request to open Rules."; return }
+        if rules.view.isHidden { rules.open() }
+        else { focus() }
+    }
     @objc private func toggleLog() {
         logView.show()
         updateAction()
@@ -417,6 +454,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func busy(_ running: Bool) {
+        ruleButton.isEnabled = !running
         logView.busy(running)
         for field: NSControl in [file, provider, mode, reload, source, files] { field.isEnabled = !running }
         fileChoices.isHidden = running || file.isHidden
@@ -1073,6 +1111,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc func clear() {
+        if !rules.view.isHidden { rules.close() }
         chatID = nil
         readOnlyChat = false
         logView.stack.isHidden = true
@@ -1161,6 +1200,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     func focus() {
+        if !rules.view.isHidden { view.window?.makeFirstResponder(rules.goal); return }
         if prompt.isEditable { view.window?.makeFirstResponder(prompt) }
         else if !selection.isHidden && selection.isEnabled { view.window?.makeFirstResponder(selection) }
         else { view.window?.makeFirstResponder(transcript) }

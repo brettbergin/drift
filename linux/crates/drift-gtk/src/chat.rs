@@ -14,6 +14,7 @@ use std::{
 };
 
 mod history;
+mod rules;
 
 #[derive(Clone, Copy)]
 enum Speaker {
@@ -22,6 +23,7 @@ enum Speaker {
 }
 
 struct Panel {
+    rules: rules::Assistant,
     log: history::Browser,
     host: Window,
     folder: PathBuf,
@@ -539,6 +541,7 @@ impl Panel {
     }
 
     fn busy(&self, busy: bool) {
+        self.rules.toggle.set_sensitive(!busy);
         self.transcript.set_editable(false);
         self.selection.set_visible(false);
         self.selection.set_text("");
@@ -586,6 +589,7 @@ impl Panel {
     }
 
     fn clear(&self) {
+        self.rules.clear();
         self.log.current.set(None);
         self.log.read_only.set(false);
         self.log.drawer.set_visible(false);
@@ -1036,6 +1040,7 @@ impl Panel {
     }
 
     fn start(self: &Rc<Self>, draft: Value, catalog: bool) {
+        let rules = draft["rules"].is_object();
         let folder = self.folder.clone();
         let (tx, rx) = mpsc::sync_channel::<Value>(32);
         let (control, commands) = mpsc::channel();
@@ -1082,6 +1087,18 @@ impl Panel {
             }
             for _ in 0..64 {
                 match rx.try_recv() {
+                    Ok(msg) if rules => {
+                        if panel.rules.receive(&msg) {
+                            continue;
+                        }
+                        panel.input.take();
+                        return glib::ControlFlow::Break;
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) if rules => {
+                        panel.rules.receive(&Value::Null);
+                        panel.input.take();
+                        return glib::ControlFlow::Break;
+                    }
                     Ok(msg) if catalog => panel.catalog_result(&msg),
                     Ok(msg) if panel.receive(&msg) => continue,
                     Ok(_) => (),
@@ -1107,6 +1124,7 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
     }
     provider.set_tooltip_text(Some("Open Settings → AI to change provider or local port"));
     let panel = Rc::new(Panel {
+        rules:rules::Assistant::default(),
         log: history::Browser::new(),
         host: host.clone(),
         folder: folder.to_owned(),
@@ -1265,6 +1283,28 @@ impl Dock {
     }
 }
 
+pub(crate) fn show_rules(host: &Window) {
+    let dock = host.chat();
+    if !dock
+        .split
+        .end_child()
+        .is_some_and(|view| view.get_visible())
+    {
+        show(host);
+    }
+    let Some(panel) = dock.panel.borrow().clone() else {
+        return;
+    };
+    if panel.rules.pages.visible_child_name().as_deref() == Some("rules") {
+        return;
+    }
+    if panel.input.borrow().is_some() {
+        host.say("Finish or stop the current request to open Rules.");
+    } else {
+        panel.rules.toggle.emit_clicked();
+    }
+}
+
 pub(crate) fn show(host: &Window) {
     let Some(folder) = root(host) else {
         host.say("Open a Git repository before asking a question.");
@@ -1330,6 +1370,7 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     });
     let clear = gtk::Button::with_label("New Chat");
     clear.set_tooltip_text(Some("Stop and start a new saved chat in this project"));
+    header.append(&panel.rules.toggle);
     header.append(&panel.log.toggle);
     header.append(&clear);
     let collapse = gtk::Button::with_label("Hide");
@@ -1651,10 +1692,11 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
         glib::Propagation::Proceed
     });
     body.add_controller(keys);
+    panel.rule_pages(&body);
     gtk::ScrolledWindow::builder()
         .min_content_width(350)
         .hscrollbar_policy(gtk::PolicyType::Never)
-        .child(&body)
+        .child(&panel.rules.pages)
         .build()
 }
 
@@ -1693,6 +1735,39 @@ mod tests {
         assert!(p.model.is::<gtk::DropDown>() && p.model.parent().is_some());
         let view = dock.split.end_child().unwrap();
         assert!(view.is_ancestor(&host.window));
+        fn has_rules(widget: &gtk::Widget) -> bool {
+            if widget
+                .downcast_ref::<gtk::Button>()
+                .is_some_and(|b| b.label().as_deref() == Some("Rules"))
+            {
+                return true;
+            }
+            let mut child = widget.first_child();
+            while let Some(w) = child {
+                if has_rules(&w) {
+                    return true;
+                }
+                child = w.next_sibling();
+            }
+            false
+        }
+        assert!(has_rules(&view));
+        p.question.buffer().set_text("draft stays");
+        p.rules.toggle.emit_clicked();
+        assert_eq!(p.rules.pages.visible_child_name().as_deref(), Some("rules"));
+        p.cancel_rules();
+        assert!(
+            p.rules
+                .receive(&json!({"report":"Summary","choices":["logging"]}))
+        );
+        assert!(
+            !p.rules
+                .receive(&json!({"proposal":"Review","capability":"logging"}))
+        );
+        p.rules.clear();
+        assert_eq!(p.rules.pages.visible_child_name().as_deref(), Some("chat"));
+        assert_eq!(p.draft().as_str(), "draft stays");
+        p.question.buffer().set_text("");
         p.receive(&json!({"log":{"action":"open","id":41,"turns":[
             {"user":"First","assistant":"Hello","references":"History · 1 match","plain":false,"model":"fixture"}]}}));
         assert!(p.transcript.buffer().char_count() > 0);

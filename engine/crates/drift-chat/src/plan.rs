@@ -35,11 +35,39 @@ pub(super) fn create(
             plan.push_str("   Assumption: confirm the convention with the team.\n");
         }
         for rule in rules {
-            let _ = writeln!(
-                plan,
-                "   Follow {}. Allowed locations {}.",
-                rule["name"], rule["only_in"]
-            );
+            let _ = writeln!(plan, "   Follow {}.", rule["name"]);
+            if let Some(places) = rule["only_in"].as_array().filter(|a| !a.is_empty()) {
+                let _ = writeln!(
+                    plan,
+                    "   Only implement {} in {}.",
+                    rule["capability"]
+                        .as_str()
+                        .or(rule["calls"].as_str())
+                        .unwrap_or("this operation"),
+                    places
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+            if let Some(to) = rule["to"].as_str().filter(|s| !s.is_empty()) {
+                let from = rule["from"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("all writes");
+                let _ = writeln!(
+                    plan,
+                    "   {from} to {to} · {}",
+                    if rule["through"].is_null() {
+                        "forbidden"
+                    } else if rule["by"] == "value" {
+                        "pass the returned value"
+                    } else {
+                        "required check"
+                    }
+                );
+            }
             if !rule["through"].is_null() {
                 let _ = writeln!(plan, "   Validate through {}.", rule["through"]);
             }

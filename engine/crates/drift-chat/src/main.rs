@@ -25,6 +25,7 @@ use std::{
 
 mod edit;
 mod plan;
+mod rules;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -107,6 +108,7 @@ struct Catalog {
 #[serde(untagged)]
 enum Input {
     Models(Catalog),
+    Rules { rules: rules::Query },
     Log { log: Value },
     Suggest(Suggest),
     Chat(Draft),
@@ -221,6 +223,46 @@ fn suggestions<'a>(tree: &'a str, question: &str) -> Vec<&'a str> {
     best.into_iter().map(|(_, _, p)| p).collect()
 }
 
+fn for_model(service: &str, model: &str) -> Result<Box<dyn Provider>, &'static str> {
+    Ok(match service {
+        "local" => Box::new(drift_chat::local::Local {
+            model: model.to_owned(),
+        }),
+        "copilot" => Box::new(Copilot {
+            model: model.to_owned(),
+        }),
+        "openai" => Box::new(Api {
+            service: Service::OpenAi,
+            model: model.to_owned(),
+        }),
+        "anthropic" => Box::new(Api {
+            service: Service::Anthropic,
+            model: model.to_owned(),
+        }),
+        _ => return Err(INVALID),
+    })
+}
+
+fn controls() -> (Arc<AtomicBool>, std::sync::mpsc::Receiver<String>) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    thread::spawn(move || {
+        // A stop is terminal. The same pipe carries the review choices
+        // after a complete provider response.
+        loop {
+            let reply = line().unwrap_or_default();
+            if reply.trim().is_empty() || reply.trim() == "stop" {
+                flag.store(true, Ordering::Release);
+                break;
+            }
+            if tx.send(reply).is_err() {
+                break;
+            }
+        }
+    });
+    (stop, rx)
+}
 fn session() -> Result<(), &'static str> {
     let input: Input = serde_json::from_str(&line()?).map_err(|_| INVALID)?;
     let repo = Repo::discover(Path::new(".")).ok_or("Open a Git repository first.")?;
@@ -251,6 +293,7 @@ fn session() -> Result<(), &'static str> {
         .commit_of("HEAD")
         .map_err(|_| "Make a first commit before starting.")?;
     let input = match input {
+        Input::Rules { rules } => return rules::run(&repo, &revision, rules),
         Input::Models(request) => return catalog(root, &revision, request),
         Input::Suggest(query) => {
             let tree = repo
@@ -454,23 +497,7 @@ fn session() -> Result<(), &'static str> {
             path,
         });
     }
-    let mut provider: Box<dyn Provider> = match input.provider.as_str() {
-        "local" => Box::new(drift_chat::local::Local {
-            model: input.model.clone(),
-        }),
-        "copilot" => Box::new(Copilot {
-            model: input.model.clone(),
-        }),
-        "openai" => Box::new(Api {
-            service: Service::OpenAi,
-            model: input.model.clone(),
-        }),
-        "anthropic" => Box::new(Api {
-            service: Service::Anthropic,
-            model: input.model.clone(),
-        }),
-        _ => return Err(INVALID),
-    };
+    let mut provider = for_model(&input.provider, &input.model)?;
     let mut request = Request {
         provider: input.provider,
         local_port,
@@ -480,23 +507,7 @@ fn session() -> Result<(), &'static str> {
         prompt,
         files,
     };
-    let stop = Arc::new(AtomicBool::new(false));
-    let flag = stop.clone();
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    thread::spawn(move || {
-        // A stop is terminal. The same pipe carries the review choices
-        // after a complete provider response.
-        loop {
-            let reply = line().unwrap_or_default();
-            if reply.trim().is_empty() || reply.trim() == "stop" {
-                flag.store(true, Ordering::Release);
-                break;
-            }
-            if tx.send(reply).is_err() {
-                break;
-            }
-        }
-    });
+    let (stop, rx) = controls();
     let mut previous = None;
     for attempt in 1..=2 {
         if stop.load(Ordering::Acquire) {

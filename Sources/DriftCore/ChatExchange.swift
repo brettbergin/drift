@@ -69,7 +69,7 @@ public final class ChatExchange: @unchecked Sendable {
                     let line = Data(buffer[..<end])
                     buffer.removeSubrange(...end)
                     guard let value = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-                    if value["log"] != nil || value["suggestions"] != nil || value["models"] != nil || value["edits"] != nil || value["handoff"] != nil || value["error"] != nil || value["event"] as? String == "done" { terminal = true }
+                    if value["proposal"] != nil || (value["choices"] as? [String])?.isEmpty == true || value["log"] != nil || value["suggestions"] != nil || value["models"] != nil || value["edits"] != nil || value["handoff"] != nil || value["error"] != nil || value["event"] as? String == "done" { terminal = true }
                     DispatchQueue.main.async {
                         if let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
                             receive(message)
@@ -96,6 +96,7 @@ public final class ChatExchange: @unchecked Sendable {
         write(data)
     }
 
+    public func chooseStandard(_ index: Int) { write(Data("{\"choice\":\(index)}\n".utf8)) }
     public func apply() { write(Data("apply\n".utf8)) }
     public func send() { write(Data("send\n".utf8)) }
     public func stop() { write(Data("stop\n".utf8)) }
@@ -144,5 +145,26 @@ public struct ChatBuffers {
         }
         let changed: [String] = try session.run(.editReviewed, Batch(snapshot: versions, edits: resolved))
         return changed.map { names[$0] ?? $0 }
+    }
+}
+
+/// A proposal identifies one witnessed way. A fresh working tree census
+/// must independently reproduce it before opening native approval.
+public struct RulePreview: Decodable, Sendable {
+    public let capability, place, written: String
+    public let blocking, uncertain: [String]
+
+    public func matches(_ census: CapabilitiesConsole.Census) -> Bool {
+        census.done && !census.cancelled && !census.truncated && census.problems.isEmpty &&
+        census.capabilities.contains { item in
+            item.name == capability && item.sanctioned.isEmpty &&
+                item.groups.contains { group in group.ways.contains { $0.place == place && $0.sure } }
+        }
+    }
+
+    public func matches(_ current: CapabilitiesConsole.Proposal) -> Bool {
+        current.already == nil && current.problems.isEmpty && current.capability == capability &&
+        current.written == written && current.blocking.map(\.fingerprint).sorted() == blocking.sorted() &&
+        current.notSure.map(\.fingerprint).sorted() == uncertain.sorted()
     }
 }

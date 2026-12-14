@@ -170,10 +170,17 @@ pub(super) fn review(
         .map_err(|_| "Check unavailable or incomplete. Nothing applied.")?;
     active()?;
     if report["passed"] != true {
-        return Ok(Outcome::Blocked(format!(
-            "Blocked. No changes applied.\n{}",
-            report["findings"]
-        )));
+        let mut feedback = String::from(
+            "Blocked. No changes applied. Use the approved implementation and check the revised edits again.\n",
+        );
+        for item in report["findings"].as_array().into_iter().flatten() {
+            let _ = writeln!(
+                feedback,
+                "{} line {} · {} · {}\nApproved alternatives: {}",
+                item["path"], item["line"], item["rule"], item["status"], item["alternatives"]
+            );
+        }
+        return Ok(Outcome::Blocked(feedback));
     }
     emit(
         &json!({"checked":format!("Check permission granted. Local gate passed selection {selected:?} together on HEAD. Remaining findings (up to 100)\n{}\nApply in open buffers only?",report["findings"])}),

@@ -330,7 +330,13 @@ pub fn verify_edits(repo: &Repo, revision: &str, edits: &[(&str, &str)]) -> Answ
         .chain(&report.not_sure)
         .filter(|b| seen.contains(b.file.as_str()) || b.status == crate::breaks::Status::Blocking)
         .take(100)
-        .map(|b| json!({"rule":b.requirement,"path":b.file,"line":b.line,"status":b.status}))
+        .map(|b|{
+            // Include only sanctioned references. Never forward a source line or a custom rule message.
+            let alternatives:Vec<_>=b.capability.iter().flat_map(|c|c.uses.iter().map(|u|u.place.as_str()))
+                .chain(b.only_here.iter().flat_map(|o|o.only_in.iter().map(String::as_str)))
+                .chain(b.sanctioned.iter().map(|s|s.file.as_str())).take(8).collect();
+            json!({"rule":b.requirement,"path":b.file,"line":b.line,"status":b.status,"alternatives":alternatives})
+        })
         .collect::<Vec<_>>();
     Ok(json!({"passed":report.exit==0,"findings":findings}))
 }

@@ -30,6 +30,12 @@ messages are saved in [local history](#chat-history). Avoid putting
 secrets in prompts and excerpts. File-name exclusions cannot detect
 arbitrary secrets in source text.
 
+## Project Rules
+
+Choose **Rules** to [scan and propose standards](rule-assistant.md)
+without losing a chat draft. The local scan works offline. The model
+can only recommend a numbered candidate after a separate preview.
+
 ## Choosing a model
 
 Open **Settings > AI** (Command-comma on Mac or Ctrl-comma on Linux).

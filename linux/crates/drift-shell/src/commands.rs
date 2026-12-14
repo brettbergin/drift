@@ -94,6 +94,9 @@ mod tests {
         let ask = find("flow.chat");
         assert_eq!(ask.title, "Ask Drift...");
         assert!(ask.key.is_some());
+        let rules = find("flow.rules");
+        assert_eq!(rules.title, "Project Rules...");
+        assert!(rules.key.is_some());
     }
 
     #[test]

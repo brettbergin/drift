@@ -13,6 +13,9 @@ struct MainMenuTests {
         let ask = try item("flow.chat", in: MainMenu.build(keymap: keymap()))
         #expect(ask.title == "Ask Drift...")
         #expect(!ask.keyEquivalent.isEmpty)
+        let rules = try item("flow.rules", in: MainMenu.build(keymap: keymap()))
+        #expect(rules.title == "Project Rules...")
+        #expect(!rules.keyEquivalent.isEmpty)
     }
 
 

@@ -6,6 +6,37 @@ import DriftCore
 @MainActor
 @Suite("Chat review and cancellation")
 struct ChatSheetTests {
+    @Test("Rules in the sidebar preserve the draft and wait for human review")
+    func rulesSidebar() async throws {
+        let root = try TestFolder([:])
+        let script = URL(fileURLWithPath: root.path).appendingPathComponent("fixture")
+        let stub = #"""
+        #!/bin/sh
+        read -r draft || exit 1
+        echo '{"report":"Logging methods","choices":["logging · lib.py::log"]}'
+        read -r choice || exit 2
+        echo '{"proposal":"One exception","written":"reviewed","place":"lib.py::log","capability":"logging","blocking":["abc"],"uncertain":[]}'
+        """#
+        try Data(stub.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let sheet = ChatSheet(root: root.path, file: "", helper: script)
+        sheet.prompt.string = "unsent"
+        func click(_ title: String) throws {
+            func find(_ view: NSView) -> NSButton? {
+                if let b = view as? NSButton, b.title == title { return b }
+                for child in view.subviews { if let b = find(child) { return b } }
+                return nil
+            }
+            try #require(find(sheet.view)).performClick(nil)
+        }
+        try click("Rules")
+        try await waitOnMain(seconds: 3) { sheet.view.containsButton("Simulate") }
+        try click("Simulate")
+        try await waitOnMain(seconds: 3) { sheet.view.containsButton("Review in Rules") }
+        try click("Back to Chat")
+        #expect(sheet.prompt.string == "unsent")
+    }
+
     @Test("History sharing is scoped to a single Ask and cancels with Stop")
     func searchSession() async throws {
         let root = try TestFolder([:])
@@ -769,5 +800,12 @@ struct ChatSheetTests {
         #expect(sheet.prompt.string.isEmpty)
         #expect(!sheet.sendButton.isEnabled)
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("one.py").path))
+    }
+}
+
+private extension NSView {
+    func containsButton(_ title: String) -> Bool {
+        if !isHidden, let b = self as? NSButton, b.title == title && b.isEnabled { return true }
+        return subviews.contains { $0.containsButton(title) }
     }
 }
