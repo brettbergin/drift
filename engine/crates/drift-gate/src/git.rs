@@ -92,6 +92,51 @@ impl Repo {
             .with_env("GIT_NO_REPLACE_OBJECTS", "1")
     }
 
+    /// Read a single regular file from a local commit without a checkout,
+    /// lazy fetch, filters, pathspec expansion or replacement objects.
+    /// Missing, non-regular and oversized entries return None.
+    #[must_use]
+    pub fn committed_file(&self, revision: &str, path: &str, limit: usize) -> Option<Vec<u8>> {
+        if !matches!(revision.len(), 40 | 64)
+            || !revision.bytes().all(|b| b.is_ascii_hexdigit())
+            || !drift_flow::policy::valid_path(path)
+        {
+            return None;
+        }
+        let git = self.local_reader();
+        let listing = git
+            .run(
+                self.root(),
+                &[
+                    "--literal-pathspecs",
+                    "ls-tree",
+                    "-lz",
+                    revision,
+                    "--",
+                    path,
+                ],
+            )
+            .ok()?;
+        let (meta, exact) = std::str::from_utf8(&listing)
+            .ok()?
+            .strip_suffix('\0')?
+            .split_once('\t')?;
+        let mut fields = meta.split_ascii_whitespace();
+        if exact != path
+            || !matches!(fields.next()?, "100644" | "100755")
+            || fields.next()? != "blob"
+        {
+            return None;
+        }
+        let oid = fields.next()?;
+        let size = fields.next()?.parse::<usize>().ok()?;
+        if size > limit {
+            return None;
+        }
+        let bytes = git.run(self.root(), &["cat-file", "blob", oid]).ok()?;
+        (bytes.len() == size).then_some(bytes)
+    }
+
     fn run(&self, args: &[&str]) -> Result<String, Error> {
         self.git
             .run(self.root(), args)

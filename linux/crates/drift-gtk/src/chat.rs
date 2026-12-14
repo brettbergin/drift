@@ -338,8 +338,18 @@ impl Panel {
         }
         list.push(path);
         self.file.set_text(&list.join(", "));
-        self.status
-            .set_label("Review before sending. Source stays local unless checked.");
+    }
+
+    fn file_changed(&self) {
+        self.view.set_visible(false);
+        self.actions();
+        if self.mode.selected() == 0 {
+            self.status.set_label(if self.source.is_active() {
+                "Review committed contents. Use + Selection for unsaved text."
+            } else {
+                "File rules and findings only. Selected excerpts are separate."
+            });
+        }
     }
 
     fn heading(&self, name: &str) {
@@ -485,6 +495,14 @@ impl Panel {
                 self.append("\n");
             }
             self.heading("You\n");
+            if !self.file.text().is_empty() {
+                let kind = if self.source.is_active() {
+                    "Committed"
+                } else {
+                    "Rules only"
+                };
+                self.append(&format!("{kind} · {}\n", self.file.text()));
+            }
             for clip in self.excerpts.borrow().iter() {
                 self.append(&format!("{}\n", excerpt_label(clip)));
             }
@@ -604,7 +622,15 @@ impl Panel {
             } else {
                 self.inspector.set_visible(true);
                 self.status
-                    .set_label("Review the request. Send shares it with the selected provider.");
+                    .set_label(if has_files && self.mode.selected() == 0 {
+                        if self.source.is_active() {
+                            "Send shares committed file contents with the selected provider."
+                        } else {
+                            "Review includes file rules without file contents."
+                        }
+                    } else {
+                        "Review the request. Send shares it with the selected provider."
+                    });
             }
         } else if let Some(err) = value["error"].as_str() {
             if self.pending.borrow().is_some() {
@@ -1177,6 +1203,12 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
                 p.file.set_text("");
                 p.source.set_active(false);
                 p.matches.set_visible(false);
+                p.status.set_label("Whole files removed.");
+            } else if p.mode.selected() == 0
+                && p.file.text().is_empty()
+                && p.handoff.borrow().is_null()
+            {
+                p.source.set_active(true);
             }
             p.context.set_visible(!p.context.get_visible());
             p.actions();
@@ -1266,14 +1298,13 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     let weak = Rc::downgrade(panel);
     panel.file.connect_changed(move |_| {
         if let Some(p) = weak.upgrade() {
-            p.view.set_visible(false);
-            p.actions();
+            p.file_changed();
         }
     });
     let weak = Rc::downgrade(panel);
     panel.source.connect_toggled(move |_| {
         if let Some(p) = weak.upgrade() {
-            p.actions();
+            p.file_changed();
         }
     });
     let weak = Rc::downgrade(panel);
@@ -1436,8 +1467,20 @@ mod tests {
         assert!(!p.plain());
         assert_eq!(excerpt_label(&p.excerpts.borrow()[0]), "file.py:3-5");
         p.clear_excerpts();
+        p.busy(false);
+        p.files.emit_clicked();
         p.attach("one.py");
+        assert!(p.source.is_active());
         assert!(!p.plain());
+        assert_eq!(p.primary.label().as_deref(), Some("Review"));
+        p.source.set_active(false);
+        p.attach("two.py");
+        assert!(!p.source.is_active());
+        p.files.emit_clicked();
+        assert!(!p.source.is_active() && p.file.text().is_empty());
+        p.files.emit_clicked();
+        p.file.set_text("typed.py");
+        assert!(p.source.is_active());
         p.clear();
         assert!(p.history.borrow().is_empty());
         p.question.buffer().set_text("draft");
