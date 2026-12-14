@@ -81,6 +81,27 @@ struct FlowConsoleWindowTests {
         #expect(controller.flowConsoles.isEmpty)
     }
 
+    @Test("Only a usable capability name enables Create")
+    func capabilityName() throws {
+        _ = NSApplication.shared
+        let button = NSButton()
+        let field = CapabilityNameField(string: "")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 80),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        field.frame = NSRect(x: 10, y: 10, width: 300, height: 25)
+        window.contentView?.addSubview(field)
+        field.createButton = button
+        field.selectText(nil)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        #expect(!button.isEnabled)
+        for (name, valid) in [("...", false), ("round money", true), ("   ", false)] {
+            editor.insertText(name, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            #expect(button.isEnabled == valid)
+        }
+    }
+
     @Test("A window on no folder has no console, and says so")
     func noFolder() throws {
         _ = NSApplication.shared
@@ -88,7 +109,13 @@ struct FlowConsoleWindowTests {
         let controller = EditorWindowController(document: try EditorDocument.untitled(in: session), contentSize: NSSize(width: 800, height: 500))
         controller.grid.animation = .off
         #expect(controller.openFlowConsole() == nil)
-        #expect(controller.notice == "The Flow Console is a folder's: open a folder first")
+        #expect(controller.notice == "Open a project folder to use the Flow Console.")
+        controller.whyIsThisCapability(nil)
+        #expect(controller.notice == "Open a project folder to analyze this line.")
+        controller.pointCapability(nil)
+        #expect(controller.notice == "Open a project folder to set a standard function.")
+        controller.makeSanctionedWay(nil)
+        #expect(controller.notice == "Open a project folder to set a standard function.")
         #expect(controller.flowConsoles.isEmpty)
     }
 

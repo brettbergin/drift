@@ -8,6 +8,22 @@ import DriftCore
 // what it reaches, in a popover. What they say is `CapabilitiesConsole`,
 // in DriftCore, in the words drift for Linux uses.
 
+/// Keep the dialog open while the capability name is incomplete.
+final class CapabilityNameField: NSTextField {
+    weak var createButton: NSButton? {
+        didSet { updateCreate() }
+    }
+
+    override func textDidChange(_ notification: Notification) {
+        super.textDidChange(notification)
+        updateCreate()
+    }
+
+    private func updateCreate() {
+        createButton?.isEnabled = CapabilitiesConsole.nameOf(stringValue) != nil
+    }
+}
+
 /// A place Why Is This was asked about, while the summaries it waits
 /// for are worked out.
 struct WhyPlace {
@@ -97,11 +113,11 @@ extension EditorWindowController {
     /// The first asking sums the folder up.
     @objc public func whyIsThisCapability(_: Any?) {
         guard let workspace else {
-            say("Why Is This is about a folder's file: open one, or a file in one")
+            say("Open a project folder to analyze this line.")
             return
         }
         guard let file = fileInFolder(workspace), let caret = try? editorDocument.info().caret else {
-            say("Why Is This is about a file of the folder: this one is not in it")
+            say("Select a line in a file inside the open project.")
             return
         }
         if capabilityAsking.whyFolder == workspace.root, capabilityAsking.summaryDone, let summary = capabilityAsking.summary {
@@ -115,12 +131,12 @@ extension EditorWindowController {
                 capabilityAsking.whyFolder = workspace.root
                 capabilityAsking.summaryDone = false
             } catch {
-                say("What the folder reaches could not be worked out: \(error)")
+                say("Project analysis failed. \(error)")
                 return
             }
         }
         capabilityAsking.waiting = WhyPlace(file: file, line: caret.line, column: caret.column)
-        say("Working out what each function of the folder reaches, to say why...")
+        say("Tracing function calls across the project…")
         if capabilityAsking.whyTimer == nil {
             capabilityAsking.whyTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.pollWhy() }
@@ -151,7 +167,7 @@ extension EditorWindowController {
             polled = try workspace.summaryDone(summary)
         } catch {
             forgetWhy()
-            say("What the folder reaches could not be worked out")
+            say("Project analysis failed. Run the command again to retry.")
             return
         }
         guard polled.done else { return }
@@ -173,7 +189,7 @@ extension EditorWindowController {
         do {
             why = try workspace.why(summary: summary, file: place.file, line: place.line, column: place.column)
         } catch {
-            say("Why could not be said: \(error)")
+            say("Couldn’t trace calls from this line. \(error)")
             return
         }
         let defined = (try? workspace.flowConfig())?.capabilities ?? []
@@ -253,15 +269,15 @@ extension EditorWindowController {
     /// the folder's own.
     @objc public func pointCapability(_: Any?) {
         guard let workspace else {
-            say("The standard way is a folder's: open one, or a file in one")
+            say("Open a project folder to set a standard function.")
             return
         }
         guard let file = fileInFolder(workspace) else {
-            say("The standard way is a function of the folder's: this file is not in it")
+            say("Choose a function in a file inside the open project.")
             return
         }
         guard let caret = try? editorDocument.info().caret else {
-            say("Put the caret in a function of a file of the folder")
+            say("Open a project file and place the cursor inside a function.")
             return
         }
         point(CapabilitiesConsole.PointArguments(workspace: workspace.id, file: file, line: caret.line, column: caret.column), in: workspace)
@@ -273,10 +289,10 @@ extension EditorWindowController {
             pointed = try workspace.pointCapability(arguments)
         } catch let EngineError.command(code, text) where code == "no_such_function" {
             _ = text
-            say("Put the caret in a function of the folder's own code")
+            say("Place the cursor inside a function defined in this project.")
             return
         } catch {
-            FlowConsoleTab.alert("It cannot be pointed at", "\(error)")
+            FlowConsoleTab.alert("Couldn’t analyze this function", "\(error)")
             return
         }
         if pointed.done {
@@ -284,7 +300,7 @@ extension EditorWindowController {
             offer(pointed, in: workspace)
             return
         }
-        say("Scanning the folder's capabilities, to say what is like this function...")
+        say("Looking for similar functions in the project…")
         capabilityAsking.pointing = arguments.of(census: pointed.capabilities)
         capabilityAsking.pointFolder = workspace.root
         if capabilityAsking.pointTimer == nil {
@@ -313,7 +329,7 @@ extension EditorWindowController {
             polled = try workspace.pollCapabilities(CapabilitiesConsole.PollArguments(capabilities: census, limit: 1))
         } catch {
             stopPointing()
-            say("The scan could not be run: \(error)")
+            say("Project scan failed. \(error)")
             return
         }
         guard polled.done else { return }
@@ -361,13 +377,14 @@ extension EditorWindowController {
             line.textColor = .secondaryLabelColor
             parts.append(line)
         }
-        let hint = NSTextField(wrappingLabelWithString: "A capability of the folder's own is kept by the function's fingerprint: drift then suggests functions shaped like it, and never blocks on them.")
+        let hint = NSTextField(wrappingLabelWithString: "Name this capability to flag similar functions in the project. These suggestions won’t block commits.")
         hint.preferredMaxLayoutWidth = width
         hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         hint.textColor = .secondaryLabelColor
         parts.append(hint)
-        let named = NSTextField(string: "")
-        named.placeholderString = "What it is the standard way to do, in words: money rounding"
+        let named = CapabilityNameField(string: "")
+        named.setAccessibilityLabel("Capability name")
+        named.placeholderString = "Capability name (for example, Round money)"
         named.widthAnchor.constraint(equalToConstant: width).isActive = true
         parts.append(named)
         let stack = NSStackView(views: parts)
@@ -384,7 +401,7 @@ extension EditorWindowController {
             alert.addButton(withTitle: "Enforce as the Only Way of \(fit.called)...")
             choices.append(.hold(fit))
         }
-        alert.addButton(withTitle: "Make a Capability of It")
+        named.createButton = alert.addButton(withTitle: "Create Capability")
         choices.append(.new)
         alert.addButton(withTitle: "Cancel")
         if offer.fit == nil { alert.window.initialFirstResponder = named }
@@ -404,7 +421,7 @@ extension EditorWindowController {
         case .new:
             let words = named.stringValue
             guard let name = CapabilitiesConsole.nameOf(words) else {
-                say("Not written: say in a word or two what it is the standard way to do")
+                say("Enter a capability name, such as Round money.")
                 return
             }
             define(
@@ -419,7 +436,7 @@ extension EditorWindowController {
         do {
             answer = try workspace.defineCapability(arguments)
         } catch {
-            FlowConsoleTab.alert("Not written", "\(error)")
+            FlowConsoleTab.alert("Couldn’t save the capability", "\(error)")
             return
         }
         lookAgainForFlows()

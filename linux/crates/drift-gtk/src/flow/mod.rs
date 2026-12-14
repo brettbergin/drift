@@ -334,7 +334,7 @@ pub(crate) fn enable(window: &Window) {
 fn folder(window: &Window) -> Option<(u64, PathBuf)> {
     let folder = window.workspace();
     if folder.is_none() {
-        window.say("Flow looks through a folder: open one, or a file in one");
+        window.say("Open a project folder to run Flow analysis.");
     }
     folder
 }

@@ -98,11 +98,11 @@ pub(super) fn why_here(window: &Window) {
         return;
     };
     let Some(editor) = window.editor() else {
-        window.say("Put the caret on a line of a file of the folder");
+        window.say("Open a project file and select the line to analyze.");
         return;
     };
     let Some(file) = file_of(window, &editor, &root) else {
-        window.say("Why Is This is about a file of the folder: this one is not in it");
+        window.say("Select a line in a file inside the open project.");
         return;
     };
     let (line, column) = editor.caret();
@@ -138,14 +138,12 @@ pub(super) fn why_here(window: &Window) {
                 state.why.done = false;
             }
             Err(failure) => {
-                window.say(&format!(
-                    "What the folder reaches could not be worked out: {failure}"
-                ));
+                window.say(&format!("Project analysis failed. {failure}"));
                 return;
             }
         }
     }
-    window.say("Working out what each function of the folder reaches, to say why...");
+    window.say("Tracing function calls across the project…");
     if flows.state.borrow().why.polling.is_some() {
         return;
     }
@@ -174,7 +172,7 @@ fn poll(window: &Window) -> bool {
     );
     let Ok(polled) = polled else {
         flows.state.borrow_mut().why.forget();
-        window.say("What the folder reaches could not be worked out");
+        window.say("Project analysis failed. Run the command again to retry.");
         return false;
     };
     if polled.get("done").and_then(Value::as_bool) != Some(true) {
@@ -214,7 +212,10 @@ fn answer(window: &Window, summary: u64, file: &str, line: u64, column: u64) {
             return;
         }
         Err(failure) => {
-            window.say(&format!("Why could not be said: {}", failure.message));
+            window.say(&format!(
+                "Couldn’t trace calls from this line. {}",
+                failure.message
+            ));
             return;
         }
     };

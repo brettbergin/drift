@@ -356,7 +356,7 @@ impl Console {
         }
         let Some((workspace, root)) = window.workspace() else {
             self.failure.replace(Some(
-                "The Flow Console is a folder's: open a folder, or a file in one".to_owned(),
+                "Open a project folder to use the Flow Console.".to_owned(),
             ));
             self.config.replace(None);
             self.draw();

@@ -41,11 +41,11 @@ pub(super) fn point_here(window: &Window) {
         return;
     };
     let Some(editor) = window.editor() else {
-        window.say("Put the caret in a function of a file of the folder");
+        window.say("Open a project file and place the cursor inside a function.");
         return;
     };
     let Some(file) = file_here(window, &root) else {
-        window.say("The standard way is a function of the folder's: this file is not in it");
+        window.say("Choose a function in a file inside the open project.");
         return;
     };
     let (line, column) = editor.caret();
@@ -67,11 +67,11 @@ fn point(window: &Window, args: Value) {
             return;
         }
         Err(failure) if failure.code == "no_such_function" => {
-            window.say("Put the caret in a function of the folder's own code");
+            window.say("Place the cursor inside a function defined in this project.");
             return;
         }
         Err(failure) => {
-            tell(window, "It cannot be pointed at", &failure.message);
+            tell(window, "Couldn’t analyze this function", &failure.message);
             return;
         }
     };
@@ -82,7 +82,7 @@ fn point(window: &Window, args: Value) {
     }
     // A census is under way: asked after until it is done, then the
     // same place is pointed at in it.
-    window.say("Scanning the folder's capabilities, to say what is like this function...");
+    window.say("Looking for similar functions in the project…");
     let census = pointed.capabilities;
     let mut again = args;
     if let Some(args) = again.as_object_mut() {
@@ -106,7 +106,7 @@ fn point(window: &Window, args: Value) {
             }
             Ok(_) => glib::ControlFlow::Continue,
             Err(failure) => {
-                this.say(&format!("The scan could not be run: {}", failure.message));
+                this.say(&format!("Project scan failed. {}", failure.message));
                 glib::ControlFlow::Break
             }
         }
@@ -173,12 +173,10 @@ fn offer(window: &Window, pointed: &Pointed) {
     }
     // A capability of its own, named in words.
     let named = gtk::Entry::new();
-    named.set_placeholder_text(Some(
-        "What it is the standard way to do, in words: money rounding",
-    ));
+    named.set_placeholder_text(Some("Capability name (for example, Round money)"));
     named.set_activates_default(true);
     let hint = line(
-        "A capability of the folder's own is kept by the function's fingerprint: drift then suggests functions shaped like it, and never blocks on them.",
+        "Name this capability to flag similar functions in the project. These suggestions won’t block commits.",
         true,
     );
     hint.set_margin_top(6);
@@ -196,12 +194,19 @@ fn offer(window: &Window, pointed: &Pointed) {
             format!("Add as a Standard Way of {}", fit.called()),
         ));
     }
-    responses.push(("new".into(), "Make a Capability of It".into()));
+    responses.push(("new".into(), "Create Capability".into()));
     let pairs: Vec<(&str, &str)> = responses
         .iter()
         .map(|(id, label)| (id.as_str(), label.as_str()))
         .collect();
     alert.add_responses(&pairs);
+    alert.set_response_enabled("new", false);
+    let dialog = alert.downgrade();
+    named.connect_changed(move |entry| {
+        if let Some(dialog) = dialog.upgrade() {
+            dialog.set_response_enabled("new", lookalikes::name_of(&entry.text()).is_some());
+        }
+    });
     let default = if offer.fit.is_some() {
         "sanction"
     } else {
@@ -236,7 +241,7 @@ fn offer(window: &Window, pointed: &Pointed) {
         "new" => {
             let words = named_field.text().to_string();
             let Some(name) = lookalikes::name_of(&words) else {
-                this.say("Not written: say in a word or two what it is the standard way to do");
+                this.say("Enter a capability name, such as Round money.");
                 return;
             };
             let title = {
@@ -271,7 +276,7 @@ fn define(window: &Window, args: &Value) {
                 console.capabilities_changed();
             }
         }
-        Err(failure) => tell(window, "Not written", &failure.message),
+        Err(failure) => tell(window, "Couldn’t save the capability", &failure.message),
     }
 }
 

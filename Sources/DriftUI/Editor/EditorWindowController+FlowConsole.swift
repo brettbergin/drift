@@ -29,7 +29,7 @@ extension EditorWindowController {
     @discardableResult
     public func openFlowConsole(in folder: Workspace? = nil, at section: FlowConsole.Section? = nil) -> FlowConsoleTab? {
         guard let workspace = folder ?? workspace else {
-            say("The Flow Console is a folder's: open a folder first")
+            say("Open a project folder to use the Flow Console.")
             return nil
         }
         if let had = flowConsoles.first(where: { $0.workspace === workspace }) {
@@ -134,7 +134,7 @@ extension EditorWindowController {
     /// caret is the one way to do, in the folder's console.
     @objc public func makeSanctionedWay(_: Any?) {
         guard let workspace else {
-            say("The standard way is a folder's: open one, or a file in one")
+            say("Open a project folder to set a standard function.")
             return
         }
         let root = workspace.root + "/"
@@ -143,7 +143,7 @@ extension EditorWindowController {
               let caret = try? editorDocument.info().caret,
               let function = Assertions.function(at: caret, in: symbols)
         else {
-            say("Put the caret on or in a function's definition, in a file of the folder")
+            say("Place the cursor inside a function defined in this project.")
             return
         }
         let console = openFlowConsole(in: workspace, at: .requirements)
