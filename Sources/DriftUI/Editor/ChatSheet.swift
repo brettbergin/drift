@@ -88,6 +88,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private let addCode = NSButton(title: "+ Selection", target: nil, action: nil)
     private let attached = NSStackView()
     private(set) var history = ChatHistory()
+    private let logView = ChatLogView()
+    private var chatID: Int?
+    private var readOnlyChat = false
+    private var matchCount = 0
     private var direct = false
     private var pending: String?
     private var answer = ""
@@ -236,9 +240,12 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         heading.font = .boldSystemFont(ofSize: 14)
         let dismiss = NSButton(title: "Hide", target: self, action: #selector(close))
         dismiss.toolTip = "Collapse chat"
-        let reset = NSButton(title: "New Chat", target: self, action: #selector(clear))
-        reset.toolTip = "Stop this request and clear the conversation and file selection"
-        let title = NSStackView(views: [heading, setup, NSView(), reset, dismiss])
+        let reset = NSButton(title: "New Chat", target: self, action: #selector(newChat))
+        reset.toolTip = "Stop and start a new saved chat in this project"
+        logView.request = { [weak self] in self?.manage($0) }
+        logView.toggle.target = self
+        logView.toggle.action = #selector(toggleLog)
+        let title = NSStackView(views: [heading, setup, NSView(), logView.toggle, reset, dismiss])
         let folder = NSTextField(labelWithString: URL(fileURLWithPath: root).lastPathComponent)
         folder.toolTip = root
         folder.lineBreakMode = .byTruncatingMiddle
@@ -306,7 +313,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
         selection.placeholderString = "Hunks or whole files, e.g. 1 3 F2"
         selection.setAccessibilityLabel("Hunks or file IDs to check")
-        let stack = NSStackView(views: [title, folder, row, server, conversation, paths, attached, choices, file, fileActions, inspector, status, composer, selection, controls])
+        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, paths, attached, choices, file, fileActions, inspector, status, composer, selection, controls])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 5
@@ -335,6 +342,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         idle()
     }
 
+    @objc private func toggleLog() {
+        logView.show()
+        updateAction()
+    }
+
     @objc private func toggleSetup() {
         showSetup(heading.isHidden)
     }
@@ -357,7 +369,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     // Only attachment-free questions belong in automatic conversation history.
     private var plain: Bool {
-        canSendDirectly && excerpts.isEmpty && file.stringValue.isEmpty && source.state == .off
+        canSendDirectly && logView.recall.state == .off && excerpts.isEmpty && file.stringValue.isEmpty && source.state == .off
     }
 
     @objc private func updateAction() {
@@ -367,6 +379,9 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             composerHeight?.constant = min(92, max(40, height))
         }
         placeholder.isHidden = !prompt.string.isEmpty || !prompt.isEditable
+        logView.recall.isHidden = !canSendDirectly || readOnlyChat || (logView.stack.isHidden && logView.recall.state == .off)
+        primary.isEnabled = !readOnlyChat
+        previewButton.isEnabled = !readOnlyChat
         addCode.isHidden = mode.indexOfSelectedItem != 0 || handoff != nil
         addCode.isEnabled = exchange == nil
         for case let button as NSButton in attached.arrangedSubviews { button.isEnabled = exchange == nil }
@@ -380,6 +395,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func busy(_ running: Bool) {
+        logView.busy(running)
         for field: NSControl in [file, provider, mode, reload, port, source, files] { field.isEnabled = !running }
         fileChoices.isHidden = running || file.isHidden
         mode.isEnabled = !running && excerpts.isEmpty
@@ -406,7 +422,14 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         busy(false)
     }
 
-    private static let speakerColor = NSColor(name: nil) { appearance in
+    private static let driftColor = NSColor(name: nil) { appearance in
+        if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+            return NSColor(srgbRed: 1, green: 0xab / 255, blue: 0x64 / 255, alpha: 1)
+        }
+        return NSColor(srgbRed: 0xa3 / 255, green: 0x46 / 255, blue: 0, alpha: 1)
+    }
+
+    private static let userColor = NSColor(name: nil) { appearance in
         if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
             return NSColor(srgbRed: 0xc6 / 255, green: 0xa0 / 255, blue: 1, alpha: 1)
         }
@@ -601,7 +624,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     @objc func preview() { begin(directly: false) }
 
     private func begin(directly: Bool) {
-        guard exchange == nil else { return }
+        guard exchange == nil, !readOnlyChat else { return }
         guard !prompt.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             status.stringValue = "Type a message to get started."
             return
@@ -634,7 +657,13 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         } else if let handoff {
             draft["handoff"] = handoff
         }
-        if mode.indexOfSelectedItem == 0, handoff == nil { draft["history"] = history.turns }
+        logView.stack.isHidden = true
+        if canSendDirectly {
+            draft["history"] = history.turns
+            draft["save_chat"] = true
+            draft["chat_id"] = chatID
+            draft["search_history"] = logView.recall.state == .on
+        }
         if !excerpts.isEmpty { draft["selections"] = excerpts.map(\.fields) }
         direct = directly && canSendDirectly
         status.stringValue = "Checking project permissions…"
@@ -653,7 +682,9 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     func receive(_ value: [String: Any]) {
         welcome.isHidden = true
-        if let review = value["review"] as? String {
+        if let result = value["log"] as? [String: Any] {
+            displayLog(result)
+        } else if let review = value["review"] as? String {
             if mode.titleOfSelectedItem == "Agent" { append("\n" + review + "\n") }
             else { transcript.string = review }
             selection.stringValue = ""
@@ -698,6 +729,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         } else if let preview = value["preview"] as? String {
             selection.isHidden = true
             sendButton.title = "Send"
+            matchCount = value["matches"] as? Int ?? 0
             payload = preview
             details.string = preview
             details.scrollToBeginningOfDocument(nil)
@@ -745,6 +777,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 lastReply = answer
                 lastQuestion = pending
                 self.pending = nil
+                if let id = value["chat_id"] as? Int { chatID = id }
+                logView.recall.state = .off
                 excerpts.removeAll()
                 displayExcerpts()
                 prompt.string = ""
@@ -753,8 +787,79 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             let count = history.turns.count
             status.stringValue = count == 0 ? "Ready for your next question."
                 : "Next Ask includes \(count) recent \(count == 1 ? "turn" : "turns")."
+            if value["unsaved"] as? Bool == true { status.stringValue = "Reply received but could not be saved. Copy it before leaving." }
             idle()
         }
+    }
+
+    @objc private func newChat() {
+        clear()
+        manage(["action": "new"])
+    }
+
+    private func manage(_ request: [String: Any]) {
+        guard active(), exchange == nil else { return }
+        let run = ChatExchange()
+        exchange = run
+        busy(true)
+        do {
+            try run.start(helper: helper, root: root, draft: ["log": request]) { [weak self, weak run] value in
+                guard let self, let run, self.exchange === run else { return }
+                guard self.active() else { self.clear(); return }
+                self.receive(value)
+            }
+        } catch {
+            status.stringValue = "Chat history is unavailable."
+            idle()
+        }
+    }
+
+    private func displayLog(_ result: [String: Any]) {
+        idle()
+        let id = result["id"] as? Int
+        if let rows = result["rows"] as? [[String: Any]] {
+            if id != nil && id == chatID {
+                if result["action"] as? String == "restore" { readOnlyChat = false }
+                else { clear(); logView.stack.isHidden = false }
+            }
+            logView.display(rows, more: result["more"] as? Bool == true, current: chatID)
+            status.stringValue = "Saved on this Mac. Archived chats can be deleted after 7 idle days."
+            updateAction()
+            return
+        }
+        guard let id else { return }
+        clear()
+        mode.selectItem(at: 0)
+        chatID = id
+        readOnlyChat = result["archived"] as? Bool == true
+        replyLanguage = nil
+        for turn in result["turns"] as? [[String: Any]] ?? [] {
+            guard let user = turn["user"] as? String, let text = turn["assistant"] as? String,
+                  let name = turn["model"] as? String else { continue }
+            showQuestion(user, references: turn["references"] as? String ?? "", model: name)
+            answer = text
+            renderReply(finished: true)
+            answer = ""
+            lastQuestion = user
+            lastReply = text
+            if turn["plain"] as? Bool == true, name == selectedModel,
+               let service = turn["provider"] as? String, providerIDs.firstIndex(of: service) == provider.indexOfSelectedItem,
+               service != "local" || turn["port"] as? String == port.stringValue {
+                history.remember(user: user, assistant: text)
+            }
+        }
+        status.stringValue = readOnlyChat ? "Archived chat #\(id). Restore in History to continue."
+            : "Chat #\(id) • Saved on this Mac."
+        showSetup(!heading.isHidden)
+        updateAction()
+        focus()
+    }
+
+    private func showQuestion(_ question: String, references: String, model: String) {
+        append(transcript.string.isEmpty ? "You\n" : "\nYou\n", headingColor: Self.userColor, user: true)
+        append((references.isEmpty ? "" : references + "\n") + question + "\n", user: true)
+        append("Drift  ·  \(model)\n", headingColor: Self.driftColor)
+        replyStart = transcript.textStorage?.length ?? 0
     }
 
     @objc func send() {
@@ -781,21 +886,18 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         details.enclosingScrollView?.isHidden = true
         if mode.indexOfSelectedItem == 0 {
             pending = prompt.string
-            append(transcript.string.isEmpty ? "You\n" : "\nYou\n", headingColor: Self.speakerColor, user: true)
             var labels = excerpts.map(\.label)
             if !file.stringValue.isEmpty {
                 let kind = source.state == .on ? "Committed" : "Rules only"
                 labels.insert("\(kind) · \(file.stringValue)", at: 0)
             }
-            let references = labels.joined(separator: ", ")
-            append((references.isEmpty ? "" : references + "\n") + prompt.string + "\n", user: true)
+            if logView.recall.state == .on { labels.append("History · \(matchCount) matches") }
+            showQuestion(prompt.string, references: labels.joined(separator: ", "), model: selectedModel ?? "")
             prompt.string = ""
             updateAction()
-            append("Drift  ·  \(selectedModel ?? "")\n", headingColor: Self.speakerColor)
             // Remember the language hint even if the user changes tabs while waiting.
             let path = excerpts.first?.path ?? file.stringValue.split(separator: ",").first.map(String.init) ?? currentFile()
             replyLanguage = path.map { ($0.trimmingCharacters(in: .whitespaces) as NSString).pathExtension }
-            replyStart = transcript.textStorage?.length ?? 0
             lastRender = 0
         }
         exchange?.send()
@@ -875,6 +977,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc func stop(_ sender: Any?) {
+        logView.recall.state = .off
         if pending != nil { append("\nStopped", headingColor: .controlAccentColor) }
         exchange?.stop()
         idle()
@@ -894,6 +997,9 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc func clear() {
+        chatID = nil
+        readOnlyChat = false
+        logView.stack.isHidden = true
         file.stringValue = ""
         stop(nil)
         handoff = nil
@@ -912,6 +1018,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func forget() {
+        logView.recall.state = .off
         referenceButton.isEnabled = false
         reference = ""
         location = ""
@@ -933,6 +1040,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc private func modeChanged() {
+        logView.recall.state = .off
         showSetup(!heading.isHidden)
         if mode.indexOfSelectedItem != 0 { showFiles(true) }
         updateAction()

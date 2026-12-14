@@ -21,7 +21,7 @@ public struct ChatExcerpt: Equatable {
     }
 }
 
-/// One window's completed, file-free Ask replies. Never persist a conversation.
+/// Bounded automatic context, separate from the helper's saved session log.
 public struct ChatHistory {
     public private(set) var turns = [[String: String]]()
     public init() {}
@@ -36,7 +36,7 @@ public struct ChatHistory {
 }
 
 /// One in-memory exchange with the signed helper. An exchange has no
-/// access to editor commands, documents, credentials or persistent history.
+/// direct access to editor commands, documents, credentials or the history database.
 public final class ChatExchange: @unchecked Sendable {
     private let input = Pipe()
     private let output = Pipe()
@@ -69,7 +69,7 @@ public final class ChatExchange: @unchecked Sendable {
                     let line = Data(buffer[..<end])
                     buffer.removeSubrange(...end)
                     guard let value = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-                    if value["suggestions"] != nil || value["models"] != nil || value["edits"] != nil || value["handoff"] != nil || value["error"] != nil || value["event"] as? String == "done" { terminal = true }
+                    if value["log"] != nil || value["suggestions"] != nil || value["models"] != nil || value["edits"] != nil || value["handoff"] != nil || value["error"] != nil || value["event"] as? String == "done" { terminal = true }
                     DispatchQueue.main.async {
                         if let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
                             receive(message)

@@ -80,6 +80,16 @@ impl Entry {
     }
 }
 
+/// Private storage for conversation history, separate from exported settings.
+pub(crate) fn chat_database(path: &Path) -> rusqlite::Result<Connection> {
+    Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+            | rusqlite::OpenFlags::SQLITE_OPEN_CREATE
+            | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )
+}
+
 /// The database of what is set.
 pub(crate) struct Store {
     path: PathBuf,
