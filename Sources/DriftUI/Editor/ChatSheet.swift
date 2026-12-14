@@ -351,8 +351,13 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     private var fileChoices = NSStackView()
 
+    private var canSendDirectly: Bool {
+        mode.indexOfSelectedItem == 0 && handoff == nil
+    }
+
+    // Only attachment-free questions belong in automatic conversation history.
     private var plain: Bool {
-        mode.indexOfSelectedItem == 0 && excerpts.isEmpty && file.stringValue.isEmpty && source.state == .off && handoff == nil
+        canSendDirectly && excerpts.isEmpty && file.stringValue.isEmpty && source.state == .off
     }
 
     @objc private func updateAction() {
@@ -365,8 +370,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         addCode.isHidden = mode.indexOfSelectedItem != 0 || handoff != nil
         addCode.isEnabled = exchange == nil
         for case let button as NSButton in attached.arrangedSubviews { button.isEnabled = exchange == nil }
-        primary.title = plain ? "Send" : mode.indexOfSelectedItem == 1 ? "Plan" : "Review"
-        previewButton.isHidden = !plain || exchange != nil
+        primary.title = canSendDirectly ? "Send" : mode.indexOfSelectedItem == 1 ? "Plan" : "Review"
+        previewButton.isHidden = !canSendDirectly || exchange != nil
         retry.isHidden = lastQuestion.isEmpty || !prompt.string.isEmpty || exchange != nil
         copyReply.isHidden = lastReply.isEmpty
         inspect.isHidden = payload.isEmpty
@@ -401,7 +406,15 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         busy(false)
     }
 
-    private func append(_ text: String, heading: Bool = false, user: Bool = false) {
+    private static let speakerColor = NSColor(name: nil) { appearance in
+        if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+            return NSColor(srgbRed: 0xc6 / 255, green: 0xa0 / 255, blue: 1, alpha: 1)
+        }
+        return NSColor(srgbRed: 0x71 / 255, green: 0x26 / 255, blue: 0xb5 / 255, alpha: 1)
+    }
+
+    private func append(_ text: String, headingColor: NSColor? = nil, user: Bool = false) {
+        let heading = headingColor != nil
         welcome.isHidden = true
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 1
@@ -409,7 +422,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         style.paragraphSpacingBefore = heading ? 6 : 0
         style.alignment = user ? .right : .left
         var attributes: [NSAttributedString.Key: Any] = [
-            .foregroundColor: heading ? NSColor.controlAccentColor : NSColor.textColor,
+            .foregroundColor: headingColor ?? NSColor.textColor,
             .font: NSFont.systemFont(ofSize: heading ? 12 : 13, weight: heading ? .semibold : .regular),
             .paragraphStyle: style
         ]
@@ -444,7 +457,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         updateAction()
         guard mode.indexOfSelectedItem == 0 else { return }
         status.stringValue = source.state == .on
-            ? "Review committed contents. Use + Selection for unsaved text."
+            ? "Send includes committed contents. Use + Selection for unsaved text."
             : "File rules and findings only. Selected excerpts are separate."
     }
 
@@ -462,7 +475,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
         excerpts = combined
         displayExcerpts()
-        status.stringValue = "Selected text includes unsaved changes. Review before sending."
+        status.stringValue = "Send includes selected text, even unsaved changes."
         focus()
     }
 
@@ -584,7 +597,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
     }
 
-    @objc func submit() { begin(directly: plain) }
+    @objc func submit() { begin(directly: true) }
     @objc func preview() { begin(directly: false) }
 
     private func begin(directly: Bool) {
@@ -623,7 +636,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
         if mode.indexOfSelectedItem == 0, handoff == nil { draft["history"] = history.turns }
         if !excerpts.isEmpty { draft["selections"] = excerpts.map(\.fields) }
-        direct = directly && plain
+        direct = directly && canSendDirectly
         status.stringValue = "Checking project permissions…"
         busy(true)
         do {
@@ -694,8 +707,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             location = "\(value["path"] as? String ?? "") @ \(value["revision"] as? String ?? "")"
             referenceButton.isEnabled = !(value["path"] as? String ?? "").isEmpty
             sendButton.isEnabled = true
-            if direct && plain && value["path"] as? String == "" {
-                direct = false
+            let sendNow = direct
+            direct = false
+            let paths = file.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if sendNow && canSendDirectly && value["path"] as? String == paths {
                 send()
             } else {
                 details.enclosingScrollView?.isHidden = false
@@ -709,7 +724,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 }
             }
         } else if let error = value["error"] as? String {
-            if pending != nil { append("\nReply interrupted", heading: true) }
+            if pending != nil { append("\nReply interrupted", headingColor: .controlAccentColor) }
             status.stringValue = error
             idle()
         } else if let event = value["event"] as? [String: Any], let text = event["text"] as? String {
@@ -766,7 +781,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         details.enclosingScrollView?.isHidden = true
         if mode.indexOfSelectedItem == 0 {
             pending = prompt.string
-            append(transcript.string.isEmpty ? "You\n" : "\nYou\n", heading: true, user: true)
+            append(transcript.string.isEmpty ? "You\n" : "\nYou\n", headingColor: Self.speakerColor, user: true)
             var labels = excerpts.map(\.label)
             if !file.stringValue.isEmpty {
                 let kind = source.state == .on ? "Committed" : "Rules only"
@@ -776,7 +791,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             append((references.isEmpty ? "" : references + "\n") + prompt.string + "\n", user: true)
             prompt.string = ""
             updateAction()
-            append("Drift  ·  \(selectedModel ?? "")\n", heading: true)
+            append("Drift  ·  \(selectedModel ?? "")\n", headingColor: Self.speakerColor)
             // Remember the language hint even if the user changes tabs while waiting.
             let path = excerpts.first?.path ?? file.stringValue.split(separator: ",").first.map(String.init) ?? currentFile()
             replyLanguage = path.map { ($0.trimmingCharacters(in: .whitespaces) as NSString).pathExtension }
@@ -860,7 +875,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc func stop(_ sender: Any?) {
-        if pending != nil { append("\nStopped", heading: true) }
+        if pending != nil { append("\nStopped", headingColor: .controlAccentColor) }
         exchange?.stop()
         idle()
         status.stringValue = "Stopped."
