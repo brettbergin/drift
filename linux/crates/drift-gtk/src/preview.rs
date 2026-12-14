@@ -514,13 +514,7 @@ pub(crate) fn fence_colors(
     language: Option<&str>,
     code: &str,
 ) -> Rc<Vec<Colored>> {
-    let packs = PACKS.with(|packs| {
-        packs
-            .borrow_mut()
-            .get_or_insert_with(|| known_packs(engine))
-            .clone()
-    });
-    let Some(pack) = markdown::pack_for_fence(language, &packs) else {
+    let Some(pack) = fence_pack(engine, language) else {
         return Rc::new(Vec::new());
     };
     let key = (pack, code.to_owned());
@@ -537,6 +531,20 @@ pub(crate) fn fence_colors(
         fences.insert(key, Rc::clone(&colored));
     });
     colored
+}
+
+fn fence_pack(engine: &Shared, language: Option<&str>) -> Option<String> {
+    PACKS.with(|packs| {
+        let mut packs = packs.borrow_mut();
+        markdown::pack_for_fence(language, packs.get_or_insert_with(|| known_packs(engine)))
+    })
+}
+
+/// Keep chat replies out of the document preview cache.
+pub(crate) fn chat_colors(engine: &Shared, language: Option<&str>, code: &str) -> Vec<Colored> {
+    fence_pack(engine, language)
+        .and_then(|pack| color(engine, &pack, code))
+        .unwrap_or_default()
 }
 
 fn known_packs(engine: &Shared) -> Vec<LanguageNames> {

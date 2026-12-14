@@ -88,6 +88,38 @@ struct HeaderWindowTests {
         #expect(label(header.branchButton) == "topic")
     }
 
+    @Test("Full screen reserves its own header below the safe area and restores the title bar on exit")
+    func fullScreenHeader() throws {
+        let (controller, _) = try window()
+        let window = try #require(controller.window)
+        let glass = controller.glass
+        controller.showChat(nil)
+        window.layoutIfNeeded()
+        let header = controller.header
+        let ordinary = header.frame
+        let enter = Notification(name: NSWindow.willEnterFullScreenNotification, object: window)
+        let exit = Notification(name: NSWindow.didExitFullScreenNotification, object: window)
+        window.delegate?.windowWillEnterFullScreen?(enter)
+        for extra: CGFloat in [0, 34, 0] {
+            glass.additionalSafeAreaInsets = NSEdgeInsets(top: extra, left: 0, bottom: 0, right: 0)
+            window.layoutIfNeeded()
+            #expect(header.frame.maxY == glass.safeAreaRect.maxY)
+            #expect(header.frame.height >= 28)
+            #expect(header.bounds.contains(header.paletteField.frame))
+            #expect(header.bounds.contains(header.chatButton.frame))
+            for pane in [controller.tabBar, controller.sidebar, controller.chatDock] as [NSView] {
+                #expect(pane.frame.maxY == header.frame.minY)
+            }
+        }
+        window.delegate?.windowDidExitFullScreen?(exit)
+        window.layoutIfNeeded()
+        #expect(header.frame == ordinary)
+        window.delegate?.windowWillEnterFullScreen?(enter)
+        window.delegate?.windowDidFailToEnterFullScreen?(window)
+        window.layoutIfNeeded()
+        #expect(header.frame == ordinary)
+    }
+
     @Test("The header holds no window wider than it is: a narrow one stays narrow")
     func narrow() throws {
         let (controller, _) = try window()

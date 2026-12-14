@@ -87,6 +87,47 @@ struct ChatSheetTests {
         #expect(pane.transcript.string.hasSuffix("Second"))
     }
 
+    @Test("Chat colors fenced examples with the editor grammar and keeps prose and copied text intact")
+    func codeExamples() throws {
+        _ = NSApplication.shared
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let session = try EngineSession()
+        try session.configureSyntax(
+            packs: root.appendingPathComponent("packs"), grammars: root.appendingPathComponent("build/grammars")
+        )
+        let pane = ChatSheet(root: "/tmp", file: "")
+        pane.session = session
+        pane.currentFile = { "connection.rb" }
+        pane.prompt.string = "Explain this"
+        pane.receive(["preview": "private", "path": ""])
+        pane.send()
+        let raw = "🦀 Here is `connect`.\n\n```rb\ndef connect\n  puts \"hello\"\nend\n```\n\n```\ndef retry_call\nend\n```\n\n```unknown99\ndef unknown\n```\n\n[More](file:///tmp/no)"
+        for part in [String(raw.prefix(35)), String(raw.dropFirst(35))] {
+            pane.receive(["event": ["text": part]])
+        }
+        pane.receive(["event": "done"])
+        let storage = try #require(pane.transcript.textStorage)
+        func attr(_ key: NSAttributedString.Key, _ needle: String) throws -> Any? {
+            let range = (storage.string as NSString).range(of: needle)
+            try #require(range.location != NSNotFound)
+            return storage.attribute(key, at: range.location, effectiveRange: nil)
+        }
+        let palette = EditorTheme.standard.syntax
+        #expect(try attr(.foregroundColor, "def connect") as? NSColor == palette[SyntaxRole.keyword.number])
+        #expect(try attr(.foregroundColor, "hello") as? NSColor == palette[SyntaxRole.string.number])
+        #expect(try attr(.foregroundColor, "def retry") as? NSColor == palette[SyntaxRole.keyword.number])
+        #expect(try attr(.foregroundColor, "def unknown") as? NSColor != palette[SyntaxRole.keyword.number])
+        #expect(try attr(.foregroundColor, "Here") as? NSColor == NSColor.textColor)
+        #expect(try attr(.link, "More") == nil)
+        let paragraph = try #require(try attr(.paragraphStyle, "def connect") as? NSParagraphStyle)
+        #expect(paragraph.firstLineHeadIndent > 0 && paragraph.headIndent > paragraph.firstLineHeadIndent)
+        #expect(paragraph.paragraphSpacingBefore > 0)
+        let last = try #require(try attr(.paragraphStyle, "end") as? NSParagraphStyle)
+        #expect(last.paragraphSpacing > 0)
+        #expect(pane.history.turns.first?["assistant"] == raw)
+    }
+
     @Test("Ask Drift shares the editor window and returns its space when collapsed")
     func dock() throws {
         _ = NSApplication.shared
