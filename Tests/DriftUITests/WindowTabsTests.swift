@@ -344,6 +344,47 @@ struct WindowTabsTests {
     }
 
 
+    @Test("A background save conflict identifies the file that failed and preserves both versions")
+    func backgroundConflict() throws {
+        let folder = try TestFolder(["draft.txt": "original\n", "other.txt": "visible\n"])
+        let (controller, session) = try window()
+        let path = folder.path + "/draft.txt"
+        let file = URL(fileURLWithPath: path)
+        let draft = controller.open(try EditorDocument.open(path: path, in: session))
+        type("change ", in: controller.editor)
+        let expected = try text(controller.editor)
+        controller.open(try EditorDocument.open(path: folder.path + "/other.txt", in: session))
+        try Data("edited elsewhere\n".utf8).write(to: file)
+        var message = ""
+        var reason = ""
+        controller.askToSave = { _ in .save }
+        controller.tell = { message = $0; reason = $1 }
+        #expect(!controller.close(draft))
+        #expect(message.contains("draft.txt") && !message.contains("other.txt"))
+        #expect(reason.contains("Save As") && reason.contains("Revert to Saved") && reason.contains(path))
+        #expect(try String(contentsOf: file, encoding: .utf8) == "edited elsewhere\n")
+        #expect(try draft.document.info().dirty)
+        #expect(try text(controller.editor) == "visible\n")
+        controller.select(draft)
+        #expect(try text(controller.editor) == expected)
+    }
+
+    @Test("Save As errors identify the destination and failed state checks are visible")
+    func saveErrorDetails() throws {
+        let folder = try TestFolder(["regular.txt": "not a directory"])
+        let (controller, session) = try window()
+        var errors: [(String, String)] = []
+        controller.tell = { errors.append(($0, $1)) }
+        #expect(!controller.write(to: folder.path + "/regular.txt/target.txt"))
+        #expect(errors.last?.0.contains("target.txt") == true)
+        #expect(try text(controller.editor) == "one\n")
+        let closed = WindowTab(document: try EditorDocument.open(path: folder.path + "/regular.txt", in: session))
+        try closed.document.close()
+        #expect(!controller.save(closed))
+        #expect(errors.count == 2)
+        #expect(errors.last?.0.contains("regular.txt") == true)
+    }
+
     @Test("The title and the status line are the shown tab's")
     func titleFollows() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("drift-tabs-\(UUID().uuidString)")

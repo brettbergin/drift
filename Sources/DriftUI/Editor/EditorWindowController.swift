@@ -3062,8 +3062,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Saves `tab`'s document to its file, asking where if it has none.
     @discardableResult
     func save(_ tab: WindowTab) -> Bool {
-        guard let info = try? tab.document.info() else { return false }
-        return info.path == nil ? saveAs(tab) : write(tab, to: nil)
+        do {
+            let info = try tab.document.info()
+            return info.path == nil ? saveAs(tab) : write(tab, to: nil)
+        } catch {
+            reportSaveFailure(error, tab: tab, destination: nil)
+            return false
+        }
     }
 
     /// Asks for a file and saves the shown document there. Returns
@@ -3106,9 +3111,21 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             search.checkStale()
             return true
         } catch {
-            show(error, doing: "save")
+            reportSaveFailure(error, tab: tab, destination: path)
             return false
         }
+    }
+
+    // Closing a background tab can save a different file than the window title.
+    private func reportSaveFailure(_ error: EngineError, tab: WindowTab, destination: String?) {
+        let path = destination ?? tab.path
+        let name = path.map { ($0 as NSString).lastPathComponent } ?? tab.title
+        var detail = error.description
+        if case .command("disk_changed", _) = error {
+            detail = "The file changed on disk. Your edits are still open. Choose Save As to keep a separate copy, or Revert to Saved to discard your edits."
+        }
+        if let path { detail += "\n\n\(path)" }
+        tell("Couldn’t save “\(name)”.", detail)
     }
 
     @objc public func saveDocument(_: Any?) {
