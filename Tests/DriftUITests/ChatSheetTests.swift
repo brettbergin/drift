@@ -6,6 +6,75 @@ import DriftCore
 @MainActor
 @Suite("Chat review and cancellation")
 struct ChatSheetTests {
+    @Test("History sharing is scoped to a single Ask and cancels with Stop")
+    func searchSession() async throws {
+        let root = try TestFolder([:])
+        let script = URL(fileURLWithPath: root.path).appendingPathComponent("fixture")
+        let stub = #"""
+        #!/bin/sh
+        read -r draft || exit 1
+        printf '%s' "$draft" > request
+        case "$draft" in
+            *'"new"'*) echo '{"log":{"action":"new","id":7}}'; exit 0 ;;
+        esac
+        echo '{"preview":"payload","path":"","matches":1}'
+        read -r reply || exit 1
+        [ "$reply" = send ] || exit 2
+        echo '{"event":{"text":"Result"}}'
+        echo '{"event":"done","chat_id":7}'
+        """#
+        try Data(stub.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let sheet = ChatSheet(root: root.path, file: "", helper: script)
+        sheet.setModels(["fixture"])
+        sheet.model.selectItem(at: 1)
+        func button(_ view: NSView, _ title: String) -> NSButton? {
+            if let b = view as? NSButton, b.title == title { return b }
+            for child in view.subviews {
+                if let b = button(child, title) { return b }
+            }
+            return nil
+        }
+        let new = try #require(button(sheet.view, "New Chat"))
+        new.performClick(nil)
+        try await waitOnMain(seconds: 3) { sheet.provider.isEnabled }
+        let recall = try #require(button(sheet.view, "Share matching chats with next Ask"))
+        recall.state = .on
+        sheet.prompt.string = "Search for tulips"
+        sheet.preview()
+        try await waitOnMain(seconds: 3) { sheet.sendButton.isEnabled }
+        sheet.stop(nil)
+        #expect(recall.state == .off)
+        recall.state = .on
+        sheet.submit()
+        try await waitOnMain(seconds: 3) { sheet.provider.isEnabled }
+        let data = try Data(contentsOf: script.deletingLastPathComponent().appendingPathComponent("request"))
+        let request = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(request["chat_id"] as? Int == 7)
+        #expect(request["save_chat"] as? Bool == true)
+        #expect(request["search_history"] as? Bool == true)
+        #expect(sheet.history.turns.isEmpty)
+        #expect(recall.state == .off)
+        #expect(sheet.transcript.string.contains("History · 1 match"))
+    }
+
+    @Test("Opening a session restores visible replies and only ordinary matching context")
+    func sessions() {
+        let sheet = ChatSheet(root: "/tmp", file: "")
+        sheet.setModels(["fixture"])
+        sheet.model.selectItem(at: 1)
+        sheet.receive(["log": ["action": "open", "id": 41, "archived": false, "turns": [
+            ["user": "First", "assistant": "Hello", "model": "fixture", "provider": "copilot", "plain": true],
+            ["user": "Second", "assistant": "Result", "references": "History · 1 match", "model": "fixture", "provider": "copilot", "plain": false]
+        ]]])
+        #expect(sheet.transcript.string.contains("Hello"))
+        #expect(sheet.transcript.string.contains("History · 1 match"))
+        #expect(sheet.history.turns.count == 1)
+        sheet.receive(["log": ["action": "new", "id": 42]])
+        #expect(sheet.transcript.string.isEmpty)
+        #expect(sheet.history.turns.isEmpty)
+    }
+
     @Test("Empty chat wraps inside the viewport and the placeholder follows the typing origin")
     func emptyLayout() throws {
         _ = NSApplication.shared
@@ -519,7 +588,7 @@ struct ChatSheetTests {
         sheet.clear()
     }
 
-    @Test("Both speaker labels use the same purple in light and dark appearances")
+    @Test("You stays purple and Drift is orange in light and dark appearances")
     func speakerLabels() throws {
         let pane = ChatSheet(root: "/tmp", file: "")
         pane.prompt.string = "Hello"
@@ -534,13 +603,20 @@ struct ChatSheetTests {
             return try #require(storage.attribute(.foregroundColor, at: at, effectiveRange: nil) as? NSColor)
         }
         let speaker = try color("You")
-        #expect(try color("Drift") == speaker)
+        let drift = try color("Drift")
+        #expect(drift != speaker)
+        #expect(try color("Welcome") != drift)
         #expect(try color("Hello") != speaker)
         #expect(try color("Welcome") != speaker)
         for name: NSAppearance.Name in [.aqua, .darkAqua] {
             let appearance = try #require(NSAppearance(named: name))
             var resolved: NSColor?
             appearance.performAsCurrentDrawingAppearance { resolved = speaker.usingColorSpace(.sRGB) }
+            var reply: NSColor?
+            appearance.performAsCurrentDrawingAppearance { reply = drift.usingColorSpace(.sRGB) }
+            let orange = try #require(reply)
+            #expect(orange.redComponent > orange.greenComponent && orange.greenComponent > orange.blueComponent)
+            #expect(name == .aqua ? orange.redComponent < 0.75 : orange.redComponent > 0.9)
             let rgb = try #require(resolved)
             #expect(rgb.blueComponent > rgb.redComponent && rgb.redComponent > rgb.greenComponent)
             #expect(name == .aqua ? rgb.redComponent < 0.6 : rgb.redComponent > 0.7)

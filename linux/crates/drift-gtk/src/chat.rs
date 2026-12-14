@@ -13,7 +13,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod history;
+
+#[derive(Clone, Copy)]
+enum Speaker {
+    You,
+    Drift,
+}
+
 struct Panel {
+    log: history::Browser,
     host: Window,
     folder: PathBuf,
     provider: gtk::DropDown,
@@ -226,6 +235,7 @@ impl Panel {
     // Only attachment-free questions belong in automatic conversation history.
     fn plain(&self) -> bool {
         self.can_send_directly()
+            && !self.log.recall.is_active()
             && self.excerpts.borrow().is_empty()
             && self.file.text().is_empty()
             && !self.source.is_active()
@@ -233,6 +243,16 @@ impl Panel {
 
     fn actions(&self) {
         let idle = self.question.is_editable();
+        self.log.toggle.set_sensitive(idle);
+        self.log.drawer.set_sensitive(idle);
+        self.log.recall.set_sensitive(idle);
+        self.log.recall.set_visible(
+            self.can_send_directly()
+                && !self.log.read_only.get()
+                && (self.log.drawer.get_visible() || self.log.recall.is_active()),
+        );
+        self.primary.set_sensitive(!self.log.read_only.get());
+        self.preview_button.set_sensitive(!self.log.read_only.get());
         self.primary.set_label(if self.can_send_directly() {
             "Send"
         } else if self.mode.selected() == 1 {
@@ -272,6 +292,7 @@ impl Panel {
     }
 
     fn forget(&self) {
+        self.log.recall.set_active(false);
         self.reference.take();
         self.view.set_visible(false);
         self.history.take();
@@ -410,18 +431,24 @@ impl Panel {
         }
     }
 
-    fn heading(&self, name: &str) {
+    fn heading(&self, speaker: Speaker, name: &str) {
         let buf = self.transcript.buffer();
-        let tag = buf.tag_table().lookup("speaker").unwrap_or_else(|| {
+        let (key, light_color, dark_color) = match speaker {
+            Speaker::You => ("speaker", "#7126b5", "#c6a0ff"),
+            Speaker::Drift => ("drift-speaker", "#a34600", "#ffab64"),
+        };
+        let tag = buf.tag_table().lookup(key).unwrap_or_else(|| {
             let tag = gtk::TextTag::builder()
-                .name("speaker")
+                .name(key)
                 .weight(700)
                 .pixels_above_lines(6)
                 .pixels_below_lines(2)
                 .build();
             adw::StyleManager::default()
                 .bind_property("dark", &tag, "foreground")
-                .transform_to(|_, dark: bool| Some(if dark { "#c6a0ff" } else { "#7126b5" }))
+                .transform_to(move |_, dark: bool| {
+                    Some(if dark { dark_color } else { light_color })
+                })
                 .sync_create()
                 .build();
             buf.tag_table().add(&tag);
@@ -491,6 +518,7 @@ impl Panel {
     }
 
     fn stop(&self) {
+        self.log.recall.set_active(false);
         if self.pending.borrow().is_some() {
             self.append("\nStopped");
         }
@@ -503,6 +531,9 @@ impl Panel {
     }
 
     fn clear(&self) {
+        self.log.current.set(None);
+        self.log.read_only.set(false);
+        self.log.drawer.set_visible(false);
         self.stop();
         self.clear_excerpts();
         self.handoff.take();
@@ -557,7 +588,7 @@ impl Panel {
             if self.transcript.buffer().char_count() > 0 {
                 self.append("\n");
             }
-            self.heading("You\n");
+            self.heading(Speaker::You, "You\n");
             if !self.file.text().is_empty() {
                 let kind = if self.source.is_active() {
                     "Committed"
@@ -569,12 +600,15 @@ impl Panel {
             for clip in self.excerpts.borrow().iter() {
                 self.append(&format!("{}\n", excerpt_label(clip)));
             }
+            if self.log.recall.is_active() {
+                self.append(&format!("History · {} matches\n", self.log.matches.get()));
+            }
             self.append(&format!("{}\n", self.draft()));
             self.question.buffer().set_text("");
-            self.heading(&format!(
-                "Drift  ·  {}\n",
-                self.selected_model().unwrap_or_default()
-            ));
+            self.heading(
+                Speaker::Drift,
+                &format!("Drift  ·  {}\n", self.selected_model().unwrap_or_default()),
+            );
             let path = self
                 .excerpts
                 .borrow()
@@ -601,7 +635,11 @@ impl Panel {
         }
     }
 
-    fn receive(&self, value: &Value) -> bool {
+    fn receive(self: &Rc<Self>, value: &Value) -> bool {
+        if value["log"].is_object() {
+            self.display_log(&value["log"]);
+            return false;
+        }
         self.welcome.set_visible(false);
         if let Some(paths) = value["suggestions"].as_array() {
             let names: Vec<_> = std::iter::once("Matches")
@@ -680,6 +718,9 @@ impl Panel {
         } else if let Some(preview) = value["preview"].as_str() {
             self.selection.set_visible(false);
             self.send.set_label("Send");
+            self.log
+                .matches
+                .set(value["matches"].as_u64().unwrap_or_default());
             self.payload.replace(preview.to_owned());
             self.details.buffer().set_text(preview);
             self.inspect.set_visible(true);
@@ -739,6 +780,10 @@ impl Panel {
             if let Some(user) = self.pending.take() {
                 self.render_reply(true);
                 self.remember(user, self.answer.take());
+                if let Some(id) = value["chat_id"].as_i64() {
+                    self.log.current.set(Some(id));
+                }
+                self.log.recall.set_active(false);
             }
             let count = self.history.borrow().len();
             if count > 0 {
@@ -748,6 +793,10 @@ impl Panel {
                 ));
             } else {
                 self.status.set_label("Ready for your next question.");
+            }
+            if value["unsaved"] == true {
+                self.status
+                    .set_label("Reply received but could not be saved. Copy it before leaving.");
             }
             return false;
         }
@@ -827,7 +876,7 @@ impl Panel {
     }
 
     fn preview(self: &Rc<Self>, directly: bool) {
-        if self.input.borrow().is_some() {
+        if self.log.read_only.get() || self.input.borrow().is_some() {
             return;
         }
         if self.draft().trim().is_empty() {
@@ -882,7 +931,11 @@ impl Panel {
         }
         if mode == "ask" && self.handoff.borrow().is_null() {
             draft["history"] = json!(*self.history.borrow());
+            draft["save_chat"] = json!(true);
+            draft["chat_id"] = json!(self.log.current.get());
+            draft["search_history"] = json!(self.log.recall.is_active());
         }
+        self.log.drawer.set_visible(false);
         draft["selections"] = json!(*self.excerpts.borrow());
         self.direct.set(directly && self.can_send_directly());
         self.reference.take();
@@ -957,6 +1010,7 @@ impl Panel {
 
 fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
     let panel = Rc::new(Panel {
+        log: history::Browser::new(),
         host: host.clone(),
         folder: folder.to_owned(),
         provider: gtk::DropDown::from_strings(&["GitHub Copilot", "Anthropic", "OpenAI", "Local"]),
@@ -1196,12 +1250,14 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
         }
     });
     let clear = gtk::Button::with_label("New Chat");
-    clear.set_tooltip_text(Some("Stop and clear the conversation and file selection"));
+    clear.set_tooltip_text(Some("Stop and start a new saved chat in this project"));
+    header.append(&panel.log.toggle);
     header.append(&clear);
     let collapse = gtk::Button::with_label("Hide");
     collapse.set_action_name(Some("win.flow.chat"));
     header.append(&collapse);
     body.append(&header);
+    panel.history_controls(&body, &clear);
     let repo = gtk::Label::new(Some(&panel.folder.to_string_lossy()));
     repo.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     body.append(&panel.settings);
@@ -1361,6 +1417,7 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     let weak = Rc::downgrade(panel);
     panel.mode.connect_selected_notify(move |mode| {
         if let Some(p) = weak.upgrade() {
+            p.log.recall.set_active(false);
             p.show_setup(p.settings.get_visible());
             if mode.selected() != 0 {
                 p.context.set_visible(true);
@@ -1399,8 +1456,7 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
         }
     });
     for (button, action) in [
-        (&clear, Panel::clear as fn(&Panel)),
-        (&panel.stop_button, Panel::stop),
+        (&panel.stop_button, Panel::stop as fn(&Panel)),
         (&panel.send, Panel::send),
     ] {
         let weak = Rc::downgrade(panel);
@@ -1516,6 +1572,16 @@ mod tests {
         assert!(p.model.is::<gtk::DropDown>());
         let view = dock.split.end_child().unwrap();
         assert!(view.is_ancestor(&host.window));
+        p.receive(&json!({"log":{"action":"open","id":41,"turns":[
+            {"user":"First","assistant":"Hello","references":"History · 1 match","plain":false,"model":"fixture"}]}}));
+        assert!(p.transcript.buffer().char_count() > 0);
+        assert!(p.history.borrow().is_empty());
+        p.receive(&json!({"log":{"action":"new","id":42}}));
+        assert_eq!(p.transcript.buffer().char_count(), 0);
+        assert_eq!(p.log.current.get(), Some(42));
+        p.log.recall.set_active(true);
+        p.stop();
+        assert!(!p.log.recall.is_active());
         p.question.buffer().set_text("draft");
         p.receive(&json!({"preview":"internal request","path":""}));
         assert_eq!(p.transcript.buffer().char_count(), 0);
@@ -1580,7 +1646,12 @@ mod tests {
         );
         assert_eq!(p.history.borrow()[2]["assistant"], ruby);
         let speaker = buf.tag_table().lookup("speaker").unwrap();
-        assert!(tags_at("You").contains(&speaker) && tags_at("Drift").contains(&speaker));
+        assert!(tags_at("You").contains(&speaker) && !tags_at("Drift").contains(&speaker));
+        let drift = buf.tag_table().lookup("drift-speaker").unwrap();
+        assert!(tags_at("Drift").contains(&drift) && !tags_at("You").contains(&drift));
+        assert!(!tags_at("Example").contains(&drift));
+        let orange = drift.foreground_rgba().unwrap();
+        assert!(orange.red() > orange.green() && orange.green() > orange.blue());
         assert!(!tags_at("Example").contains(&speaker));
         let purple = speaker.foreground_rgba().unwrap();
         assert!(purple.blue() > purple.red() && purple.red() > purple.green());

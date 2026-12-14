@@ -18,6 +18,8 @@
 //! in. Inside, everything is bytes.
 
 mod arch;
+mod chat_log;
+pub use chat_log::ChatLog;
 mod commands;
 mod config_store;
 mod describe;

@@ -20,8 +20,8 @@ executes a tool. Only Agent mode can surface structured proposals to
 the host for a new permission decision.
 
 Provider credentials belong to the transport. No credential field is
-accepted in the request. Errors are fixed messages and the client
-doesn't log prompts, raw provider failures or credentials. Avoid putting
+accepted in the request. Errors use fixed messages. Completed Ask
+messages are saved in [local history](#chat-history). Avoid putting
 secrets in prompts and excerpts. File-name exclusions cannot detect
 arbitrary secrets in source text.
 
@@ -188,8 +188,10 @@ reply streams. **Hide** or Escape in the question field collapses the
 pane and returns focus to the editor. Reopen it to resume the same
 draft, reply or pending review. **New Chat** stops the exchange and
 clears the transcript, question, file selection and approvals while
-keeping the provider and model. Each window has its own conversation.
-Changing the active project folder or closing the window discards it.
+keeping the provider and model. It creates a new entry in **History**
+immediately, even before the first question. Changing folders or
+closing the window clears the draft and pending review. Saved chats
+remain available when you reopen the same checkout.
 
 Select a provider, click **Load Models** and [choose a model](#choosing-a-model).
 Ask general questions without attaching any files. Press Return to send
@@ -243,15 +245,49 @@ Each Send includes those files again. Use **Remove files** to clear
 the list, or **New Chat** to clear the conversation and its attachments.
 If the commit changes during a request, send again with the new context.
 
+### Chat history
+
+Open **History** to browse this checkout's sessions on this computer.
+Type part of a question or reply, or a session number like `#12`, and
+press Return. Select a title to read the transcript. To continue with
+recent context, choose the original provider, port and model before
+opening the session. Attach files again if needed.
+
+**Archive** moves a session to **Archived**. Archived chats are readable.
+Use **Restore** to continue one. **Delete** appears only after seven full
+days since archiving or last use, whichever is later. Opening the chat
+or sending a search excerpt from it restarts the clock. Browsing the
+list and previewing a request do not. Deletion requires confirmation.
+Nothing expires automatically.
+
+For a question about other chats, select **Share matching chats with next
+Ask** in History. Ask a question with distinctive words or a session
+number. Drift locally finds up to four matching turns from active and
+archived chats in this checkout. Each excerpt contains up to 650
+characters from each side. **Preview** shows the exact matches. Send
+shares them with the selected provider for that question. The model
+cannot browse the database. Without that option, Ask only uses recent
+context from the current session.
+
+Completed Ask messages, model and provider identifiers and attachment
+labels are saved in a local SQLite file under
+`~/Library/Application Support/drift/chats` on Mac or
+`$XDG_DATA_HOME/drift/chats` (default `~/.local/share/drift/chats`) on
+Linux. The database has no application-level encryption. Session scope
+uses the canonical checkout path. Moving the checkout starts a separate
+history. The log omits credentials, raw attachments, request previews
+and drafts. Anything included in the question or quoted in a reply
+remains in the saved text. Deleting a session cannot remove quotations
+from other chats, backups or copies retained by a provider.
+
 ### Conversation memory
 
-In Ask the next question includes up to six completed file-free Ask
-turns (24 KiB combined) from this window, project, provider, port and
-model. New Chat clears that history. Changing provider, model, port or
-project resets it. Nothing is saved to disk by the chat pane.
-File-bearing turns, selected code, plans, edited proposals and incomplete
-replies never enter automatic history. Preview lets you check what
-will be sent. The provider may retain messages it receives.
+Automatic follow-up context includes up to six completed plain Ask turns
+(24 KiB combined) with the same project, provider, port and model.
+New Chat starts with empty context. Changing provider, model, port or
+project resets it. File and history search turns, selected code, plans,
+edited proposals and incomplete replies never enter automatic context.
+Preview lets you check what will be sent.
 Ask has no tools, editor commands or policy writes.
 
 Provider access is optional. The editable checkout, saved settings and
