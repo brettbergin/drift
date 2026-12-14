@@ -450,6 +450,13 @@ struct ChatSheetTests {
         #expect(sheet.prompt.string == "private draft" && sheet.file.stringValue == "private.txt")
         sheet.configure(.local, port: 1234)
         #expect(sheet.selectedModel == "b")
+        try Data("#!/bin/sh\nread -r request\necho '{\"error\":\"offline\"}'\n".utf8).write(to: script)
+        sheet.loadModels()
+        try await waitOnMain(seconds: 3) { sheet.reload.isEnabled }
+        #expect(sheet.selectedModel == "b" && sheet.model.isEnabled)
+        #expect(sheet.status.stringValue.contains("offline"))
+        #expect(sheet.prompt.string == "private draft" && sheet.file.stringValue == "private.txt")
+        try Data(stub.utf8).write(to: script)
         sheet.configure(.local, port: 11434)
         #expect(sheet.prompt.string.isEmpty && sheet.file.stringValue.isEmpty)
         #expect(sheet.selectedModel == nil && !sheet.model.isEnabled)

@@ -243,3 +243,22 @@ fn an_empty_ask_never_reports_success_or_creates_a_turn() {
     assert!(result.unwrap_err().message().contains("no text"));
     assert!(!events.contains(&Event::Done));
 }
+
+#[test]
+fn provider_errors_point_to_the_right_settings() {
+    assert!(
+        Failure::Auth
+            .provider_message("copilot")
+            .contains("copilot auth login")
+    );
+    for api in ["anthropic", "openai"] {
+        let message = Failure::Auth.provider_message(api);
+        assert!(message.contains("API key"));
+        assert!(message.contains(if cfg!(target_os = "macos") {
+            "Keychain"
+        } else {
+            "keyring"
+        }));
+    }
+    assert!(Failure::LocalOffline.message().contains("Settings > AI"));
+}

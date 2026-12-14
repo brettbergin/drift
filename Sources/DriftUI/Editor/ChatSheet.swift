@@ -615,11 +615,20 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 guard let self, let run, self.exchange === run else { return }
                 guard self.active() else { self.clear(); return }
                 self.idle()
-                let ids = value["models"] as? [String] ?? []
+                if let error = value["error"] as? String {
+                    self.status.stringValue = self.selectedModel == nil ? error : "Refresh failed. \(error)"
+                    return
+                }
+                guard let ids = value["models"] as? [String] else {
+                    self.status.stringValue = "Couldn’t read the model list. Try loading it again."
+                    return
+                }
                 self.setModels(ids)
-                self.status.stringValue = value["error"] as? String ?? (ids.isEmpty
-                    ? "No models available. Check the provider and try again."
-                    : "Loaded \(ids.count) models. Review your selection before sending.")
+                if ids.isEmpty {
+                    self.status.stringValue = "No models available. Check the provider in Settings > AI."
+                } else {
+                    self.status.stringValue = self.selectedModel == nil ? "Choose a model to start chatting." : "Model list updated."
+                }
             }
         } catch {
             idle()
