@@ -274,6 +274,76 @@ struct WindowTabsTests {
         #expect(asked == 1, "a Cancel ends the asking")
     }
 
+    @Test("Revert checks unsaved edits and applies only to the approved file revision")
+    func confirmRevert() throws {
+        let folder = try TestFolder(["notes.txt": "saved\n"])
+        let (controller, session) = try window()
+        let action = NSMenuItem(title: "Revert to Saved", action: #selector(EditorWindowController.revertDocumentToSaved(_:)), keyEquivalent: "")
+        #expect(!controller.validateMenuItem(action))
+        let file = folder.path + "/notes.txt"
+        let doc = try EditorDocument.open(path: file, in: session)
+        let tab = controller.open(doc)
+        #expect(controller.validateMenuItem(action))
+        var asked: [String] = []
+        controller.askToRevert = { info in
+            asked.append(info.name)
+            return false
+        }
+        type("work ", in: controller.editor)
+        let draft = try text(controller.editor)
+        controller.revertDocumentToSaved(nil)
+        #expect(asked == ["notes.txt"])
+        #expect(try text(controller.editor) == draft)
+        #expect(try doc.info().dirty)
+
+        controller.askToRevert = { _ in
+            controller.select(controller.tabs[0])
+            return true
+        }
+        controller.tell = { _, _ in Issue.record("The tab that gained focus must not be reloaded") }
+        controller.revertDocumentToSaved(nil)
+        controller.select(tab)
+        #expect(try text(controller.editor) == draft)
+        controller.askToRevert = { _ in
+            self.type("newer ", in: controller.editor)
+            return true
+        }
+        controller.revertDocumentToSaved(nil)
+        #expect(try text(controller.editor).contains("newer"))
+        controller.askToRevert = { _ in true }
+        controller.revertDocumentToSaved(nil)
+        #expect(try text(controller.editor) == "saved\n")
+        #expect(try !doc.info().dirty)
+
+        controller.askToRevert = { _ in
+            Issue.record("A clean document can reload without confirmation")
+            return false
+        }
+        try Data("updated on disk\n".utf8).write(to: URL(fileURLWithPath: file))
+        controller.revertDocumentToSaved(nil)
+        #expect(try text(controller.editor) == "updated on disk\n")
+    }
+
+    @Test("A dirty document changed on disk asks only once before reloading")
+    func externalRevert() throws {
+        let folder = try TestFolder(["notes.txt": "original\n"])
+        let (controller, session) = try window()
+        let file = folder.path + "/notes.txt"
+        controller.open(try EditorDocument.open(path: file, in: session))
+        type("unsaved ", in: controller.editor)
+        try Data("replacement on disk\n".utf8).write(to: URL(fileURLWithPath: file))
+        var requests = 0
+        controller.askToRevert = { info in
+            requests += 1
+            #expect(info.disk == "changed")
+            return true
+        }
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        #expect(requests == 1)
+        #expect(try text(controller.editor) == "replacement on disk\n")
+    }
+
+
     @Test("The title and the status line are the shown tab's")
     func titleFollows() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("drift-tabs-\(UUID().uuidString)")

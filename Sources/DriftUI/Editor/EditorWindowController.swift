@@ -122,6 +122,18 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
     }
 
+    /// Both manual reverts and external changes replace the undo history.
+    var askToRevert: (DocumentInfo) -> Bool = { info in
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        let changed = info.disk == "changed"
+        alert.messageText = changed ? "“\(info.name)” changed on disk." : "Revert “\(info.name)” to the saved version?"
+        alert.informativeText = "Reloading from disk will discard your unsaved edits and undo history. This can’t be undone."
+        alert.addButton(withTitle: changed ? "Keep My Changes" : "Cancel")
+        alert.addButton(withTitle: changed ? "Reload" : "Revert").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     /// Whether this window was opened for something that is waiting for
     /// it to close (`drift --wait`, as git runs its editor), or is a
     /// Quick Edit window. Such a window is not part of the saved
@@ -2068,6 +2080,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
              #selector(resizePaneUp(_:)), #selector(resizePaneDown(_:)), #selector(equalizePanes(_:)),
              #selector(zoomPane(_:)):
             return isSplit
+        case #selector(revertDocumentToSaved(_:)):
+            return currentTab.path != nil && !currentTab.isScratch
         case #selector(selectNextTab(_:)), #selector(selectPreviousTab(_:)):
             return strip.count > 1
         case #selector(moveTabToNewWindow(_:)):
@@ -3105,9 +3119,23 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         saveAs()
     }
 
-    /// Reads the file again, dropping unsaved changes.
+    /// Only discard the version the user saw when the alert opened.
     @objc public func revertDocumentToSaved(_: Any?) {
         do {
+            let before = try editorDocument.info()
+            guard before.path != nil, !currentTab.isScratch else {
+                say("This tab has no saved file to revert to.")
+                return
+            }
+            if before.dirty {
+                if before.disk == "changed" { currentTab.askedAboutDiskChange = true }
+                guard askToRevert(before) else { return }
+                let now = try editorDocument.info()
+                guard before.id == now.id, before.path == now.path, before.revision == now.revision else {
+                    say("The document changed. Nothing was reverted.")
+                    return
+                }
+            }
             try editorDocument.reload()
             currentTab.askedAboutDiskChange = false
             control?.documentReloaded(editorDocument.id, path: currentTab.path)
@@ -3196,20 +3224,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         refreshGit()
         search.checkStale()
         guard let info = try? editorDocument.info(), info.disk == "changed" else { return }
-        if !info.dirty {
-            // Nothing of ours to lose: just show what is on disk now.
-            revertDocumentToSaved(nil)
-            return
-        }
-        guard !currentTab.askedAboutDiskChange else { return }
-        currentTab.askedAboutDiskChange = true
-        let alert = NSAlert()
-        alert.messageText = "\"\(info.name)\" changed on disk."
-        alert.informativeText = "You also have unsaved changes here. Reloading discards them."
-        alert.addButton(withTitle: "Keep My Changes")
-        alert.addButton(withTitle: "Reload")
-        if alert.runModal() == .alertSecondButtonReturn {
-            revertDocumentToSaved(nil)
-        }
+        guard !info.dirty || !currentTab.askedAboutDiskChange else { return }
+        revertDocumentToSaved(nil)
     }
 }
