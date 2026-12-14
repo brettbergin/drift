@@ -99,6 +99,40 @@ impl Drop for Session {
     }
 }
 
+fn accept_request(listener: &TcpListener) -> TcpStream {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let socket = loop {
+        if let Ok((socket, _)) = listener.accept() {
+            break socket;
+        }
+        assert!(Instant::now() < deadline, "missing request");
+        thread::sleep(Duration::from_millis(10));
+    };
+    // On macOS the accepted socket inherits nonblocking mode. The
+    // listener must keep polling, but request reads need their timeout.
+    socket.set_nonblocking(false).unwrap();
+    socket
+}
+
+#[test]
+fn accepted_requests_wait_for_delayed_headers() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let socket = accept_request(&listener);
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let writer = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(100));
+        writeln!(client, "delayed").unwrap();
+    });
+    let mut line = String::new();
+    BufReader::new(socket).read_line(&mut line).unwrap();
+    writer.join().unwrap();
+    assert_eq!(line, "delayed\n");
+}
+
 fn start() -> (Session, TcpStream) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -110,14 +144,7 @@ fn start() -> (Session, TcpStream) {
     assert!(text.contains("qwen/qwen3") && text.contains("Reply with hello."));
     assert!(listener.accept().is_err(), "no contact before Send");
     writeln!(session.input, "send").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(8);
-    let socket = loop {
-        if let Ok((socket, _)) = listener.accept() {
-            break socket;
-        }
-        assert!(Instant::now() < deadline, "missing request");
-        thread::sleep(Duration::from_millis(10));
-    };
+    let socket = accept_request(&listener);
     socket
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
@@ -279,14 +306,7 @@ fn catalog_is_a_standalone_get_with_no_context_and_no_cloud_models() {
     }
     assert!(listener.accept().is_err());
     let mut session = Session::request(draft, false);
-    let deadline = Instant::now() + Duration::from_secs(8);
-    let mut socket = loop {
-        if let Ok((connection, _)) = listener.accept() {
-            break connection;
-        }
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(10));
-    };
+    let mut socket = accept_request(&listener);
     socket
         .set_read_timeout(Some(Duration::from_secs(4)))
         .unwrap();
@@ -383,15 +403,7 @@ fn ask_files_reach_the_provider_without_reading_unrelated_entries() {
     assert!(!text.contains("private working version") && !text.contains("unrelated contents"));
     assert!(listener.accept().is_err());
     writeln!(session.input, "send").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(8);
-    let (socket, _) = loop {
-        if let Ok(s) = listener.accept() {
-            break s;
-        }
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(10));
-    };
-    socket.set_nonblocking(false).unwrap();
+    let socket = accept_request(&listener);
     socket
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
