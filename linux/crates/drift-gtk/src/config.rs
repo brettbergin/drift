@@ -376,7 +376,11 @@ pub fn reload() {
         }
     });
     apply();
-    let uses_git = self::loaded().settings.uses_git;
+    let settings = self::loaded().settings;
+    for window in crate::window::all() {
+        window.chat().settings_changed(&settings);
+    }
+    let uses_git = settings.uses_git;
     if uses_git != crate::git::enabled() {
         crate::git::set_enabled(uses_git);
         for window in crate::window::all() {

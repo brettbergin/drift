@@ -19,6 +19,19 @@ import Foundation
 /// `init(file:)`, and a row in docs/config.md, which a test holds to
 /// `all`.
 public struct Settings: Equatable, Sendable {
+    public enum AIProvider: String, CaseIterable, Sendable {
+        case copilot, anthropic, openai, local
+
+        public var title: String {
+            switch self {
+            case .copilot: "GitHub Copilot"
+            case .anthropic: "Anthropic"
+            case .openai: "OpenAI"
+            case .local: "Local"
+            }
+        }
+    }
+
     /// A setting as the file and the documentation name it.
     public struct Setting: Equatable, Sendable {
         /// Its table and key, joined with a dot: `editor.soft_wrap`.
@@ -38,6 +51,8 @@ public struct Settings: Equatable, Sendable {
     /// Every setting there is.
     public static let all: [Setting] = [
         Setting(name: "editor.soft_wrap", summary: "whether a window wraps lines too long for its panes", standard: "false"),
+        Setting(name: "ai.provider", summary: "the provider used by Ask Drift", standard: "\"copilot\""),
+        Setting(name: "ai.local_port", summary: "the local model server port", standard: "1234"),
         Setting(name: "updates.check", summary: "whether drift asks for a newer release by itself", standard: "true"),
         Setting(name: "languages.servers", summary: "whether drift starts the language servers its packs name", standard: "true"),
         Setting(
@@ -75,6 +90,9 @@ public struct Settings: Equatable, Sendable {
     /// `editor.soft_wrap`: whether a window you open wraps lines too
     /// long for its panes.
     public var softWrap = false
+
+    public var aiProvider: AIProvider = .copilot
+    public var localPort = 1234
 
     /// `updates.check`: whether drift asks its feed for a newer release
     /// by itself, at launch and once an hour. Check for Updates still asks
@@ -183,6 +201,18 @@ public struct Settings: Equatable, Sendable {
                     problems.append(Diagnostic(
                         line: entry.line, message: "editor.soft_wrap is true or false, without quotes"
                     ))
+                }
+            case "ai.provider":
+                if case let .string(id) = entry.value, let provider = AIProvider(rawValue: id) {
+                    aiProvider = provider
+                } else {
+                    problems.append(Diagnostic(line: entry.line, message: "ai.provider must be copilot, anthropic, openai or local"))
+                }
+            case "ai.local_port":
+                if let value = Self.number(entry.value), let port = Int(exactly: value), (1...65535).contains(port) {
+                    localPort = port
+                } else {
+                    problems.append(Diagnostic(line: entry.line, message: "ai.local_port must be a whole number from 1 to 65535"))
                 }
             case "updates.check":
                 if case let .boolean(value) = entry.value {

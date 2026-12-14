@@ -239,8 +239,12 @@ impl Panel {
             self.answer.take();
             if turn["plain"] == true
                 && Some(model) == self.selected_model().as_deref()
-                && turn["provider"].as_str() == self.service()
-                && (self.service() != Some("local") || turn["port"] == self.port.text().as_str())
+                && turn["provider"].as_str() == Some(self.service.get())
+                && (self.service.get() != "local"
+                    || turn["port"]
+                        .as_str()
+                        .and_then(|port| port.parse::<u16>().ok())
+                        == Some(self.port.get()))
             {
                 self.remember(user.to_owned(), answer.to_owned());
             } else {

@@ -194,6 +194,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     let chatDock = NSView()
     let chatHandle = SidebarHandleView()
     var chat: ChatSheet?
+    var chatProvider = Settings.AIProvider.copilot
+    var localPort = 1234
+    public var onAISettings: () -> Void = {}
     var chatWidth: CGFloat = 380
     private var chatWidthNow: NSLayoutConstraint?
     /// The folder's tree, down the left side while the window is on a

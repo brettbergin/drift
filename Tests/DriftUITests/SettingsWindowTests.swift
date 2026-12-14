@@ -9,6 +9,8 @@ import Testing
 @MainActor
 @Suite("Settings window")
 struct SettingsWindowTests {
+    init() { _ = NSApplication.shared }
+
     /// A window on a config folder of its own, and what it asked for.
     @MainActor
     private final class Fixture {
@@ -69,6 +71,31 @@ struct SettingsWindowTests {
 
     // MARK: The window
 
+    @Test("AI settings keep provider and local port together until Apply")
+    func aiConfiguration() throws {
+        let fixture = try Fixture()
+        let controller = fixture.controller!
+        let ai = try #require(SettingsCatalog.categories.first { $0.title == "AI" })
+        controller.select(ai.id)
+        let provider = try #require(controller.control("ai.provider") as? NSPopUpButton)
+        let port = try #require(controller.control("ai.local_port") as? NSTextField)
+        #expect(provider.itemTitles == ["GitHub Copilot", "Anthropic", "OpenAI", "Local"])
+        #expect(provider.titleOfSelectedItem == "GitHub Copilot" && port.stringValue == "1234")
+        provider.selectItem(withTitle: "Local")
+        _ = provider.sendAction(provider.action, to: provider.target)
+        port.stringValue = "11434"
+        _ = port.sendAction(port.action, to: port.target)
+        #expect(fixture.text(.config).isEmpty)
+        controller.apply()
+        #expect(fixture.text(.config).contains("provider = \"local\""))
+        #expect(fixture.text(.config).contains("local_port = 11434"))
+        #expect(fixture.settings.diagnostics.isEmpty)
+        #expect(fixture.settings.aiProvider == .local && fixture.settings.localPort == 11434)
+        let invalid = Settings(file: TOMLDocument.parse("ai.provider = \"other\"\nai.local_port = 65536"))
+        #expect(invalid.diagnostics.count == 2)
+        #expect(invalid.aiProvider == .copilot && invalid.localPort == 1234)
+    }
+
     @Test("The side lists every category in order, and the first is shown")
     func side() throws {
         let fixture = try Fixture()
@@ -79,7 +106,7 @@ struct SettingsWindowTests {
             (controller.sidebar.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue
         }
         #expect(titles == [
-            "General", "Editor", "Appearance", "Syntax Colors", "Keys", "Git", "Languages", "Extensions", "Updates", "Project",
+            "General", "Editor", "Appearance", "Syntax Colors", "Keys", "Git", "AI", "Languages", "Extensions", "Updates", "Project",
             "Flow",
         ])
         #expect(controller.selected == .general)
@@ -688,6 +715,8 @@ struct SettingsWindowTests {
 @MainActor
 @Suite("The look from the settings")
 struct SettingsLookTests {
+    init() { _ = NSApplication.shared }
+
     private func hex(_ color: NSColor) -> String? {
         color.withAlphaComponent(1).hexText
     }

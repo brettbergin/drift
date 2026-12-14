@@ -81,8 +81,17 @@ fn a_new_database_is_seeded_with_what_drift_comes_with() {
         wrap,
         json!({"name": "editor.soft_wrap", "value": false, "origin": "seed", "seed": false})
     );
+    for (name, value) in [
+        ("ai.provider", json!("copilot")),
+        ("ai.local_port", json!(1234)),
+    ] {
+        assert_eq!(
+            get(&mut engine, "setting", name),
+            json!({"name": name, "value": value, "origin": "seed", "seed": value})
+        );
+    }
     let settings = run(&mut engine, "config.list", json!({"kind": "setting"}));
-    assert_eq!(settings["entries"].as_array().map(Vec::len), Some(21));
+    assert_eq!(settings["entries"].as_array().map(Vec::len), Some(23));
     let themes = run(&mut engine, "config.list", json!({"kind": "theme"}));
     let themes = themes["entries"].as_array().expect("themes");
     assert_eq!(themes.len(), 11);
@@ -163,7 +172,10 @@ fn set_to_what_drift_comes_with_an_entry_is_the_seeds_again() {
 fn reset_takes_away_one_entry_or_a_whole_kind_and_never_the_seed() {
     let scratch = Scratch::new("reset");
     let mut engine = opened(&scratch);
+    let defaults = run(&mut engine, "config.list", json!({"kind": "setting"}));
     for (name, value) in [
+        ("ai.provider", json!("local")),
+        ("ai.local_port", json!(11434)),
         ("editor.soft_wrap", json!(true)),
         ("git.enabled", json!(false)),
         ("flow.group_by", json!("file")),
@@ -190,10 +202,11 @@ fn reset_takes_away_one_entry_or_a_whole_kind_and_never_the_seed() {
     );
 
     let all = run(&mut engine, "config.reset", json!({"kind": "setting"}));
-    assert_eq!(all["removed"], json!(2));
+    assert_eq!(all["removed"], json!(4));
     let settings = run(&mut engine, "config.list", json!({"kind": "setting"}));
     let settings = settings["entries"].as_array().expect("settings");
-    assert_eq!(settings.len(), 21);
+    assert_eq!(settings.len(), 23);
+    assert_eq!(Some(settings), defaults["entries"].as_array());
     assert!(settings.iter().all(|entry| entry["origin"] == "seed"));
 }
 

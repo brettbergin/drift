@@ -7,6 +7,8 @@
     "control.socket": true,
     "control.require_token": false,
     "git.enabled": true,
+    "ai.provider": "copilot",
+    "ai.local_port": 1234,
     "editor.soft_wrap": false,
     "appearance.theme_dark": "Drift Dark",
     "appearance.theme_light": "Drift Dark",

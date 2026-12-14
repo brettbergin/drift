@@ -159,7 +159,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
   is said on standard error with its file and line, and on the
   Settings window's General page. The Settings window (Ctrl+, or the
   menu) has the Mac's pages (Editor, Keys, Appearance, Syntax Colors,
-  Git, Languages, Extensions, Updates, Project, Architecture Rules) and
+  Git, AI, Languages, Extensions, Updates, Project, Architecture Rules) and
   writes the same files only on Apply (Ctrl+Enter), keeping their
   comments.
   The Keys page lists every command with its key and its name in
