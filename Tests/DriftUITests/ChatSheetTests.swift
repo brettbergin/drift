@@ -122,6 +122,47 @@ struct ChatSheetTests {
         #expect(!welcome.isHidden && !hint.isHidden)
     }
 
+    @Test("Scrolling up pauses reply following through streaming and completion")
+    func readEarlierLines() throws {
+        _ = NSApplication.shared
+        let pane = ChatSheet(root: "/tmp", file: "")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 560),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = try #require(window.contentView)
+        host.addSubview(pane.view)
+        NSLayoutConstraint.activate([
+            pane.view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            pane.view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            pane.view.topAnchor.constraint(equalTo: host.topAnchor),
+            pane.view.bottomAnchor.constraint(equalTo: host.bottomAnchor)
+        ])
+        pane.setModels(["fixture"])
+        pane.model.selectItem(at: 1)
+        pane.prompt.string = "Question"
+        pane.receive(["preview": "internal", "path": ""])
+        pane.send()
+        window.layoutIfNeeded()
+        let clip = try #require(pane.transcript.enclosingScrollView?.contentView)
+        let lines = (1...120).map { "Paragraph \($0)" }.joined(separator: "\n\n")
+        pane.receive(["event": ["text": lines]])
+        window.layoutIfNeeded()
+        #expect(clip.bounds.minY > 200)
+        clip.scroll(to: NSPoint(x: 0, y: 140))
+        let top = clip.bounds.minY
+        pane.receive(["event": ["text": "\n\nNew paragraph"]])
+        window.layoutIfNeeded()
+        #expect(abs(clip.bounds.minY - top) < 2)
+        pane.receive(["event": "done"])
+        window.layoutIfNeeded()
+        #expect(abs(clip.bounds.minY - top) < 2)
+        #expect(pane.transcript.string.hasSuffix("New paragraph"))
+        #expect(!pane.latest.isHidden)
+        _ = pane.latest.sendAction(pane.latest.action, to: pane.latest.target)
+        #expect(clip.bounds.minY > 200 && pane.latest.isHidden)
+    }
+
     @Test("A reply starts at the first visible token, never on Send, Stop or a failed request")
     func waitingForText() {
         let pane = ChatSheet(root: "/tmp", file: "")
