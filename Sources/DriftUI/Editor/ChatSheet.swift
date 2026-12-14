@@ -859,7 +859,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc private func newChat() {
-        clear()
+        guard active() else { clear(); return }
+        // displayLog clears the old session once creation succeeds.
+        stop(nil)
+        status.stringValue = "Starting a new chat…"
         manage(["action": "new"])
     }
 

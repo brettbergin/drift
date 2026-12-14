@@ -56,6 +56,19 @@ struct ChatSheetTests {
         #expect(sheet.history.turns.isEmpty)
         #expect(recall.state == .off)
         #expect(sheet.transcript.string.contains("History · 1 match"))
+        let transcript = sheet.transcript.string
+        sheet.prompt.string = "Unsent draft"
+        sheet.attach("example.rb")
+        try Data("#!/bin/sh\nread -r request\necho '{\"error\":\"History unavailable\"}'\n".utf8).write(to: script)
+        new.performClick(nil)
+        try await waitOnMain(seconds: 3) { sheet.provider.isEnabled }
+        #expect(sheet.status.stringValue.contains("History unavailable"))
+        #expect(sheet.transcript.string == transcript && sheet.prompt.string == "Unsent draft")
+        #expect(sheet.file.stringValue == "example.rb")
+        try Data(stub.utf8).write(to: script)
+        new.performClick(nil)
+        try await waitOnMain(seconds: 3) { sheet.provider.isEnabled }
+        #expect(sheet.transcript.string.isEmpty && sheet.prompt.string.isEmpty && sheet.file.stringValue.isEmpty)
     }
 
     @Test("Opening a session restores visible replies and only ordinary matching context")

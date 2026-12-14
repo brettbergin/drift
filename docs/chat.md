@@ -201,10 +201,11 @@ on Mac or Ctrl-Alt-Shift-A on Linux.
 Drag the divider to resize the pane. You can keep editing while a
 reply streams. **Hide** or Escape in the question field collapses the
 pane and returns focus to the editor. Reopen it to resume the same
-draft, reply or pending review. **New Chat** stops the exchange and
-clears the transcript, question, file selection and approvals while
-keeping the provider and model. It creates a new entry in **History**
-immediately, even before the first question. Changing folders or
+draft, reply or pending review. **New Chat** stops the exchange, cancels
+pending approvals and creates a new entry in **History** before the first
+question. Once the new session exists, Drift clears the conversation,
+draft and attachments but keeps the provider and model. If creation
+fails, the conversation and draft stay in place. Changing folders or
 closing the window clears the draft and pending review. Saved chats
 remain available when you reopen the same checkout.
 
