@@ -10,7 +10,7 @@ import Foundation
 /// (`SettingsWindowController`), from the same files.
 public struct SettingsCategory: Equatable, Sendable {
     public enum ID: String, CaseIterable, Sendable {
-        case general, editor, appearance, syntax, keys, git, languages, extensions, updates, project, flow
+        case general, editor, appearance, syntax, keys, git, ai, languages, extensions, updates, project, flow
     }
 
     public let id: ID
@@ -111,6 +111,12 @@ public enum SettingsCatalog {
                 "git.enabled", "Use git", .toggle,
                 "Shows where the checkout is, marks what has changed, and offers the Git menu. Off, drift asks git nothing."
             ),
+        ]),
+        SettingsCategory(id: .ai, title: "AI", symbol: "bubble.left.and.bubble.right", summary: "Choose the provider for Ask Drift. Load models and pick one in chat.", fields: [
+            field("ai.provider", "Provider", .choice(Settings.AIProvider.allCases.map { .init(value: $0.rawValue, title: $0.title) }),
+                  "Copilot uses your GitHub sign-in. Anthropic and OpenAI use Keychain. Changing the provider or active port clears drafts and resets chat in all windows. Saved sessions stay in History."),
+            field("ai.local_port", "Local server port", .number(min: 1, max: 65535, step: 1, whole: true),
+                  "Only used by Local on 127.0.0.1. LM Studio usually uses 1234 and Ollama uses 11434."),
         ]),
         SettingsCategory(id: .languages, title: "Languages", symbol: "chevron.left.forwardslash.chevron.right", summary: "Language servers, and what each is told.", fields: [
             field(

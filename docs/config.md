@@ -75,6 +75,8 @@ each time it starts, and no longer in `config.toml`, `keys.toml`,
 
 | Setting | Does | Without it |
 |---|---|---|
+| `ai.provider` | Provider for Ask Drift across all windows. Choose `"copilot"`, `"anthropic"`, `"openai"` or `"local"` in Settings > AI. Load models and select one in chat. | `"copilot"` |
+| `ai.local_port` | Loopback server port for Local only, a whole number from 1 to 65535. | `1234` |
 | `updates.check` | Whether drift asks for a newer release by itself, when it starts and then as often as `updates.interval_minutes` says. With `false` it asks only when you choose drift > Check for Updates. A build that was not made as a release never asks. | `true` |
 | `languages.servers` | Whether drift starts the language servers its packs name, for the files of a folder a window is on. With `false` none is started and those running are let go; going to a definition and finding references still work, from drift's own index of names. A server that is not installed is got by drift if it ships with it (`languages.get_servers`), and otherwise named in the status line with the command to get it. | `true` |
 | `languages.get_servers` | Whether drift gets a language server it ships with when a file of its language is opened and the server is found nowhere: pyright for Python, typescript-language-server for TypeScript and JavaScript, the HTML, CSS, and JSON servers, gopls for Go (with the Go you have), and ruby-lsp for Ruby (with the Ruby 3 you have). Each is got once, at the version drift pins, into `~/Library/Application Support/drift/servers`; one you installed yourself is used before it. With `false` drift gets none and says how to get each. | `true` |

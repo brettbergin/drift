@@ -27,14 +27,21 @@ arbitrary secrets in source text.
 
 ## Choosing a model
 
-Choose a provider and click **Load Models**. For Local, set the port
-first. Pick a model in the dropdown. **Refresh** repeats the lookup
-and keeps your choice if the provider still lists it. Changing providers
-or editing the local port discards the old list. Each window keeps its
-own list in memory. After you choose a model, the setup controls fold
-into the header to leave more room for conversation. Click the mode,
-provider and model in the header to change them. Plan works without
-loading models.
+Open **Settings > AI** (Command-comma on Mac or Ctrl-comma on Linux).
+Choose GitHub Copilot, Anthropic, OpenAI or Local. For Local, set the
+server port. Click **Apply**. Drift remembers these preferences across
+windows and restarts. Keep API keys in the system credential store.
+
+In Ask Drift, click **Load Models** and choose a model from the list.
+**Refresh** repeats the lookup and keeps your choice if still available.
+Each window has its own model list. Click the compact chat header to
+show the model and mode pickers again. Click the provider name to open
+**Settings > AI** directly. Plan works without loading models.
+
+Applying a new provider or changing the active Local port cancels
+pending requests and clears drafts, attachments, approvals and model
+selections in every open chat. Saved conversations remain in History.
+Changing the port while using a hosted provider leaves its chats alone.
 
 Load Models authorizes a single lookup under the same project and
 personal access rules as chat. Opening the sidebar and switching
@@ -57,7 +64,7 @@ request. Select another model and preview again.
 
 ## Local models
 
-Choose **Local** in Ask Drift on Mac or Linux to use a model running
+Choose **Local** in Settings > AI on Mac or Linux to use a model running
 on the same computer. A Mac Studio can run Qwen through
 [LM Studio](https://lmstudio.ai/docs/developer/openai-compat/chat-completions).
 Drift needs no account, API key or model download for this provider.
@@ -66,8 +73,9 @@ Drift needs no account, API key or model download for this provider.
    127.0.0.1, port 1234. Leave network sharing off. With an existing
    [Ollama](https://docs.ollama.com/api/openai-compatibility) installation,
    use a locally installed model and port 11434 instead.
-2. Open a Git repository with a commit. In Ask Drift choose Ask and
-   Local. Set Port, click Load Models and choose your model. To compare
+2. Choose Local in Settings > AI, enter the port and click Apply.
+   Open a Git repository with a commit. In Ask Drift click Load Models
+   and choose your model. To compare
    the server's list in a terminal, use the command below with your port.
 3. For a first test, leave paths empty and source unchecked. Ask for
    the word "ready". Choose Preview, check the address, model and empty
@@ -81,8 +89,8 @@ curl -q --noproxy '*' http://127.0.0.1:1234/v1/models
 Drift uses `http://127.0.0.1:<port>/v1/models` for the list and
 `/v1/chat/completions` for approved chat requests on the same server.
 It ignores proxy settings, refuses redirects, sends no
-credentials and never falls back to a hosted provider. Changing providers
-resets the port. Local still requires permission to share context with
+credentials and never falls back to a hosted provider. Switching providers
+preserves the local port. Local still requires permission to share context with
 another process. Plan works without a server.
 
 Use a trusted server and a model you know runs locally. The server can
@@ -193,7 +201,8 @@ immediately, even before the first question. Changing folders or
 closing the window clears the draft and pending review. Saved chats
 remain available when you reopen the same checkout.
 
-Select a provider, click **Load Models** and [choose a model](#choosing-a-model).
+Set the provider in **Settings > AI**. In chat, click **Load Models**
+and [choose a model](#choosing-a-model).
 Ask general questions without attaching any files. Press Return to send
 or Shift-Return for another line. Preview lets you review first. Stop
 interrupts the reply and restores the question. Retry puts your last

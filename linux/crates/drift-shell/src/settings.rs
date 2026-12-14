@@ -41,6 +41,8 @@ const fn setting(name: &'static str, standard: &'static str) -> Setting {
 /// Every setting there is, in the Mac's order.
 pub const ALL: &[Setting] = &[
     setting("editor.soft_wrap", "false"),
+    setting("ai.provider", "\"copilot\""),
+    setting("ai.local_port", "1234"),
     setting("updates.check", "true"),
     setting("languages.servers", "true"),
     setting("languages.get_servers", "true"),
@@ -98,11 +100,23 @@ impl Cursor {
     }
 }
 
+/// Provider identifiers accepted by the helper and their Settings titles.
+pub const AI_PROVIDERS: &[(&str, &str)] = &[
+    ("copilot", "GitHub Copilot"),
+    ("anthropic", "Anthropic"),
+    ("openai", "OpenAI"),
+    ("local", "Local"),
+];
+
 /// What config.toml says, over the standard values.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// `editor.soft_wrap`.
     pub soft_wrap: bool,
+    /// Provider identifier and display name from `AI_PROVIDERS`.
+    pub ai_provider: (&'static str, &'static str),
+    /// Loopback port used by Local.
+    pub local_port: u16,
     /// `updates.check`.
     pub checks_for_updates: bool,
     /// `languages.servers`.
@@ -153,6 +167,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             soft_wrap: false,
+            ai_provider: AI_PROVIDERS[0],
+            local_port: 1234,
             checks_for_updates: true,
             language_servers: true,
             gets_servers: true,
@@ -211,6 +227,20 @@ impl Settings {
             }
             let number = entry.value.number();
             match path {
+                "ai.provider" => match &entry.value {
+                    Value::String(name)
+                        if let Some(provider) = AI_PROVIDERS.iter().find(|(id, _)| id == name) =>
+                    {
+                        settings.ai_provider = *provider
+                    }
+                    _ => wrong("ai.provider must be copilot, anthropic, openai or local".into()),
+                },
+                "ai.local_port" => match number {
+                    Some(port) if port.fract() == 0.0 && (1.0..=65535.0).contains(&port) => {
+                        settings.local_port = port as u16
+                    }
+                    _ => wrong("ai.local_port must be a whole number from 1 to 65535".into()),
+                },
                 "updates.interval_minutes" => match number {
                     Some(value)
                         if value.fract() == 0.0
@@ -891,6 +921,26 @@ pub const CATEGORIES: &[Category] = &[
         )],
     },
     Category {
+        id: "ai",
+        title: "AI",
+        icon: "system-users-symbolic",
+        summary: "Choose the provider for Ask Drift. Load models and pick one in chat.",
+        fields: &[
+            field(
+                "ai.provider",
+                "Provider",
+                FieldKind::Choice(AI_PROVIDERS),
+                "Copilot uses your GitHub sign-in. Anthropic and OpenAI use the system keyring. Changing the provider or active port clears drafts and resets chat in all windows. Saved sessions stay in History.",
+            ),
+            field(
+                "ai.local_port",
+                "Local server port",
+                number(1.0, 65535.0, 1.0, true),
+                "Only used by Local on 127.0.0.1. LM Studio usually uses 1234 and Ollama uses 11434.",
+            ),
+        ],
+    },
+    Category {
         id: "languages",
         title: "Languages",
         icon: "text-x-generic-symbolic",
@@ -994,6 +1044,31 @@ mod tests {
 
     fn read(text: &str) -> Settings {
         Settings::read(Some(&Document::parse(text)))
+    }
+
+    #[test]
+    fn ai_settings_are_validated() {
+        let page = CATEGORIES
+            .iter()
+            .find(|page| page.id == "ai")
+            .expect("AI settings");
+        assert_eq!(page.fields.len(), 2);
+        let valid = read("[ai]\nprovider = \"local\"\nlocal_port = 11434\n");
+        assert!(valid.diagnostics.is_empty());
+        assert_eq!(valid.ai_provider.0, "local");
+        assert_eq!(valid.local_port, 11434);
+        for &(id, title) in AI_PROVIDERS {
+            assert_eq!(
+                read(&format!("ai.provider = {id:?}")).ai_provider,
+                (id, title)
+            );
+        }
+        assert_eq!(
+            read("[ai]\nprovider = \"bogus\"\nlocal_port = 65536\n")
+                .diagnostics
+                .len(),
+            2
+        );
     }
 
     #[test]

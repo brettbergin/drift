@@ -183,6 +183,15 @@ pub fn present(parent: Option<&gtk::Window>, front: Option<Window>) {
     window.present();
 }
 
+pub(crate) fn present_ai(front: &Window) {
+    present(Some(front.window.upcast_ref()), Some(front.clone()));
+    if let Some((_, ui)) = OPEN.with(|open| open.borrow().clone())
+        && let Some(select) = ui.select_page.borrow().as_ref()
+    {
+        select("ai");
+    }
+}
+
 fn build(store: Store, front: Option<Window>) -> (adw::Window, Rc<Ui>) {
     let window = adw::Window::new();
     window.set_title(Some("Settings"));

@@ -461,6 +461,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         }
         let before = self.settings
         self.settings = settings
+        if settings.aiProvider != before.aiProvider || settings.localPort != before.localPort {
+            for editor in editors { editor.configureChat(settings) }
+        }
         if settings.softWrap != before.softWrap {
             for editor in editors { editor.wrapsLines = settings.softWrap }
         }
@@ -1258,6 +1261,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     private func show(_ document: EditorDocument) -> EditorWindowController {
         let controller = EditorWindowController(document: document, theme: theme)
         // A window from a saved session is then put back as it was.
+        controller.configureChat(settings)
+        controller.onAISettings = { [weak self] in
+            self?.showSettings(nil)
+            self?.settingsWindow?.select(.ai)
+        }
         controller.wrapsLines = settings.softWrap
         controller.usesLanguageServers = settings.languageServers && knowsWhereToolsAre
         controller.getServer = { [weak self] missing in self?.getServer(missing) ?? false }

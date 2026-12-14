@@ -11,7 +11,7 @@ struct SettingsCatalogTests {
         let categories = SettingsCatalog.categories
         #expect(categories.map(\.id) == SettingsCategory.ID.allCases)
         #expect(categories.map(\.title) == [
-            "General", "Editor", "Appearance", "Syntax Colors", "Keys", "Git", "Languages", "Extensions", "Updates", "Project",
+            "General", "Editor", "Appearance", "Syntax Colors", "Keys", "Git", "AI", "Languages", "Extensions", "Updates", "Project",
             "Flow",
         ])
         #expect(Set(categories.map(\.title)).count == categories.count)
@@ -32,7 +32,7 @@ struct SettingsCatalogTests {
     func placed() {
         let home: [String: SettingsCategory.ID] = [
             "editor": .editor, "appearance": .appearance, "git": .git, "languages": .languages, "control": .extensions,
-            "updates": .updates, "flow": .flow,
+            "ai": .ai, "updates": .updates, "flow": .flow,
         ]
         for category in SettingsCatalog.categories {
             for field in category.fields {

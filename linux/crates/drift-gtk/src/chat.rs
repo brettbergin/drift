@@ -25,12 +25,12 @@ struct Panel {
     log: history::Browser,
     host: Window,
     folder: PathBuf,
-    provider: gtk::DropDown,
+    provider: gtk::Button,
     mode: gtk::DropDown,
     model: gtk::DropDown,
     reload: gtk::Button,
-    port: gtk::Entry,
-    port_label: gtk::Label,
+    service: Cell<&'static str>,
+    port: Cell<u16>,
     file: gtk::Entry,
     selection: gtk::Entry,
     snapshot: RefCell<Value>,
@@ -102,7 +102,7 @@ impl Panel {
         let summary = format!(
             "⌄  {} · {} · {}",
             name(&self.mode),
-            name(&self.provider),
+            self.provider.label().unwrap_or_default(),
             selected.unwrap_or_default()
         );
         self.summary
@@ -500,7 +500,6 @@ impl Panel {
         self.model
             .set_sensitive(!busy && self.model.model().is_some_and(|m| m.n_items() > 1));
         self.reload.set_sensitive(!busy);
-        self.port.set_sensitive(!busy);
         self.file.set_sensitive(!busy);
         self.source.set_sensitive(!busy);
         self.question.set_editable(!busy);
@@ -853,22 +852,33 @@ impl Panel {
             }));
     }
 
-    fn service(&self) -> Option<&'static str> {
-        ["copilot", "anthropic", "openai", "local"]
-            .get(self.provider.selected() as usize)
-            .copied()
+    fn configure(&self, provider: (&'static str, &'static str), port: u16) {
+        let (id, title) = provider;
+        let changed = self.service.replace(id) != id;
+        let port_changed = self.port.replace(port) != port;
+        if !changed && !(id == "local" && port_changed) {
+            return;
+        }
+        self.clear();
+        let label = if id == "local" {
+            format!("Local · {port}")
+        } else {
+            title.to_owned()
+        };
+        self.provider.set_label(&label);
+        self.set_models(&[]);
+        self.status
+            .set_label("Provider settings changed. Load models to continue.");
     }
 
     fn load_models(self: &Rc<Self>) {
         if self.input.borrow().is_some() || root(&self.host).as_ref() != Some(&self.folder) {
             return;
         }
-        let Some(provider) = self.service() else {
-            return;
-        };
+        let provider = self.service.get();
         let mut request = json!({"list_models":provider});
         if provider == "local" {
-            request["port"] = json!(self.port.text().as_str());
+            request["port"] = json!(self.port.get().to_string());
         }
         self.busy(true);
         self.status.set_label("Loading available models...");
@@ -887,9 +897,7 @@ impl Panel {
             self.clear();
             return;
         }
-        let Some(provider) = self.service() else {
-            return;
-        };
+        let provider = self.service.get();
         let selected = self.selected_model();
         if self.mode.selected() != 1 && selected.is_none() {
             self.status
@@ -927,7 +935,7 @@ impl Panel {
         let mut draft = json!({"provider":provider,"model":selected.as_deref().unwrap_or_default(),"mode":mode,"handoff":*self.handoff.borrow(),
             "path":self.file.text().as_str(),"include_source":self.source.is_active(),"prompt":self.draft().as_str()});
         if provider == "local" {
-            draft["port"] = json!(self.port.text().as_str());
+            draft["port"] = json!(self.port.get().to_string());
         }
         if mode == "ask" && self.handoff.borrow().is_null() {
             draft["history"] = json!(*self.history.borrow());
@@ -1009,20 +1017,20 @@ impl Panel {
 }
 
 fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
+    let settings = crate::config::loaded().settings;
+    let provider = gtk::Button::with_label(settings.ai_provider.1);
+    if settings.ai_provider.0 == "local" {
+        provider.set_label(&format!("Local · {}", settings.local_port));
+    }
+    provider.set_tooltip_text(Some("Open Settings → AI to change provider or local port"));
     let panel = Rc::new(Panel {
         log: history::Browser::new(),
         host: host.clone(),
         folder: folder.to_owned(),
-        provider: gtk::DropDown::from_strings(&["GitHub Copilot", "Anthropic", "OpenAI", "Local"]),
+        provider,
         mode: gtk::DropDown::from_strings(&["Ask", "Plan", "Edit", "Agent"]),
-        port_label: gtk::Label::builder().label("Port").visible(false).build(),
-        port: gtk::Entry::builder()
-            .text("1234")
-            .width_chars(6)
-            .max_width_chars(6)
-            .visible(false)
-            .tooltip_text("127.0.0.1 only. LM Studio uses 1234 and Ollama uses 11434.")
-            .build(),
+        port: Cell::new(settings.local_port),
+        service: Cell::new(settings.ai_provider.0),
         model: gtk::DropDown::from_strings(&["Select model"]),
         reload: gtk::Button::with_label("Load Models"),
         file: gtk::Entry::builder()
@@ -1071,7 +1079,7 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
         send: gtk::Button::with_label("Send"),
         view: gtk::Button::with_label("View file"),
         status: gtk::Label::new(Some(
-            "Choose a provider and load models. Plan works offline.",
+            "Load models to start chatting. Plan works offline.",
         )),
         reference: RefCell::default(),
         input: RefCell::default(),
@@ -1121,30 +1129,9 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
         }
     });
     let weak = Rc::downgrade(&panel);
-    panel.port.connect_changed(move |_| {
+    panel.provider.connect_clicked(move |_| {
         if let Some(panel) = weak.upgrade() {
-            panel.stop();
-            panel.forget();
-            panel.set_models(&[]);
-            panel
-                .status
-                .set_label("Load models from the new local port.");
-        }
-    });
-    let weak = Rc::downgrade(&panel);
-    panel.provider.connect_selected_notify(move |_| {
-        if let Some(panel) = weak.upgrade() {
-            panel.clear();
-            panel.set_models(&[]);
-            let local = panel.provider.selected() == 3;
-            panel.port.set_text("1234");
-            panel.port.set_visible(local);
-            panel.port_label.set_visible(local);
-            panel.status.set_label(if local {
-                "Check the port and load models from 127.0.0.1."
-            } else {
-                "Provider changed. Load models and select new context."
-            });
+            crate::settings_window::present_ai(&panel.host);
         }
     });
     panel
@@ -1161,6 +1148,12 @@ pub(crate) struct Dock {
 }
 
 impl Dock {
+    pub(crate) fn settings_changed(&self, settings: &drift_shell::settings::Settings) {
+        if let Some(panel) = self.panel.borrow().as_ref() {
+            panel.configure(settings.ai_provider, settings.local_port);
+        }
+    }
+
     pub(crate) fn new(editor: &impl IsA<gtk::Widget>) -> Self {
         let split = gtk::Paned::new(gtk::Orientation::Horizontal);
         split.set_start_child(Some(editor));
@@ -1269,9 +1262,6 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     panel.settings.append(&row);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.append(&panel.model);
-    panel.port_label.set_mnemonic_widget(Some(&panel.port));
-    row.append(&panel.port_label);
-    row.append(&panel.port);
     panel.settings.append(&row);
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(
@@ -1569,7 +1559,8 @@ mod tests {
         }));
         let dock = host.chat();
         let p = dock.panel.borrow().clone().unwrap();
-        assert!(p.model.is::<gtk::DropDown>());
+        assert!(p.provider.is::<gtk::Button>() && !p.provider.is::<gtk::DropDown>());
+        assert!(p.model.is::<gtk::DropDown>() && p.model.parent().is_some());
         let view = dock.split.end_child().unwrap();
         assert!(view.is_ancestor(&host.window));
         p.receive(&json!({"log":{"action":"open","id":41,"turns":[
@@ -1733,7 +1724,14 @@ mod tests {
         assert_eq!(p.selected_model().as_deref(), Some("fixture"));
         p.catalog_result(&json!({"models":["a","fixture"]}));
         assert_eq!(p.model.selected(), 2);
-        p.port.set_text("123");
+        let local = drift_shell::settings::AI_PROVIDERS[3];
+        p.configure(local, 1234);
+        p.set_models(&["fixture".into()]);
+        p.model.set_selected(1);
+        p.configure(local, 1234);
+        assert_eq!(p.selected_model().as_deref(), Some("fixture"));
+        p.configure(local, 11434);
+        assert_eq!(p.provider.label().as_deref(), Some("Local · 11434"));
         assert!(p.selected_model().is_none() && !p.model.is_sensitive());
         p.catalog_result(&json!({"models":[]}));
         assert!(p.status.text().contains("No models"));
@@ -1777,15 +1775,13 @@ mod tests {
         assert!(p.draft().is_empty());
         std::fs::remove_dir(&project).unwrap();
         let p = controls(&host, &std::env::temp_dir());
-        assert_eq!(p.provider.model().unwrap().n_items(), 4);
+        let providers = drift_shell::settings::AI_PROVIDERS;
+        assert_eq!(providers.len(), 4);
         for provider in 0..4 {
             for mode in 0..4 {
-                p.provider.set_selected(provider);
-                assert_eq!(p.port.get_visible(), provider == 3);
-                assert_eq!(p.port.text(), "1234");
-                if provider == 3 {
-                    p.port.set_text("11434");
-                }
+                p.configure(providers[provider], 11434);
+                assert_eq!(p.service.get(), providers[provider].0);
+                assert_eq!(p.port.get(), 11434);
                 p.mode.set_selected(mode);
                 p.set_models(&["fixture".into()]);
                 p.model.set_selected(1);
@@ -1799,7 +1795,8 @@ mod tests {
                 };
                 assert!(p.receive(&message));
                 assert!(p.send.is_sensitive());
-                p.provider.set_selected((provider + 1) % 4);
+                p.configure(providers[(provider + 1) % 4], 11434);
+                assert_eq!(p.port.get(), 11434);
                 assert!(!p.send.is_sensitive());
                 assert!(
                     p.selected_model().is_none()

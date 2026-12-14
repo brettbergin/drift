@@ -2,6 +2,12 @@ import AppKit
 import DriftCore
 
 extension EditorWindowController {
+    public func configureChat(_ settings: Settings) {
+        chatProvider = settings.aiProvider
+        localPort = settings.localPort
+        chat?.configure(chatProvider, port: localPort)
+    }
+
     @objc public func showChat(_ sender: Any?) {
         if !chatDock.isHidden {
             collapseChat()
@@ -13,7 +19,8 @@ extension EditorWindowController {
         }
         if chat?.root != root {
             discardChat()
-            let pane = ChatSheet(root: root, file: "")
+            let pane = ChatSheet(root: root, file: "", destination: chatProvider, port: localPort)
+            pane.onAISettings = { [weak self] in self?.onAISettings() }
             pane.currentFile = { [weak self] in
                 guard let path = self?.currentTab.path, path.hasPrefix(root + "/") else { return nil }
                 return String(path.dropFirst(root.count + 1))
@@ -70,14 +77,17 @@ extension EditorWindowController {
 final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     let view = NSScrollView()
     var onCollapse: () -> Void = {}
-    let provider = NSPopUpButton()
+    var onAISettings: () -> Void = {}
+    let provider = NSButton(title: "", target: nil, action: nil)
+    private(set) var destination: Settings.AIProvider
+    private(set) var localPort: Int
+    private var providerLabel: String {
+        destination == .local ? "Local · \(localPort)" : destination.title
+    }
     let mode = NSPopUpButton()
     let model = NSPopUpButton()
     let reload = NSButton(title: "Load Models", target: nil, action: nil)
     var selectedModel: String? { model.indexOfSelectedItem > 0 ? model.titleOfSelectedItem : nil }
-    let port = NSTextField(string: "1234")
-    private let portLabel = NSTextField(labelWithString: "Port")
-    private let providerIDs = ["copilot", "anthropic", "openai", "local"]
     let file = NSTextField()
     let source = NSButton(checkboxWithTitle: "Include committed source", target: nil, action: nil)
     let prompt = NSTextView()
@@ -118,7 +128,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private let copyReply = NSButton(title: "Copy reply", target: nil, action: nil)
     let welcome = NSTextField(wrappingLabelWithString: "What can I help with?\n\nAsk a coding question, explore an idea or add files to discuss your project.")
     let transcript: NSTextView = ChatTranscript()
-    let status = NSTextField(labelWithString: "Choose a provider and load models. Plan works offline.")
+    let status = NSTextField(labelWithString: "Load models to start chatting. Plan works offline.")
     let root: String
     var session: EngineSession?
     var didApply: () -> Void = {}
@@ -134,7 +144,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     private let helper: URL
 
-    init(root: String, file path: String, helper: URL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/drift-chat")) {
+    init(root: String, file path: String, destination: Settings.AIProvider = .copilot, port: Int = 1234,
+         helper: URL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/drift-chat")) {
+        self.destination = destination
+        self.localPort = port
         self.helper = helper
         self.root = root
         super.init()
@@ -144,9 +157,13 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         view.scrollerStyle = .overlay
         view.backgroundColor = .windowBackgroundColor
         view.setAccessibilityLabel("Ask Drift")
-        provider.addItems(withTitles: ["GitHub Copilot", "Anthropic", "OpenAI", "Local"])
+        provider.title = providerLabel
+        provider.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "AI settings")
+        provider.imagePosition = .imageLeading
+        provider.controlSize = .small
+        provider.toolTip = "Open Settings → AI to change provider or local port"
         provider.target = self
-        provider.action = #selector(changeProvider)
+        provider.action = #selector(openAISettings)
         mode.addItems(withTitles: ["Ask", "Plan", "Edit", "Agent"])
         model.setAccessibilityLabel("Model")
         model.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -259,18 +276,13 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         }
-        for field in [file, selection, port] {
+        for field in [file, selection] {
             field.usesSingleLineMode = true
             field.delegate = self
         }
-        port.setAccessibilityLabel("Local server port")
-        port.toolTip = "127.0.0.1 only. LM Studio uses 1234 and Ollama uses 11434."
-        port.widthAnchor.constraint(equalToConstant: 66).isActive = true
         let row = NSStackView(views: [mode, provider, NSView(), reload])
         row.spacing = 4
-        let server = NSStackView(views: [model, portLabel, port])
-        port.isHidden = true
-        portLabel.isHidden = true
+        let server = NSStackView(views: [model])
         attached.orientation = .vertical
         attached.alignment = .leading
         attached.spacing = 3
@@ -355,7 +367,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         let expanded = visible || selectedModel == nil
         heading.isHidden = !expanded
         setup.isHidden = selectedModel == nil
-        let name = [mode.titleOfSelectedItem, provider.titleOfSelectedItem, selectedModel].compactMap { $0 }.joined(separator: " · ")
+        let name = [mode.titleOfSelectedItem, providerLabel, selectedModel].compactMap { $0 }.joined(separator: " · ")
         setup.title = expanded ? "Done" : "⌄  " + name
         setup.toolTip = name + "\n" + root
         for row in settingsRows { row.isHidden = !expanded }
@@ -396,7 +408,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     private func busy(_ running: Bool) {
         logView.busy(running)
-        for field: NSControl in [file, provider, mode, reload, port, source, files] { field.isEnabled = !running }
+        for field: NSControl in [file, provider, mode, reload, source, files] { field.isEnabled = !running }
         fileChoices.isHidden = running || file.isHidden
         mode.isEnabled = !running && excerpts.isEmpty
         prompt.isEditable = !running
@@ -587,18 +599,13 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     func controlTextDidChange(_ notification: Notification) {
         if notification.object as? NSTextField === file { fileChanged(); return }
         updateAction()
-        guard notification.object as? NSTextField === port else { return }
-        stop(nil)
-        forget()
-        setModels([])
-        status.stringValue = "Load models from the new local port."
     }
 
     @objc func loadModels() {
-        guard active(), exchange == nil, providerIDs.indices.contains(provider.indexOfSelectedItem) else { return }
-        let service = providerIDs[provider.indexOfSelectedItem]
+        guard active(), exchange == nil else { return }
+        let service = destination.rawValue
         var request: [String: Any] = ["list_models": service]
-        if service == "local" { request["port"] = port.stringValue }
+        if service == "local" { request["port"] = String(localPort) }
         let run = ChatExchange()
         exchange = run
         busy(true)
@@ -641,8 +648,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             }
             buffers = snapshot
         }
-        guard providerIDs.indices.contains(provider.indexOfSelectedItem) else { return }
-        let service = providerIDs[provider.indexOfSelectedItem]
+        let service = destination.rawValue
         let run = ChatExchange()
         exchange = run
         referenceButton.isEnabled = false
@@ -651,7 +657,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             "mode": mode.titleOfSelectedItem?.lowercased() ?? "ask", "model": selectedModel ?? "", "path": file.stringValue,
             "include_source": source.state == .on, "prompt": prompt.string
         ]
-        if service == "local" { draft["port"] = port.stringValue }
+        if service == "local" { draft["port"] = String(localPort) }
         if mode.titleOfSelectedItem == "Plan" {
             handoff = nil
         } else if let handoff {
@@ -746,7 +752,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 send()
             } else {
                 details.enclosingScrollView?.isHidden = false
-                let recipient = provider.titleOfSelectedItem ?? ""
+                let recipient = providerLabel
                 if mode.indexOfSelectedItem == 0 && !file.stringValue.isEmpty {
                     status.stringValue = source.state == .on
                         ? "Send shares committed file contents with \(recipient)."
@@ -843,8 +849,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             lastQuestion = user
             lastReply = text
             if turn["plain"] as? Bool == true, name == selectedModel,
-               let service = turn["provider"] as? String, providerIDs.firstIndex(of: service) == provider.indexOfSelectedItem,
-               service != "local" || turn["port"] as? String == port.stringValue {
+               let service = turn["provider"] as? String, service == destination.rawValue,
+               service != "local" || turn["port"] as? String == String(localPort) {
                 history.remember(user: user, assistant: text)
             }
         }
@@ -882,7 +888,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             exchange?.approve(transcript.string)
             return
         }
-        status.stringValue = "Waiting for \(provider.titleOfSelectedItem ?? "")..."
+        status.stringValue = "Waiting for \(providerLabel)..."
         details.enclosingScrollView?.isHidden = true
         if mode.indexOfSelectedItem == 0 {
             pending = prompt.string
@@ -984,16 +990,17 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         status.stringValue = "Stopped."
     }
 
-    @objc private func changeProvider() {
+    @objc private func openAISettings() { onAISettings() }
+
+    func configure(_ service: Settings.AIProvider, port: Int) {
+        let changed = service != destination || (service == .local && port != localPort)
+        localPort = port
+        guard changed else { return }
         clear()
+        destination = service
+        provider.title = providerLabel
         setModels([])
-        let local = provider.indexOfSelectedItem == providerIDs.firstIndex(of: "local")
-        port.stringValue = "1234"
-        port.isHidden = !local
-        portLabel.isHidden = !local
-        status.stringValue = local
-            ? "Check the port and load models from 127.0.0.1."
-            : "Provider changed. Load models and select new context."
+        status.stringValue = "Provider settings changed. Load models to continue."
     }
 
     @objc func clear() {
