@@ -107,7 +107,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private var answer = ""
     var codeTheme: () -> EditorTheme = { .standard }
     private var replyLanguage: String?
-    private var replyStart = 0
+    private var replyStart: Int?
     private var lastRender = TimeInterval.zero
     private let heading = NSTextField(labelWithString: "Ask Drift")
     let setup = NSButton(title: "Model settings", target: nil, action: nil)
@@ -762,11 +762,18 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 }
             }
         } else if let error = value["error"] as? String {
-            if pending != nil { append("\nReply interrupted", headingColor: .controlAccentColor) }
+            if pending != nil {
+                append(replyStart == nil ? "No reply received" : "\nReply interrupted", headingColor: .controlAccentColor)
+            }
             status.stringValue = error
             idle()
         } else if let event = value["event"] as? [String: Any], let text = event["text"] as? String {
             answer += text
+            if pending != nil && replyStart == nil {
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                startReply(model: selectedModel ?? "")
+                status.stringValue = "Receiving reply…"
+            }
             // Reflow a bounded partial answer at most eight times a second.
             // The original provider text stays intact for copy and history.
             let now = ProcessInfo.processInfo.systemUptime
@@ -778,6 +785,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             }
         } else if value["event"] as? String == "done" {
             if let pending {
+                guard replyStart != nil else {
+                    status.stringValue = "The model returned no text. Try again or choose another model."
+                    idle()
+                    return
+                }
                 if plain { history.remember(user: pending, assistant: answer) }
                 renderReply(finished: true)
                 lastReply = answer
@@ -842,7 +854,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         for turn in result["turns"] as? [[String: Any]] ?? [] {
             guard let user = turn["user"] as? String, let text = turn["assistant"] as? String,
                   let name = turn["model"] as? String else { continue }
-            showQuestion(user, references: turn["references"] as? String ?? "", model: name)
+            showQuestion(user, references: turn["references"] as? String ?? "")
+            startReply(model: name)
             answer = text
             renderReply(finished: true)
             answer = ""
@@ -861,9 +874,13 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         focus()
     }
 
-    private func showQuestion(_ question: String, references: String, model: String) {
+    private func showQuestion(_ question: String, references: String) {
         append(transcript.string.isEmpty ? "You\n" : "\nYou\n", headingColor: Self.userColor, user: true)
         append((references.isEmpty ? "" : references + "\n") + question + "\n", user: true)
+        replyStart = nil
+    }
+
+    private func startReply(model: String) {
         append("Drift  ·  \(model)\n", headingColor: Self.driftColor)
         replyStart = transcript.textStorage?.length ?? 0
     }
@@ -898,7 +915,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 labels.insert("\(kind) · \(file.stringValue)", at: 0)
             }
             if logView.recall.state == .on { labels.append("History · \(matchCount) matches") }
-            showQuestion(prompt.string, references: labels.joined(separator: ", "), model: selectedModel ?? "")
+            showQuestion(prompt.string, references: labels.joined(separator: ", "))
             prompt.string = ""
             updateAction()
             // Remember the language hint even if the user changes tabs while waiting.
@@ -910,7 +927,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func renderReply(finished: Bool = false) {
-        guard let storage = transcript.textStorage, replyStart <= storage.length else { return }
+        guard let replyStart, let storage = transcript.textStorage, replyStart <= storage.length else { return }
         let styled = MarkdownPreview.styled(answer)
         // Parse once on completion, with bounded work for model-generated text.
         let theme = codeTheme()
@@ -984,7 +1001,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     @objc func stop(_ sender: Any?) {
         logView.recall.state = .off
-        if pending != nil { append("\nStopped", headingColor: .controlAccentColor) }
+        if pending != nil { append(replyStart == nil ? "Stopped" : "\nStopped", headingColor: .controlAccentColor) }
         exchange?.stop()
         idle()
         status.stringValue = "Stopped."

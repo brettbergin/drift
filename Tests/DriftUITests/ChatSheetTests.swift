@@ -122,6 +122,40 @@ struct ChatSheetTests {
         #expect(!welcome.isHidden && !hint.isHidden)
     }
 
+    @Test("A reply starts at the first visible token, never on Send, Stop or a failed request")
+    func waitingForText() {
+        let pane = ChatSheet(root: "/tmp", file: "")
+        pane.setModels(["fixture"])
+        pane.model.selectItem(at: 1)
+        func send() {
+            pane.prompt.string = "Question"
+            pane.receive(["preview": "internal", "path": ""])
+            pane.send()
+        }
+        send()
+        #expect(pane.transcript.string == "You\nQuestion\n")
+        pane.receive(["event": ["text": " \n"]])
+        #expect(pane.transcript.string == "You\nQuestion\n")
+        pane.stop(nil)
+        #expect(pane.prompt.string == "Question" && !pane.transcript.string.contains("Drift"))
+        send()
+        pane.receive(["error": "Offline"])
+        #expect(!pane.transcript.string.contains("Drift") && pane.prompt.string == "Question")
+        send()
+        pane.receive(["event": ["text": "\n\n"]])
+        pane.receive(["event": ["text": "First"]])
+        #expect(pane.transcript.string.hasSuffix("Drift  ·  fixture\nFirst"))
+        pane.receive(["event": ["text": " 🙂"]])
+        pane.receive(["event": "done"])
+        #expect(pane.transcript.string.components(separatedBy: "Drift  ·  fixture").count == 2)
+        #expect(pane.history.turns.first?["assistant"] == "\n\nFirst 🙂")
+        send()
+        pane.receive(["event": ["text": "partial"]])
+        pane.receive(["error": "Offline"])
+        #expect(pane.transcript.string.contains("partial") && pane.prompt.string == "Question")
+        #expect(pane.history.turns.count == 1)
+    }
+
     @Test("Ask renders Markdown only in answers, keeping the original response for follow-ups")
     func markdown() throws {
         let pane = ChatSheet(root: "/tmp", file: "")

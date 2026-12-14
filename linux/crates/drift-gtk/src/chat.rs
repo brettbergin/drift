@@ -39,7 +39,7 @@ struct Panel {
     summary: gtk::Label,
     heading_label: gtk::Label,
     settings: gtk::Box,
-    reply_start: Cell<i32>,
+    reply_start: Cell<Option<i32>>,
     reply_language: RefCell<Option<String>>,
     last_render: Cell<Option<Instant>>,
     add_code: gtk::Button,
@@ -116,7 +116,9 @@ impl Panel {
     fn render_reply(&self, finished: bool) {
         use drift_shell::markdown::{self, Style};
         let buffer = self.transcript.buffer();
-        let start = self.reply_start.get();
+        let Some(start) = self.reply_start.get() else {
+            return;
+        };
         let styled = markdown::styled(&self.answer.borrow());
         buffer.delete(&mut buffer.iter_at_offset(start), &mut buffer.end_iter());
         buffer.insert(&mut buffer.end_iter(), &styled.text);
@@ -457,6 +459,12 @@ impl Panel {
         buf.insert_with_tags(&mut buf.end_iter(), name, &[&tag]);
     }
 
+    fn start_reply(&self, model: &str) {
+        self.heading(Speaker::Drift, &format!("Drift  ·  {model}\n"));
+        self.reply_start
+            .set(Some(self.transcript.buffer().char_count()));
+    }
+
     fn remember(&self, user: String, assistant: String) {
         if self.plain() && !assistant.is_empty() {
             let mut history = self.history.borrow_mut();
@@ -519,7 +527,11 @@ impl Panel {
     fn stop(&self) {
         self.log.recall.set_active(false);
         if self.pending.borrow().is_some() {
-            self.append("\nStopped");
+            self.append(if self.reply_start.get().is_none() {
+                "Stopped"
+            } else {
+                "\nStopped"
+            });
         }
         self.generation.set(self.generation.get() + 1);
         if let Some(input) = self.input.take() {
@@ -604,10 +616,7 @@ impl Panel {
             }
             self.append(&format!("{}\n", self.draft()));
             self.question.buffer().set_text("");
-            self.heading(
-                Speaker::Drift,
-                &format!("Drift  ·  {}\n", self.selected_model().unwrap_or_default()),
-            );
+            self.reply_start.set(None);
             let path = self
                 .excerpts
                 .borrow()
@@ -625,7 +634,6 @@ impl Panel {
                 .or_else(|| self.host.front_path());
             self.reply_language
                 .replace(path.and_then(|p| p.extension()?.to_str().map(str::to_owned)));
-            self.reply_start.set(self.transcript.buffer().char_count());
             self.last_render.set(None);
         }
         self.status.set_label("Waiting for provider...");
@@ -757,13 +765,24 @@ impl Panel {
             }
         } else if let Some(err) = value["error"].as_str() {
             if self.pending.borrow().is_some() {
-                self.append("\nReply interrupted");
+                self.append(if self.reply_start.get().is_none() {
+                    "No reply received"
+                } else {
+                    "\nReply interrupted"
+                });
             }
             self.status
                 .set_label(err.lines().next().unwrap_or("Stopped."));
             return false;
         } else if let Some(text) = value["event"]["text"].as_str() {
             self.answer.borrow_mut().push_str(text);
+            if self.pending.borrow().is_some() && self.reply_start.get().is_none() {
+                if text.trim().is_empty() {
+                    return true;
+                }
+                self.start_reply(&self.selected_model().unwrap_or_default());
+                self.status.set_label("Receiving reply…");
+            }
             if self.pending.borrow().is_some()
                 && self.answer.borrow().len() <= 32768
                 && self
@@ -776,6 +795,11 @@ impl Panel {
                 self.append(text);
             }
         } else if value["event"] == "done" {
+            if self.pending.borrow().is_some() && self.reply_start.get().is_none() {
+                self.status
+                    .set_label("The model returned no text. Try again or choose another model.");
+                return false;
+            }
             if let Some(user) = self.pending.take() {
                 self.render_reply(true);
                 self.remember(user, self.answer.take());
@@ -1573,6 +1597,8 @@ mod tests {
         p.log.recall.set_active(true);
         p.stop();
         assert!(!p.log.recall.is_active());
+        p.set_models(&["fixture".into()]);
+        p.model.set_selected(1);
         p.question.buffer().set_text("draft");
         p.receive(&json!({"preview":"internal request","path":""}));
         assert_eq!(p.transcript.buffer().char_count(), 0);
@@ -1583,7 +1609,23 @@ mod tests {
         p.direct.set(true);
         p.receive(&json!({"preview":"private","path":""}));
         assert_eq!(rx.try_recv().unwrap(), "send");
-        p.receive(&json!({"event":{"text":"Hello"}}));
+        let waiting = p.transcript.buffer();
+        let transcript = || waiting.text(&waiting.start_iter(), &waiting.end_iter(), true);
+        assert_eq!(transcript(), "You\ndraft\n");
+        p.receive(&json!({"event":{"text":" \n"}}));
+        assert_eq!(transcript(), "You\ndraft\n");
+        p.receive(&json!({"error":"offline"}));
+        p.busy(false);
+        assert_eq!(p.draft(), "draft");
+        assert!(!transcript().contains("Drift"));
+        p.busy(true);
+        p.direct.set(true);
+        p.receive(&json!({"preview":"private","path":""}));
+        assert_eq!(rx.try_recv().unwrap(), "send");
+        p.receive(&json!({"event":{"text":"Hel"}}));
+        assert!(transcript().contains("Drift  ·  fixture\nHel"));
+        p.receive(&json!({"event":{"text":"lo"}}));
+        assert_eq!(transcript().matches("Drift  ·  fixture").count(), 1);
         assert!(!p.receive(&json!({"event":"done"})));
         assert_eq!(p.history.borrow()[0]["assistant"], "Hello");
         p.busy(false);

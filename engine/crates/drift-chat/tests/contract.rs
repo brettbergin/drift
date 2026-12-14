@@ -29,7 +29,9 @@ impl Provider for Fake {
         if !self.online {
             return Err(Failure::Offline);
         }
-        send(Event::Text("hello".into()))?;
+        send(Event::Text(
+            if self.name == "blank" { " \n" } else { "hello" }.into(),
+        ))?;
         if self.tools {
             send(Event::Tool {
                 name: "inspect".into(),
@@ -221,4 +223,23 @@ fn changing_loopback_destination_invalidates_consent() {
         Err(Failure::Consent)
     );
     assert_eq!(fake.calls, 0);
+}
+
+#[test]
+fn an_empty_ask_never_reports_success_or_creates_a_turn() {
+    let mut p = Fake {
+        calls: 0,
+        name: "blank",
+        online: true,
+        tools: false,
+    };
+    let mut req = request();
+    req.provider = "blank".into();
+    let yes = review(&p.capabilities(), &req).unwrap().confirm();
+    let mut events = Vec::new();
+    let result = run(&mut p, &req, Some(yes), &AtomicBool::new(false), |e| {
+        events.push(e)
+    });
+    assert!(result.unwrap_err().message().contains("no text"));
+    assert!(!events.contains(&Event::Done));
 }

@@ -15,7 +15,10 @@ enforces team and personal access permissions before dispatch.
 The transport advertises models and support for streaming, usage and
 tool proposals. It emits text deltas, optional token counts and a
 terminal event. The host reports success only on normal completion.
-A stopped or interrupted stream can leave partial text. No transport
+Ask shows the question immediately and the Drift heading with the
+first nonblank text. If the provider returns no answer, stops or
+disconnects, the question returns to the composer. Partial replies
+remain visible but are not added to conversation history. No transport
 executes a tool. Only Agent mode can surface structured proposals to
 the host for a new permission decision.
 
