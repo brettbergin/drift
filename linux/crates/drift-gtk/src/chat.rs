@@ -1971,6 +1971,25 @@ mod tests {
         settle();
         assert!(!p.latest.is_visible() && !Panel::above_latest(&adj));
         p.clear();
+        p.append("Unsaved answer");
+        p.question.buffer().set_text("Unsent draft");
+        p.file.set_text("one.py");
+        let new_chat = p
+            .log
+            .toggle
+            .next_sibling()
+            .unwrap()
+            .downcast::<gtk::Button>()
+            .unwrap();
+        assert_eq!(new_chat.label().as_deref(), Some("New Chat"));
+        new_chat.emit_clicked();
+        assert!(!p.receive(&json!({"error":"History unavailable"})));
+        p.stop();
+        assert_eq!(p.draft(), "Unsent draft");
+        assert_eq!(p.file.text(), "one.py");
+        assert_eq!(transcript(), "Unsaved answer");
+        p.receive(&json!({"log":{"action":"new","id":43}}));
+        assert!(p.draft().is_empty() && p.file.text().is_empty() && transcript().is_empty());
         p.question.buffer().set_text("sensitive");
         host.close_folder();
         assert!(dock.panel.borrow().is_none() && dock.split.end_child().is_none());

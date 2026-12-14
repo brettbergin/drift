@@ -66,7 +66,9 @@ impl Panel {
         let weak = Rc::downgrade(self);
         new.connect_clicked(move |_| {
             if let Some(p) = weak.upgrade() {
-                p.clear();
+                // Only discard unsaved work once display_log receives the new ID.
+                p.stop();
+                p.status.set_label("Starting a new chat…");
                 p.manage("new", 0);
             }
         });
