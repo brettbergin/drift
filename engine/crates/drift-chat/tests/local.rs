@@ -447,3 +447,18 @@ fn ask_files_reach_the_provider_without_reading_unrelated_entries() {
     let payload = multiple["preview"].as_str().unwrap();
     assert!(payload.contains("unrelated contents") && payload.contains("value = 1"));
 }
+
+#[test]
+fn reasoning_alone_is_not_a_reply() {
+    let (mut session, mut socket) = start();
+    let chunk =
+        json!({"choices":[{"delta":{"reasoning_content":"hidden"},"finish_reason":"stop"}]});
+    write!(socket, "{HEAD}data: {chunk}\n\ndata: [DONE]\n\n").unwrap();
+    drop(socket);
+    let result = session.read();
+    assert!(
+        result["error"].as_str().unwrap().contains("no text"),
+        "{result}"
+    );
+    assert!(!result.to_string().contains("hidden"));
+}

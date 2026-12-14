@@ -106,6 +106,8 @@ pub enum Failure {
     LocalOffline,
     /// A local server requested credentials.
     LocalAuth,
+    /// The provider finished without a visible answer.
+    EmptyReply,
     /// No complete response.
     Interrupted,
     /// Request cancelled.
@@ -129,6 +131,7 @@ impl Failure {
             Self::Offline => "Provider unavailable. Check connectivity or continue locally.",
             Self::LocalOffline => "Start your local model server on 127.0.0.1 and check the port.",
             Self::LocalAuth => "Local requires a server that accepts requests without an API key.",
+            Self::EmptyReply => "The model returned no text. Try again or choose another model.",
             Self::Interrupted => "Response interrupted. Review partial output before retrying.",
             Self::Cancelled => "Request stopped.",
             Self::Model => "Select a model offered by this provider.",
@@ -260,6 +263,7 @@ pub fn run(
         return Err(Failure::Cancelled);
     }
     let mut done = false;
+    let mut visible_text = false;
     let mut bytes = 0;
     let mut count = 0;
     provider.stream(req, cancel, &mut |event| {
@@ -273,6 +277,7 @@ pub fn run(
             Event::Tool { .. } if !caps.tools || req.mode != Mode::Agent => {
                 return Err(Failure::Unsupported);
             }
+            Event::Text(text) => visible_text |= !text.trim().is_empty(),
             Event::Usage { .. } if !caps.usage => return Err(Failure::Unsupported),
             Event::Done => {
                 done = true;
@@ -295,6 +300,9 @@ pub fn run(
     }
     if !done {
         return Err(Failure::Interrupted);
+    }
+    if req.mode == Mode::Ask && !visible_text {
+        return Err(Failure::EmptyReply);
     }
     emit(Event::Done);
     Ok(())

@@ -132,7 +132,10 @@ impl Reply {
             return Ok(());
         }
         let data = line.strip_prefix("data:").ok_or(Failure::Invalid)?.trim();
-        if data == "[DONE]" && self.state == State::Stopped && self.answered {
+        if data == "[DONE]" && self.state == State::Stopped {
+            if !self.answered {
+                return Err(Failure::EmptyReply);
+            }
             self.state = State::Done;
             return Ok(());
         }

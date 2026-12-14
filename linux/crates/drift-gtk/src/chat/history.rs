@@ -232,8 +232,7 @@ impl Panel {
                 self.append(&format!("{labels}\n"))
             }
             self.append(&format!("{user}\n"));
-            self.heading(Speaker::Drift, &format!("Drift  ·  {model}\n"));
-            self.reply_start.set(self.transcript.buffer().char_count());
+            self.start_reply(model);
             self.answer.replace(answer.to_owned());
             self.render_reply(true);
             self.answer.take();
