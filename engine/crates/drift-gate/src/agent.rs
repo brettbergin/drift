@@ -32,6 +32,16 @@ pub(crate) fn materialize(
     root: &Path,
     stop: &impl Fn() -> bool,
 ) -> Answer<BTreeSet<String>> {
+    materialize_for(repo, revision, root, stop, None)
+}
+
+fn materialize_for(
+    repo: &Repo,
+    revision: &str,
+    root: &Path,
+    stop: &impl Fn() -> bool,
+    requested: Option<&str>,
+) -> Answer<BTreeSet<String>> {
     if stop() {
         return Err("cancelled");
     }
@@ -44,14 +54,26 @@ pub(crate) fn materialize(
     let mut blobs = Vec::new();
     let mut input = String::new();
     let mut budget = 128 * 1024 * 1024_usize;
-    for entry in listing.split_terminator('\0') {
+    for (index, entry) in listing.split_terminator('\0').enumerate() {
         let (meta, file) = entry.split_once('\t').ok_or(UNAVAILABLE)?;
         let mut fields = meta.split_ascii_whitespace();
-        if !matches!(fields.next(), Some("100644" | "100755"))
-            || fields.next() != Some("blob")
-            || !canonical(file)
-        {
+        if index >= 50_000 {
+            return Err(LIMIT);
+        }
+        if !canonical(file) {
             return Err(UNAVAILABLE);
+        }
+        match (fields.next(), fields.next()) {
+            (Some("100644" | "100755"), Some("blob")) => (),
+            // Never materialize links, their targets or submodule trees.
+            // Omitting policy could change the verdict, so refuse it.
+            (Some("120000"), Some("blob")) | (Some("160000"), Some("commit"))
+                if Some(file) != requested
+                    && !file.split('/').any(|p| p.eq_ignore_ascii_case(".drift")) =>
+            {
+                continue;
+            }
+            _ => return Err(UNAVAILABLE),
         }
         let id = fields.next().ok_or(UNAVAILABLE)?;
         let size: usize = fields
@@ -59,9 +81,6 @@ pub(crate) fn materialize(
             .and_then(|s| s.parse().ok())
             .ok_or(UNAVAILABLE)?;
         budget = budget.checked_sub(size).ok_or(LIMIT)?;
-        if files.len() >= 50_000 {
-            return Err(LIMIT);
-        }
         files.insert(file.to_owned());
         blobs.push((file, id, size));
         input.push_str(id);
@@ -220,7 +239,7 @@ pub(crate) fn inspect_until(
     };
     current()?;
     let tree = seal::Private::new().map_err(|_| UNAVAILABLE)?;
-    let files = materialize(repo, revision, tree.root(), &stop)?;
+    let files = materialize_for(repo, revision, tree.root(), &stop, Some(path))?;
     if stop() {
         return Err("cancelled");
     }

@@ -178,3 +178,44 @@ fn oversized_results_fail_without_a_partial_answer() {
     let ran = inspect(&repo, rev.trim(), "svc/main.py");
     assert_eq!(ran.json(), json!({"schema":1,"error":"limit_exceeded"}));
 }
+
+#[test]
+fn unrelated_links_are_never_followed_or_returned_as_files() {
+    let (repo, rev) = fixture();
+    let blob = repo.git(&["rev-parse", "HEAD:lib.py"]);
+    repo.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "120000",
+        blob.trim(),
+        "gone.py",
+    ]);
+    repo.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "160000",
+        &rev,
+        "vendor",
+    ]);
+    repo.git(&["commit", "-qm", "links"]);
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let result = inspect(&repo, head.trim(), "svc/main.py");
+    assert_eq!(result.code, 0, "{result:?}");
+    assert_eq!(result.json()["rules"][0]["examples"][1]["available"], false);
+    for path in ["gone.py", "vendor", "vendor/file.py"] {
+        assert_ne!(inspect(&repo, head.trim(), path).code, 0);
+    }
+    repo.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "120000",
+        blob.trim(),
+        ".drift/flow.toml",
+    ]);
+    repo.git(&["commit", "-qm", "link policy"]);
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    assert_ne!(inspect(&repo, head.trim(), "lib.py").code, 0);
+}
