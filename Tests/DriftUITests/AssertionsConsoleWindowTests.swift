@@ -42,6 +42,60 @@ struct AssertionsConsoleWindowTests {
         return console
     }
 
+    @Test("Only a fresh simulation and human approval can promote a chat standard")
+    func ruleAssistantAdoption() async throws {
+        let (controller, folder) = try window([
+            "lib.py": "def log_event(message):\n    print(message)\n",
+            "old.py": "def legacy(message):\n    print(message)\n",
+            "usage.py": "from lib import log_event\nlog_event('ok')\n",
+        ])
+        let root = folder.top.path
+        let home = root + "/.home"
+        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+        try Self.git(["init", "-q", "-b", "main"], in: root, home: home)
+        try Self.git(["add", "lib.py", "old.py", "usage.py"], in: root, home: home)
+        try Self.git(["commit", "-q", "-m", "first"], in: root, home: home)
+        let program = Self.repository.appendingPathComponent("engine/target/debug/drift-chat").path
+        let env = Self.environment(home)
+        let script = folder.top.appendingPathComponent(".home/scan")
+        try folder.write(".home/scan", """
+        #!/bin/sh
+        export HOME="\(home)" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="\(env["GIT_CONFIG_GLOBAL"]!)"
+        export DRIFT_PACKS="\(Self.repository.path)/packs" DRIFT_GRAMMARS="\(Self.repository.path)/build/grammars"
+        exec "\(program)"
+        """)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let run = ChatExchange()
+        var response: [String: Any]?
+        try run.start(helper: script, root: root, draft: ["rules": ["goal": "", "path": "usage.py", "provider": "", "model": ""]]) { row in
+            if let choices = row["choices"] as? [String], let choice = choices.firstIndex(where: { $0.contains("lib.py::log_event") }) {
+                run.chooseStandard(choice + 1)
+            } else { response = row }
+        }
+        try await waitOnMain(seconds: 10) { response != nil }
+        let answer = try #require(response)
+        let expected = try JSONDecoder().decode(RulePreview.self, from: JSONSerialization.data(withJSONObject: answer))
+        let tab = try console(controller)
+        tab.show(.capabilities)
+        var approvals = 0
+        tab.confirmProposal = { _ in approvals += 1; return approvals == 2 }
+        var stale = answer
+        stale["blocking"] = ["stale"]
+        tab.reviewStandard(try JSONDecoder().decode(RulePreview.self, from: JSONSerialization.data(withJSONObject: stale)))
+        try await waitOnMain(seconds: 8) { tab.caps.working == nil }
+        #expect(approvals == 0)
+        #expect(folder.read(".drift/flow.toml").isEmpty)
+        tab.reviewStandard(expected)
+        try await waitOnMain(seconds: 8) { tab.caps.working == nil }
+        #expect(approvals == 1)
+        #expect(folder.read(".drift/flow.toml").isEmpty)
+        tab.reviewStandard(expected)
+        try await waitOnMain(seconds: 8) { approvals == 2 || tab.caps.working == nil }
+        #expect(approvals == 2)
+        #expect(folder.read(".drift/flow.toml").contains("lib.py::log_event"))
+        #expect(!folder.read(".drift/accepted.toml").isEmpty)
+    }
+
     private func settle(_ controller: EditorWindowController) throws {
         controller.checkArchitectureIfDue(at: Date().addingTimeInterval(60))
         try controller.finishCheckingArchitecture()

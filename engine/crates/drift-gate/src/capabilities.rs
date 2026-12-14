@@ -48,6 +48,9 @@
 //!   requirement in `.drift/flow.toml`, the lock where it is needed, and
 //!   what breaks it today accepted as debt, so only what is new blocks.
 
+/// Read-only proposal session for the native rule assistant.
+pub mod discovery;
+
 use std::fmt::Write as _;
 use std::path::PathBuf;
 

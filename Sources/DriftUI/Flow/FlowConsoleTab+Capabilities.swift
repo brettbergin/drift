@@ -34,6 +34,7 @@ struct LockPreview: Equatable {
 /// The Capabilities section's census, its read of the packages, and
 /// what is open of them.
 struct CapsState {
+    var pendingStandard: RulePreview?
     /// The census under way or last asked for.
     var census: UInt64?
     /// How it is getting on, while it is.
@@ -84,7 +85,13 @@ extension FlowConsoleTab {
 
     /// Takes a census over the folder's capabilities, in place of the
     /// one it had.
+    func reviewStandard(_ preview: RulePreview) {
+        takeCapabilities()
+        if caps.census != nil { caps.pendingStandard = preview }
+    }
+
     func takeCapabilities() {
+        caps.pendingStandard = nil
         do {
             caps.census = try workspace.startCapabilities()
             caps.working = CapabilitiesConsole.Census(phase: "reading")
@@ -149,6 +156,14 @@ extension FlowConsoleTab {
         }
         caps.changes += 1
         redrawCapabilities()
+        if let pending = caps.pendingStandard {
+            caps.pendingStandard = nil
+            if pending.matches(polled) {
+                chooseWay(pending.capability, place: pending.place, expected: pending)
+            } else {
+                say("The standard no longer matches this folder. Check the current scan.")
+            }
+        }
         readPackages()
     }
 
@@ -343,7 +358,7 @@ extension FlowConsoleTab {
     /// Make This the One Way, and Add a Sanctioned Place: shows what
     /// would be written and what it would break, and on the person's
     /// word writes it, accepting what breaks it today as debt.
-    func chooseWay(_ capability: String, place: String) {
+    func chooseWay(_ capability: String, place: String, expected: RulePreview? = nil) {
         guard let id = caps.done else {
             say("The scan is not done yet")
             return
@@ -355,6 +370,10 @@ extension FlowConsoleTab {
             tell("It cannot be made the standard way", "\(error)")
             return
         }
+        if let expected, !expected.matches(proposal) {
+            tell("The rule or findings changed", "Review the working folder and run the simulation again.")
+            return
+        }
         let preview = proposal.confirm().shown
         let freeze: [String]
         if let confirmProposal {
@@ -363,6 +382,7 @@ extension FlowConsoleTab {
         } else {
             let alert = Self.confirmAlert(preview)
             let buttons = Self.legacyChoices(proposal.legacy, in: alert)
+            if expected != nil { alert.window.defaultButtonCell = alert.buttons.last?.cell as? NSButtonCell }
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             freeze = buttons.filter { $0.state == .on }.map(\.title)
         }

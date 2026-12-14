@@ -12,6 +12,20 @@ are the live record of status and acceptance criteria. The lists below
 are a delivery plan, including work already completed along the way.
 Numbers express sequence, not release dates.
 
+## 06 - Agent-assisted rules
+
+[Project Rules](rule-assistant.md) brings the following work together on
+both desktops. The model may recommend a choice. Deterministic checks
+and human approval govern every change to enforcement.
+
+| Issue | Outcome |
+| --- | --- |
+| [#445](https://github.com/brettbergin/drift/issues/445) | Project Rules sidebar, scope, inheritance, history and management |
+| [#446](https://github.com/brettbergin/drift/issues/446) | Evidence from a local scan with optional provider comparison |
+| [#447](https://github.com/brettbergin/drift/issues/447) | Structured, reviewed proposals from a natural-language goal |
+| [#448](https://github.com/brettbergin/drift/issues/448) | Simulate impact and compare against the working folder |
+| [#449](https://github.com/brettbergin/drift/issues/449) | Agent guidance, approved alternatives and checked repairs |
+
 ## How to use the plan
 
 - Start a feature when its milestone is active and its dependencies

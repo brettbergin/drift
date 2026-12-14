@@ -156,6 +156,13 @@ fn review_selected_hunks_and_check_the_combined_result() {
                     .is_some_and(|s| s.contains("Repair request") && s.contains("logging")),
                 "{repair}"
             );
+            assert!(
+                repair["preview"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Approved alternatives"),
+                "{repair}"
+            );
             if action == "agent-stop" {
                 writeln!(input, "stop").unwrap();
             } else {
