@@ -118,6 +118,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private var chatID: Int?
     private var readOnlyChat = false
     private var matchCount = 0
+    private var ruleReference: String?
     private var direct = false
     private var pending: String?
     private var answer = ""
@@ -428,7 +429,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     // Only attachment-free questions belong in automatic conversation history.
     private var plain: Bool {
-        canSendDirectly && logView.recall.state == .off && excerpts.isEmpty && file.stringValue.isEmpty && source.state == .off
+        canSendDirectly && ruleReference == nil && logView.recall.state == .off && excerpts.isEmpty && file.stringValue.isEmpty && source.state == .off
     }
 
     @objc private func updateAction() {
@@ -821,6 +822,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         } else if let preview = value["preview"] as? String {
             selection.isHidden = true
             sendButton.title = "Send"
+            ruleReference = value["rule_reference"] as? String
             matchCount = value["matches"] as? Int ?? 0
             payload = preview
             details.string = preview
@@ -834,12 +836,14 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             let sendNow = direct
             direct = false
             let paths = file.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if sendNow && canSendDirectly && value["path"] as? String == paths {
+            if sendNow && canSendDirectly && value["confirm_rules"] as? Bool != true && value["path"] as? String == paths {
                 send()
             } else {
                 details.enclosingScrollView?.isHidden = false
                 let recipient = providerLabel
-                if mode.indexOfSelectedItem == 0 && !file.stringValue.isEmpty {
+                if ruleReference != nil {
+                    status.stringValue = "Send shares the committed rule summary and selected context with \(recipient)."
+                } else if mode.indexOfSelectedItem == 0 && !file.stringValue.isEmpty {
                     status.stringValue = source.state == .on
                         ? "Send shares committed file contents with \(recipient)."
                         : "Review for \(recipient) includes file rules without file contents."
@@ -1003,6 +1007,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 let kind = source.state == .on ? "Committed" : "Rules only"
                 labels.insert("\(kind) · \(file.stringValue)", at: 0)
             }
+            if let ruleReference { labels.insert(ruleReference, at: 0) }
             if logView.recall.state == .on { labels.append("History · \(matchCount) matches") }
             showQuestion(prompt.string, references: labels.joined(separator: ", "))
             prompt.string = ""

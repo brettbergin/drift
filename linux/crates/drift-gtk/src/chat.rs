@@ -64,6 +64,7 @@ struct Panel {
     matches: gtk::DropDown,
     welcome: gtk::Label,
     direct: Cell<bool>,
+    rule_reference: RefCell<Option<String>>,
     pending: RefCell<Option<String>>,
     answer: RefCell<String>,
     previous: RefCell<(String, String)>,
@@ -264,6 +265,7 @@ impl Panel {
     // Only attachment-free questions belong in automatic conversation history.
     fn plain(&self) -> bool {
         self.can_send_directly()
+            && self.rule_reference.borrow().is_none()
             && !self.log.recall.is_active()
             && self.excerpts.borrow().is_empty()
             && self.file.text().is_empty()
@@ -648,6 +650,9 @@ impl Panel {
                 self.append("\n");
             }
             self.heading(Speaker::You, "You\n");
+            if let Some(label) = self.rule_reference.borrow().as_ref() {
+                self.append(&format!("{label}\n"));
+            }
             if !self.file.text().is_empty() {
                 let kind = if self.source.is_active() {
                     "Committed"
@@ -777,6 +782,8 @@ impl Panel {
             self.log
                 .matches
                 .set(value["matches"].as_u64().unwrap_or_default());
+            self.rule_reference
+                .replace(value["rule_reference"].as_str().map(str::to_owned));
             self.payload.replace(preview.to_owned());
             self.details.buffer().set_text(preview);
             self.inspect.set_visible(true);
@@ -795,6 +802,7 @@ impl Panel {
             self.view.set_sensitive(has_files);
             self.send.set_sensitive(true);
             if self.direct.replace(false)
+                && value["confirm_rules"] != true
                 && self.can_send_directly()
                 && value["path"].as_str() == Some(self.file.text().trim())
             {
@@ -802,7 +810,9 @@ impl Panel {
             } else {
                 self.inspector.set_visible(true);
                 self.status
-                    .set_label(if has_files && self.mode.selected() == 0 {
+                    .set_label(if self.rule_reference.borrow().is_some() {
+                        "Send shares the committed rule summary and selected context with the selected provider."
+                    } else if has_files && self.mode.selected() == 0 {
                         if self.source.is_active() {
                             "Send shares committed file contents with the selected provider."
                         } else {
@@ -1170,6 +1180,7 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
         matches:gtk::DropDown::from_strings(&[]),
         welcome:gtk::Label::builder().label("What can I help with?\n\nAsk a coding question, explore an idea or add files to discuss your project.").wrap(true).max_width_chars(32).justify(gtk::Justification::Center).can_target(false).build(),
         direct:Cell::default(),
+        rule_reference:RefCell::default(),
         pending:RefCell::default(),
         answer:RefCell::default(),
         previous:RefCell::default(),
@@ -1816,6 +1827,20 @@ mod tests {
         assert_eq!(p.selected_model().as_deref(), Some("fixture"));
         assert!(p.status.text().contains("offline") && p.model.is_sensitive());
         assert_eq!(p.history.borrow()[0]["assistant"], "Hello");
+        host.window.present();
+        p.question.buffer().set_text("Can you see my Drift rules?");
+        p.busy(true);
+        p.direct.set(true);
+        p.receive(&json!({"preview":"private","path":"","rule_reference":"Project rules · 1","confirm_rules":true}));
+        assert!(rx.try_recv().is_err());
+        assert!(p.inspector.is_visible());
+        p.send();
+        assert_eq!(rx.try_recv().unwrap(), "send");
+        assert!(transcript().contains("Project rules · 1"));
+        p.receive(&json!({"event":{"text":"Use the logger"}}));
+        assert!(!p.receive(&json!({"event":"done"})));
+        p.busy(false);
+        assert_eq!(p.history.borrow().len(), 1);
         p.question.buffer().set_text("Explain **this**");
         p.busy(true);
         p.direct.set(true);

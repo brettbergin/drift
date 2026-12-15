@@ -361,7 +361,22 @@ fn session() -> Result<(), &'static str> {
             |_| "This chat is archived or unavailable. Open History or start a new chat.",
         )?;
     }
+    let mut files = Vec::new();
     let mut references = Vec::new();
+    let mut rule_reference = None;
+    let mut confirm_rules = false;
+    if input.mode == Mode::Ask
+        && input.handoff.is_none()
+        && let Some(kind) = rules::requested(&input.prompt)
+    {
+        let (label, context) = rules::context(&repo, &revision)?;
+        references.push(label.clone());
+        rule_reference = Some(label);
+        files.push(context);
+        // Confirm ambiguous natural-language matches before sharing
+        // project metadata with a hosted provider.
+        confirm_rules = input.provider != "local" && matches!(kind, rules::Reference::Inferred);
+    }
     if !path.is_empty() {
         references.push(format!(
             "{} · {path}",
@@ -422,12 +437,11 @@ fn session() -> Result<(), &'static str> {
         prompt.push_str("\nApproved plan\n");
         prompt.push_str(hand["handoff"].as_str().ok_or(INVALID)?);
     }
-    let mut files = Vec::new();
     let mut reference = String::new();
     let mut originals = std::collections::BTreeMap::new();
     let mut seen = std::collections::BTreeSet::new();
     for path in path.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        if files.len() >= 8 || !seen.insert(path) {
+        if seen.len() >= 8 || !seen.insert(path) {
             return Err(INVALID);
         }
         if !drift_chat::allowed_path(path) {
@@ -548,7 +562,7 @@ fn session() -> Result<(), &'static str> {
             text
         };
         emit(
-            &json!({"preview":text,"revision":revision,"reference":reference,"path":path,"id":sha256::hex(&data),"matches":used.len()}),
+            &json!({"preview":text,"revision":revision,"reference":reference,"path":path,"id":sha256::hex(&data),"matches":used.len(),"rule_reference":rule_reference,"confirm_rules":confirm_rules}),
         );
         if rx.recv().map_err(|_| "Task stopped.")?.trim() != "send" || stop.load(Ordering::Acquire)
         {

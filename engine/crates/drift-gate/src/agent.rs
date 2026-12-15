@@ -126,13 +126,61 @@ pub(crate) fn rule_info(rule: &Requirement, files: &BTreeSet<String>) -> Value {
             Some(json!({"path": file, "available": files.contains(file)}))
         })
         .collect();
+    let mut info = rule_fields(rule);
+    info["examples"] = json!(examples);
+    info
+}
+
+fn rule_fields(rule: &Requirement) -> Value {
     json!({
         "name":rule.name, "scope":rule.scope, "capability":rule.capability,
         "from":rule.from,"to":rule.to,"through":rule.through,"by":rule.by,
         "calls":rule.calls,"only_in":rule.only_in,"no_unrecorded":rule.no_unrecorded,
-        "secure":rule.secure.as_ref().map(|(d,s)|json!({"path":d.file,"line":d.line,"symbol":s})),
-        "examples":examples
+        "secure":rule.secure.as_ref().map(|(d,s)|json!({"path":d.file,"line":d.line,"symbol":s}))
     })
+}
+
+/// Root policy for an explicit Ask request. Read only the named regular
+/// blob, even in a checkout too large for a source census. No custom
+/// messages, owner identities, exceptions, or source lines are included.
+///
+/// # Errors
+/// Refuse unsafe, invalid, oversized or stale policy inputs.
+pub fn committed_rules(repo: &Repo, revision: &str) -> Answer<Vec<Value>> {
+    if repo.commit_of("HEAD").as_deref() != Ok(revision) {
+        return Err(UNAVAILABLE);
+    }
+    let git = repo.local_reader();
+    let list = |path: &str| {
+        git.run(repo.root(), &["ls-tree", "-z", revision, "--", path])
+            .map_err(|_| UNAVAILABLE)
+    };
+    let dir = list(".drift")?;
+    if dir.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !dir.starts_with(b"040000 tree ") {
+        return Err(UNAVAILABLE);
+    }
+    let path = ".drift/flow.toml";
+    if list(path)?.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bytes = repo
+        .committed_file(revision, path, 256 * 1024)
+        .ok_or(UNAVAILABLE)?;
+    let project = Project::parse(std::str::from_utf8(&bytes).map_err(|_| UNAVAILABLE)?)
+        .map_err(|_| UNAVAILABLE)?;
+    let mut rules = Vec::new();
+    let mut remaining = 32_usize * 1024;
+    for rule in project.requirements() {
+        let value = rule_fields(rule);
+        remaining = remaining
+            .checked_sub(value.to_string().len())
+            .ok_or(LIMIT)?;
+        rules.push(value);
+    }
+    Ok(rules)
 }
 
 // Expose only fixed, described read operations. Do not forward the
