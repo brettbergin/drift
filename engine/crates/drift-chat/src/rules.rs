@@ -304,3 +304,105 @@ pub(super) fn run(repo: &Repo, revision: &str, query: Query) -> Result<(), &'sta
     );
     Ok(())
 }
+
+/// Match only the current user question, before any history, files, or
+/// model output are added. @rules is the unambiguous opt-in for any wording.
+pub(super) enum Reference {
+    Explicit,
+    Inferred,
+}
+
+pub(super) fn requested(question: &str) -> Option<Reference> {
+    let words = question.trim().to_ascii_lowercase();
+    if words.split_whitespace().next() == Some("@rules") {
+        return Some(Reference::Explicit);
+    }
+    let words = words
+        .trim_end_matches(['?', '.', '!'])
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let words = words.strip_prefix(&["please"]).unwrap_or(&words);
+    if words
+        .iter()
+        .any(|w| matches!(*w, "not" | "never" | "don't" | "without"))
+    {
+        return None;
+    }
+    let inferred = match words {
+        [
+            "what" | "which",
+            "drift",
+            "rules",
+            "do",
+            "i" | "we",
+            "have",
+            ..,
+        ] => true,
+        [
+            "what" | "which",
+            "rules",
+            "apply",
+            "to",
+            "this",
+            "project" | "repo",
+            ..,
+        ] => true,
+        [
+            "what" | "which",
+            "rules",
+            "does" | "is",
+            "drift",
+            "enforce" | "enforcing" | "check" | "checking",
+            ..,
+        ] => true,
+        [
+            "what" | "which" | "list" | "show" | "explain" | "summarize" | "describe" | "can"
+            | "could" | "do" | "are" | "how" | "tell" | "read",
+            ..,
+        ] => {
+            words.windows(3).any(|w| {
+                matches!(
+                    w,
+                    ["my" | "our" | "this" | "the", "drift" | "project", "rules"]
+                        | [
+                            "this" | "our" | "my" | "the",
+                            "project's" | "repo's",
+                            "rules"
+                        ]
+                )
+            }) || words.ends_with(&["rules", "in", "this", "project"])
+                || words.ends_with(&["rules", "in", "this", "repo"])
+        }
+        _ => false,
+    };
+    inferred.then_some(Reference::Inferred)
+}
+
+pub(super) fn context(
+    repo: &Repo,
+    revision: &str,
+) -> Result<(String, drift_chat::Context), &'static str> {
+    let rules =
+        drift_gate::agent::committed_rules(repo, revision).map_err(|error| match error {
+            "limit_exceeded" => "Too many rules for chat. Open Rules to review the project policy.",
+            _ => {
+                "Could not read the committed Drift policy. Check .drift/flow.toml in Manage Rules."
+            }
+        })?;
+    let label = format!("Project rules · {}", rules.len());
+    let summary = if rules.is_empty() {
+        "No committed Drift rules in the project root. Local edits and nested projects were not checked.".to_string()
+    } else {
+        format!(
+            "Drift rules committed in the project root. Scope limits where each rule applies. Local edits, exceptions, hook installation and sign-off were not checked. Rule data (JSON)\n{}",
+            Value::Array(rules)
+        )
+    };
+    Ok((
+        label,
+        drift_chat::Context {
+            path: "@rules".into(),
+            text: format!("Read-only Drift policy summary at {revision}. {summary}"),
+        },
+    ))
+}

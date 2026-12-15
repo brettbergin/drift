@@ -6,7 +6,8 @@ cannot prevent editing, policy lookup or a commit check.
 
 Send authorizes a single request to the selected provider and model.
 In Ask, click **Send** or press Return to send the question and any
-attached files or selected text immediately. **Preview** is optional.
+attached files or selected text immediately. **Preview** is optional
+except for inferred project rule requests to hosted models (see below).
 It shows the exact payload and waits for Send. Plan handoffs, Edit
 and Agent still require a separate review before Send. The helper
 binds consent to the exact bytes, checks the current commit and
@@ -31,6 +32,25 @@ secrets in prompts and excerpts. File-name exclusions cannot detect
 arbitrary secrets in source text.
 
 ## Project Rules
+
+Ask "Can you see my Drift rules?" or "What rules does Drift enforce?"
+to include a read-only summary from the project root at the latest
+commit. The **Project rules** label shows the number of rules. Local
+sends directly. If Drift inferred the request from your wording and
+you use a hosted provider, review the summary before sending it.
+
+Start any Ask message with **@rules** to explicitly include that summary
+and send in one step. For example, try "@rules Where can I open a
+database?" Use Preview to inspect the request first if you prefer.
+
+Rule names, scopes, paths and restrictions can be sensitive. The summary
+omits comments, custom messages, owner identities and exception records.
+It excludes uncommitted changes and nested projects. It does not verify
+signatures or whether commit checks are enabled. Ask reads a regular
+policy file up to 256 KiB and allows up to 32 KiB of rule data.
+Use **Manage Rules** to check the working folder. Rule questions and
+answers stay out of automatic follow-ups. Include @rules again when
+you want to continue discussing them.
 
 Choose **Rules** to [scan and propose standards](rule-assistant.md)
 without losing a chat draft. The local scan works offline. The model
@@ -308,7 +328,7 @@ from other chats, backups or copies retained by a provider.
 Automatic follow-up context includes up to six completed plain Ask turns
 (24 KiB combined) with the same project, provider, port and model.
 New Chat starts with empty context. Changing provider, model, port or
-project resets it. File and history search turns, selected code, plans,
+project resets it. Project rules, file and history search turns, selected code, plans,
 edited proposals and incomplete replies never enter automatic context.
 Preview lets you check what will be sent.
 Ask has no tools, editor commands or policy writes.

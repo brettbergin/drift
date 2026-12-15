@@ -241,6 +241,24 @@ struct ChatSheetTests {
         #expect(pane.history.turns.count == 1)
     }
 
+    @Test("Project rule answers are labeled and stay out of automatic follow-ups")
+    func projectRuleContext() {
+        let pane = ChatSheet(root: "/tmp", file: "")
+        pane.setModels(["fixture"])
+        pane.model.selectItem(at: 1)
+        for rules in [true, false] {
+            pane.prompt.string = rules ? "Can you see my Drift rules?" : "Hello"
+            var preview: [String: Any] = ["preview": "internal", "path": ""]
+            if rules { preview["rule_reference"] = "Project rules · 1" }
+            pane.receive(preview)
+            pane.send()
+            pane.receive(["event": ["text": rules ? "Use the logger" : "Hello"]])
+            pane.receive(["event": "done"])
+            #expect(pane.transcript.string.contains("Project rules · 1"))
+            #expect(pane.history.turns.count == (rules ? 0 : 1))
+        }
+    }
+
     @Test("Ask renders Markdown only in answers, keeping the original response for follow-ups")
     func markdown() throws {
         let pane = ChatSheet(root: "/tmp", file: "")
@@ -678,6 +696,11 @@ struct ChatSheetTests {
             *selection*) case "$draft" in *selected_value*) ;; *) exit 3 ;; esac ;;
         esac
         case "$draft" in
+            *hosted*) echo '{"preview":"rule summary","rule_reference":"Project rules · 1","path":"","confirm_rules":true}'
+                read -r answer || exit 0
+                echo '{"event":{"text":"reviewed"}}'
+                echo '{"event":"done"}'
+                exit 0 ;;
             *mismatch*) path=unexpected.py ;;
             *demo.py*) path=demo.py ;;
             *) path= ;;
@@ -713,6 +736,16 @@ struct ChatSheetTests {
             #expect(sheet.transcript.string.components(separatedBy: "answered").count == index + 2)
             #expect(sheet.excerpts.isEmpty && sheet.history.turns.isEmpty)
         }
+        sheet.prompt.string = "hosted"
+        sheet.submit()
+        try await waitOnMain(seconds: 3) { sheet.sendButton.isEnabled || sheet.provider.isEnabled }
+        try #require(sheet.sendButton.isEnabled)
+        #expect(sheet.details.enclosingScrollView?.isHidden == false)
+        #expect(!sheet.transcript.string.contains("hosted"))
+        sheet.send()
+        try await waitOnMain(seconds: 3) { sheet.provider.isEnabled }
+        #expect(sheet.transcript.string.contains("reviewed"))
+        #expect(sheet.history.turns.isEmpty)
         sheet.prompt.string = "mismatch"
         sheet.submit()
         try await waitOnMain(seconds: 3) { sheet.provider.isEnabled || sheet.sendButton.isEnabled }
