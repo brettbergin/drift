@@ -988,7 +988,11 @@ fn run_inner(
         }
         prior = Some(as_base(&baseline));
         for (path, content) in change.edits {
-            fs::write(root.join(path), content).map_err(|e| e.to_string())?;
+            let target = root.join(path);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            fs::write(target, content).map_err(|e| e.to_string())?;
         }
     }
     let found = checked(

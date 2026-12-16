@@ -125,3 +125,47 @@ fn claude_edit_and_write_have_no_permission_override() {
     assert_eq!(send(&repo, "claude", post).status.code(), Some(2));
     assert_eq!(repo.read("main.py"), "print(0)\n");
 }
+
+#[test]
+fn a_new_file_is_checked_as_an_addition_not_refused() {
+    let (repo, rev) = fixture();
+    let new = |path: &str, content: &str| json!({"schema":1,"revision":rev,"event":"proposed","path":path,"content":content});
+    // Clean: allowed, and nothing is written.
+    let answer = hook(
+        &repo,
+        new("app/report.py", "from lib import log\nlog(1)\n"),
+        0,
+    );
+    assert_eq!(answer["decision"], "allow", "{answer}");
+    assert!(!repo.root().join("app").exists());
+    // A break: blocked, with the sanctioned way to use instead.
+    let answer = hook(&repo, new("app/report.py", "print(1)\n"), 1);
+    assert_eq!(answer["decision"], "block", "{answer}");
+    assert_eq!(answer["findings"][0]["path"], "app/report.py");
+    assert_eq!(answer["repairs"][0]["path"], "lib.py");
+    // Where a tracked file stands in the way, or a folder is named, or
+    // the rules: refused, as before.
+    assert_ne!(
+        hook(&repo, new("main.py/x.py", "pass\n"), 2)["decision"],
+        "allow"
+    );
+    assert_ne!(
+        hook(&repo, new(".drift/new.toml", "x = 1\n"), 2)["decision"],
+        "allow"
+    );
+    // The same through Claude Code's Write, before and after.
+    let file = repo.root().join("report.py");
+    let write = |content: &str| json!({"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":file,"content":content}});
+    assert_eq!(
+        send(&repo, "claude", write("from lib import log\nlog(2)\n"))
+            .status
+            .code(),
+        Some(0)
+    );
+    let refused = send(&repo, "claude", write("print(2)\n"));
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("lib.py"));
+    repo.write("report.py", "print(3)\n");
+    let post = json!({"hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":file}});
+    assert_eq!(send(&repo, "claude", post).status.code(), Some(2));
+}

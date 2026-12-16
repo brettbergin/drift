@@ -316,6 +316,9 @@ pub(crate) fn main(args: &[String]) -> i32 {
     if args.first().is_some_and(|a| a == "repair") {
         return crate::repair::main(&args[1..]);
     }
+    if args.first().is_some_and(|a| a == "watch") {
+        return crate::watch::main(&args[1..]);
+    }
     if args == ["mcp"] {
         return crate::mcp::main();
     }

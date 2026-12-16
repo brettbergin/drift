@@ -1,5 +1,5 @@
 //! Provider-independent edit events. A preview overlays exactly one
-//! existing tracked file on HEAD and cannot stage, accept or write.
+//! file on HEAD, tracked or new, and cannot stage, accept or write.
 use std::{fs, io::Read as _, path::Path};
 
 use crate::{
@@ -34,6 +34,27 @@ fn disk(repo: &Repo, path: &str) -> Answer<String> {
         return Err(UNKNOWN);
     }
     fs::read_to_string(file).map_err(|_| MISSING)
+}
+
+/// Whether `path`, which HEAD does not have, can be added to a tree
+/// holding `files`: no file is where one of its folders would be, and
+/// it is not itself a folder of the tree.
+fn addable(files: &std::collections::BTreeSet<String>, path: &str) -> bool {
+    let mut folder = String::new();
+    for part in path.split('/') {
+        if !folder.is_empty() && files.contains(&folder) {
+            return false;
+        }
+        if !folder.is_empty() {
+            folder.push('/');
+        }
+        folder.push_str(part);
+    }
+    let inside = format!("{path}/");
+    !files
+        .range(inside.clone()..)
+        .next()
+        .is_some_and(|file| file.starts_with(&inside))
 }
 
 fn permission(repo: &Repo, event: &Event, action: Action, proposed: &str) -> Answer<()> {
@@ -75,7 +96,11 @@ pub(crate) fn assess(repo: &Repo, event: &Event) -> Answer<Value> {
     let scratch = seal::Private::new().map_err(|_| MISSING)?;
     let tree = scratch.root();
     let files = agent::materialize(repo, &event.revision, tree, &|| false).map_err(|_| MISSING)?;
-    if !files.contains(&event.path) {
+    // A file HEAD does not have is checked as an addition to the tree:
+    // clean is allowed, a break blocked, as for any other edit. Only
+    // where it cannot be laid on the tree (a tracked file is where one
+    // of its folders would be, or it is a folder) is it refused.
+    if !files.contains(&event.path) && !addable(&files, &event.path) {
         return Err(UNKNOWN);
     }
     let input = seal::Files::in_folder(tree).map_err(|_| MISSING)?;

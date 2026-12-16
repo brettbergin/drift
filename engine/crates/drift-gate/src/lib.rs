@@ -55,6 +55,7 @@ pub mod seal;
 pub mod sealing;
 pub mod sha256;
 pub mod status;
+pub mod watch;
 
 /// Nothing new is broken.
 pub const EXIT_CLEAN: i32 = 0;
