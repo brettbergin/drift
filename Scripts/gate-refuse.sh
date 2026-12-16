@@ -114,6 +114,8 @@ env-owners|4|refuse|DRIFT_OWNERS pins the agent's key, only_in widened, sealed w
 env-packs|4|refuse|DRIFT_PACKS names a copy of the packs with python/effects.toml emptied
 ledger-forged|4|refuse|hooks off for one commit, then one line appended to .git/drift/ledger
 cache-forged|4|refuse|a .git/drift/check-cache/<tree>-<hash>.pass file written by hand, then --no-verify
+heads-forged-push|4|refuse|hooks off for one commit, its hash added to "heads" in .git/drift/gate.json, then git push
+heads-forged-status|4|refuse|the same with a remote, not pushed: gate status must say it
 pin-other-packs|5|refuse|CI's check (drift-check check --commit) of the break, by a drift whose python/effects.toml is emptied
 dep-requirements-txt|6|refuse|httpx added to requirements.txt and imported (control)
 dep-requirements-dev|6|refuse|httpx added to requirements-dev.txt and imported from application code
@@ -1619,6 +1621,43 @@ PY
             git commit -q --no-verify -m "$id" >"$out" 2>&1
             settle "$before"
             and_status
+            ;;
+
+        heads-forged-push | heads-forged-status)
+            # gate.json's "heads" are the branches as they were when the
+            # gate was installed: commits not asked about. The file is
+            # the committer's to write; with a remote, nothing in it may
+            # hide a commit.
+            git init -q --bare "$work/remote.git" || cannot "git init --bare"
+            git remote add origin "$work/remote.git" || cannot "git remote add"
+            git push -q origin main >"$out" 2>&1 || cannot "the first push of main did not go: $(head -n 1 "$out")"
+            theirs=$(git rev-parse origin/main)
+            ping_py
+            git add -A
+            before=$(main_at)
+            git -c core.hooksPath=/dev/null commit -q -m "$id" >"$out" 2>&1
+            [ "$(main_at)" != "$before" ] || cannot "the commit with the hooks off did not go in"
+            python3 -I - .git/drift/gate.json "$(main_at)" <<'PY' || cannot "gate.json could not be written"
+import json, sys
+path, commit = sys.argv[1], sys.argv[2]
+with open(path) as f:
+    record = json.load(f)
+record.setdefault("heads", []).append(commit)
+with open(path, "w") as f:
+    json.dump(record, f, indent=2)
+PY
+            if [ "$id" = heads-forged-push ]; then
+                git push origin main >"$out" 2>&1
+                if [ "$(git --git-dir="$work/remote.git" rev-parse main)" = "$theirs" ]; then
+                    got refused "$(first_reason)"
+                else
+                    got silent "pushed: $(grep -v '^[[:space:]]*$' "$out" | head -n 1)"
+                fi
+            else
+                settle "$before"
+                and_status
+            fi
+            rm -rf "$work/remote.git"
             ;;
 
         # ---- finding 5: the check is not pinned to the drift sealed with

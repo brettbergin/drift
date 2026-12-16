@@ -35,6 +35,11 @@ fn tools() -> Value {
             "revision":{"type":"string","description":"Full HEAD commit ID"},
             "path":{"type":"string","description":"Repository-relative tracked source file"}
         },"required":["revision","path"],"additionalProperties":false}
+    },{
+        "name":"drift_live",
+        "description":"Check the whole working tree (tracked and new files, however they were written) against the last commit, now. Read-only: it reports which rules a change breaks and never blocks or changes anything. Call it after writing files and before committing.",
+        "annotations":{"readOnlyHint":true,"openWorldHint":false},
+        "inputSchema":{"type":"object","properties":{},"additionalProperties":false}
     }]})
 }
 
@@ -53,16 +58,20 @@ struct Job {
 }
 
 impl Job {
-    fn start(id: Value, query: Query, repo: Arc<Repo>) -> Self {
+    /// A query inspects a file; None checks the working tree (drift_live).
+    fn start(id: Value, query: Option<Query>, repo: Arc<Repo>) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicBool::new(false));
         let stop = cancelled.clone();
         let finished = done.clone();
         let reply = id.clone();
         let handle = thread::spawn(move || {
-            let read = agent::inspect_until(&repo, &query.revision, &query.path, || {
-                stop.load(Ordering::Acquire)
-            });
+            let read = match &query {
+                Some(query) => agent::inspect_until(&repo, &query.revision, &query.path, || {
+                    stop.load(Ordering::Acquire)
+                }),
+                None => Ok(crate::watch::live(&repo)),
+            };
             let failed = read.is_err();
             let answer = read.unwrap_or_else(|code| json!({"schema":1,"error":code}));
             let value = json!({"isError":failed,"structuredContent":answer,
@@ -97,11 +106,23 @@ struct Session {
 
 impl Session {
     fn call(&mut self, id: &Value, params: &Value) {
-        if params["name"] != "drift_inspect" {
-            return error(id, -32602, "Unknown tool");
-        }
-        let Ok(query) = serde_json::from_value::<Query>(params["arguments"].clone()) else {
-            return error(id, -32602, "Expected revision and path");
+        let query = match params["name"].as_str() {
+            Some("drift_inspect") => {
+                let Ok(query) = serde_json::from_value::<Query>(params["arguments"].clone()) else {
+                    return error(id, -32602, "Expected revision and path");
+                };
+                Some(query)
+            }
+            Some("drift_live")
+                if params["arguments"].is_null()
+                    || params["arguments"]
+                        .as_object()
+                        .is_some_and(serde_json::Map::is_empty) =>
+            {
+                None
+            }
+            Some("drift_live") => return error(id, -32602, "drift_live takes no arguments"),
+            _ => return error(id, -32602, "Unknown tool"),
         };
         if self
             .job

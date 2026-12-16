@@ -80,8 +80,10 @@ fn discover_one_read_tool_and_compare_uncertain_evidence() {
     );
     assert_eq!(replies.len(), 2);
     let tools = replies[0]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 1);
+    assert_eq!(tools.len(), 2);
     assert_eq!(tools[0]["name"], "drift_inspect");
+    assert_eq!(tools[1]["name"], "drift_live");
+    assert_eq!(tools[1]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     let result = &replies[1]["result"];
     assert_eq!(result["structuredContent"], cli);
@@ -138,4 +140,47 @@ fn cancelled_read_does_not_reply_and_the_connection_still_answers_ping() {
         ],
     );
     assert_eq!(replies, vec![json!({"jsonrpc":"2.0","id":2,"result":{}})]);
+}
+
+#[test]
+fn the_live_check_sees_any_write_and_changes_nothing() {
+    let repo = Repo::new();
+    repo.write(
+        ".drift/flow.toml",
+        "[[require]]\nname='log'\ncapability='logging'\nonly_in=['lib.py']\n",
+    );
+    repo.write("lib.py", "def log(data):\n    print(data)\n");
+    repo.write("main.py", "pass\n");
+    repo.commit("approved");
+    let live = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"drift_live","arguments":{}}});
+    let replies = exchange(&repo, std::slice::from_ref(&live));
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["decision"], "clean",
+        "{replies:?}"
+    );
+    // A new file written by anything (here, as a shell would), never
+    // added to git.
+    repo.write("tools/report.py", "print('x')\n");
+    let replies = exchange(&repo, std::slice::from_ref(&live));
+    let answer = &replies[0]["result"]["structuredContent"];
+    assert_eq!(answer["decision"], "broken", "{answer}");
+    assert_eq!(answer["findings"][0]["rule"], "log");
+    assert_eq!(answer["findings"][0]["path"], "tools/report.py");
+    assert_eq!(repo.read("tools/report.py"), "print('x')\n");
+    let mut extra = live;
+    extra["params"]["arguments"] = json!({"path": "/"});
+    assert!(exchange(&repo, &[extra])[0]["error"].is_object());
+
+    // The watcher, once: the same answer, kept for any agent to read.
+    let ran = repo.check(&["agent", "watch", "--once"]);
+    assert_eq!(ran.code, 1, "{ran:?}");
+    let said: Value = serde_json::from_str(ran.out.trim()).unwrap();
+    assert_eq!(said["decision"], "broken");
+    let kept = std::fs::read_to_string(repo.root().join(".git/drift/live.json")).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&kept).unwrap()["decision"],
+        "broken"
+    );
+    std::fs::remove_file(repo.root().join("tools/report.py")).unwrap();
+    assert_eq!(repo.check(&["agent", "watch", "--once"]).code, 0);
 }

@@ -1342,12 +1342,17 @@ impl Said {
     /// The line said of a folder whose assertions are not sealed.
     pub const NOT_ADOPTED: &'static str = "the assertions here are not sealed: whoever can change .drift/flow.toml or .drift/accepted.toml can open the gate. To start: drift gate seal --init";
 
+    /// Why a folder whose assertions are not sealed at all is refused
+    /// where a seal is required (`--require-seal`).
+    pub const REQUIRED: &'static str = "the assertions here are not sealed, and this check requires a seal (--require-seal): whoever can change .drift/flow.toml or .drift/accepted.toml could open the gate. An owner starts one with: drift gate seal --init";
+
     /// What a text report says of the seal: a line when it stands, and
     /// when it does not, why, what changed in words, and how to seal.
     /// Nothing for a folder whose assertions are not sealed.
     #[must_use]
     pub fn text(&self) -> String {
         match self.state {
+            State::None if self.blocks => format!("drift check: {}.\n\n", self.why),
             State::None => String::new(),
             State::Sealed => {
                 let mut line = format!(

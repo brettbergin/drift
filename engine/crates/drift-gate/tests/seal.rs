@@ -805,6 +805,39 @@ fn a_folder_with_no_owners_behaves_as_before_and_is_told_how_to_start() {
 }
 
 #[test]
+fn a_folder_with_no_owners_blocks_where_a_seal_is_required() {
+    // What CI asks of a repository whose rules an owner must sign: an
+    // agent widening the rules of a folder nobody sealed is refused,
+    // not noted.
+    let clean = committed(APP_CHECKED);
+    assert_eq!(clean.check(&[]).code, 0);
+    let ran = clean.check(&["--require-seal"]);
+    assert_eq!(ran.code, 1, "{ran:?}");
+    assert!(
+        ran.out
+            .contains("this check requires a seal (--require-seal)")
+            && ran.out.contains("drift gate seal --init"),
+        "{ran:?}"
+    );
+    let json = clean.check(&["--require-seal", "--json"]).json();
+    assert_eq!(json["seal"]["state"], "none");
+    assert_eq!(json["seal"]["blocks"], true);
+    clean.write(".drift/flow.toml", &without_requirement());
+    assert_eq!(staged(&clean, &[]).code, 0, "unasked, as before");
+    assert_eq!(staged(&clean, &["--require-seal"]).code, 1);
+
+    // A folder that asserts nothing has nothing to seal.
+    let empty = Repo::new();
+    empty.write("a.py", "x = 1\n");
+    assert_eq!(empty.check(&["--require-seal"]).code, 0);
+
+    // Once sealed, it passes.
+    let (repo, _) = sealed(APP_CHECKED);
+    let ran = repo.check(&["--require-seal"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+}
+
+#[test]
 fn taking_every_requirement_out_of_a_sealed_folder_still_blocks() {
     // A folder that requires nothing is not looked through at all: the
     // seal is asked about before that.

@@ -1,0 +1,8 @@
+# What decides what drift holds: its rules and what checks them
+# (docs/gate.md, drift's own repository). A code owner's review is
+# required by the main ruleset only once agents work from a GitHub
+# account of their own; nobody can approve their own pull request.
+/.github/ @brettbergin
+**/.drift/ @brettbergin
+/Scripts/gate-refuse.sh @brettbergin
+/Scripts/gate-refuse.known @brettbergin

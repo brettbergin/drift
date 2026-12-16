@@ -256,14 +256,12 @@ fn pre_push() -> i32 {
     };
     let git_dir = repo.common_dir().unwrap_or_default();
     let entries = ledger::counting(&ledger::read(&git_dir), &crate::gate::packs_mark());
-    // Commits that were here before the gate are not asked about.
-    let before: Vec<String> = install::installed(&git_dir)
-        .map(|installed| installed.heads)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|head| repo.commit_of(head).is_ok())
-        .map(|head| format!("^{head}"))
-        .collect();
+    // What the remote has is all that is left out. The branches the
+    // install recorded (`heads` in .git/drift/gate.json) are not: that
+    // file is written by whoever can commit here, and one line added to
+    // it would let a commit made round the hooks leave unchecked. A
+    // commit made before the gate and never pushed is checked as it
+    // leaves, like any other.
     let remotes = not_refs(&repo, &["refs/remotes"]);
     // `<local ref> <local hash> <remote ref> <remote hash>`.
     for line in input.lines() {
@@ -284,7 +282,6 @@ fn pre_push() -> i32 {
         let mut range = vec![tip.clone()];
         range.extend(theirs.iter().map(|theirs| format!("^{theirs}")));
         range.extend(remotes.iter().cloned());
-        range.extend(before.iter().cloned());
         let commits = match ledger::listed(&repo, &range) {
             Ok(commits) => commits,
             Err(why) => {

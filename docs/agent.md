@@ -91,8 +91,8 @@ Configure the client to launch `drift-check` with arguments
 `["agent","mcp"]` in that folder. No network listener is opened.
 Use the [2025-11-25 initialization sequence](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)
 over [stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
-After initialization, `tools/list` offers one
-[tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+After initialization, `tools/list` offers two
+[tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools): `drift_inspect` and `drift_live` (Live check, below).
 Replace COMMIT with the full hash printed above and send this single line.
 
 ```json
@@ -161,8 +161,10 @@ the revision, relative path, findings and available repair references.
 Exit 0 allows, 1 blocks, 2 means unavailable, denied or unsupported,
 and 3 means cancelled. Only zero permits proceeding.
 
-Each event compares one tracked file on top of HEAD with that same
-commit. It uses the gate's baseline, acceptance and enforcement logic.
+Each event compares one file on top of HEAD with that same commit. A
+file HEAD does not have is checked as an addition: a clean new file is
+allowed and one that breaks a rule is blocked, as any edit is. Only a
+new path that a tracked file stands in the way of is unsupported. It uses the gate's baseline, acceptance and enforcement logic.
 It cannot simulate a multi-file transaction or see other unsaved edits.
 The adapter cannot stage, write, accept, or override a finding. Proposed
 edits need edit and check permission. Completed events need check
@@ -191,11 +193,43 @@ configuration in Claude Code before enabling it.
 The [Claude Code hook contract](https://code.claude.com/docs/en/hooks)
 uses exit 2 for a pre-tool refusal. Success emits no permission override.
 Post-tool feedback cannot undo an edit. This adapter accepts exact Edit
-replacements and Write on existing tracked text files, with an absolute
-path under the repository. It cannot intercept shell tools, new files,
-disabled hooks or edits outside that client. To remove it, delete only
+replacements on existing tracked text files and Write on tracked or new
+ones, with an absolute path under the repository. It cannot intercept
+shell tools, disabled hooks or edits outside that client: the live check
+(below) sees those. To remove it, delete only
 the two added entries and review the resulting hook list. Keep the
 independent Git hook and CI check enabled.
+
+## Live check
+
+Run `drift-check agent watch` in the project while an agent works. Each
+time a file in the working tree changes, whatever wrote it (an editor,
+a shell's `cat > x.py` or `sed -i`, a script, any agent), it checks the
+whole working tree, tracked and new files together, against HEAD, as
+`drift check --base HEAD` does. Each answer is one line of JSON on
+standard output, written only when it changes, and kept in
+`.git/drift/live.json` for any agent to read:
+
+```json
+{"schema":1,"decision":"broken","reason":"...","revision":"<HEAD>","at":"...",
+ "findings":[{"rule":"log","path":"tools/report.py","line":1,"said":"...","confidence":"confirmed"}],
+ "not_sure":0,"not_checked":0}
+```
+
+`decision` is `clean`, `broken` (a change breaks a rule), or `unknown`
+(the check could not say for all of it). `--interval SECONDS` sets how
+often the files are looked at (2 by default); `--once` checks once and
+exits 0 clean, 1 broken, 2 unknown.
+
+The same check is the MCP tool `drift_live` (`drift-check agent mcp`),
+which takes no arguments: an agent calls it after writing files and
+before committing.
+
+It reports and never blocks or undoes a write: a write is on disk
+before anything can look at it, and undoing one could destroy a
+person's work. What holds is still the commit check, the push check
+and CI. `.git/drift/live.json` is a report, not proof: whoever writes
+the working tree can write it.
 
 ## Bounded repair
 
