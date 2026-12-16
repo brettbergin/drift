@@ -332,6 +332,26 @@ fn waiting(root: &Path) -> Option<Vec<(String, Vec<String>)>> {
     Some(drift_flow::unconfirmed_in_lock(&lock, &capabilities))
 }
 
+/// What status leaves out of "not pushed, made since the gate", as
+/// `^commit` arguments: what any remote has. The branches the install
+/// recorded (`heads` in .git/drift/gate.json) are left out only where
+/// there is no remote at all, so that nothing can leave: that file is
+/// written by whoever can commit here, and one line added to it would
+/// otherwise hide a commit made round the hooks (gate-refuse.sh,
+/// `heads-forged-status`).
+pub(crate) fn left_out(repo: &Repo, installed: &Installed) -> Vec<String> {
+    let remotes = crate::hooks::not_refs(repo, &["refs/remotes"]);
+    if !remotes.is_empty() {
+        return remotes;
+    }
+    installed
+        .heads
+        .iter()
+        .filter(|commit| repo.commit_of(commit).is_ok())
+        .map(|commit| format!("^{commit}"))
+        .collect()
+}
+
 /// The commits of the branch checked out, made since the gate was
 /// installed, that the ledger does not speak for: oldest first.
 fn unchecked(repo: &Repo, git_dir: &Path, installed: &Installed, packs: &str) -> Vec<Unchecked> {
@@ -339,13 +359,7 @@ fn unchecked(repo: &Repo, git_dir: &Path, installed: &Installed, packs: &str) ->
         return Vec::new();
     };
     let mut range = vec![head];
-    range.extend(
-        installed
-            .heads
-            .iter()
-            .filter(|commit| repo.commit_of(commit).is_ok())
-            .map(|commit| format!("^{commit}")),
-    );
+    range.extend(left_out(repo, installed));
     let Ok(commits) = ledger::listed(repo, &range) else {
         return Vec::new();
     };
@@ -422,14 +436,7 @@ fn recheck(repo: &Repo, status: &mut Status) {
         return;
     };
     let mut range = vec![head.clone()];
-    range.extend(
-        installed
-            .heads
-            .iter()
-            .filter(|commit| repo.commit_of(commit).is_ok())
-            .map(|commit| format!("^{commit}")),
-    );
-    range.extend(crate::hooks::not_refs(repo, &["refs/remotes"]));
+    range.extend(left_out(repo, installed));
     let Ok(commits) = ledger::listed(repo, &range) else {
         return;
     };

@@ -1,0 +1,49 @@
+# The gate built from this tree (docs/gate.md, drift's own repository),
+# held to what it must refuse (make gate-refuse), to its end-to-end run
+# (make gate-e2e), and to the action's choice of release, on Linux. It
+# builds and runs the pull request's own code, so it is on pull_request
+# and not a required check: what holds main is drift-check
+# (drift-check.yml).
+
+name: gate suites
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-suites-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate-suites:
+    name: gate-suites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Toolchain
+        # rust-toolchain.toml pins the compiler; rustup gets it on the
+        # first cargo that runs.
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: The crates and the build, kept between runs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            engine/target
+            build/grammars
+          key: gate-suites-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'engine/Cargo.lock') }}
+      - name: The must-refuse suite
+        run: make gate-refuse
+      - name: The gate, end to end
+        run: make gate-e2e
+      - name: The action's choice of release
+        run: make action-check

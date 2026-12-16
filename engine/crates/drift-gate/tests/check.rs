@@ -318,7 +318,7 @@ fn text_says_what_to_fix_and_how_step_by_step() {
         "cursor.execute(q)",
         "use require_login, defined at auth.py:1",
         "Fingerprint: ",
-        "sealed by their owner",
+        "the owner's to change",
     ] {
         assert!(out.contains(said), "{said:?} in {ran:?}");
     }

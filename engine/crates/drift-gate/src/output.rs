@@ -13,7 +13,7 @@ use crate::seal::State;
 
 /// What is said at the end when something blocks: a note of whose the
 /// assertions are, for whoever reads it.
-pub const INSTRUCTION: &str = "Fix these before committing. The assertions in .drift/flow.toml, and what is accepted in .drift/accepted.toml, are sealed by their owner: change the code, not them.";
+pub const INSTRUCTION: &str = "Fix these before committing. The assertions in .drift/flow.toml, and what is accepted in .drift/accepted.toml, are the owner's to change: change the code, not them.";
 
 /// The version of the JSON's shape; a change that is not only an
 /// addition is a new one.

@@ -1,34 +1,31 @@
 # drift held by its own gate (docs/gate.md, drift's own repository).
 #
-# Two jobs, on every pull request and on main:
+# drift-check: the folders of this repository that have assertions
+# (.drift, engine/.drift, linux/.drift) held at the pull request's head
+# against the branch it merges into: a new break, an unsealed change to
+# .drift, or a new package the lock does not record fails it. The
+# drift-check that runs is the release each folder's seal records
+# (docs/gate.md, The pin), not one built from the pull request.
 #
-#   - drift-check: the folders of this repository that have assertions
-#     (.drift, engine/.drift, linux/.drift) held at the pull request's head
-#     against the branch it merges into: a new break, an unsealed
-#     change to .drift, or a new package the lock does not record fails
-#     it. The drift-check that runs is the release each folder's seal
-#     records (docs/gate.md, The pin), not one built from the pull
-#     request: a pull request does not get to check itself with its own
-#     drift.
-#   - gate-suites: the gate built from this tree, held to what it must
-#     refuse (make gate-refuse) and to its end-to-end run (make
-#     gate-e2e), on Linux.
+# It is the required check of main (the "main" ruleset: pull requests
+# only, drift-check must pass, no one bypasses). So that a pull request
+# cannot rewrite what judges it:
+#   - it runs on pull_request_target: this file as main has it, not as
+#     the pull request carries it. A change to this file counts from the
+#     pull request after the one that merges it.
+#   - the action is pinned by commit, not ./ (the pull request's copy).
+#     Move the pin to a commit of main that holds the action wanted.
+#   - the pull request's code is never run here: drift-check, a
+#     downloaded release checked against its SHA-256, only reads it, and
+#     the token is read-only.
 #
-# Make `drift-check` and `gate-suites` required checks of main
-# (Settings > Rules > Rulesets): until then this reports, and nothing
-# is held. The action is this repository's own copy (./), so a pull
-# request runs the copy it carries: have changes under .github/ and
-# .drift/ need an owner's review (docs/gate.md, What still gets round
-# it).
-#
-# This is beside berg-runner (.berg-runner/ci.yaml), which runs the
-# same steps with the engine's tests; GitHub's is the one a ruleset can
-# require.
+# The gate's own suites, built from the pull request, are
+# gate-suites.yml.
 
 name: drift check
 
 on:
-  pull_request:
+  pull_request_target:
   push:
     branches: [main]
 
@@ -36,7 +33,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: drift-check-${{ github.ref }}
+  group: drift-check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -47,44 +44,19 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          # The pull request's head, read and never run; on a push, main.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - name: The repository
-        uses: ./.github/actions/drift-check
+        uses: brettbergin/drift/.github/actions/drift-check@5f6c501e0b7a64d259e12fcc4024dc5be552c037 # v0.1.99
       - name: The engine's crates
         if: ${{ !cancelled() }}
-        uses: ./.github/actions/drift-check
+        uses: brettbergin/drift/.github/actions/drift-check@5f6c501e0b7a64d259e12fcc4024dc5be552c037 # v0.1.99
         with:
           path: engine
       - name: drift for Linux's crates
         if: ${{ !cancelled() }}
-        uses: ./.github/actions/drift-check
+        uses: brettbergin/drift/.github/actions/drift-check@5f6c501e0b7a64d259e12fcc4024dc5be552c037 # v0.1.99
         with:
           path: linux
-
-  gate-suites:
-    name: gate-suites
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      CARGO_INCREMENTAL: "0"
-    steps:
-      - uses: actions/checkout@v5
-      - name: Toolchain
-        # rust-toolchain.toml pins the compiler; rustup gets it on the
-        # first cargo that runs.
-        run: rustup show active-toolchain || rustup toolchain install
-      - name: The crates and the build, kept between runs
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            engine/target
-            build/grammars
-          key: gate-suites-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'engine/Cargo.lock') }}
-      - name: The must-refuse suite
-        run: make gate-refuse
-      - name: The gate, end to end
-        run: make gate-e2e
-      - name: The action's choice of release
-        run: make action-check

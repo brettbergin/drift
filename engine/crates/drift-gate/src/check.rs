@@ -39,6 +39,9 @@ the current folder is in, or the current folder.
   --format FORMAT     text (the default), json, or sarif (--json, --sarif)
   --strict            exit 3 when the check stopped at a bound, and block
                       on an unsealed working tree
+  --require-seal      block where the assertions are not sealed at all
+                      (no .drift/owners): what CI asks of a repository
+                      whose rules an owner must sign (docs/gate.md)
   --owners FILE       the owners whose seal counts, pinned from outside
                       the repository (or DRIFT_OWNERS)
   --packs DIR         the language packs (or DRIFT_PACKS)
@@ -91,6 +94,9 @@ pub struct Options {
     pub format: Option<Format>,
     /// `--strict`.
     pub strict: bool,
+    /// `--require-seal`: a folder whose assertions are not sealed at
+    /// all blocks, where it is otherwise only said.
+    pub require_seal: bool,
     /// `--verbose`.
     pub verbose: bool,
     /// `--packs` and `--grammars`.
@@ -149,6 +155,7 @@ impl Options {
                 "--packs-digest" => options.packs_digest = true,
                 "--staged" | "--cached" => options.staged = true,
                 "--strict" => options.strict = true,
+                "--require-seal" => options.require_seal = true,
                 "-v" | "--verbose" => options.verbose = true,
                 "--base" => options.base = Some(value("--base")?),
                 "--commit" => options.commit = Some(value("--commit")?),
@@ -927,8 +934,17 @@ fn run_inner(
                 .to_string(),
         );
     }
+    let mut seal = seal;
     if !seal.adopted() && (root.join(ASSERTIONS).is_file() || root.join(ACCEPTED).is_file()) {
-        notes.push(crate::seal::Said::NOT_ADOPTED.to_string());
+        if options.require_seal {
+            // Asked to: unsealed assertions are whoever's can write
+            // them, so nothing they say is held (gate-refuse.sh,
+            // ci-unsealed-widen).
+            seal.blocks = true;
+            seal.why = crate::seal::Said::REQUIRED.to_string();
+        } else {
+            notes.push(crate::seal::Said::NOT_ADOPTED.to_string());
+        }
     }
     let folder_said = folder.to_string_lossy().into_owned();
     if project.requirements().is_empty()

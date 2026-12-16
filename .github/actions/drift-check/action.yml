@@ -47,6 +47,9 @@ inputs:
   strict:
     description: "true makes a check that stopped at a bound fail (exit 3) and passes --strict."
     default: "false"
+  require-seal:
+    description: "true fails a folder whose assertions are not sealed at all (no .drift/owners), where it is otherwise only said: passes --require-seal (drift 0.1.100 or later). Turn it on once an owner has sealed the folder."
+    default: "false"
   sarif-upload:
     description: "true uploads what was found to code scanning (needs the permission security-events: write)."
     default: "false"
@@ -176,6 +179,7 @@ runs:
         BASE: ${{ inputs.base }}
         OWNERS: ${{ inputs.owners }}
         STRICT: ${{ inputs.strict }}
+        REQUIRE_SEAL: ${{ inputs.require-seal }}
         EVERY: ${{ inputs.every-commit }}
         PR_HEAD: ${{ github.event.pull_request.head.sha }}
         PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -221,6 +225,9 @@ runs:
         fi
         if [[ $STRICT == true ]]; then
           options+=(--strict)
+        fi
+        if [[ $REQUIRE_SEAL == true ]]; then
+          options+=(--require-seal)
         fi
 
         # The head: its seal across the commits since the base, and what

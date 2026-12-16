@@ -70,7 +70,7 @@ Compared with HEAD (ed241b144242): only what is new blocks.
 The assertions are sealed by example@example.invalid (2026-12-13T15:46:26Z).
   feature.py:2:10  one way to read configuration  [repository, config, confirmed]  use settings.py::read
 drift check: 1 break blocks (3 assertions); 1 accepted.
-Fix these before committing. The assertions in .drift/flow.toml, and what is accepted in .drift/accepted.toml, are sealed by their owner: change the code, not them.
+Fix these before committing. The assertions in .drift/flow.toml, and what is accepted in .drift/accepted.toml, are the owner's to change: change the code, not them.
 $ git diff -- feature.py
 diff --git a/feature.py b/feature.py
 index 7ec1912..20c2b2f 100644

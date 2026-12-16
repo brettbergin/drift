@@ -1812,7 +1812,7 @@ Last are what it was compared with, the count ("drift check: 2 breaks
 block (2 assertions); 1 not sure, 1 not confirmed."), and, when something blocks, a
 plain note: "Fix these before committing. The assertions in
 .drift/flow.toml, and what is accepted in .drift/accepted.toml, are
-sealed by their owner: change the code, not them." A path is by
+the owner's to change: change the code, not them." A path is by
 calls, as every path drift finds is, and the text says so: calls lead
 there without passing the mark, which is not to say data arrives.
 
@@ -1867,8 +1867,12 @@ drift gate check-unchecked [PATH] [--json]
   drift's is left alone. The ledger stays.
 - When and where it was installed is `.git/drift/gate.json`: the time,
   drift's version, the commit checked out, the hooks folder, and what
-  every branch was at. Commits that were there before the gate are not
-  asked about. Installing again where git now runs hooks from another
+  every branch was at. In a repository with no remote, commits that
+  were there before the gate are not asked about. Where there is a
+  remote, `pre-push` and `gate status` do not read that list: it is a
+  file whoever commits can write, so only what a remote has is left
+  out, and a commit from before the gate that was never pushed is
+  checked as it leaves. Installing again where git now runs hooks from another
   folder (a `core.hooksPath` set since, or a copy of the repository)
   writes that folder into it and keeps the rest, so `gate status` says
   the gate is in place again.
@@ -2007,7 +2011,7 @@ ref, so the hold never sets itself off.
 
 **pre-push.** For each ref pushed, the commits that would be new to
 the remote (not on the remote's ref, nor on any branch of a remote
-already fetched, nor there before the gate) are checked now, as one
+already fetched) are checked now, as one
 change: the tip against what the remote has, its seal first. The
 ledger is not asked whether to: a line there can be written by
 whoever made the commits. Nothing kept is read for it, neither
@@ -2083,9 +2087,9 @@ only for skipping a check it would make the same way; `pre-push` and
 - how many lines of the ledger do not count (judged with other packs,
   or under pinned owners);
 - **what checking again came to.** What the branch holds that is not
-  pushed and was not there before the gate is checked now, as one
-  change: the commit checked out against the last commit that is
-  pushed or was there before. Nothing kept under `.git` is read for
+  pushed is checked now, as one change: the commit checked out
+  against the last commit that is pushed (with no remote at all, the
+  last that was there before the gate). Nothing kept under `.git` is read for
   it, nor the store of what was found in files, and nothing is entered
   in the ledger. If it does not pass, status is "gone round" and exits
   1; where the ledger had said every one of those commits was
@@ -2195,7 +2199,7 @@ files the committer can write, and none of it can be made proof there:
 |---|---|---|
 | a line in `.git/drift/ledger` | makes a commit made round the gate look checked, and lets a branch be moved to it without a check | `gate status` and `pre-push` check what is not pushed again, and say the ledger was wrong. Once pushed past a skipped `pre-push`, only CI |
 | a `.pass` or `.json` under `.git/drift/check-cache` | lets the hold pass a tree it did not read, or count a new break as there before | the same: they read nothing kept |
-| `.git/drift/gate.json` | points the hooks at other packs, or moves when the gate says it came | `gate status` says where the packs are and that they are not the installed drift's; a later install date is not said |
+| `.git/drift/gate.json` | points the hooks at other packs, or moves when the gate says it came. A commit added to its `heads` is not taken as "there before the gate" by `pre-push`, nor by `gate status` where there is a remote | `gate status` says where the packs are and that they are not the installed drift's; a later install date is not said |
 | the hooks, `core.hooksPath` | turns the gate off | `gate status`: not in place, away |
 | the store of what was found in files (`~/.cache/drift/flow.sqlite`), or `HOME` and `XDG_CACHE_HOME`, which say where it is | makes a file read as holding nothing | `gate status` and `pre-push` do not read it; the hold does |
 | the `drift-check` the hooks name, or the packs beside it | anything | nothing here |
@@ -2547,9 +2551,14 @@ Where it runs:
 - **The hooks** (`drift gate install`, once in a clone): the top
   folder's rules, at each commit.
 - **GitHub** (`.github/workflows/drift-check.yml`): `drift-check`
-  runs the action on the three folders, and `gate-suites` runs `make
-  gate-refuse`, `make gate-e2e` and `make action-check` on Linux.
-  These are the checks to require of main.
+  runs the action on the three folders. It is the required check of
+  main, whose ruleset takes pull requests only and lets no one past.
+  It runs on `pull_request_target`, so a pull request is judged by the
+  workflow main has and not by one it carries, and the action is
+  pinned by commit, not `./`. `gate-suites`
+  (`.github/workflows/gate-suites.yml`) runs `make gate-refuse`, `make
+  gate-e2e` and `make action-check` on the pull request's own build;
+  it reports and is not required.
 - **berg-runner** (`.berg-runner/ci.yaml`, the engine job): the same
   suites, then `Scripts/drift-self-check.sh`, which is the action for
   a CI that is not GitHub's.
@@ -2575,7 +2584,21 @@ What it does not hold:
 An owner turns it on (it is written and not sealed until then): with
 their key, `drift gate seal --init`, `drift gate seal engine --init`
 and `drift gate seal linux --init`, commit `.drift/owners` and
-`.drift/seal` of each, and make the two checks required.
+`.drift/seal` of each in a pull request. After that, a change to the
+rules or to what is accepted that the owner did not seal is refused.
+Once that is merged, give each step of `drift-check` `require-seal:
+true` (drift 0.1.100 or later), so that a folder whose seal is taken
+away whole is refused, not noted.
+
+**What a required check does not stop.** GitHub cannot tell an agent
+working with the owner's own GitHub sign-in from the owner. Such an
+agent can open and merge a pull request that changes the workflow or
+`.github/CODEOWNERS` (it passes drift-check, which reads code, not
+CI), and the next pull request is judged by that. A review by a code
+owner cannot be required either, since nobody can approve their own
+pull request. Give agents a GitHub account of their own, with write
+access and not admin, and require a code owner's review: then only the
+owner can merge a change to `.github/` or `.drift/`.
 
 ## What it does not do yet
 
