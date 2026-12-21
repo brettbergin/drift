@@ -279,6 +279,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         composerHeight = composer.heightAnchor.constraint(equalToConstant: 40)
         composerHeight?.isActive = true
         prompt.setAccessibilityLabel("Message Drift. Return to send, Shift Return for a new line.")
+        prompt.alignment = .left
         prompt.delegate = self
         placeholder.font = prompt.font
         placeholder.textColor = .placeholderTextColor
@@ -580,9 +581,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         welcome.isHidden = true
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 1
-        style.tailIndent = user ? -6 : 0
         style.paragraphSpacingBefore = heading ? 6 : 0
-        style.alignment = user ? .right : .left
+        style.alignment = .left
         var attributes: [NSAttributedString.Key: Any] = [
             .foregroundColor: headingColor ?? NSColor.textColor,
             .font: NSFont.systemFont(ofSize: heading ? 12 : 13, weight: heading ? .semibold : .regular),

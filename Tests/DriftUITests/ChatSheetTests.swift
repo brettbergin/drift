@@ -102,6 +102,39 @@ struct ChatSheetTests {
         #expect(sheet.transcript.string.isEmpty && sheet.prompt.string.isEmpty && sheet.file.stringValue.isEmpty)
     }
 
+    @Test("Pasted lists and code stay left aligned on send and when reopening a session")
+    func pastedQuestionAlignment() throws {
+        let pane = ChatSheet(root: "/tmp", file: "")
+        pane.setModels(["fixture"])
+        pane.model.selectItem(at: 1)
+        let question = "Dashboard\n\n- Add a chart\n- Add a filter\n    draw(data)"
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        try #require(board.setString(question, forType: .string))
+        try #require(pane.prompt.readSelection(from: board, type: .string))
+        #expect(pane.prompt.string == question)
+        #expect(pane.prompt.alignment == .left)
+        func checkMessage() throws {
+            let text = pane.transcript.attributedString()
+            #expect(text.string.contains(question))
+            for line in ["You", "Dashboard", "- Add a filter", "    draw(data)"] {
+                let at = (text.string as NSString).range(of: line).location
+                try #require(at != NSNotFound)
+                let style = try #require(text.attribute(.paragraphStyle, at: at, effectiveRange: nil) as? NSParagraphStyle)
+                #expect(style.alignment == .left)
+            }
+        }
+        pane.receive(["preview": "internal", "path": ""])
+        pane.send()
+        try checkMessage()
+        pane.receive(["event": ["text": "Done"]])
+        pane.receive(["event": "done"])
+        pane.receive(["log": ["action": "open", "id": 41, "archived": false, "turns": [
+            ["user": question, "assistant": "Done", "model": "fixture", "provider": "copilot", "plain": true]
+        ]]])
+        try checkMessage()
+    }
+
     @Test("Opening a session restores visible replies and only ordinary matching context")
     func sessions() {
         let sheet = ChatSheet(root: "/tmp", file: "")
