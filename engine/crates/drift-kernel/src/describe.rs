@@ -1441,7 +1441,8 @@ const ALL: &[Described] = &[
         about: "Identifies one to eight clean open documents for a later reviewed edit. Refuses aliases and unavailable files.",
         access: "read",
         changes: "nothing",
-        params: &[req("paths",ARRAY,"Absolute paths of the open files.").items(STRING)],
+        params: &[req("paths",ARRAY,"Absolute paths of the files.").items(STRING),
+            opt("disk", BOOLEAN, "For a disk change, check up to sixteen targets for conflicting open documents and return an empty list.")],
         result: "One record per path, with path and binding, the document number and revision.",
     },
     Described {

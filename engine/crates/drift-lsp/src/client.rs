@@ -894,6 +894,89 @@ impl EditorService<'_> {
     }
 }
 
+/// Run one user-selected verification target in the disposable candidate.
+/// Project recipes are executable code. The caller must obtain approval.
+///
+/// # Errors
+/// Missing tools, failed process management, cancellation or timeout.
+pub fn verify_target(
+    folder: &Path,
+    home: &Path,
+    target: &str,
+    stop: impl Fn() -> bool,
+) -> io::Result<(bool, String)> {
+    use std::os::unix::process::CommandExt as _;
+    if !matches!(target, "test" | "lint" | "build") || stop() || !folder.join("Makefile").is_file()
+    {
+        return Err(io::Error::other("unavailable task"));
+    }
+    let mut child = Command::new("/usr/bin/make")
+        .current_dir(folder)
+        .args(["-f", "Makefile", target])
+        .env_clear()
+        .env("HOME", home)
+        .env("TMPDIR", home)
+        .env(
+            "PATH",
+            "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin",
+        )
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    fn drain(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut buffer = [0; 4096];
+            let mut output = Vec::new();
+            while let Ok(n) = pipe.read(&mut buffer) {
+                if n == 0 {
+                    break;
+                }
+                output.extend_from_slice(&buffer[..n]);
+                if output.len() > 8192 {
+                    output.drain(..output.len() - 8192);
+                }
+            }
+            let _ = tx.send(output);
+        });
+        rx
+    }
+    let stdout = drain(child.stdout.take().expect("piped"));
+    let stderr = drain(child.stderr.take().expect("piped"));
+    let start = Instant::now();
+    let success = loop {
+        if let Some(status) = child.try_wait()? {
+            break status.success();
+        }
+        if stop() || start.elapsed() >= Duration::from_secs(120) {
+            let _ = Command::new("/bin/kill")
+                .args(["-KILL", "--", &format!("-{}", child.id())])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::other("task stopped"));
+        }
+        thread::sleep(Duration::from_millis(40));
+    };
+    let mut log = String::new();
+    for pipe in [stdout, stderr] {
+        let bytes = pipe
+            .recv_timeout(Duration::from_secs(1))
+            .map_err(|_| io::Error::other("task still running"))?;
+        log.extend(
+            String::from_utf8_lossy(&bytes)
+                .chars()
+                .filter(|c| !c.is_control() || *c == '\n' || *c == '\t'),
+        );
+        log.push('\n');
+    }
+    Ok((success, log))
+}
+
 #[cfg(test)]
 mod service_policy {
     use super::*;

@@ -69,7 +69,7 @@ public final class ChatExchange: @unchecked Sendable {
                     let line = Data(buffer[..<end])
                     buffer.removeSubrange(...end)
                     guard let value = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-                    if value["proposal"] != nil || (value["choices"] as? [String])?.isEmpty == true || value["log"] != nil || value["suggestions"] != nil || value["models"] != nil || value["edits"] != nil || value["handoff"] != nil || value["error"] != nil || value["event"] as? String == "done" { terminal = true }
+                    if value["action"] as? String == "done" || value["proposal"] != nil || (value["choices"] as? [String])?.isEmpty == true || value["log"] != nil || value["suggestions"] != nil || value["models"] != nil || value["edits"] != nil || value["handoff"] != nil || value["error"] != nil || value["event"] as? String == "done" { terminal = true }
                     DispatchQueue.main.async {
                         if let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
                             receive(message)
@@ -97,6 +97,10 @@ public final class ChatExchange: @unchecked Sendable {
     }
 
     public func chooseStandard(_ index: Int) { write(Data("{\"choice\":\(index)}\n".utf8)) }
+    public func taskDecision(_ action: String) {
+        guard ["send","check","run","apply","restore"].contains(action) else { stop(); return }
+        write(Data((action+"\n").utf8))
+    }
     public func apply() { write(Data("apply\n".utf8)) }
     public func send() { write(Data("send\n".utf8)) }
     public func stop() { write(Data("stop\n".utf8)) }

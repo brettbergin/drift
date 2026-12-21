@@ -474,7 +474,8 @@ pub struct Private(PathBuf);
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 impl Private {
-    pub(crate) fn root(&self) -> &Path {
+    /// The temporary directory, removed on drop.
+    pub fn root(&self) -> &Path {
         &self.0
     }
 

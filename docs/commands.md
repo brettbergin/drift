@@ -749,7 +749,8 @@ Identify Open Documents: Identifies one to eight clean open documents for a late
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
-| `paths` | array of string | yes | Absolute paths of the open files. |
+| `paths` | array of string | yes | Absolute paths of the files. |
+| `disk` | boolean |  | For a disk change, check up to sixteen targets for conflicting open documents and return an empty list. |
 
 ### `edit.toggle_comment`
 

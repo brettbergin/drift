@@ -135,6 +135,7 @@ struct Shown {
 
 struct Inner {
     grid: gtk::Box,
+    writing: gtk::Overlay,
     split: SideSplit,
     chat: crate::chat::Dock,
     /// The breadcrumbs over the panes.
@@ -364,7 +365,10 @@ impl Window {
         let crumbs = crate::crumbs::Bar::new();
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         column.append(crumbs.widget());
-        column.append(&grid);
+        let writing = gtk::Overlay::new();
+        writing.set_vexpand(true);
+        writing.set_child(Some(&grid));
+        column.append(&writing);
         let task_panel = crate::tasks::TaskPanel::new();
         task_panel.widget().set_visible(false);
         let task_split = gtk::Paned::new(gtk::Orientation::Vertical);
@@ -405,6 +409,7 @@ impl Window {
         let this = Self {
             window,
             inner: Rc::new(Inner {
+                writing,
                 grid,
                 split,
                 chat,
@@ -2420,6 +2425,10 @@ impl Window {
     /// The window's flows.
     pub(crate) fn flows(&self) -> Rc<crate::flow::Flows> {
         Rc::clone(&self.inner.flows)
+    }
+
+    pub(crate) fn writing_layer(&self) -> &gtk::Overlay {
+        &self.inner.writing
     }
 
     pub(crate) fn chat(&self) -> &crate::chat::Dock {

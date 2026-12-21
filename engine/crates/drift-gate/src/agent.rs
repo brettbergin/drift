@@ -82,7 +82,7 @@ fn materialize_for(
             .ok_or(UNAVAILABLE)?;
         budget = budget.checked_sub(size).ok_or(LIMIT)?;
         files.insert(file.to_owned());
-        blobs.push((file, id, size));
+        blobs.push((file, id, size, meta.starts_with("100755 ")));
         input.push_str(id);
         input.push('\n');
     }
@@ -93,7 +93,7 @@ fn materialize_for(
         .feed(repo.root(), &["cat-file", "--batch"], input.as_bytes())
         .map_err(|_| UNAVAILABLE)?;
     let mut rest = output.as_slice();
-    for (file, id, size) in blobs {
+    for (file, id, size, executable) in blobs {
         if stop() {
             return Err("cancelled");
         }
@@ -105,7 +105,14 @@ fn materialize_for(
         let path = root.join(file);
         fs::create_dir_all(path.parent().ok_or(UNAVAILABLE)?).map_err(|_| UNAVAILABLE)?;
         fs::File::create_new(path)
-            .and_then(|mut out| out.write_all(bytes))
+            .and_then(|mut out| {
+                use std::os::unix::fs::PermissionsExt as _;
+                out.write_all(bytes)?;
+                if executable {
+                    out.set_permissions(fs::Permissions::from_mode(0o700))?;
+                }
+                Ok(())
+            })
             .map_err(|_| UNAVAILABLE)?;
     }
     Ok(files)
@@ -343,16 +350,54 @@ pub(crate) fn main(args: &[String]) -> i32 {
 /// # Errors
 /// Stale base, unavailable analysis, incomplete coverage or invalid paths.
 pub fn verify_edits(repo: &Repo, revision: &str, edits: &[(&str, &str)]) -> Answer<Value> {
-    if !(1..=8).contains(&edits.len()) || repo.commit_of("HEAD").as_deref() != Ok(revision) {
+    if !(1..=8).contains(&edits.len()) {
+        return Err(UNAVAILABLE);
+    }
+    verify_changes(repo, revision, edits, &[], false)
+}
+
+/// Check creations, replacements and removals together against HEAD.
+/// The caller must validate the on-disk preimages before any write.
+///
+/// # Errors
+/// Returns an error on stale policy, unsafe targets or incomplete coverage.
+pub fn verify_workspace(
+    repo: &Repo,
+    revision: &str,
+    edits: &[(&str, &str)],
+    removed: &[&str],
+) -> Answer<Value> {
+    verify_changes(repo, revision, edits, removed, true)
+}
+
+fn verify_changes(
+    repo: &Repo,
+    revision: &str,
+    edits: &[(&str, &str)],
+    removed: &[&str],
+    create: bool,
+) -> Answer<Value> {
+    if !(1..=16).contains(&(edits.len() + removed.len()))
+        || repo.commit_of("HEAD").as_deref() != Ok(revision)
+    {
         return Err(UNAVAILABLE);
     }
     let scratch = seal::Private::new().map_err(|_| UNAVAILABLE)?;
     let tree = scratch.root();
     let files = materialize(repo, revision, tree, &|| false)?;
     let mut seen = BTreeSet::new();
-    for &(path, text) in edits {
+    for &path in removed {
         if !canonical(path)
             || !files.contains(path)
+            || !seen.insert(path)
+            || path.split('/').any(|p| p.eq_ignore_ascii_case(".drift"))
+        {
+            return Err(UNAVAILABLE);
+        }
+    }
+    for &(path, text) in edits {
+        if !canonical(path)
+            || (!create && !files.contains(path))
             || !seen.insert(path)
             || text.len() > 65536
             || text.contains('\0')
@@ -361,8 +406,16 @@ pub fn verify_edits(repo: &Repo, revision: &str, edits: &[(&str, &str)]) -> Answ
             return Err(UNAVAILABLE);
         }
     }
-    let report = crate::check::proposal(repo, revision, crate::check::Proposal { tree, edits })
-        .map_err(|_| UNAVAILABLE)?;
+    let report = crate::check::proposal(
+        repo,
+        revision,
+        crate::check::Proposal {
+            tree,
+            edits,
+            removed,
+        },
+    )
+    .map_err(|_| UNAVAILABLE)?;
     if report.exit > 1
         || report.truncated
         || !report.problems.is_empty()
@@ -390,4 +443,95 @@ pub fn verify_edits(repo: &Repo, revision: &str, edits: &[(&str, &str)]) -> Answ
         })
         .collect::<Vec<_>>();
     Ok(json!({"passed":report.exit==0,"findings":findings}))
+}
+
+/// Materialize a private regular-file copy for a reviewed project command.
+/// Symlinks and submodules are never followed.
+///
+/// # Errors
+/// A stale or oversized snapshot is refused.
+pub fn command_copy(repo: &Repo, revision: &str, stop: impl Fn() -> bool) -> Answer<seal::Private> {
+    if repo.commit_of("HEAD").as_deref() != Ok(revision) {
+        return Err(UNAVAILABLE);
+    }
+    let tree = seal::Private::new().map_err(|_| UNAVAILABLE)?;
+    materialize(repo, revision, tree.root(), &stop)?;
+    Ok(tree)
+}
+
+/// List bounded regular file names without reading source blobs.
+///
+/// # Errors
+/// A stale or oversized tree is refused.
+pub fn catalog(repo: &Repo, revision: &str) -> Answer<Vec<String>> {
+    if repo.commit_of("HEAD").as_deref() != Ok(revision) {
+        return Err(UNAVAILABLE);
+    }
+    let listing = repo
+        .local_reader()
+        .run(repo.root(), &["ls-tree", "-rz", revision])
+        .map_err(|_| UNAVAILABLE)?;
+    if listing.len() > 16 * 1024 * 1024 {
+        return Err(LIMIT);
+    }
+    let excluded = repo
+        .local_reader()
+        .run(
+            repo.root(),
+            &[
+                "ls-files",
+                "-z",
+                "--cached",
+                "--ignored",
+                "--exclude-standard",
+            ],
+        )
+        .map_err(|_| UNAVAILABLE)?;
+    let ignored: BTreeSet<_> = excluded.split(|&b| b == 0).collect();
+    let mut names = Vec::new();
+    for entry in listing.split(|&byte| byte == 0) {
+        if let Ok(line) = std::str::from_utf8(entry)
+            && (line.starts_with("100644 blob ") || line.starts_with("100755 blob "))
+            && let Some((_, path)) = line.split_once('\t')
+            && canonical(path)
+            && !ignored.contains(path.as_bytes())
+        {
+            names.push(path.to_owned());
+        }
+    }
+    Ok(names)
+}
+
+/// Check even absent destinations against Git's ignore rules and index.
+///
+/// # Errors
+/// Refuse existing index entries and any ambiguous Git result.
+pub fn allow_creation(repo: &Repo, path: &str) -> Answer<()> {
+    if !canonical(path) {
+        return Err(UNAVAILABLE);
+    }
+    let git = repo.local_reader();
+    let index = git
+        .run(
+            repo.root(),
+            &[
+                "--literal-pathspecs",
+                "ls-files",
+                "-z",
+                "--cached",
+                "--",
+                path,
+            ],
+        )
+        .map_err(|_| UNAVAILABLE)?;
+    if !index.is_empty() {
+        return Err(UNAVAILABLE);
+    }
+    match git.run(
+        repo.root(),
+        &["check-ignore", "-q", "--no-index", "--", path],
+    ) {
+        Err(drift_git::Error::Failed(f)) if f.status == Some(1) => Ok(()),
+        _ => Err(UNAVAILABLE),
+    }
 }

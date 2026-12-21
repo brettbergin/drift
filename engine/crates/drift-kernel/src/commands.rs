@@ -900,6 +900,8 @@ fn edit_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
 
 #[derive(Deserialize)]
 struct Capture {
+    #[serde(default)]
+    disk: bool,
     paths: Vec<PathBuf>,
 }
 
@@ -972,7 +974,25 @@ fn identify(engine: &Engine, path: &Path) -> Result<(u64, Value), CommandError> 
 }
 
 fn edit_snapshot(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let Capture { paths } = parse(args)?;
+    let Capture { paths, disk } = parse(args)?;
+    if disk {
+        if !(1..=16).contains(&paths.len()) || paths.iter().any(|p| !p.is_absolute()) {
+            return Err(stale());
+        }
+        for doc in engine.documents.values() {
+            if let Some(path) = doc.path()
+                && paths.iter().any(|p| {
+                    p == path
+                        || p.canonicalize()
+                            .ok()
+                            .is_some_and(|c| Some(c) == path.canonicalize().ok())
+                })
+            {
+                identify(engine, path)?;
+            }
+        }
+        return Ok(json!([]));
+    }
     if !(1..=8).contains(&paths.len()) {
         return Err(CommandError::new(
             "stale_edit",

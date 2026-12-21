@@ -353,6 +353,28 @@ struct ChatSheetTests {
         #expect(host.grid.frame.minX == full.minX)
         let pane = try #require(host.chat)
         #expect(pane.view.window === window)
+        pane.mode.selectItem(withTitle: "Agent")
+        pane.receive(["live": ["path":"one.py","kind":"Editing","rows":[[1,"-","x=1"],[1,"+","x=2"]],"focus":1] as [String:Any]])
+        window.layoutIfNeeded()
+        func displayed(_ v: NSView) -> Bool {
+            if let field = v as? NSTextView, field.string.contains("x=2") && field.string.contains("x=1") { return true }
+            return v.subviews.contains { displayed($0) }
+        }
+        #expect(displayed(try #require(host.grid.superview)))
+        #expect(!displayed(pane.view))
+        host.showChat(nil)
+        #expect(!displayed(try #require(host.grid.superview)))
+        pane.receive(["live": ["path":"one.py","kind":"Editing","rows":[[1,"-","x=1"],[1,"+","x=2"]],"focus":1] as [String:Any]])
+        #expect(!displayed(try #require(host.grid.superview)))
+        host.showChat(nil)
+        pane.receive(["action":"send","workspace":"one.py","details":"Full request"])
+        #expect(pane.details.string == "Full request")
+        #expect(pane.transcript.string == "one.py")
+        pane.receive(["action":"check","workspace":"Change x","title":"Review"])
+        #expect(pane.sendButton.title == "Check" && pane.sendButton.isEnabled)
+        pane.stop(nil)
+        #expect(!displayed(try #require(host.grid.superview)))
+        pane.mode.selectItem(withTitle: "Ask")
         #expect(host.chatDock.frame.minX == host.grid.frame.maxX)
         #expect(pane.prompt.frame.width > 250)
         #expect(pane.transcript.enclosingScrollView?.frame.height ?? 0 > 100)

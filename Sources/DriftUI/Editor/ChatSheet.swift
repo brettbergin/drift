@@ -25,6 +25,8 @@ extension EditorWindowController {
         if chat?.root != root {
             discardChat()
             let pane = ChatSheet(root: root, file: "", destination: chatProvider, port: localPort)
+            pane.writing.grid = grid
+            pane.openResult = { [weak self] path in self?.openFile(path) }
             pane.manageRules = { [weak self] in self?.showGateStatus(nil) }
             pane.openPatterns = { [weak self] in self?.showCapabilities(nil) }
             pane.reviewRule = { [weak self] proposal in
@@ -68,6 +70,7 @@ extension EditorWindowController {
     private func collapseChat() {
         guard !chatDock.isHidden else { return }
         window?.makeFirstResponder(editor)
+        chat?.writing.clear()
         chat?.view.removeFromSuperview()
         chatDock.isHidden = true
         chatHandle.isHidden = true
@@ -139,6 +142,20 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private let files = NSButton(title: "+ Files", target: nil, action: nil)
     private let fileActions = NSStackView()
     private let matches = NSPopUpButton(frame: .zero, pullsDown: true)
+    let writing = AgentWriting()
+    var openResult: (String) -> Void = { _ in }
+    let scope = NSTextField()
+    let access = NSPopUpButton()
+    let verification = NSPopUpButton()
+    let repairs = NSButton(checkboxWithTitle: "Repair failures", target: nil, action: nil)
+    let undoTask = NSButton(title: "Undo Task", target: nil, action: nil)
+    private let options = NSStackView()
+    private var taskAction: String?
+    private var taskPaths: [String] = []
+    private var previousText: NSAttributedString?
+    private var workspaceTask: Bool {
+        mode.indexOfSelectedItem == 3 && file.stringValue.isEmpty && handoff == nil
+    }
     private let primary = NSButton(title: "Send", target: nil, action: nil)
     private let cancel = NSButton(title: "Stop", target: nil, action: nil)
     private let retry = NSButton(title: "Retry", target: nil, action: nil)
@@ -333,6 +350,28 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         addCode.target = self
         addCode.action = #selector(addSelection)
         addCode.toolTip = "Attach highlighted code from the editor, including unsaved changes"
+        scope.placeholderString = "Limit to folder or file (optional)"
+        scope.setAccessibilityLabel("Agent scope")
+        access.addItems(withTitles: ["Read only", "Create and edit", "Manage files"])
+        access.selectItem(at: 1)
+        access.target = self
+        access.action = #selector(updateAction)
+        access.setAccessibilityLabel("Agent file access")
+        access.toolTip = "Manage files also permits reviewed moves and deletions."
+        verification.addItems(withTitles: ["Drift check", "+ make build", "+ make test", "+ make lint"])
+        verification.setAccessibilityLabel("Agent verification")
+        undoTask.target = self
+        undoTask.action = #selector(restoreTask)
+        repairs.state = .on
+        repairs.toolTip = "Allow up to two repairs after a failed check."
+        for button in [access,verification,repairs,undoTask] as [NSControl] { button.controlSize = .small }
+        options.orientation = .vertical
+        options.alignment = .leading
+        options.spacing = 5
+        for row in [NSStackView(views: [access, verification, NSView()]),NSStackView(views: [repairs,NSView(),undoTask])] {
+            options.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: options.widthAnchor).isActive = true
+        }
         let paths = NSStackView(views: [files, addCode, NSView(), copyReply, inspect])
         fileActions.addArrangedSubview(source)
         fileActions.addArrangedSubview(NSView())
@@ -368,7 +407,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
         selection.placeholderString = "Hunks or whole files, e.g. 1 3 F2"
         selection.setAccessibilityLabel("Hunks or file IDs to check")
-        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, paths, attached, choices, file, fileActions, inspector, status, composer, selection, controls])
+        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, scope, options, paths, attached, choices, file, fileActions, inspector, status, composer, selection, controls])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 5
@@ -445,7 +484,12 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         addCode.isHidden = mode.indexOfSelectedItem != 0 || handoff != nil
         addCode.isEnabled = exchange == nil
         for case let button as NSButton in attached.arrangedSubviews { button.isEnabled = exchange == nil }
-        primary.title = canSendDirectly ? "Send" : mode.indexOfSelectedItem == 1 ? "Plan" : "Review"
+        options.isHidden = !workspaceTask
+        scope.isHidden = !workspaceTask
+        for field in [access, verification, scope, repairs, undoTask] as [NSControl] { field.isEnabled = exchange == nil && !readOnlyChat }
+        verification.isEnabled = verification.isEnabled && access.indexOfSelectedItem != 0
+        repairs.isEnabled = verification.isEnabled
+        primary.title = workspaceTask ? "Start" : canSendDirectly ? "Send" : mode.indexOfSelectedItem == 1 ? "Plan" : "Review"
         previewButton.isHidden = !canSendDirectly || exchange != nil
         retry.isHidden = lastQuestion.isEmpty || !prompt.string.isEmpty || exchange != nil
         copyReply.isHidden = lastReply.isEmpty
@@ -464,11 +508,17 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         model.isEnabled = !running && model.numberOfItems > 1
         primary.isHidden = running
         cancel.isHidden = !running
+        cancel.isEnabled = true
         sendButton.isHidden = !running
         updateAction()
     }
 
     private func idle() {
+        writing.clear()
+        taskAction = nil
+        taskPaths = []
+        if let previousText { transcript.textStorage?.setAttributedString(previousText) }
+        previousText = nil
         exchange = nil
         direct = false
         if let pending { prompt.string = pending }
@@ -714,6 +764,73 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
     }
 
+    @objc private func restoreTask() { beginTask(undo: true) }
+
+    private func beginTask(undo: Bool) {
+        guard active(), exchange == nil, !readOnlyChat else { return }
+        let run = ChatExchange()
+        exchange = run
+        previousText = NSAttributedString(attributedString: transcript.attributedString())
+        var task: [String: Any] = [
+            "scope": scope.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+            "access": ["read","edit","manage"][access.indexOfSelectedItem],
+            "task": access.indexOfSelectedItem == 0 ? "" : ["","build","test","lint"][verification.indexOfSelectedItem],
+            "goal": prompt.string, "repair": repairs.state == .on, "rollback": undo,
+            "provider": destination.rawValue, "model": selectedModel ?? ""
+        ]
+        if destination == .local { task["port"] = String(localPort) }
+        busy(true)
+        status.stringValue = undo ? "Checking the latest checkpoint…" : "Finding project files…"
+        do {
+            try run.start(helper: helper, root: root, draft: ["workspace":task]) { [weak self, weak run] message in
+                guard let self, let run, self.exchange === run else { return }
+                guard self.active() else { self.clear(); return }
+                self.receive(message)
+            }
+        } catch {
+            idle()
+            status.stringValue = "Could not start Agent."
+        }
+    }
+
+    private func taskPage(_ action: String, _ text: String, _ message: [String: Any]) {
+        let title = message["title"] as? String ?? "Agent"
+        status.stringValue = title
+        if action == "done" {
+            let target = taskPaths.first { FileManager.default.fileExists(atPath: $0) }
+            let goal = prompt.string
+            idle()
+            if title != "Task undone" { showQuestion(goal, references: "Agent") }
+            append("Drift  ·  " + title + "\n", headingColor: Self.driftColor)
+            append(text + "\n")
+            if title == "Saved to disk" || title == "Task undone" {
+                didApply()
+                if let target { openResult(target) }
+            }
+            if title == "Saved to disk" || title == "Agent summary" { prompt.string = "" }
+            updateAction()
+            return
+        }
+        if action == "working" {
+            sendButton.isEnabled = false
+            transcript.string = text
+            transcript.scrollToBeginningOfDocument(nil)
+            return
+        }
+        payload = message["details"] as? String ?? ""
+        details.string = payload
+        details.scrollToBeginningOfDocument(nil)
+        details.enclosingScrollView?.isHidden = true
+        inspect.isHidden = payload.isEmpty
+        welcome.isHidden = true
+        taskAction = action
+        taskPaths = message["paths"] as? [String] ?? []
+        transcript.string = text
+        transcript.scrollRangeToVisible(NSRange(location: 0, length: 0))
+        sendButton.title = ["send":"Send", "check":"Check", "run":"Run", "apply":"Apply to Disk", "restore":"Restore"][action] ?? "Stop"
+        sendButton.isEnabled = true
+    }
+
     @objc func submit() { begin(directly: true) }
     @objc func preview() { begin(directly: false) }
 
@@ -728,6 +845,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             status.stringValue = model.isEnabled ? "Select a model to start chatting." : "Load models and choose one to start chatting."
             return
         }
+        if workspaceTask { beginTask(undo: false); return }
         if mode.titleOfSelectedItem == "Edit" || mode.titleOfSelectedItem == "Agent" {
             guard let session, let snapshot = try? ChatBuffers(session: session, root: root, paths: file.stringValue) else {
                 status.stringValue = "Open clean, distinct UTF-8 files and preview again."
@@ -742,7 +860,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         var draft: [String: Any] = [
             "provider": service,
             "mode": mode.titleOfSelectedItem?.lowercased() ?? "ask", "model": selectedModel ?? "", "path": file.stringValue,
-            "include_source": source.state == .on, "prompt": prompt.string
+            "include_source": source.state == .on, "prompt": prompt.string, "live": true
         ]
         if service == "local" { draft["port"] = String(localPort) }
         if mode.titleOfSelectedItem == "Plan" {
@@ -775,7 +893,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     func receive(_ value: [String: Any]) {
         welcome.isHidden = true
-        if let result = value["log"] as? [String: Any] {
+        if let frame = value["live"] as? [String: Any] {
+            if view.superview != nil { writing.render(frame, theme: codeTheme(), session: session) }
+        } else if let action = value["action"] as? String, let content = value["workspace"] as? String {
+            taskPage(action, content, value)
+        } else if let result = value["log"] as? [String: Any] {
             displayLog(result)
         } else if let review = value["review"] as? String {
             if mode.titleOfSelectedItem == "Agent" { append("\n" + review + "\n") }
@@ -981,6 +1103,23 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     @objc func send() {
         guard active(), sendButton.isEnabled else { clear(); return }
         sendButton.isEnabled = false
+        if let taskAction {
+            if ["apply", "restore"].contains(taskAction) {
+                struct Disk: Encodable { let paths: [String]; let disk = true }
+                guard let session, (try? session.run(.editSnapshot, Disk(paths: taskPaths), as: [String].self)) != nil else {
+                    stop(nil)
+                    status.stringValue = "Save or set aside pending edits before changing these files."
+                    return
+                }
+            }
+            self.taskAction = nil
+            sendButton.isEnabled = false
+            if ["apply", "restore"].contains(taskAction) { cancel.isEnabled = false }
+            details.enclosingScrollView?.isHidden = true
+            status.stringValue = "Working…"
+            exchange?.taskDecision(taskAction)
+            return
+        }
         if sendButton.title == "Check" {
             selection.isEnabled = false
             status.stringValue = "Checking selected edits against HEAD..."
@@ -1116,6 +1255,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc func clear() {
+        scope.stringValue = ""
+        access.selectItem(at: 1)
+        verification.selectItem(at: 0)
+        repairs.state = .on
         if !rules.view.isHidden { rules.close() }
         chatID = nil
         readOnlyChat = false
@@ -1162,7 +1305,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     @objc private func modeChanged() {
         logView.recall.state = .off
         showSetup(!heading.isHidden)
-        if mode.indexOfSelectedItem != 0 { showFiles(true) }
+        if mode.indexOfSelectedItem != 0 { showFiles(!workspaceTask) }
+        if workspaceTask { status.stringValue = "Describe a task. Agent finds files in the latest commit. Review before writing." }
         updateAction()
     }
 

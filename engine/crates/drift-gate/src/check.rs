@@ -712,6 +712,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
 pub(crate) struct Proposal<'a> {
     pub tree: &'a Path,
     pub edits: &'a [(&'a str, &'a str)],
+    pub removed: &'a [&'a str],
 }
 
 pub(crate) fn proposal(
@@ -987,6 +988,9 @@ fn run_inner(
             return Err("incomplete base analysis".to_owned().into());
         }
         prior = Some(as_base(&baseline));
+        for path in change.removed {
+            fs::remove_file(root.join(path)).map_err(|e| e.to_string())?;
+        }
         for (path, content) in change.edits {
             let target = root.join(path);
             if let Some(parent) = target.parent() {
@@ -1132,6 +1136,7 @@ fn run_inner(
             p.edits
                 .iter()
                 .map(|(path, _)| path.to_string())
+                .chain(p.removed.iter().map(|p| p.to_string()))
                 .collect::<Vec<_>>()
         })
         .or(changed);

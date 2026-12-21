@@ -18,6 +18,8 @@ pub enum Mode {
     Edit,
     /// Suggest actions for the host to authorize.
     Agent,
+    /// Scoped workspace task with a separate typed host protocol.
+    Workspace,
 }
 
 /// One explicit, previewable context selection.
