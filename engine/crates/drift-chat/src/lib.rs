@@ -112,6 +112,10 @@ pub enum Failure {
     EmptyReply,
     /// No complete response.
     Interrupted,
+    /// The provider has stopped sending data.
+    Idle,
+    /// A single request has used the full streaming budget.
+    TimeLimit,
     /// Request cancelled.
     Cancelled,
     /// Model unavailable.
@@ -156,6 +160,10 @@ impl Failure {
             }
             Self::LocalAuth => "Local requires a server that accepts requests without an API key.",
             Self::EmptyReply => "The model returned no text. Try again or choose another model.",
+            Self::Idle => {
+                "No response data arrived for two minutes. Check the model or server and try again."
+            }
+            Self::TimeLimit => "This request reached the 30-minute limit. Try a smaller task.",
             Self::Interrupted => {
                 "The connection ended before the reply finished. Try sending again."
             }

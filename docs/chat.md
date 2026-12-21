@@ -16,6 +16,11 @@ enforces team and personal access permissions before dispatch.
 The transport advertises models and support for streaming, usage and
 tool proposals. It emits text deltas, optional token counts and a
 terminal event. The host reports success only on normal completion.
+Drift waits up to two minutes for response data. Each streamed data event
+renews that timer, including reasoning deltas. A single request can run for
+up to 30 minutes. Stop cancels a pending reply. Incomplete replies cannot
+be applied as edits.
+
 Ask shows the question immediately and the Drift heading with the
 first nonblank text. If the provider returns no answer, stops or
 disconnects, the question returns to the composer. Partial replies
@@ -132,9 +137,9 @@ can use a remote service. Drift rejects explicit `:cloud` and `-cloud`
 model markers but cannot verify what a server does with an alias.
 
 Compatible servers must accept unauthenticated streaming Chat
-Completions and end the answer with a normal stop and `[DONE]` within
-110 seconds. Only answer text reaches the edit parser. Separate reasoning
-fields are ignored. Edit and Agent require a model that follows the
+Completions and end the answer with a normal stop and `[DONE]`. Only answer text reaches
+the edit parser. Separate reasoning fields are ignored.
+Edit and Agent require a model that follows the
 requested JSON format. Partial responses cannot produce applicable edits.
 
 ## GitHub Copilot

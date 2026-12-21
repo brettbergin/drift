@@ -42,7 +42,7 @@ try {
                 emit({ usage: { input: inputTokens, output: outputTokens } });
             }
         });
-        const final = await session.sendAndWait({ prompt: input.prompt }, 105000);
+        const final = await session.sendAndWait({ prompt: input.prompt }, 30 * 60 * 1000);
         if (!received && final?.data?.content) emit({ text: final.data.content });
         emit(final ? { done: true } : { failure: "interrupted" });
     }

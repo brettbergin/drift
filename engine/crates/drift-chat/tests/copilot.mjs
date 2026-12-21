@@ -24,7 +24,8 @@ try {
                 const events = {};
                 return {
                     on(name, callback) { events[name] = callback; },
-                    async sendAndWait() {
+                    async sendAndWait(request, timeout) {
+                        if (timeout !== 30 * 60 * 1000) throw new Error("unexpected stream deadline");
                         if (process.env.TEST === "expired") throw new Error("401 secret");
                         if (process.env.TEST === "rate") throw new Error("429 secret");
                         events["assistant.message_delta"]({data:{deltaContent:"response"}});
