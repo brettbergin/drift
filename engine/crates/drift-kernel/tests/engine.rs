@@ -859,6 +859,8 @@ fn reviewed_batch_is_undoable_refuses_aliases_and_preflights_every_buffer() {
     let one = run(&mut e, "doc.open", json!({"path":a}))["id"].clone();
     let two = run(&mut e, "doc.open", json!({"path":b}))["id"].clone();
     let paths = json!({"paths":[a,b]});
+    let disk = json!({"paths":[a,b,dir.file("closed.py",b"pass")],"disk":true});
+    assert!(e.run("edit.snapshot", disk.clone()).is_ok());
     let snapshot = run(&mut e, "edit.snapshot", paths.clone());
     let mut args = json!({"snapshot":snapshot,"edits":[
         {"path":a,"before":"pass\n","after":"x=2\n"},
@@ -869,6 +871,7 @@ fn reviewed_batch_is_undoable_refuses_aliases_and_preflights_every_buffer() {
     assert!(e.run("edit.reviewed", duplicate).is_err());
     assert_eq!(run(&mut e, "doc.info", clean.clone())["dirty"], false);
     run(&mut e, "edit.insert", json!({"doc":two,"text":"mine"}));
+    assert!(e.run("edit.snapshot", disk).is_err());
     assert!(e.run("edit.reviewed", args.clone()).is_err());
     assert_eq!(run(&mut e, "doc.info", clean.clone())["dirty"], false);
     assert_eq!(run(&mut e, "doc.info", json!({"doc":two}))["dirty"], true);

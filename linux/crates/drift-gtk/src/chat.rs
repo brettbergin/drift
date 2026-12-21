@@ -15,6 +15,7 @@ use std::{
 
 mod history;
 mod rules;
+mod workspace;
 
 #[derive(Clone, Copy)]
 enum Speaker {
@@ -23,6 +24,7 @@ enum Speaker {
 }
 
 struct Panel {
+    task: workspace::Task,
     rules: rules::Assistant,
     log: history::Browser,
     host: Window,
@@ -284,7 +286,13 @@ impl Panel {
         );
         self.primary.set_sensitive(!self.log.read_only.get());
         self.preview_button.set_sensitive(!self.log.read_only.get());
-        self.primary.set_label(if self.can_send_directly() {
+        self.task.controls.set_visible(self.workspace());
+        self.task
+            .controls
+            .set_sensitive(idle && !self.log.read_only.get());
+        self.primary.set_label(if self.workspace() {
+            "Start"
+        } else if self.can_send_directly() {
             "Send"
         } else if self.mode.selected() == 1 {
             "Plan"
@@ -543,11 +551,13 @@ impl Panel {
     }
 
     fn busy(&self, busy: bool) {
+        self.stop_button.set_sensitive(true);
         self.rules.toggle.set_sensitive(!busy);
         self.transcript.set_editable(false);
         self.selection.set_visible(false);
         self.selection.set_text("");
         if !busy {
+            self.end_task();
             self.snapshot.take();
         }
         self.send.set_label("Send");
@@ -591,6 +601,7 @@ impl Panel {
     }
 
     fn clear(&self) {
+        self.reset_task();
         self.rules.clear();
         self.log.current.set(None);
         self.log.read_only.set(false);
@@ -616,6 +627,9 @@ impl Panel {
             return;
         }
         self.send.set_sensitive(false);
+        if self.task_send() {
+            return;
+        }
         match self.send.label().as_deref() {
             Some("Check") | Some("Apply") => {
                 let applying = self.send.label().as_deref() == Some("Apply");
@@ -697,6 +711,14 @@ impl Panel {
     }
 
     fn receive(self: &Rc<Self>, value: &Value) -> bool {
+        if value["live"].is_object() {
+            self.project_lines(&value["live"]);
+            return true;
+        }
+        if value["workspace"].is_string() {
+            self.welcome.set_visible(false);
+            return self.task_page(value);
+        }
         if value["log"].is_object() {
             self.display_log(&value["log"]);
             return false;
@@ -1001,6 +1023,10 @@ impl Panel {
                 .set_label("Load models and choose one to start chatting.");
             return;
         }
+        if self.workspace() {
+            self.start_task(false);
+            return;
+        }
         let mode = if self.mode.selected() == 1 {
             self.handoff.take();
             "plan"
@@ -1029,7 +1055,7 @@ impl Panel {
         } else {
             "ask"
         };
-        let mut draft = json!({"provider":provider,"model":selected.as_deref().unwrap_or_default(),"mode":mode,"handoff":*self.handoff.borrow(),
+        let mut draft = json!({"live":true,"provider":provider,"model":selected.as_deref().unwrap_or_default(),"mode":mode,"handoff":*self.handoff.borrow(),
             "path":self.file.text().as_str(),"include_source":self.source.is_active(),"prompt":self.draft().as_str()});
         if provider == "local" {
             draft["port"] = json!(self.port.get().to_string());
@@ -1134,6 +1160,7 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
     }
     provider.set_tooltip_text(Some("Open Settings → AI to change provider or local port"));
     let panel = Rc::new(Panel {
+        task:workspace::Task::default(),
         rules:rules::Assistant::default(),
         log: history::Browser::new(),
         host: host.clone(),
@@ -1333,6 +1360,9 @@ pub(crate) fn show(host: &Window) {
     if let Some(view) = dock.split.end_child() {
         if view.get_visible() {
             host.grab_focus();
+            if let Some(panel) = dock.panel.borrow().as_ref() {
+                panel.dismiss_lines();
+            }
             view.set_visible(false);
             return;
         }
@@ -1444,6 +1474,7 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     panel.context.append(&panel.source);
     panel.context.set_visible(false);
     body.append(&panel.context);
+    panel.tasks(&body);
     panel.inspector.set_child(Some(&panel.details));
     body.append(&panel.inspector);
     panel.status.set_wrap(true);
@@ -1548,7 +1579,8 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
             p.log.recall.set_active(false);
             p.show_setup(p.settings.get_visible());
             if mode.selected() != 0 {
-                p.context.set_visible(true);
+                p.context.set_visible(!p.workspace());
+                if p.workspace(){p.status.set_label("Describe a task. Agent finds files in the latest commit. Review before writing.");}
             }
             p.actions();
         }
@@ -1763,6 +1795,32 @@ mod tests {
             false
         }
         assert!(has_rules(&view));
+        p.mode.set_selected(3);
+        assert!(p.receive(&json!({"live":{"path":"one.py","kind":"Editing","rows":[[1,"-","x=1"],[1,"+","x=2"]],"focus":1}})));
+        fn projected(widget: &gtk::Widget) -> bool {
+            if let Some(text) = widget.downcast_ref::<gtk::TextView>() {
+                let b = text.buffer();
+                let s = b.text(&b.start_iter(), &b.end_iter(), true);
+                if s.contains("x=1") && s.contains("x=2") {
+                    return true;
+                }
+            }
+            let mut child = widget.first_child();
+            while let Some(w) = child {
+                if projected(&w) {
+                    return true;
+                }
+                child = w.next_sibling();
+            }
+            false
+        }
+        assert!(projected(host.window.upcast_ref()));
+        assert!(!projected(view.upcast_ref()));
+        assert!(p.receive(&json!({"action":"check","title":"Review","workspace":"Change x"})));
+        assert_eq!(p.send.label().as_deref(), Some("Check"));
+        p.stop();
+        assert!(!projected(host.window.upcast_ref()));
+        p.mode.set_selected(0);
         p.question.buffer().set_text("draft stays");
         p.rules.toggle.emit_clicked();
         assert_eq!(p.rules.pages.visible_child_name().as_deref(), Some("rules"));

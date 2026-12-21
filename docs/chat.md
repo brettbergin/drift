@@ -352,6 +352,67 @@ Planning uses no provider, runs no proposed commands and cannot modify
 the files. A changed HEAD, path list or policy ID requires a new review.
 Working changes and unsaved buffers are outside this committed snapshot.
 
+## Watching an edit take shape
+
+In Edit and Agent the center editor follows the file and lines being
+worked on. A minus marks old lines, a plus marks incoming lines and
+the highlight follows the current line. These are provisional excerpts
+from the provider's response. A model that returns a single batch can
+show a whole change at once. Read the complete proposal before applying.
+Scroll to inspect a region. Hide returns to the underlying document
+without cancelling the task. Stop discards a pending proposal.
+
+## Agent in a workspace
+
+Choose Agent with no files attached, describe the task and choose
+**Start**. For example, limit the scope to `src` and ask Drift to
+extract a helper into a new file. The optional scope is a relative
+file or directory. It limits discovery and file operations. The project
+rule summary, verification and diagnostic references can span the project.
+
+* **Read only** lets the model request files and explain a plan.
+* **Create and edit** also permits proposals for new files, new folders
+  and exact replacements in existing files.
+* **Manage files** also permits moves, renames and deletions.
+
+Review the file list, rule sharing and any requested contents before
+each **Send**. **Details** shows the full request. Drift uses regular
+UTF-8 files from the latest commit. It skips hidden paths, links,
+ignored files and common credential names. Other files or command
+output can still contain sensitive data. Team and personal restrictions
+apply even when the task allows more.
+
+Drift checks the proposed files together against the commit before
+offering **Apply to Disk**. Check may require confirmation under your
+policy. Existing targets must match what Drift read. Save or set aside
+local edits first. The changes stay unstaged. Check your full working
+tree separately, including unrelated local changes.
+
+Optionally choose a root Makefile target from build, test or lint.
+**Run** executes the selected target from a temporary copy of the
+commit with the proposed files. This runs project code with your
+user permissions, including access to your computer and network.
+Only run trusted projects and review changes to scripts and Makefiles.
+The copy excludes links and submodules. Recipes have a clean environment
+and a two-minute limit. Drift retains up to 8 KiB each of stdout and
+stderr for review. **Repair failures** allows up to two revised proposals.
+Inspect any output and previous proposal before sharing them with the
+model. Drift checks each replacement again.
+
+**Undo Task** shows the last workspace change for this checkout.
+Confirm **Restore** to reverse it. Drift refuses if the commit or
+affected files changed. The next successful workspace write replaces
+the checkpoint, kept locally under `~/.config/drift/task-undo` or the
+corresponding XDG config folder. It contains the original and proposed
+file contents. Undo covers the approved file operations only. It cannot
+reverse side effects of a Makefile recipe.
+
+A task allows six provider requests, up to eight source files of
+64 KiB each, a 256 KiB request and eight operations, one per path.
+Discovery lists up to 1,000 names within 32 KiB. Narrow the scope for
+large repositories. The checker accepts a snapshot up to 50,000 entries
+and 128 MiB. Use ordinary editor tools for nested policy roots.
+
 ## Editing buffers
 
 Open the files in the editor first. Choose Edit, select up to eight
@@ -377,9 +438,9 @@ tab to revert. Disk writes remain ordinary manual saves. Check your
 whole working diff and run the staged check before committing. Other
 working changes were outside the simulated gate run.
 
-## Delegating an Agent task
+## Agent with explicit file attachments
 
-Agent adds a local plan and one possible repair to the Edit workflow.
+With attached files or a Plan handoff, Agent adds a local plan and one possible repair to the Edit workflow.
 Start with Plan and switch from Ask to Agent after approval, or use
 Agent directly and inspect the generated plan in the first preview.
 Include committed source is required. Send authorizes that single
@@ -404,10 +465,10 @@ with the chat pane open or hidden, even without a provider.
 
 | Service | Login | Shells | Ask | Plan | Edit | Agent |
 |---|---|---|---|---|---|---|
-| GitHub Copilot | Signed-in CLI and optional SDK | AppKit and GTK | Text | Local | Exact replacements | One repair |
-| Anthropic | Personal API key in OS store | AppKit and GTK | Text | Local | Exact replacements | One repair |
-| OpenAI | Personal API key in OS store | AppKit and GTK | Text | Local | Exact replacements | One repair |
-| Local | None, loopback server | AppKit and GTK | Text | Local | Exact replacements | One repair |
+| GitHub Copilot | Signed-in CLI and optional SDK | AppKit and GTK | Text | Local | Exact replacements | Workspace or attached files |
+| Anthropic | Personal API key in OS store | AppKit and GTK | Text | Local | Exact replacements | Workspace or attached files |
+| OpenAI | Personal API key in OS store | AppKit and GTK | Text | Local | Exact replacements | Workspace or attached files |
+| Local | None, loopback server | AppKit and GTK | Text | Local | Exact replacements | Workspace or attached files |
 
 The table describes the implemented paths. Live account availability
 and model output quality vary by provider and model. No service has

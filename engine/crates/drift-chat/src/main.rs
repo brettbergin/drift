@@ -24,8 +24,10 @@ use std::{
 };
 
 mod edit;
+mod live;
 mod plan;
 mod rules;
+mod workspace;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +54,8 @@ struct Selection {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Draft {
+    #[serde(default)]
+    live: bool,
     #[serde(default)]
     selections: Vec<Selection>,
     #[serde(default)]
@@ -108,6 +112,7 @@ struct Catalog {
 #[serde(untagged)]
 enum Input {
     Models(Catalog),
+    Workspace { workspace: workspace::Query },
     Rules { rules: rules::Query },
     Log { log: Value },
     Suggest(Suggest),
@@ -293,6 +298,7 @@ fn session() -> Result<(), &'static str> {
         .commit_of("HEAD")
         .map_err(|_| "Make a first commit before starting.")?;
     let input = match input {
+        Input::Workspace { workspace } => return workspace::run(&repo, &revision, workspace),
         Input::Rules { rules } => return rules::run(&repo, &revision, rules),
         Input::Models(request) => return catalog(root, &revision, request),
         Input::Suggest(query) => {
@@ -578,6 +584,7 @@ fn session() -> Result<(), &'static str> {
                 .map_err(|_| LOG_ERROR)?;
         }
         let mut response = String::new();
+        let mut live = live::Stream::default();
         permissions::execute(root, &profile, &operation, permission.confirm(), || {
             drift_chat::run(
                 provider.as_mut(),
@@ -589,6 +596,9 @@ fn session() -> Result<(), &'static str> {
                         && let drift_chat::Event::Text(delta) = &event
                     {
                         response.push_str(delta);
+                        if editing && input.live {
+                            live.update(&response, &originals, false);
+                        }
                     }
                     if !editing && !(input.save_chat && event == drift_chat::Event::Done) {
                         emit(&json!({"event":event}));
@@ -598,6 +608,9 @@ fn session() -> Result<(), &'static str> {
         })
         .map_err(|_| ACCESS)?
         .map_err(|e| e.provider_message(&request.provider))?;
+        if editing && input.live {
+            live.update(&response, &originals, true);
+        }
         if input.save_chat {
             saved["assistant"] = Value::String(response);
             match log.as_mut().ok_or(LOG_ERROR)?.append(input.chat_id, &saved) {

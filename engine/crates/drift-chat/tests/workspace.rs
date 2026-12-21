@@ -1,0 +1,341 @@
+//! The actual helper, a disposable checkout and a loopback provider.
+//! Never use a real model or the developer's workspace in these tests.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+    path::PathBuf,
+    process::{Child, ChildStdout, Command, Stdio},
+    time::Duration,
+};
+
+struct Demo {
+    _tmp: drift_gate::seal::Private,
+    home: PathBuf,
+    root: PathBuf,
+    listener: TcpListener,
+}
+struct Session {
+    process: Child,
+    out: BufReader<ChildStdout>,
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.process.stdin.take();
+        let _ = self.process.wait();
+    }
+}
+impl Session {
+    fn send(&mut self, s: &str) {
+        writeln!(self.process.stdin.as_mut().unwrap(), "{s}").unwrap();
+    }
+    fn next(&mut self) -> Value {
+        loop {
+            let mut s = String::new();
+            self.out.read_line(&mut s).unwrap();
+            let v: Value = serde_json::from_str(&s).unwrap();
+            if v["live"].is_null() && v["action"] != "working" {
+                return v;
+            }
+        }
+    }
+    fn expect(&mut self, a: &str) -> String {
+        let v = self.next();
+        assert_eq!(v["action"], a, "{v}");
+        v["workspace"].as_str().unwrap().to_owned()
+    }
+}
+impl Demo {
+    fn new() -> Self {
+        let tmp = drift_gate::seal::Private::new().unwrap();
+        let home = tmp
+            .file("marker", b"")
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_owned();
+        let root = home.join("repo");
+        fs::create_dir(&root).unwrap();
+        let d = Self {
+            _tmp: tmp,
+            home,
+            root,
+            listener: TcpListener::bind(("127.0.0.1", 0)).unwrap(),
+        };
+        d.git(&["init", "-q"]);
+        for (name, text) in [
+            ("a.py", "count = 1\n"),
+            ("old.py", "old\n"),
+            ("obsolete.py", "obsolete\n"),
+            (
+                "Makefile",
+                "test:\n\t@grep -q correct added/test.py || (echo missing_value; exit 1)\n",
+            ),
+            (".gitignore", "generated.py\n"),
+            ("generated.py", "NO_SHARE"),
+            (".env", "NO_SHARE"),
+            ("aws.pem", "NO_SHARE"),
+            ("credentials.json", "NO_SHARE"),
+            ("untracked.txt", "NO_SHARE"),
+        ] {
+            d.write(name, text);
+        }
+        d.git(&[
+            "add",
+            "-f",
+            ".gitignore",
+            "generated.py",
+            "a.py",
+            "old.py",
+            "obsolete.py",
+            "Makefile",
+            ".env",
+            "aws.pem",
+            "credentials.json",
+        ]);
+        d.commit();
+        d
+    }
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.root.join(name), text).unwrap();
+    }
+    fn cmd(&self, program: &str) -> Command {
+        let mut c = Command::new(program);
+        let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        c.current_dir(&self.root)
+            .env_clear()
+            .env("HOME", &self.home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("TMPDIR", std::env::temp_dir())
+            .env("DRIFT_PACKS", checkout.join("packs"))
+            .env("DRIFT_GRAMMARS", checkout.join("build/grammars"));
+        c
+    }
+    fn git(&self, args: &[&str]) {
+        assert!(self.cmd("git").args(args).status().unwrap().success());
+    }
+    fn commit(&self) {
+        self.git(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "test",
+        ]);
+    }
+    fn start(&self, overrides: Value) -> Session {
+        let mut q = json!({"goal":"Fix counter","scope":"","access":"manage","task":"","repair":true,"rollback":false,"provider":"local","model":"fixture","port":self.listener.local_addr().unwrap().port().to_string()});
+        for (k, v) in overrides.as_object().unwrap() {
+            q[k] = v.clone();
+        }
+        let mut p = self
+            .cmd(env!("CARGO_BIN_EXE_drift-chat"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = BufReader::new(p.stdout.take().unwrap());
+        let mut s = Session { process: p, out };
+        s.send(&json!({"workspace":q}).to_string());
+        s
+    }
+    fn model(&self, s: &mut Session, data: &Value) {
+        s.send("send");
+        self.listener.set_nonblocking(true).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        let mut client = loop {
+            if let Ok((conn, _)) = self.listener.accept() {
+                break conn;
+            }
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        client.set_nonblocking(false).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut r = BufReader::new(&client);
+        let mut head = String::new();
+        while !head.ends_with("\r\n\r\n") {
+            assert!(r.read_line(&mut head).unwrap() > 0);
+        }
+        let n = head
+            .to_lowercase()
+            .lines()
+            .find_map(|l| l.strip_prefix("content-length: "))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mut body = vec![0; n];
+        r.read_exact(&mut body).unwrap();
+        assert!(!String::from_utf8(body).unwrap().contains("NO_SHARE"));
+        let delta =
+            json!({"choices":[{"delta":{"content":data.to_string()},"finish_reason":"stop"}]});
+        write!(client,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {delta}\n\ndata: [DONE]\n\n").unwrap();
+    }
+}
+fn edit(value: &str) -> Value {
+    json!({"plan":"Change files","changes":[
+{"op":"edit","path":"a.py","old":"count = 1","new":"count = 2"},
+{"op":"move","path":"old.py","to":"added/moved.py"},
+{"op":"delete","path":"obsolete.py"},
+{"op":"create","path":"added/test.py","text":value}]})
+}
+fn read() -> Value {
+    json!({"plan":"Inspect callers","read":["a.py","old.py","obsolete.py"]})
+}
+#[test]
+fn discover_check_repair_apply_and_restore() {
+    let d = Demo::new();
+    let config = d.home.join(".config/drift");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("agent.toml"), "check='ask'").unwrap();
+    let mut s = d.start(json!({"task":"test"}));
+    let list = s.expect("send");
+    assert!(
+        list.contains("a.py")
+            && !list.contains(".env")
+            && !list.contains("generated.py")
+            && !list.contains("aws.pem")
+            && !list.contains("credentials.json")
+            && !list.contains("untracked.txt")
+            && !list.contains("count = 1")
+    );
+    d.model(&mut s, &read());
+    assert!(s.expect("send").contains("count = 1"));
+    for val in ["wrong", "correct"] {
+        d.model(&mut s, &edit(val));
+        assert!(s.expect("check").contains("added/moved.py"));
+        s.send("check");
+        assert!(s.expect("run").contains("make test"));
+        s.send("run");
+        if val == "wrong" {
+            assert!(s.expect("send").contains("missing_value"));
+        }
+    }
+    let preview = s.expect("apply");
+    assert!(preview.contains("obsolete.py") && preview.contains("correct"));
+    assert!(!d.root.join("added").exists());
+    s.send("apply");
+    s.expect("done");
+    let get = |name: &str| fs::read_to_string(d.root.join(name)).unwrap();
+    assert_eq!(get("a.py"), "count = 2\n");
+    assert_eq!(get("added/moved.py"), "old\n");
+    assert_eq!(get("added/test.py"), "correct");
+    assert!(!d.root.join("obsolete.py").exists());
+    let mut undo = d.start(json!({"rollback":true}));
+    undo.expect("restore");
+    d.write("a.py", "mine");
+    undo.send("restore");
+    assert!(undo.next()["error"].is_string());
+    assert_eq!(get("a.py"), "mine");
+    d.write("a.py", "count = 2\n");
+    let mut undo = d.start(json!({"rollback":true}));
+    undo.expect("restore");
+    undo.send("restore");
+    undo.expect("done");
+    assert_eq!(get("a.py"), "count = 1\n");
+    assert_eq!(get("obsolete.py"), "obsolete\n");
+    assert_eq!(get("old.py"), "old\n");
+    assert!(!d.root.join("added").exists());
+    assert_eq!(get("untracked.txt"), "NO_SHARE");
+}
+#[test]
+fn refuse_unsafe_or_unapproved_work() {
+    let d = Demo::new();
+    for changes in [
+        json!([{"op":"delete","path":"a.py"}]),
+        json!([{"op":"create","path":"../escape","text":"x"}]),
+        json!([{"op":"create","path":".git/config","text":"x"}]),
+        json!([{"op":"create","path":".drift/flow.toml","text":"x"}]),
+        json!([{"op":"create","path":"untracked.txt","text":"x"}]),
+        json!([{"op":"run","path":"make"}]),
+    ] {
+        let mut s = d.start(json!({"access":"edit","repair":false}));
+        s.expect("send");
+        d.model(&mut s, &json!({"plan":"bad","changes":changes}));
+        assert!(s.next()["error"].is_string());
+    }
+    assert!(d.start(json!({"task":"make custom"})).next()["error"].is_string());
+    let mut s = d.start(json!({"access":"read"}));
+    s.expect("send");
+    d.model(&mut s, &json!({"plan":"bad","read":["credentials.json"]}));
+    assert!(s.next()["error"].is_string());
+    let mut s = d.start(json!({}));
+    s.expect("send");
+    s.send("stop");
+    assert!(s.next()["error"].is_string());
+    let mut s = d.start(json!({}));
+    s.expect("send");
+    d.model(&mut s, &read());
+    s.expect("send");
+    d.model(&mut s, &edit("correct"));
+    s.expect("apply");
+    d.write("old.py", "mine");
+    s.send("apply");
+    assert!(s.next()["error"].is_string());
+    assert!(!d.root.join("added").exists());
+}
+
+#[test]
+fn rules_privacy_and_scope_hold_before_any_write() {
+    let d = Demo::new();
+    fs::create_dir(d.root.join(".drift")).unwrap();
+    d.write(
+        ".drift/flow.toml",
+        "[[require]]\nname='log'\ncapability='logging'\nonly_in=['lib.py']\n",
+    );
+    d.write("lib.py", "def log(data):\n    print(data)\n");
+    d.write(".gitignore", "generated/\n");
+    d.git(&["add", ".drift/flow.toml", "lib.py", ".gitignore"]);
+    d.commit();
+    let create = |path: &str| json!({"plan":"Write","changes":[{"op":"create","path":path,"text":"print(1)\n"}]});
+    let mut s = d.start(json!({"repair":false}));
+    s.expect("send");
+    d.model(&mut s, &create("bad.py"));
+    let result = s.expect("done");
+    assert!(
+        result.contains("failed") && result.contains("bad.py") && result.contains("lib.py"),
+        "{result}"
+    );
+    assert!(!d.root.join("bad.py").exists());
+    std::os::unix::fs::symlink(&d.home, d.root.join("link")).unwrap();
+    for (scope, path) in [
+        ("a.py", "b.py"),
+        ("", "link/out.py"),
+        ("", "generated/new.py"),
+    ] {
+        let mut s = d.start(json!({"scope":scope}));
+        let list = s.expect("send");
+        if !scope.is_empty() {
+            assert!(!list.contains("old.py"));
+        }
+        d.model(&mut s, &create(path));
+        assert!(s.next()["error"].is_string());
+        assert!(!d.root.join(path).exists());
+    }
+    let config = d.home.join(".config/drift");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("agent.toml"), "external='deny'").unwrap();
+    assert!(d.start(json!({})).next()["error"].is_string());
+}
+
+#[test]
+fn interrupted_install_unwinds_only_task_files() {
+    let d = Demo::new();
+    fs::create_dir(d.root.join("zz")).unwrap();
+    let mut s = d.start(json!({}));
+    s.expect("send");
+    d.model(&mut s,&json!({"plan":"Write","changes":[{"op":"create","path":"a/new.py","text":"a=1\n"},{"op":"create","path":"zz/new.py","text":"b=2\n"}]}));
+    s.expect("apply");
+    let own = format!("zz/.drift-write-{}", s.process.id());
+    d.write(&own, "mine");
+    s.send("apply");
+    assert!(s.next()["error"].is_string());
+    assert!(!d.root.join("a").exists());
+    assert_eq!(fs::read_to_string(d.root.join(own)).unwrap(), "mine");
+}

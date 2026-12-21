@@ -113,6 +113,7 @@ pub(crate) fn assess(repo: &Repo, event: &Event) -> Answer<Value> {
         check::Proposal {
             tree,
             edits: &[(&event.path, &proposed)],
+            removed: &[],
         },
     )
     .map_err(|_| MISSING)?;
