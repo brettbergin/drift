@@ -11,6 +11,46 @@ use std::{
     time::{Duration, Instant},
 };
 
+// A streaming model can take minutes to write a single response. Keep
+// the stall timer separate from the budget for the entire request.
+struct Deadlines {
+    idle: Instant,
+    end: Instant,
+}
+
+impl Deadlines {
+    const QUIET: Duration = Duration::from_secs(120);
+
+    fn new(now: Instant) -> Self {
+        Self {
+            idle: now + Self::QUIET,
+            end: now + Duration::from_secs(30 * 60),
+        }
+    }
+
+    fn progress(&mut self, line: &str, now: Instant) {
+        // SSE payloads (including reasoning deltas) or Copilot JSON events.
+        // Headers, blank lines and SSE keep-alive comments are not progress.
+        if line.starts_with('{')
+            || line
+                .strip_prefix("data:")
+                .is_some_and(|data| !data.trim().is_empty())
+        {
+            self.idle = now + Self::QUIET;
+        }
+    }
+
+    fn check(&self, now: Instant) -> Result<(), Failure> {
+        if now >= self.end {
+            Err(Failure::TimeLimit)
+        } else if now >= self.idle {
+            Err(Failure::Idle)
+        } else {
+            Ok(())
+        }
+    }
+}
+
 pub(crate) fn lines(
     start: impl FnOnce() -> std::io::Result<Child>,
     input: Vec<u8>,
@@ -38,16 +78,14 @@ pub(crate) fn lines(
             }
         }
     });
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut deadlines = Deadlines::new(Instant::now());
     let result = (|| {
         let mut total = 0;
         loop {
             if cancel.load(Ordering::Acquire) {
                 return Err(Failure::Cancelled);
             }
-            if Instant::now() >= deadline {
-                return Err(Failure::Interrupted);
-            }
+            deadlines.check(Instant::now())?;
             match rx.recv_timeout(Duration::from_millis(25)) {
                 Ok(bytes) => {
                     total += bytes.len();
@@ -55,7 +93,9 @@ pub(crate) fn lines(
                         return Err(Failure::Invalid);
                     }
                     let line = std::str::from_utf8(&bytes).map_err(|_| Failure::Interrupted)?;
-                    receive(line.trim_end_matches(['\r', '\n']))?;
+                    let line = line.trim_end_matches(['\r', '\n']);
+                    receive(line)?;
+                    deadlines.progress(line, Instant::now());
                 }
                 Err(RecvTimeoutError::Timeout) => (),
                 Err(RecvTimeoutError::Disconnected) => {
@@ -88,6 +128,31 @@ pub(crate) fn lines(
 mod tests {
     use super::*;
     use std::process::{Command, Stdio};
+    #[test]
+    fn streaming_progress_extends_only_the_idle_deadline() {
+        let start = Instant::now();
+        let at = |sec| start + Duration::from_secs(sec);
+        let mut clock = Deadlines::new(start);
+        clock.progress(r#"data: {"choices":[]}"#, at(105));
+        assert_eq!(clock.check(at(125)), Ok(()));
+        for line in [
+            "",
+            ": keep-alive",
+            "data:  ",
+            "event: ping",
+            "HTTP/1.1 200 OK",
+        ] {
+            clock.progress(line, at(200));
+        }
+        assert_eq!(clock.check(at(225)), Err(Failure::Idle));
+        let mut clock = Deadlines::new(start);
+        for t in (0..1800).step_by(90) {
+            assert_eq!(clock.check(at(t)), Ok(()));
+            clock.progress(r#"{"text":"next"}"#, at(t));
+        }
+        assert_eq!(clock.check(at(1800)), Err(Failure::TimeLimit));
+    }
+
     #[test]
     fn child_is_stopped_and_no_completion_is_invented() {
         let cancel = AtomicBool::new(false);

@@ -832,8 +832,6 @@ fn service_command(service: EditorService<'_>) -> io::Result<Command> {
                     .arg(format!("http://127.0.0.1:{port}/v1/models"));
             } else {
                 cmd.args([
-                    "--max-time",
-                    "110",
                     "--header",
                     "Content-Type: application/json",
                     "--header",
@@ -854,8 +852,6 @@ fn service_command(service: EditorService<'_>) -> io::Result<Command> {
                 "--include",
                 "--proto",
                 "=https",
-                "--max-time",
-                "110",
                 "--connect-timeout",
                 "15",
                 "--config",
@@ -980,6 +976,18 @@ pub fn verify_target(
 #[cfg(test)]
 mod service_policy {
     use super::*;
+
+    #[test]
+    fn active_chat_is_timed_by_the_stream_reader() {
+        let port = std::num::NonZeroU16::new(1234).unwrap();
+        for service in [EditorService::LocalChat(port), EditorService::Stream] {
+            let curl = service_command(service).unwrap();
+            assert!(curl.get_args().any(|arg| arg == "--connect-timeout"));
+            assert!(!curl.get_args().any(|arg| arg == "--max-time"));
+        }
+        let catalog = service_command(EditorService::LocalModels(port)).unwrap();
+        assert!(catalog.get_args().any(|arg| arg == "--max-time"));
+    }
 
     #[test]
     fn local_services_use_fixed_programs_and_private_pipes() {

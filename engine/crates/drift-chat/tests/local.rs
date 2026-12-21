@@ -462,3 +462,38 @@ fn reasoning_alone_is_not_a_reply() {
     );
     assert!(!result.to_string().contains("hidden"));
 }
+
+#[test]
+#[ignore = "real-time loopback regression across the previous 110s and 120s deadlines"]
+fn active_reply_survives_both_former_deadlines() {
+    let (mut session, mut socket) = start();
+    write!(socket, "{HEAD}{FIRST}").unwrap();
+    assert_eq!(session.read()["event"]["text"], "hello");
+    for _ in 0..5 {
+        thread::sleep(Duration::from_secs(25));
+        write!(socket, "{FIRST}").unwrap();
+        assert_eq!(session.read()["event"]["text"], "hello");
+    }
+    socket
+        .write_all(
+            b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+        )
+        .unwrap();
+    drop(socket);
+    assert_eq!(session.read(), json!({"event":"done"}));
+    assert!(session.child.wait().unwrap().success());
+}
+
+#[test]
+#[ignore = "real-time loopback inactivity timeout"]
+fn stalled_reply_is_not_completed_by_keepalives() {
+    let (mut session, mut socket) = start();
+    write!(socket, "{HEAD}{FIRST}").unwrap();
+    assert_eq!(session.read()["event"]["text"], "hello");
+    let begin = Instant::now();
+    thread::sleep(Duration::from_secs(70));
+    write!(socket, ": still open\n\n").unwrap();
+    let result = session.read();
+    assert_eq!(result["error"], drift_chat::Failure::Idle.message());
+    assert!(begin.elapsed() < Duration::from_secs(150));
+}
