@@ -152,7 +152,8 @@ struct AssertionsConsoleTests {
         census.done = true
         census.phase = "done"
         #expect(!census.working)
-        #expect(census.said.hasPrefix("No family"))
+        #expect(census.said.contains("15031 files"))
+        #expect(census.said.contains("project mark in Rules"))
         let off = Assertions.Census(done: true, cancelled: true, phase: "cancelled")
         #expect(!off.working)
         #expect(off.said == "The scan was stopped.")
