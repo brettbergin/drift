@@ -217,3 +217,20 @@ struct GitFoldersWindowTests {
         #expect(controller.changesPanel.summaryLabel.stringValue == "main, 1 changed")
     }
 }
+
+extension GitFoldersWindowTests {
+    @Test func workspaceIntegrityClosesDiffOnOwnerChange() throws {
+        let (controller, a, b, _) = try window { a,b,_ in
+            try a.write("a.txt","A changed\n")
+            try b.write("a.txt","B changed\n")
+        }
+        try open(a.root + "/a.txt", in: controller)
+        controller.showChanges(of: "a.txt")
+        try settle(controller)
+        #expect(controller.gitViews.diffPath == "a.txt")
+        try open(b.root + "/a.txt", in: controller)
+        #expect(controller.gitViews.diffPath == nil)
+        try settle(controller)
+        #expect(controller.gitViews.diffView == nil)
+    }
+}

@@ -200,7 +200,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// folder in front follows it.
     var frontRoot: String? {
         didSet {
-            if oldValue != frontRoot { discardChat() }
+            if oldValue != frontRoot {
+                discardChat()
+                gitViews.closeAll()
+            }
         }
     }
     let chatDock = NSView()

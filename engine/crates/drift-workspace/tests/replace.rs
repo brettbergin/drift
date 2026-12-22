@@ -785,3 +785,20 @@ fn alias_preview_uses_the_open_text_and_detects_same_bytes_at_another_target() {
     );
     assert_eq!(read(&tree, "other"), "old");
 }
+
+#[cfg(unix)]
+#[test]
+fn workspace_integrity_external_alias_is_skipped() {
+    let outside = Tree::new(&[("source", "old")]);
+    let tree = Tree::new(&[("inside", "old")]);
+    std::os::unix::fs::symlink(outside.path().join("source"), tree.path().join("alias")).unwrap();
+    let ws = tree.open();
+    ws.wait_indexed();
+    let done = ws
+        .replace(replacing("old", "new"), None, &HashSet::new())
+        .unwrap();
+    assert_eq!(read(&outside, "source"), "old");
+    assert_eq!(done.skipped, ["alias"]);
+    assert_eq!(done.files, ["inside"]);
+    assert_eq!(ws.restore(&done.undo, &HashSet::new()).files, ["inside"]);
+}

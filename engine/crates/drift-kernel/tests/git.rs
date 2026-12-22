@@ -1752,3 +1752,26 @@ fn a_tag_is_checked_out_with_no_branch_only_when_that_is_asked_for() {
     assert_eq!(refused.unwrap_err()["code"], "git_failed");
     assert_eq!(fixture.head(), tagged);
 }
+
+#[test]
+fn workspace_integrity_stale_review_cannot_discard_or_stage() {
+    let fixture = Fixture::new();
+    changed_in_two_places(&fixture);
+    let (mut engine, workspace) = fixture.engine();
+    let diff = ask(
+        &mut engine,
+        "git.diff",
+        json!({"workspace":workspace,"path":"f.txt","staged":false}),
+    );
+    let review = diff["review"].as_str().expect("diff has review identity");
+    fixture.write("f.txt", "unreviewed\n");
+    for command in ["git.stage_hunk", "git.discard_hunk"] {
+        let (result, _) = asked(
+            &mut engine,
+            command,
+            json!({"workspace":workspace,"path":"f.txt","hunk":0,"confirmed":true,"review":review}),
+        );
+        assert!(result.is_err());
+    }
+    assert_eq!(fixture.read("f.txt"), "unreviewed\n");
+}
