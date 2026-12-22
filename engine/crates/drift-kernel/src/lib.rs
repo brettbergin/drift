@@ -25,6 +25,7 @@ mod config_store;
 mod describe;
 mod document;
 mod estimate;
+mod file_reference;
 mod flow;
 mod flow_accept;
 mod flow_capabilities;
@@ -47,6 +48,7 @@ mod symbols;
 mod syntax;
 mod viewport;
 mod workspace;
+pub use file_reference::{RepositoryPath, WorkspacePaths};
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};

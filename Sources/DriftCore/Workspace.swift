@@ -167,16 +167,42 @@ public final class Workspace {
         try session.run(.workspaceWait, Named(workspace: id))
     }
 
+    public struct FileReference: Equatable, Sendable {
+        public let owner: UInt64
+        public let relative: String
+        public let absolute: String
+    }
+
+    private static func validFileName(_ name: String) -> Bool {
+        !name.isEmpty && !name.utf8.contains(0) &&
+            name.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+
+    public func file(relative: String) -> FileReference? {
+        guard Self.validFileName(relative) else { return nil }
+        return FileReference(owner: id, relative: relative, absolute: path(of: relative))
+    }
+
+    public func file(absolute: String) -> FileReference? {
+        relativePath(of: absolute).flatMap { file(relative: $0) }
+    }
+
     /// The whole path of `relative`, a path from the root.
     public func path(of relative: String) -> String {
-        relative.isEmpty ? root : root + "/" + relative
+        relative.isEmpty ? root : root + (root.hasSuffix("/") ? "" : "/") + relative
     }
 
     /// `absolute` as a path from the root, or nil if it is not under it.
     public func relativePath(of absolute: String) -> String? {
+        Self.relativePath(of: absolute, under: root)
+    }
+
+    public static func relativePath(of absolute: String, under root: String) -> String? {
+        guard root.hasPrefix("/") else { return nil }
         if absolute == root { return "" }
         let prefix = root.hasSuffix("/") ? root : root + "/"
         guard absolute.hasPrefix(prefix) else { return nil }
-        return String(absolute.dropFirst(prefix.count))
+        let name = String(absolute.dropFirst(prefix.count))
+        return Self.validFileName(name) ? name : nil
     }
 }

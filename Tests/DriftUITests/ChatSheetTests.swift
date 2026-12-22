@@ -897,3 +897,31 @@ private extension NSView {
         return subviews.contains { $0.containsButton(title) }
     }
 }
+
+@MainActor
+struct WorkspaceIntegrityTests {
+    @Test func workspaceIntegrityApplyAndRestore() throws {
+        let repo = try RepoFolder()
+        let window = try repo.window()
+        window.showChat(nil)
+        let pane = try #require(window.chat)
+        let file = repo.path("src/animated-edit-demo.txt")
+        for (action,title) in [("apply","Saved to disk"),("restore","Task undone")] {
+            pane.receive(["workspace":"Review","action":action,"paths":[file]])
+            try repo.write("src/animated-edit-demo.txt",title)
+            pane.receive(["workspace":"Done","action":"done","title":title])
+            #expect(try window.editorDocument.info().path == file)
+            #expect(try window.editorDocument.info().disk != "changed")
+        }
+    }
+}
+
+extension WorkspaceIntegrityTests {
+    @Test func workspaceIntegrityRejectsNonRelativeNames() throws {
+        let repo = try RepoFolder()
+        let window = try repo.window()
+        let workspace = try #require(window.workspace)
+        #expect(workspace.relativePath(of: repo.path("../outside")) == nil)
+        #expect(workspace.relativePath(of: repo.path("/absolute")) == nil)
+    }
+}

@@ -33,7 +33,7 @@ impl Panel {
         t.controls.set_orientation(gtk::Orientation::Vertical);
         t.controls.set_spacing(4);
         t.scope
-            .set_placeholder_text(Some("Limit to folder or file (optional)"));
+            .set_placeholder_text(Some("Open folder by default. / for entire checkout"));
         t.access.set_model(Some(&gtk::StringList::new(&[
             "Read only",
             "Create and edit",
@@ -195,6 +195,9 @@ impl Panel {
                 .filter_map(Value::as_str)
                 .map(std::path::PathBuf::from)
                 .find(|p| p.is_file());
+            if matches!(title, "Saved to disk" | "Task undone") {
+                self.host.reload_changed_files();
+            }
             self.end_task();
             if title != "Task undone" {
                 self.heading(Speaker::You, "Agent\n");

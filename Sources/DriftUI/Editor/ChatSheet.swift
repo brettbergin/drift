@@ -26,7 +26,21 @@ extension EditorWindowController {
             discardChat()
             let pane = ChatSheet(root: root, file: "", destination: chatProvider, port: localPort)
             pane.writing.grid = grid
-            pane.openResult = { [weak self] path in self?.openFile(path) }
+            pane.openResult = { [weak self] paths, title in
+                guard let self, let owner = self.workspace, owner.root == root else { return }
+                self.reloadFilesChangedOnDisk(only: Set(paths))
+                guard let target = paths.first(where: { FileManager.default.fileExists(atPath: $0) }) else { return }
+                // Undo and an explicit whole-checkout task can include siblings.
+                guard owner.file(absolute: target) != nil || self.gitStatus.flatMap({ Workspace.relativePath(of: target, under: $0.root) }) != nil else {
+                    self.say("Changes saved outside the open folder. Open the checkout to view them.")
+                    return
+                }
+                do {
+                    self.openInPlaceOfBlank(try EditorDocument.open(path: target, in: owner.session))
+                } catch {
+                    self.tell(title + ". Drift could not open " + (target as NSString).lastPathComponent + ".", String(describing: error))
+                }
+            }
             pane.manageRules = { [weak self] in self?.showGateStatus(nil) }
             pane.openPatterns = { [weak self] in self?.showCapabilities(nil) }
             pane.reviewRule = { [weak self] proposal in
@@ -34,8 +48,8 @@ extension EditorWindowController {
             }
             pane.onAISettings = { [weak self] in self?.onAISettings() }
             pane.currentFile = { [weak self] in
-                guard let path = self?.currentTab.path, path.hasPrefix(root + "/") else { return nil }
-                return String(path.dropFirst(root.count + 1))
+                guard let self, let owner = self.workspace, owner.root == root, let path = self.currentTab.path else { return nil }
+                return owner.file(absolute: path)?.relative
             }
             pane.selectedCode = { [weak self, weak pane] in
                 guard let self, let pane else { return [] }
@@ -143,7 +157,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private let fileActions = NSStackView()
     private let matches = NSPopUpButton(frame: .zero, pullsDown: true)
     let writing = AgentWriting()
-    var openResult: (String) -> Void = { _ in }
+    var openResult: ([String], String) -> Void = { _, _ in }
     let scope = NSTextField()
     let access = NSPopUpButton()
     let verification = NSPopUpButton()
@@ -351,7 +365,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         addCode.target = self
         addCode.action = #selector(addSelection)
         addCode.toolTip = "Attach highlighted code from the editor, including unsaved changes"
-        scope.placeholderString = "Limit to folder or file (optional)"
+        scope.placeholderString = "Open folder by default. / for entire checkout"
         scope.setAccessibilityLabel("Agent scope")
         access.addItems(withTitles: ["Read only", "Create and edit", "Manage files"])
         access.selectItem(at: 1)
@@ -797,7 +811,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         let title = message["title"] as? String ?? "Agent"
         status.stringValue = title
         if action == "done" {
-            let target = taskPaths.first { FileManager.default.fileExists(atPath: $0) }
+            let affected = taskPaths
             let goal = prompt.string
             idle()
             if title != "Task undone" { showQuestion(goal, references: "Agent") }
@@ -805,7 +819,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             append(text + "\n")
             if title == "Saved to disk" || title == "Task undone" {
                 didApply()
-                if let target { openResult(target) }
+                openResult(affected, title)
             }
             if title == "Saved to disk" || title == "Agent summary" { prompt.string = "" }
             updateAction()

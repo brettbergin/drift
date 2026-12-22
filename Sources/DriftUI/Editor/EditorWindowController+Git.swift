@@ -192,17 +192,18 @@ extension EditorWindowController {
         // one's repository is shown.
         guard folders.contains(where: { events.contains(.changed(workspace: $0.id)) }) else { return }
         // git may have written files: a discard, a branch switched to.
-        reloadFilesGitChanged()
+        reloadFilesChangedOnDisk()
         refreshGit()
         gitViewsHearChange()
     }
 
     /// Reads again every open file that has changed on disk and has
     /// nothing unsaved in it.
-    private func reloadFilesGitChanged() {
+    func reloadFilesChangedOnDisk(only paths: Set<String>? = nil) {
         var reloaded: [DocumentID] = []
         for tab in tabs {
-            guard let info = try? tab.document.info(), info.disk == "changed", !info.dirty else { continue }
+            guard let info = try? tab.document.info(), info.disk == "changed", !info.dirty,
+                  paths == nil || info.path.map({ paths?.contains($0) == true }) == true else { continue }
             if (try? tab.document.reload()) != nil { reloaded.append(tab.id) }
         }
         if !reloaded.isEmpty { documentsWereReloaded(reloaded) }

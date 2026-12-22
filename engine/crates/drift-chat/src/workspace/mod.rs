@@ -553,7 +553,17 @@ Task: {}
     }
 }
 
-pub(super) fn run(repo: &Repo, rev: &str, query: Query) -> Result<()> {
+pub(super) fn run(
+    repo: &Repo,
+    rev: &str,
+    mut query: Query,
+    paths: &drift_kernel::WorkspacePaths,
+) -> Result<()> {
+    if !query.rollback {
+        query.scope = paths
+            .scope(query.scope.trim())
+            .ok_or("Choose a file or folder inside this project.")?;
+    }
     let (stop, rx) = controls();
     Session {
         repo,
