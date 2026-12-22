@@ -12,6 +12,20 @@ are the live record of status and acceptance criteria. The lists below
 are a delivery plan, including work already completed along the way.
 Numbers express sequence, not release dates.
 
+## Workspace integrity
+
+[Milestone 9](https://github.com/brettbergin/drift/milestone/9) covers
+the file identity shared by the engine and both desktop clients.
+
+1. Bind Git changes to reviewed content and contain bulk writes (#467, #468).
+2. Reconcile Agent results and scope attachments to the open folder (#469, #470).
+3. Convert validated workspace and checkout paths explicitly (#471).
+4. Keep the original owner during navigation and Git refresh (#472).
+5. Release shared workspaces on final close (#473).
+6. Run ownership regressions in the shared and native gates (#474).
+
+See [workspace contracts](workspaces.md#ownership-contracts).
+
 ## 06 - Agent-assisted rules
 
 [Project Rules](rule-assistant.md) brings the following work together on

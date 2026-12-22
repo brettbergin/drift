@@ -925,3 +925,20 @@ extension WorkspaceIntegrityTests {
         #expect(workspace.relativePath(of: repo.path("/absolute")) == nil)
     }
 }
+
+extension WorkspaceIntegrityTests {
+    @Test func workspaceIntegrityPreservesEditsDuringApply() throws {
+        let repo = try RepoFolder()
+        let window = try repo.window()
+        window.openFile("a.txt")
+        window.showChat(nil)
+        let pane = try #require(window.chat)
+        let file = repo.path("a.txt")
+        pane.receive(["workspace":"Review","action":"apply","paths":[file]])
+        _ = try window.editorDocument.insert("pending")
+        try repo.write("a.txt","new on disk")
+        pane.receive(["workspace":"Done","action":"done","title":"Saved to disk"])
+        #expect(try window.editorDocument.info().dirty)
+        #expect(try window.editorDocument.info().path == file)
+    }
+}
