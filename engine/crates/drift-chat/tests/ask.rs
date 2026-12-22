@@ -145,3 +145,39 @@ fn workspace_integrity_nested_attachment() {
     drop(input);
     process.wait().unwrap();
 }
+
+#[test]
+fn credentials_are_never_suggested_or_attached() {
+    for name in [
+        ".envrc",
+        ".env-prod",
+        ".npmrc",
+        ".netrc",
+        ".pypirc",
+        ".aws/credentials",
+        "credentials.json",
+        "secrets.yml",
+        "EXAMPLE.PEM",
+        "id_rsa",
+        "config/master.key",
+        "id_ed25519",
+        "secrets.yaml",
+        "private.p12",
+        "private.pfx",
+        "service-account.json",
+    ] {
+        assert!(
+            !drift_chat::allowed_path(&format!("package/{name}")),
+            "{name}"
+        );
+    }
+    for name in [
+        "env.rs",
+        "key.js",
+        "credentials_test.rs",
+        ".github/workflows/check.yml",
+        "secrets.example.md",
+    ] {
+        assert!(drift_chat::allowed_path(name));
+    }
+}

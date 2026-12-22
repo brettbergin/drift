@@ -51,6 +51,10 @@ public final class FlowConsoleTab: PaneTab {
         var builds: Bool = false
     }
 
+    var selectedCall: (example: String, language: String?, reference: String)?
+    private var guideText: String?
+    private var guideExample: FlowConsole.Example?
+    private var previewedForm: RuleForm?
     var ruleForm: RuleForm?
     /// Where the rule being written would find its places, as Try It
     /// last said.
@@ -380,6 +384,18 @@ public final class FlowConsoleTab: PaneTab {
             button("Add Sink", "rules.add.sink") { [weak self] in self?.startRule(.sink) },
             button("Add Mark", "rules.add.mark") { [weak self] in self?.startRule(.mark) },
         ]))
+        if ruleForm == nil {
+            if let text = guideText {
+                views.append(card { guideViews(text) })
+            } else {
+                views.append(button("Create Rule from Example…", "rules.guide") { [weak self] in
+                    guard let self else { return }
+                    guideText = selectedCall?.example ?? ""
+                    message = nil
+                    rebuild(keepScroll: false)
+                })
+            }
+        }
         if let form = ruleForm { views.append(card { ruleFormViews(form, config: config) }) }
         let strays = FlowConsole.strays(config)
         if !strays.isEmpty {
@@ -454,18 +470,69 @@ public final class FlowConsoleTab: PaneTab {
         return line
     }
 
-    private func startRule(_ role: FlowConfig.Role) {
+    private func guideViews(_ text: String) -> [NSView] {
+        let example = NSTextField(string: text)
+        example.placeholderString = "db.run_query(user_id)"
+        example.setAccessibilityLabel("Example function call")
+        example.widthAnchor.constraint(equalToConstant: 420).isActive = true
+        register(example, "guide.example")
+        let typed = keep { [weak self] sender in self?.guideText = (sender as? NSTextField)?.stringValue }
+        example.target = typed
+        example.action = #selector(SettingsAction.fire(_:))
+        example.cell?.sendsActionOnEndEditing = true
+        func choice(_ title: String, _ role: FlowConfig.Role) -> NSButton {
+            button(title, "guide." + role.rawValue) { [weak self] in
+                guard let self else { return }
+                guard let call = FlowConsole.Example(example.stringValue) else {
+                    guideText = example.stringValue
+                    message = "Enter a single call such as db.run_query(user_id), without an assignment or return."
+                    rebuild(keepScroll: false)
+                    return
+                }
+                startRule(role, example: call)
+            }
+        }
+        return [
+            heading("1. Choose a call to recognize", size: 14),
+            note(selectedCall.map { "Selection from " + $0.reference + ". Change the example below to try another call." }
+                 ?? "Select a call in the editor before opening Flow Console, or enter one below. The example stays local."),
+            example,
+            heading("2. What does this call do?", size: 14),
+            note("A source introduces data, like read_input(). A sink uses data, like db.run_query(q). A mark identifies a step worth tracing, like validate(q)."),
+            row([choice("Source", .source), choice("Sink", .sink), choice("Mark", .mark),
+                button("Cancel", "guide.cancel") { [weak self] in
+                    self?.guideText = nil
+                    self?.message = nil
+                    self?.rebuild(keepScroll: false)
+                }])
+        ]
+    }
+
+    private func startRule(_ role: FlowConfig.Role, example: FlowConsole.Example? = nil) {
         guard let config else { return }
         ruleForm = RuleForm(
             role: role, was: nil, name: FlowConsole.newName(role, in: config), kind: role == .mark ? "check" : "",
             framework: "", language: FlowConsole.languages(of: config).first, symbols: "", query: ""
         )
+        guideText = nil
+        guideExample = example
+        previewedForm = nil
+        if let example {
+            ruleForm?.symbols = example.symbol
+            ruleForm?.kind = role == .mark ? "check" : "custom"
+            if let language = selectedCall?.language, FlowConsole.languages(of: config).contains(language) {
+                ruleForm?.language = language
+            }
+        }
         tried = nil
         message = nil
         rebuild(keepScroll: false)
     }
 
     private func edit(_ rule: FlowConfig.Rule) {
+        guideText = nil
+        guideExample = nil
+        previewedForm = nil
         ruleForm = RuleForm(
             role: rule.as, was: rule.name, name: rule.name, kind: rule.kind, framework: rule.framework ?? "",
             language: rule.language, symbols: rule.symbols.joined(separator: ", "), query: rule.query ?? "",
@@ -477,6 +544,24 @@ public final class FlowConsoleTab: PaneTab {
 
     private func ruleFormViews(_ form: RuleForm, config: FlowConfig) -> [NSView] {
         var views: [NSView] = [heading(form.was == nil ? "New \(form.role.rawValue)" : "\(form.role.title): \(form.was ?? "")", size: 14)]
+        if let example = guideExample {
+            let reference = wrapping(example.text)
+            reference.isSelectable = true
+            reference.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+            views += [reference,heading("3. Choose what stays fixed", size:14),
+                note("Symbols match call names. Arguments can vary. Check the language, name and kind before previewing.")]
+            if let pattern = example.generalized {
+                let useExact = form.symbols == pattern
+                views.append(button(useExact ? "Use only " + example.symbol : "Allow other receivers (" + pattern + ")", "guide.generalize") { [weak self] in
+                    guard let self else { return }
+                    captureForms()
+                    ruleForm?.symbols = useExact ? example.symbol : pattern
+                    tried = nil
+                    previewedForm = nil
+                    rebuild(keepScroll:true)
+                })
+            }
+        }
         func field(_ value: String, _ name: String, width: CGFloat = 260, hint: String = "", _ set: @escaping (inout RuleForm, String) -> Void) -> NSTextField {
             let field = NSTextField(string: value)
             field.placeholderString = hint
@@ -549,11 +634,17 @@ public final class FlowConsoleTab: PaneTab {
                 builds,
             ]
         }
+        if guideExample != nil {
+            views += [heading("4. Review coverage", size:14),
+                note("Try It scans the selected language on disk. Open a match to inspect it. A name match alone does not prove data flow or block a commit.")]
+        }
         views += [
             row([
                 button("Try It", "form.try") { [weak self] in self?.tryRule() },
                 button(form.was == nil ? "Add" : "Save", "form.save") { [weak self] in self?.saveRule() },
                 button("Cancel", "form.cancel") { [weak self] in
+                    self?.guideExample = nil
+                    self?.previewedForm = nil
                     self?.ruleForm = nil
                     self?.tried = nil
                     self?.rebuild(keepScroll: true)
@@ -603,6 +694,13 @@ public final class FlowConsoleTab: PaneTab {
         captureForms()
         guard let form = ruleForm else { return }
         guard let language = form.language ?? config.flatMap({ FlowConsole.languages(of: $0).first }) else { return }
+        if guideExample != nil && form.language == nil {
+            message = "Choose one language to preview and save this guided rule."
+            rebuild(keepScroll:true)
+            return
+        }
+        message = nil
+        previewedForm = form
         let rule = entry(form)
         do {
             tried = try workspace.tryFlowRule(as: form.role, language: language, query: rule.query, symbols: rule.symbols)
@@ -617,6 +715,12 @@ public final class FlowConsoleTab: PaneTab {
     func saveRule() {
         captureForms()
         guard let form = ruleForm else { return }
+        if guideExample != nil && (previewedForm != form || tried == nil || tried?.problem != nil || form.language == nil) {
+            message = "Choose Try It and review the current rule before adding it."
+            tried = nil
+            rebuild(keepScroll:true)
+            return
+        }
         let argument = form.argument.trimmingCharacters(in: .whitespaces)
         if form.role == .sink, !argument.isEmpty, (Int(argument) ?? -1) < 0 {
             message = "The argument judged is a number from 0, or blank for every one"
@@ -627,6 +731,8 @@ public final class FlowConsoleTab: PaneTab {
         let said = form.was == nil ? "\(rule.name) is added" : "\(rule.name) is saved"
         let made = apply([.put(form.role, rule, was: form.was)], said: said)
         if made {
+            guideExample = nil
+            previewedForm = nil
             ruleForm = nil
             tried = nil
             rebuild(keepScroll: true)

@@ -3357,6 +3357,23 @@ wrong) says why.
 
 ### The Flow Console
 
+To start from a call on Mac, select `db.run_query(user_id)` in the editor
+and open Flow Console, then Sources & Sinks and **Create Rule from
+Example**. You can also type the example. On Linux, create a rule and
+enter the example in the rule form.
+
+1. Pick a source for data entering the program, a sink for a use of data
+   such as this query, or a mark for a step worth tracing.
+2. Keep `db.run_query` for that name alone. To include
+   `other.run_query(q)`, choose any receiver. The resulting
+   `*.run_query` still excludes `other.read(q)`. The example identifies
+   a call name. It cannot constrain argument values or match a whole
+   assignment.
+3. Run **Try It**. Check both matches and omissions in your own folder.
+   If you edit the rule, try it again before saving. A rule describes
+   what Flow recognizes. To block a commit, add a requirement and
+   follow the folder's policy review process.
+
 Flow > Flow Console (Cmd+Opt+Shift+F) opens this as a tab of the
 folder's, one per folder: Overview, Sources & Sinks, Rules,
 Capabilities, Reviews, and Look, each

@@ -7,6 +7,15 @@ import Testing
 @MainActor
 @Suite("Test windows")
 struct TestWindowsTests {
+    @Test func backgroundRunsOnly() {
+        for flag in ["--smoke","--benchmark","--benchmark-preview"] {
+            #expect(TestWindows.isBackgroundCheck(arguments:["Drift",flag], updateTest:false))
+        }
+        #expect(TestWindows.isBackgroundCheck(arguments:["Drift","--confirm-update"], updateTest:true))
+        #expect(!TestWindows.isBackgroundCheck(arguments:["Drift","--confirm-update"], updateTest:false))
+        #expect(!TestWindows.isBackgroundCheck(arguments:["Drift","project"], updateTest:false))
+    }
+
     @Test("A test run knows it is one")
     func knowsItself() {
         #expect(TestWindows.isTestRun)

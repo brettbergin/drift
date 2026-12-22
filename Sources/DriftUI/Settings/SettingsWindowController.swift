@@ -465,7 +465,8 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         case .updates: views += updatesViews()
         case .project: views += projectViews()
         case .flow: views += flowViews()
-        case .editor, .appearance, .git, .ai: break
+        case .ai: views += credentialViews()
+        case .editor, .appearance, .git: break
         }
         return views
     }

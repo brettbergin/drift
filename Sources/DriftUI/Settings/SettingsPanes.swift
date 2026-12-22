@@ -36,6 +36,38 @@ extension SettingsWindowController {
         return row
     }
 
+    func credentialViews() -> [NSView] {
+        var views: [NSView] = [heading("Personal API keys"), note("Save directly to the macOS Keychain. Each key is separate from your editor settings.")]
+        for (id, name) in [("anthropic", "Anthropic"), ("openai", "OpenAI")] {
+            let field = NSSecureTextField()
+            field.placeholderString = name + " API key"
+            field.setAccessibilityLabel(name + " API key")
+            field.widthAnchor.constraint(equalToConstant: 245).isActive = true
+            register(field, as: "ai.key." + id)
+            let status = note("")
+            let save = button("Save to Keychain", named: "ai.save." + id) {
+                let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !key.isEmpty, field.isEnabled else { status.stringValue = "Enter an API key first."; return }
+                field.stringValue = ""
+                field.isEnabled = false
+                status.stringValue = "Saving…"
+                let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/drift-chat")
+                do {
+                    try ChatExchange().start(helper: helper, root: "/", draft: ["save_key": id, "key": key]) { result in
+                        field.isEnabled = true
+                        status.stringValue = result["stored"] as? Bool == true
+                            ? name + " key saved." : "Couldn’t save the key. Check the key and Keychain access."
+                    }
+                } catch {
+                    field.isEnabled = true
+                    status.stringValue = "Couldn’t start the chat helper."
+                }
+            }
+            views += [row([field, save]), status]
+        }
+        return views
+    }
+
     // MARK: The form
 
     /// A control for each of `fields`, each under its name and over a

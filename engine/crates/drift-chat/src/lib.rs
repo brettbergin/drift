@@ -110,6 +110,10 @@ pub enum Failure {
     LocalAuth,
     /// The provider finished without a visible answer.
     EmptyReply,
+    /// Provider stopped at the configured output budget.
+    Truncated,
+    /// Provider explicitly declined the request.
+    Refused,
     /// No complete response.
     Interrupted,
     /// The provider has stopped sending data.
@@ -138,7 +142,7 @@ impl Failure {
                 "Can’t connect to Copilot. Check your connection and the Copilot CLI and SDK."
             }
             ("anthropic" | "openai", Self::Auth) if cfg!(target_os = "macos") => {
-                "Check the provider’s API key in Keychain Access and your account’s model access."
+                "Check your Keychain API key in Settings > AI and your account’s model access."
             }
             ("anthropic" | "openai", Self::Auth) => {
                 "Check the provider’s API key in your system keyring and your account’s model access."
@@ -164,6 +168,10 @@ impl Failure {
                 "No response data arrived for two minutes. Check the model or server and try again."
             }
             Self::TimeLimit => "This request reached the 30-minute limit. Try a smaller task.",
+            Self::Truncated => {
+                "The model reached its reply limit. Ask for a shorter answer or split the task."
+            }
+            Self::Refused => "The provider declined this request. Try rephrasing it.",
             Self::Interrupted => {
                 "The connection ended before the reply finished. Try sending again."
             }
@@ -219,8 +227,48 @@ pub fn allowed_path(path: &str) -> bool {
         && !path.chars().any(char::is_control)
         && !path.split('/').any(|part| {
             let lower = part.to_ascii_lowercase();
-            matches!(lower.as_str(), ".git" | ".drift" | ".ssh" | ".env")
-                || lower.starts_with(".env.")
+            matches!(
+                lower.as_str(),
+                ".git"
+                    | ".drift"
+                    | ".ssh"
+                    | ".aws"
+                    | ".gnupg"
+                    | ".kube"
+                    | ".env"
+                    | ".envrc"
+                    | ".npmrc"
+                    | ".netrc"
+                    | ".pypirc"
+                    | ".git-credentials"
+                    | "id_rsa"
+                    | "id_dsa"
+                    | "id_ed25519"
+                    | "id_ecdsa"
+                    | "kubeconfig"
+                    | "auth.json"
+                    | "credentials"
+                    | "service-account.json"
+                    | "service_account.json"
+            ) || lower.starts_with(".env.")
+                || lower.starts_with(".env-")
+                || lower.ends_with(".env")
+                || [".pem", ".key", ".pfx", ".p12", ".jks", ".keystore", ".kdbx"]
+                    .iter()
+                    .any(|suffix| lower.ends_with(suffix))
+                || lower.rsplit_once('.').is_some_and(|(stem, ext)| {
+                    matches!(
+                        stem,
+                        "credentials"
+                            | "secrets"
+                            | "secret"
+                            | "service-account"
+                            | "service_account"
+                    ) && matches!(
+                        ext,
+                        "json" | "yml" | "yaml" | "toml" | "xml" | "ini" | "properties"
+                    )
+                })
         })
 }
 

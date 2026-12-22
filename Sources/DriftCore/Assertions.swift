@@ -787,7 +787,10 @@ public enum Assertions {
                 if files == 0 { return "Counting the ways: listing the folder's files..." }
                 return "Counting the ways: \(read) of \(files) files read..."
             }
-            if families.isEmpty { return "No family the packs know, and no mark of this folder's, is called here." }
+            if families.isEmpty {
+                let result = read == 0 ? "No source files were scanned." : "No calls matched a built-in pattern or project mark in " + count(read, "file", "files") + "."
+                return "Scan complete. " + result + " Check the folder and language support, or add a project mark in Rules."
+            }
             let several = families.count { $0.ways.count > 1 }
             var said = "\(count(families.count, "family", "families")) found in \(count(files, "file", "files"))."
             if several > 0 { said += " \(several == 1 ? "1 is" : "\(several) are") done more than one way." }

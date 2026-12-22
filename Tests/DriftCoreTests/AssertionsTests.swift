@@ -420,7 +420,7 @@ struct AssertionsTests {
         #expect(ways[0].callerSites[1].said == "tools/cli.py:4  at the top of the file  (not sure)")
         // Not done yet, and nothing found.
         #expect(Assertions.Census(files: 40, read: 12).said == "Counting the ways: 12 of 40 files read...")
-        #expect(Assertions.Census(done: true).said.hasPrefix("No family the packs know"))
+        #expect(Assertions.Census(done: true).said.hasPrefix("Scan complete"))
     }
 
     private static func proposal() throws -> Assertions.Proposal {

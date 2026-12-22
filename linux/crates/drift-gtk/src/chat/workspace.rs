@@ -12,6 +12,8 @@ pub(super) struct Task {
     action: RefCell<Option<String>>,
     paths: RefCell<Value>,
     previous: RefCell<Option<gtk::TextBuffer>>,
+    goal: RefCell<Option<String>>,
+    clock: RefCell<Option<(std::time::Instant, String, u64)>>,
     writing: gtk::TextView,
     pane: gtk::ScrolledWindow,
     path: RefCell<String>,
@@ -116,6 +118,10 @@ impl Panel {
         if self.service.get() == "local" {
             task["port"] = json!(self.port.get().to_string());
         }
+        if !rollback {
+            t.goal.replace(Some(self.draft().to_string()));
+            self.question.buffer().set_text("");
+        }
         t.previous.replace(Some(self.transcript.buffer()));
         self.transcript
             .set_buffer(Some(&gtk::TextBuffer::new(None)));
@@ -138,6 +144,10 @@ impl Panel {
     pub(super) fn end_task(&self) {
         self.dismiss_lines();
         let t = &self.task;
+        t.clock.take();
+        if let Some(goal) = t.goal.take() {
+            self.question.buffer().set_text(&goal);
+        }
         t.action.take();
         t.paths.take();
         if let Some(old) = t.previous.take() {
@@ -174,11 +184,38 @@ impl Panel {
         self.status.set_label("Working…");
         true
     }
+    pub(super) fn tick_task(&self) {
+        if let Some((start, title, last)) = self.task.clock.borrow_mut().as_mut() {
+            let now = start.elapsed().as_secs();
+            if now != *last {
+                self.status.set_label(&format!("{title} · {now}s elapsed"));
+                *last = now;
+            }
+        }
+    }
     pub(super) fn task_page(&self, v: &Value) -> bool {
         let title = v["title"].as_str().unwrap_or("Agent");
         self.status.set_label(title);
         let action = v["action"].as_str().unwrap_or_default();
         let text = v["workspace"].as_str().unwrap_or_default();
+        if action == "working" && v["progress"] == true {
+            let start = self
+                .task
+                .clock
+                .take()
+                .map(|s| s.0)
+                .unwrap_or_else(std::time::Instant::now);
+            self.task
+                .clock
+                .replace(Some((start, title.to_owned(), u64::MAX)));
+            self.tick_task();
+            self.send.set_sensitive(false);
+            if !text.is_empty() {
+                self.transcript.buffer().set_text(text);
+            }
+            return true;
+        }
+        self.task.clock.take();
         if action == "working" {
             self.send.set_sensitive(false);
             self.transcript.buffer().set_text(text);

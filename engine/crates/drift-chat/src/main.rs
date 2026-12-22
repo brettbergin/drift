@@ -80,8 +80,7 @@ const INVALID: &str = "Check provider, model, file and prompt.";
 const LOG_ERROR: &str = "Chat history unavailable or changed. Refresh History and try again.";
 const STALE: &str = "Context changed. Preview again.";
 const ACCESS: &str = "External access is not permitted here.";
-const NO_FILE: &str =
-    "Choose a committed UTF-8 file up to 64 KiB. For new or unsaved code use + Selection.";
+const NO_FILE: &str = "Choose a committed UTF-8 file up to 64 KiB. Credential files are excluded. For unsaved code use + Selection.";
 
 fn emit(value: &Value) {
     println!("{value}");
@@ -111,6 +110,7 @@ struct Catalog {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Input {
+    Status { repository_status: bool },
     Models(Catalog),
     Workspace { workspace: workspace::Query },
     Rules { rules: rules::Query },
@@ -268,9 +268,36 @@ fn controls() -> (Arc<AtomicBool>, std::sync::mpsc::Receiver<String>) {
     });
     (stop, rx)
 }
+#[cfg(target_os = "macos")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SaveCredential {
+    save_key: String,
+    key: String,
+}
+
 fn session() -> Result<(), &'static str> {
-    let input: Input = serde_json::from_str(&line()?).map_err(|_| INVALID)?;
-    let repo = Repo::discover(Path::new(".")).ok_or("Open a Git repository first.")?;
+    let first = line()?;
+    #[cfg(target_os = "macos")]
+    if let Ok(save) = serde_json::from_str::<SaveCredential>(&first) {
+        let service = match save.save_key.as_str() {
+            "anthropic" => drift_chat::api::Service::Anthropic,
+            "openai" => drift_chat::api::Service::OpenAi,
+            _ => return Err(INVALID),
+        };
+        drift_chat::api::store(service, &save.key)
+            .map_err(|_| "Could not save the API key. Check the key and Keychain access.")?;
+        emit(&json!({"action":"done","stored":true}));
+        return Ok(());
+    }
+    let input: Input = serde_json::from_str(&first).map_err(|_| INVALID)?;
+    drop(first);
+    let Some(repo) = Repo::discover(Path::new(".")) else {
+        emit(
+            &json!({"repository":"missing","error":"Chat needs a Git repository. Open an existing checkout or run git init in this folder, make a first commit, then choose Refresh Git."}),
+        );
+        return Ok(());
+    };
     let root = repo.root();
     let folder = std::env::current_dir().map_err(|_| INVALID)?;
     let paths = drift_kernel::WorkspacePaths::new(&folder, root).ok_or(INVALID)?;
@@ -296,10 +323,20 @@ fn session() -> Result<(), &'static str> {
         emit(&json!({"log":result}));
         return Ok(());
     }
-    let revision = repo
-        .commit_of("HEAD")
-        .map_err(|_| "Make a first commit before starting.")?;
+    let Ok(revision) = repo.commit_of("HEAD") else {
+        emit(
+            &json!({"repository":"empty","error":"Git is available, but HEAD has no readable commit. Make a first commit or check this checkout, then choose Refresh Git."}),
+        );
+        return Ok(());
+    };
     let input = match input {
+        Input::Status {
+            repository_status: true,
+        } => {
+            emit(&json!({"action":"done","repository":"ready"}));
+            return Ok(());
+        }
+        Input::Status { .. } => return Err(INVALID),
         Input::Workspace { workspace } => {
             return workspace::run(&repo, &revision, workspace, &paths);
         }
@@ -621,7 +658,7 @@ fn session() -> Result<(), &'static str> {
         }
         let mut response = String::new();
         let mut live = live::Stream::default();
-        permissions::execute(root, &profile, &operation, permission.confirm(), || {
+        let result = permissions::execute(root, &profile, &operation, permission.confirm(), || {
             drift_chat::run(
                 provider.as_mut(),
                 &request,
@@ -642,14 +679,21 @@ fn session() -> Result<(), &'static str> {
                 },
             )
         })
-        .map_err(|_| ACCESS)?
-        .map_err(|e| e.provider_message(&request.provider))?;
+        .map_err(|_| ACCESS)?;
+        if let Some(note) = label_partial(result, input.save_chat, &mut response) {
+            emit(&json!({"event":{"text":note}}));
+        } else {
+            result.map_err(|e| e.provider_message(&request.provider))?;
+        }
         if editing && input.live {
             live.update(&response, &originals, true);
         }
         if input.save_chat {
             saved["assistant"] = Value::String(response);
             match log.as_mut().ok_or(LOG_ERROR)?.append(input.chat_id, &saved) {
+                Ok(id) if result.is_err() => {
+                    emit(&json!({"event":"done","chat_id":id,"truncated":true}))
+                }
                 Ok(id) => emit(&json!({"event":"done","chat_id":id})),
                 Err(_) => emit(&json!({"event":"done","unsaved":true})),
             }
@@ -685,4 +729,38 @@ fn main() {
         emit(&json!({"error":error}));
         std::process::exit(2);
     }
+}
+
+// Only Ask can save history. Never parse or apply an incomplete proposal.
+fn label_partial(
+    result: Result<(), drift_chat::Failure>,
+    save_chat: bool,
+    response: &mut String,
+) -> Option<&'static str> {
+    if !save_chat || result != Err(drift_chat::Failure::Truncated) || response.trim().is_empty() {
+        return None;
+    }
+    let note = "\n\n[Reply cut short at the model's output limit. Ask to continue.]";
+    response.push_str(note);
+    Some(note)
+}
+
+#[test]
+fn only_visible_budget_limited_ask_turns_can_be_saved_as_partial() {
+    use drift_chat::Failure::{Interrupted, Refused, Truncated};
+    for (outcome, save, text) in [
+        (Err(Refused), true, "partial"),
+        (Err(Interrupted), true, "partial"),
+        (Err(Truncated), false, "edit"),
+        (Err(Truncated), true, "  "),
+        (Ok(()), true, "answer"),
+    ] {
+        let mut reply = text.to_owned();
+        assert_eq!(label_partial(outcome, save, &mut reply), None);
+        assert_eq!(reply, text);
+    }
+    let mut reply = "first half".to_owned();
+    let note = label_partial(Err(Truncated), true, &mut reply).unwrap();
+    assert!(note.contains("output limit"));
+    assert_eq!(reply, format!("first half{note}"));
 }

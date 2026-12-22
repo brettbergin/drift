@@ -384,3 +384,33 @@ struct FlowConsoleWindowTests {
         #expect(controller.flowPanel.list.flows.grouping == .file)
     }
 }
+
+extension FlowConsoleWindowTests {
+    @Test func GuidedFlowExample() throws {
+        let (controller, folder) = try window()
+        let console = try #require(controller.openFlowConsole(at: .rules))
+        let before = folder.read(".drift/flow.toml")
+        try click(console,"rules.guide")
+        try type("db.run_query(user_id)", into: "guide.example", of: console)
+        try click(console,"guide.sink")
+        #expect(console.ruleForm?.role == .sink)
+        #expect(console.ruleForm?.symbols == "db.run_query")
+        try click(console,"guide.generalize")
+        #expect(console.ruleForm?.symbols == "*.run_query")
+        let language = try #require(console.control("form.language") as? NSPopUpButton)
+        language.selectItem(withTitle:"python")
+        _ = language.sendAction(language.action,to:language.target)
+        try click(console,"form.try")
+        #expect(console.tried?.places.map(\.file) == ["app.py"])
+        #expect(folder.read(".drift/flow.toml") == before)
+        try type("*.not_called", into:"form.symbols", of:console)
+        try click(console,"form.save")
+        #expect(folder.read(".drift/flow.toml") == before)
+        try click(console,"form.try")
+        #expect(console.tried?.places.isEmpty == true)
+        try type("*.run_query", into:"form.symbols", of:console)
+        try click(console,"form.try")
+        try click(console,"form.save")
+        #expect(folder.read(".drift/flow.toml").contains("*.run_query"))
+    }
+}

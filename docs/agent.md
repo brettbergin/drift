@@ -194,9 +194,13 @@ The [Claude Code hook contract](https://code.claude.com/docs/en/hooks)
 uses exit 2 for a pre-tool refusal. Success emits no permission override.
 Post-tool feedback cannot undo an edit. This adapter accepts exact Edit
 replacements on existing tracked text files and Write on tracked or new
-ones, with an absolute path under the repository. It cannot intercept
-shell tools, disabled hooks or edits outside that client: the live check
-(below) sees those. To remove it, delete only
+ones, with an absolute path under the repository. A new Write is
+checked as an addition against HEAD. A conflicting file or directory
+can prevent that check. The pre-tool hook refuses Edit and Write
+paths outside this repository (exit 2), including scratch files under
+/tmp. Shell tools, disabled hooks and changes made in other clients
+do not pass through this adapter. Use the live check below to review
+the working tree. To remove it, delete only
 the two added entries and review the resulting hook list. Keep the
 independent Git hook and CI check enabled.
 

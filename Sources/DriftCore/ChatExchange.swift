@@ -35,8 +35,8 @@ public struct ChatHistory {
     }
 }
 
-/// One in-memory exchange with the signed helper. An exchange has no
-/// direct access to editor commands, documents, credentials or the history database.
+/// One in-memory exchange with the signed helper. Settings can send a new
+/// API key over stdin. Only the helper reads stored keys and chat history.
 public final class ChatExchange: @unchecked Sendable {
     private let input = Pipe()
     private let output = Pipe()

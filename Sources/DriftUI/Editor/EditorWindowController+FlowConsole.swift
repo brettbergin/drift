@@ -32,13 +32,22 @@ extension EditorWindowController {
             say("Open a project folder to use the Flow Console.")
             return nil
         }
+        // Capture the example before the console takes keyboard focus.
+        var selection: (example: String, language: String?, reference: String)?
+        if focusedConsole == nil, let path = currentTab.path, let relative = workspace.relativePath(of: path),
+           let selected = try? editorDocument.selectedText(), selected.count == 1,
+           let call = FlowConsole.Example(selected[0]), let info = try? editorDocument.info() {
+            selection = (call.text, info.language, relative)
+        }
         if let had = flowConsoles.first(where: { $0.workspace === workspace }) {
+            if focusedConsole == nil { had.selectedCall = selection }
             if let section { had.show(section) }
             had.reload()
             select(had)
             return had
         }
         let console = FlowConsoleTab(of: workspace, theme: theme)
+        console.selectedCall = selection
         wire(console)
         if let section { console.show(section) }
         console.reload()

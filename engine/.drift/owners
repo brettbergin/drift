@@ -1,0 +1,5 @@
+# Whose keys count for this folder's seal (drift gate seal; docs/gate.md,
+# The seal). A line each, as git's allowed signers are written:
+#   <who> namespaces="drift-seal" <key type> <public key>
+# A change here counts only once sealed by a key the commit before listed.
+brettbergin namespaces="drift-seal" ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCjMlh2PX+DJKDHgCJ5jFRc7KBOLdQUrPBnrbiCR42xz/uzIvoYx5GGTp0sUBcXb3doNG+WN9hvXHycErAaNOfpTo6SRerksaa/j7D7EpydtD0ozlOTPeLVZQpo7AaFK0t7lPRbkEg6yR4GPlmbvbAXTPNk4Nno6RX1pmzAK4Yxe/Y1IO7T/x4jO5UFF9nqtDimQJ3XaGPnU7o0Ju+dy7AZ0zGRfrIICe68ey5EpvvByfXpNRw7Ew96oY8U2BBp0uC/w0ZTlNa935TyVXBU46lEIGIWBTVG+A3JrxYBokxaxq83aVCtWasOd8tewBcvi37fRevsHZ85L4Gc2LIIrcIt

@@ -15,7 +15,7 @@
 # and a feed that is a file. They update the way the button does, started
 # from the command line (`Drift --update-now`).
 #
-# Windows open and close while it runs. Nothing outside build/ is
+# Test windows stay hidden and do not request activation. Nothing outside build/ is
 # changed: the test apps keep their session and read their config there
 # too, and the last check is that your own drift's were left alone.
 # Usage: Scripts/check-update.sh   (or: make check-update)
@@ -166,7 +166,7 @@ quit_installed
 echo "F. Started through LaunchServices"
 offer "$FEED/manifest-0.0.4.json"
 rm -f "$RESULT"
-open -n --env "DRIFT_SESSION_FILE=$DRIFT_SESSION_FILE" --env "DRIFT_CONFIG_DIR=$DRIFT_CONFIG_DIR" \
+open -g -n --env "DRIFT_SESSION_FILE=$DRIFT_SESSION_FILE" --env "DRIFT_CONFIG_DIR=$DRIFT_CONFIG_DIR" \
   "$APP" --args --update-now --update-result "$RESULT"
 check "helper outcome" "$(outcome)" "updated 0.0.4"
 check "installed after" "$(installed_version)" "0.0.4"

@@ -30,7 +30,7 @@ decisions, the architecture, and the milestone you are in.
 | `make notices` | Write `THIRD_PARTY_NOTICES.txt` again: every crate linked into the engine with its license files, and the grammars' notice; `make test` and CI fail while it is out of date |
 | `make icons` | Write `icons/` again from the icon theme at the version `Scripts/icons.py` pins (needs the network; only for a change of version or of the names drift adds) |
 | `make logs`  | What drift has reported to the system log in the last ten minutes (`MINUTES=60` for an hour) |
-| `make check-update` | Real self-updates against a local feed: installs, refusals, a rollback (builds four release apps; windows open and close) |
+| `make check-update` | Real self-updates against a local feed: installs, refusals, a rollback (builds four release apps with hidden test windows) |
 | `make release` | Build and sign a release into `dist/`; publishes nothing (see `docs/releasing.md`) |
 | `make register` / `make unregister` | Add or remove drift as this Mac's Quick Look previewer |
 | `make feature NAME=x` | Start a feature in `features/x`, or under `DIR=`: a program outside drift that adds commands and panels to a drift that is running (`docs/extending.md`) |

@@ -1555,8 +1555,17 @@ impl Census {
             };
         }
         if self.families.is_empty() {
-            return "No family the packs know, and no mark of this folder's, is called here."
-                .to_owned();
+            let result = if self.read == 0 {
+                "No source files were scanned.".to_owned()
+            } else {
+                format!(
+                    "No calls matched a built-in pattern or project mark in {}.",
+                    count(self.read, "file", "files")
+                )
+            };
+            return format!(
+                "Scan complete. {result} Check the folder and language support, or add a project mark in Rules."
+            );
         }
         let several = self
             .families

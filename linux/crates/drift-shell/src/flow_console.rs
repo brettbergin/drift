@@ -674,9 +674,53 @@ pub fn count(config: &Config, section: Section, checked: Option<&arch::Progress>
     }
 }
 
+/// Suggest a symbol, never a query, from one local call example.
+/// Actual matches are decided by the selected pack during Try It.
+#[must_use]
+pub fn example_call(example: &str, general: bool) -> Option<String> {
+    let example = example.trim();
+    if example.len() > 2048 || example.contains(['\n', '\r']) {
+        return None;
+    }
+    let name = example
+        .split_once('(')
+        .map_or(example, |pair| pair.0)
+        .trim();
+    if !name.split('.').all(|part| {
+        let mut chars = part.chars();
+        chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    }) {
+        return None;
+    }
+    if general && let Some((_, method)) = name.rsplit_once('.') {
+        return Some(format!("*.{method}"));
+    }
+    Some(name.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guide_limits_examples_to_call_names() {
+        assert_eq!(
+            example_call("db.run_query(value)", false).as_deref(),
+            Some("db.run_query")
+        );
+        assert_eq!(
+            example_call("db.run_query(value)", true).as_deref(),
+            Some("*.run_query")
+        );
+        assert_eq!(
+            example_call("read_input()", true).as_deref(),
+            Some("read_input")
+        );
+        assert_eq!(example_call("return a.b(value)", false), None);
+    }
 
     fn config() -> Config {
         serde_json::from_value(json!({

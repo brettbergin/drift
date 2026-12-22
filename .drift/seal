@@ -1,0 +1,28 @@
+# drift's seal over this folder's assertions: drift gate seal writes it, and
+# nothing else should. A change to .drift/flow.toml, .drift/accepted.toml,
+# or .drift/owners counts only once an owner has sealed it (docs/gate.md).
+version = 2
+serial = 1
+flow = "sha256:349e00e20fdfe9510d84c428b5d645b084633bcc6b05c4528833711963a0c134"
+accepted = "sha256:14b85c4178bf3918feaf4a1839933490366dbc55fa28101fece1c64d5283912f"
+owners = "sha256:65c62112ef8e2ee18f689c779817c2edd9e3eb7ca876a80683cd02425c0efbbc"
+drift = "0.1.104"
+packs = "sha256:ae60b74320af7487a8673b77f7c3998d305c0e33ed33fddd744c6d984a993f8a"
+signer = "brettbergin"
+at = "2026-12-22T04:34:26Z"
+signature = """
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAARcAAAAHc3NoLXJzYQAAAAMBAAEAAAEBAKMyWHY9f4MkoMeAInmMVF
+zsoE4t1BSs8GetuIJHjbHP+7Mi+hjHkYZOnSxQFxdvd2g0b5Y32G9cfJwSsBo05+lOjpJF
+6uSxpr+PsPsSnJ20PSjOU5M94tVlCmjsBoUrS3uU9FuQSDrJHgY+WZu9sBdM82Tg2ejpFf
+WmbMArhjF79jUg7tP/HiM7lQUX2eq0OKZAnddoY+dTujQm753LsBnTMZF+sggJ7rx7LkSm
++8HJ9ek1HDsTD3qhjxTYEGnS4L/DRlOU1r3flPJVcFTjqUQgYhYFNUb4DcmvFgGiTFrGrz
+dpUK1Zqw53y17AFy+Lft9F6+wdnzkvgZzYsgitwi0AAAAKZHJpZnQtc2VhbAAAAAAAAAAG
+c2hhNTEyAAABFAAAAAxyc2Etc2hhMi01MTIAAAEAG42v/wBA2ZZTCZhedgnbtkjAwtqAfi
+7ZTyqF5CRDsjh8q1FGyOdzLMIEDZWs1zAGo+iqUPce7eM0+L8plEdLldtJn9zko6xvyM+1
+prg1MGsHOlX0Pa8l/oBJMz0fHsXveipB3COOUWOJCktbaUc0O4A8/mMK+uIjiWgoJ5/XkX
+w7O3wuDjBIyg4VpTt/hp0stUj8dbLeWoz4e622EVARHfO5NF1eo5gUgThPnXNrI1DG5IHT
+2bM+BZb373xN7y+p0YdWZEe09ML2f6FmDX2yaaN0jJ6d7jQTwheneyaZWmVrGeXSwzwRZz
+fqsAde45/j3jpulZ62GXycEDT4lFRHeg==
+-----END SSH SIGNATURE-----
+"""
