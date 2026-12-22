@@ -120,10 +120,11 @@ public final class Workspace {
         Workspace(session: session, opened: try session.run(.workspaceOpen, Path(path: path)))
     }
 
-    /// Closes the folder in the engine. Documents opened from it stay.
+    // Searches and reports hold this workspace until their last use.
     private var released = false
     deinit { try? close() }
 
+    /// Releases this folder lease explicitly, including pending work on final close.
     public func close() throws(EngineError) {
         guard !released else { return }
         released = true

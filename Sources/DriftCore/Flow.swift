@@ -1129,7 +1129,8 @@ extension Flow {
 
 /// A look through a folder for flows, under way or over.
 public final class FlowLook {
-    public let session: EngineSession
+    private let owner: Workspace
+    public var session: EngineSession { owner.session }
     public let id: UInt64
     /// Whether the folder was still being listed when the look began:
     /// it was looked through as far as it was listed.
@@ -1139,8 +1140,8 @@ public final class FlowLook {
         var flow: UInt64
     }
 
-    fileprivate init(session: EngineSession, id: UInt64, wasListing: Bool) {
-        self.session = session
+    fileprivate init(owner: Workspace, id: UInt64, wasListing: Bool) {
+        self.owner = owner
         self.id = id
         self.wasListing = wasListing
     }
@@ -1216,7 +1217,7 @@ extension Workspace {
             .flowStart,
             Start(workspace: id, depth: bounds.depth, returns: bounds.returns, each: bounds.each, limit: bounds.limit, since: ask == nil ? since : nil, ask: ask)
         )
-        return FlowLook(session: session, id: started.flow, wasListing: started.listing)
+        return FlowLook(owner: self, id: started.flow, wasListing: started.listing)
     }
 
     /// Adds to the folder's own rules one that makes calls of `name`

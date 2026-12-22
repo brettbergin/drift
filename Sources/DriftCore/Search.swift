@@ -230,7 +230,8 @@ public struct SearchLeftOut: Encodable, Equatable, Sendable {
 
 /// A search of a folder that is running, or has run.
 public final class FolderSearch {
-    public let session: EngineSession
+    private let owner: Workspace
+    public var session: EngineSession { owner.session }
     public let id: UInt64
 
     private struct Asked: Encodable {
@@ -238,8 +239,8 @@ public final class FolderSearch {
         var after: Int
     }
 
-    fileprivate init(session: EngineSession, id: UInt64) {
-        self.session = session
+    fileprivate init(owner: Workspace, id: UInt64) {
+        self.owner = owner
         self.id = id
     }
 
@@ -292,7 +293,8 @@ public final class FolderSearch {
 /// A search of several folders at once, as a window of several runs
 /// one: each folder's is reported on its own, in the folders' order.
 public final class FoldersSearch {
-    public let session: EngineSession
+    private let owners: [Workspace]
+    public var session: EngineSession { owners[0].session }
     public let id: UInt64
     /// The folders searched, by their `id`s, in order.
     public let folders: [UInt64]
@@ -310,10 +312,10 @@ public final class FoldersSearch {
         var folders: [FolderSearch.Stale]
     }
 
-    fileprivate init(session: EngineSession, id: UInt64, folders: [UInt64]) {
-        self.session = session
+    fileprivate init(owners: [Workspace], id: UInt64) {
+        self.owners = owners
         self.id = id
-        self.folders = folders
+        self.folders = owners.map(\.id)
     }
 
     /// What each folder's search has found: the files with matches
@@ -372,7 +374,7 @@ extension Workspace {
             caseSensitive: query.caseSensitive, wholeWord: query.wholeWord, include: query.include,
             exclude: query.exclude, replacement: query.replacement, limit: limit
         ))
-        return FoldersSearch(session: session, id: started.search, folders: folders.map(\.id))
+        return FoldersSearch(owners: folders, id: started.search)
     }
 
     private struct Start: Encodable {
@@ -413,7 +415,7 @@ extension Workspace {
     /// engine's usual limit.
     public func search(_ query: SearchQuery, limit: Int = 0) throws(EngineError) -> FolderSearch {
         let started: Started = try session.run(.searchStart, arguments(query, limit: limit))
-        return FolderSearch(session: session, id: started.search)
+        return FolderSearch(owner: self, id: started.search)
     }
 
     /// Replaces every match of `query` with its replacement, in the

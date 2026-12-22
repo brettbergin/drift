@@ -309,15 +309,16 @@ public enum ArchRules {
 
 /// A check of a folder's requirements, under way or over.
 public final class ArchCheck {
-    public let session: EngineSession
+    private let owner: Workspace
+    public var session: EngineSession { owner.session }
     public let id: UInt64
 
     private struct Asked: Encodable {
         var check: UInt64
     }
 
-    fileprivate init(session: EngineSession, id: UInt64) {
-        self.session = session
+    fileprivate init(owner: Workspace, id: UInt64) {
+        self.owner = owner
         self.id = id
     }
 
@@ -356,7 +357,7 @@ extension Workspace {
             var check: UInt64
         }
         let started: Started = try session.run(.archStart, Start(workspace: id))
-        return ArchCheck(session: session, id: started.check)
+        return ArchCheck(owner: self, id: started.check)
     }
 
     /// Marks calls of `name` as being for `kind` (`auth`) in the
