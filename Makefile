@@ -95,6 +95,13 @@ test: engine grammars
 	$(CARGO) test $(CARGO_FLAGS) --workspace
 	swift test $(TEST_FLAGS)
 
+# Ownership contracts shared by both shells. The full platform checks
+# additionally exercise native window and navigation behavior.
+.PHONY: workspace-integrity
+workspace-integrity: grammars
+	$(CARGO) test $(CARGO_FLAGS) -p drift-kernel -p drift-chat -p drift-workspace workspace_integrity
+	$(CARGO) test $(LINUX_FLAGS) -p drift-shell workspace_integrity
+
 # The gate, end to end (docs/assertions-proof.md): a small service
 # adopts drift, and a script that only runs git tries each way past it.
 # Linux and the Mac both; cargo test -p drift-gate --test e2e runs the

@@ -272,6 +272,8 @@ fn session() -> Result<(), &'static str> {
     let input: Input = serde_json::from_str(&line()?).map_err(|_| INVALID)?;
     let repo = Repo::discover(Path::new(".")).ok_or("Open a Git repository first.")?;
     let root = repo.root();
+    let folder = std::env::current_dir().map_err(|_| INVALID)?;
+    let paths = drift_kernel::WorkspacePaths::new(&folder, root).ok_or(INVALID)?;
     let open_log = || {
         let project = root.canonicalize().map_err(|_| LOG_ERROR)?;
         drift_kernel::ChatLog::open(sha256::hex(project.as_os_str().as_encoded_bytes()))
@@ -298,7 +300,9 @@ fn session() -> Result<(), &'static str> {
         .commit_of("HEAD")
         .map_err(|_| "Make a first commit before starting.")?;
     let input = match input {
-        Input::Workspace { workspace } => return workspace::run(&repo, &revision, workspace),
+        Input::Workspace { workspace } => {
+            return workspace::run(&repo, &revision, workspace, &paths);
+        }
         Input::Rules { rules } => return rules::run(&repo, &revision, rules),
         Input::Models(request) => return catalog(root, &revision, request),
         Input::Suggest(query) => {
@@ -311,11 +315,43 @@ fn session() -> Result<(), &'static str> {
                     &revision,
                 ])
                 .map_err(|_| "Could not list tracked files.")?;
+            let tree = tree
+                .split_terminator('\0')
+                .filter(|name| drift_chat::allowed_path(name))
+                .filter_map(|name| paths.relative(name))
+                .collect::<Vec<_>>()
+                .join("\0");
             emit(&json!({"suggestions":suggestions(&tree,&query.suggest)}));
             return Ok(());
         }
         Input::Log { .. } => return Err(INVALID),
-        Input::Chat(input) => input,
+        Input::Chat(mut input) => {
+            if !input.path.trim().is_empty() {
+                input.path = input
+                    .path
+                    .split(',')
+                    .map(|name| {
+                        let file = paths.repository_path(name.trim()).ok_or(NO_FILE)?;
+                        let path = file.as_str();
+                        if path.contains(',') || path.trim() != path {
+                            return Err(NO_FILE);
+                        }
+                        Ok(path.to_owned())
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(", ");
+            }
+            for selection in &mut input.selections {
+                if selection.path != "Untitled" {
+                    selection.path = paths
+                        .repository_path(&selection.path)
+                        .ok_or(NO_FILE)?
+                        .as_str()
+                        .to_owned();
+                }
+            }
+            input
+        }
     };
     if !input.selections.is_empty()
         && (input.mode != Mode::Ask

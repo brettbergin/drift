@@ -421,3 +421,27 @@ fn a_file_s_entry_says_the_language_a_pack_knows_it_as() {
         ])
     );
 }
+
+#[test]
+fn workspace_integrity_last_owner_releases_search() {
+    let mut engine = Engine::new();
+    let tree = sample();
+    let args = json!({"path":tree.0, "lease":true});
+    let id = run(&mut engine, "workspace.open", args.clone())["id"].clone();
+    assert_eq!(run(&mut engine, "workspace.open", args)["id"], id);
+    let ws = json!({"workspace":id});
+    run(&mut engine, "workspace.wait", ws.clone());
+    let search = run(
+        &mut engine,
+        "search.start",
+        json!({"workspace":id,"pattern":"main"}),
+    )["search"]
+        .clone();
+    let poll = json!({"search":search});
+    run(&mut engine, "search.wait", poll.clone());
+    run(&mut engine, "workspace.close", ws.clone());
+    run(&mut engine, "workspace.status", ws.clone());
+    run(&mut engine, "workspace.close", ws.clone());
+    assert!(engine.run("search.poll", poll).is_err());
+    assert!(engine.run("workspace.status", ws).is_err());
+}

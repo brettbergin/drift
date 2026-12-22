@@ -15,6 +15,8 @@ use crate::{CommandError, CommandSpec, Engine};
 
 #[derive(Deserialize)]
 struct OpenArgs {
+    #[serde(default)]
+    lease: bool,
     path: String,
     /// Whether to list every file, also those an ignore file names.
     #[serde(default)]
@@ -108,7 +110,7 @@ fn described(id: u64, workspace: &Workspace) -> Value {
 
 /// Opens a folder. The same folder opened again is the same workspace.
 fn workspace_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let OpenArgs { path, whole } = parse(args)?;
+    let OpenArgs { path, whole, lease } = parse(args)?;
     // By its real path, so that one folder is one workspace however it
     // was named.
     let root = fs::canonicalize(Path::new(&path)).map_err(|error| io_error(&error))?;
@@ -117,6 +119,9 @@ fn workspace_open(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
         .iter()
         .find(|(_, open)| open.root() == root)
     {
+        if lease {
+            *engine.workspace_leases.entry(*id).or_default() += 1;
+        }
         return Ok(described(*id, open));
     }
     let workspace = if whole {
@@ -127,6 +132,9 @@ fn workspace_open(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
     .map_err(|error| io_error(&error))?;
     let id = engine.next_id();
     let opened = described(id, &workspace);
+    if lease {
+        engine.workspace_leases.insert(id, 1);
+    }
     engine.workspaces.insert(id, workspace);
     Ok(opened)
 }
@@ -134,7 +142,19 @@ fn workspace_open(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
 fn workspace_close(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let WorkspaceArgs { workspace } = parse(args)?;
     let root = engine.workspace(workspace)?.root().to_path_buf();
+    if let Some(count) = engine.workspace_leases.get_mut(&workspace) {
+        *count -= 1;
+        if *count > 0 {
+            return Ok(Value::Null);
+        }
+        engine.workspace_leases.remove(&workspace);
+    }
     engine.workspaces.remove(&workspace);
+    engine
+        .search_groups
+        .retain(|_, parts| parts.iter().all(|(owner, _)| *owner != workspace));
+    engine.searches.retain(|_, (owner, _)| *owner != workspace);
+    engine.replaces.retain(|(_, owner, _)| *owner != workspace);
     // The servers started for it have nothing left to serve.
     engine.lsp_folder_closing(&root);
     // Nor is there anything more to ask git about it.

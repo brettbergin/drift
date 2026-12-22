@@ -200,7 +200,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// folder in front follows it.
     var frontRoot: String? {
         didSet {
-            if oldValue != frontRoot { discardChat() }
+            if oldValue != frontRoot {
+                discardChat()
+                gitViews.closeAll()
+            }
         }
     }
     let chatDock = NSView()
@@ -415,6 +418,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     var worktreeRoot: String?
     /// Whether git has been asked how the repository stands and has
     /// not said yet; and whether it is to be asked again when it has.
+    var gitStatusGeneration = UUID()
     var isAskingGitStatus = false
     var wantsGitStatusAgain = false
     /// The revision each open document was at when git was last told
@@ -571,9 +575,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Opens the file at `path`, a path from the folder's root, in a
     /// tab of this window.
     public func openFile(_ path: String) {
-        guard let workspace else { return }
+        guard let workspace, let file = workspace.file(relative: path) else { return }
         do {
-            openInPlaceOfBlank(try EditorDocument.open(path: workspace.path(of: path), in: workspace.session))
+            openInPlaceOfBlank(try EditorDocument.open(path: file.absolute, in: workspace.session))
         } catch {
             show(error, doing: "open \((path as NSString).lastPathComponent) in")
         }

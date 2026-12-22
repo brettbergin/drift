@@ -157,3 +157,35 @@ headless.
    window of its own; Add Folder to Window is the only way to add one.
 3. Adding a folder that lies inside one already open shows it in the
    tree and selects it; it does not become a root of its own.
+
+## Ownership contracts
+
+Choose a target once. Switching tabs may change the default for the
+next command. Keep the owner of a pending operation until it ends, or
+cancel the operation when that owner goes away.
+
+- A document is identified by its real file path in the engine. The
+  engine may share it across views and windows. Opening a file already
+  in memory returns that document. After an external write, refresh
+  clean buffers and leave pending user edits intact.
+- Each desktop folder owner opens a workspace with lease=true. Balance
+  each acquisition with one close. Other windows sharing that ID keep
+  their indexes, searches and servers until the last owner releases it.
+- Use the workspace ID with a validated folder-relative path, or an
+  absolute target, for navigation. Keep display labels separate from
+  targets. Never send a tree index or an absolute name to a relative opener.
+- The chat process starts in the open folder. WorkspacePaths maps file
+  names to the enclosing Git checkout before looking up committed bytes.
+  Explicit scope / includes the whole checkout. History and Undo Task
+  refer to the checkout. Git operations use its root and repository paths.
+- Pass the review identifier from git.diff back for hunk and line actions,
+  including confirmation. Re-read before applying the reviewed patch.
+  Replace All and its undo skip external file links. An alias within
+  the folder shares its target's dirty state.
+
+Run make workspace-integrity for the shared checks in gate-suites.
+make check runs the Swift window tests, including switching between
+two repositories with the same filenames. make linux-check exercises
+the GTK build, tests, installed gate and smoke run. Runtime identity,
+review freshness and filesystem containment require behavioral tests.
+The sealed policy files are unchanged.

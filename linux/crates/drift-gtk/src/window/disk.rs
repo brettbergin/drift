@@ -269,13 +269,13 @@ impl Window {
     /// lost: it stays, and says so, until that has been saved somewhere
     /// else. Whether its worktree is gone.
     fn closes_if_worktree_is_gone(&self) -> bool {
-        if !self.inner.worktree.get() {
+        if self.git_folders().len() != 1 {
             return false;
         }
         let Some(root) = self.folder() else {
             return false;
         };
-        if root.exists() {
+        if self.inner.worktree.borrow().as_ref() != Some(&root) || root.exists() {
             return false;
         }
         let unsaved = self.own_docs().into_iter().any(|doc| self.dirty(doc));

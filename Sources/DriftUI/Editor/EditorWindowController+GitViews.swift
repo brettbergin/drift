@@ -14,6 +14,7 @@ final class GitViewPanels {
     var diffView: DiffView? { (diffPanel?.contentView as? NSScrollView)?.documentView as? DiffView }
     /// The file whose changes are shown, from the repository's top;
     /// and the commit, if they are what a commit did.
+    var diffGeneration = UUID()
     var diffPath: String?
     var diffCommit: String?
 
@@ -68,6 +69,7 @@ final class GitViewPanels {
         for panel in [diffPanel, logPanel, blamePanel, historyPanel] { panel?.close() }
         (diffPanel, logPanel, blamePanel, historyPanel, historyPane) = (nil, nil, nil, nil, nil)
         (logView, messageView, filesView, shown) = (nil, nil, nil, nil)
+        diffGeneration = UUID()
         (diffPath, diffCommit, blameFile, blamePath, blameRevision) = (nil, nil, nil, nil, nil)
     }
 }
@@ -207,7 +209,9 @@ extension EditorWindowController {
     private func readChanges(selectingFirst: Bool = false) {
         let views = gitViews
         guard let workspace, let path = views.diffPath, views.diffCommit == nil else { return }
-        let still = { [weak self] in self?.gitViews.diffPath == path && self?.gitViews.diffCommit == nil }
+        let generation = UUID()
+        views.diffGeneration = generation
+        let still = { [weak self] in self?.gitViews.diffGeneration == generation && self?.gitViews.diffPath == path && self?.gitViews.diffCommit == nil }
         askGit({ git, done in try git.status(of: workspace, then: done) }) { [weak self] (answer: Result<Git.Status, Git.Failure>) in
             guard let self, still(), let view = gitViews.diffView else { return }
             let conflicted = (try? answer.get())?.entries.contains { $0.path == path && $0.conflicted } == true
@@ -235,12 +239,13 @@ extension EditorWindowController {
     /// shows them both once both have come.
     private func readDiffs(of path: String, selectingFirst: Bool) {
         guard let workspace else { return }
+        let generation = gitViews.diffGeneration
         var staged: Git.FileDiff?
         var notStaged: Git.FileDiff?
         var answers = 0
         let both = { [weak self] in
             answers += 1
-            guard answers == 2, let self, let view = gitViews.diffView, gitViews.diffPath == path, gitViews.diffCommit == nil
+            guard answers == 2, let self, gitViews.diffGeneration == generation, let view = gitViews.diffView, gitViews.diffPath == path, gitViews.diffCommit == nil
             else { return }
             var sheet = view.sheet
             if selectingFirst {
@@ -273,34 +278,35 @@ extension EditorWindowController {
             settle(hunk.index, of: conflicts, in: path, with: action)
             return
         }
-        guard let untracked = sheet.diff(of: hunk)?.untracked else { return }
+        guard let diff = sheet.diff(of: hunk), let review = diff.review else { return }
+        let untracked = diff.untracked
         let some = "\(lines.count) \(lines.count == 1 ? "line" : "lines") of \(name)"
         switch (action, untracked, lines.isEmpty) {
         case (.stage, true, _):
-            doGit("Staged \(name)") { git, done in try git.stage([path], in: workspace, then: done) }
+            doGit("Staged \(name)") { git, done in try git.stage([path], in: workspace, review: review, then: done) }
         case (.stage, false, true):
-            doGit("Staged a change to \(name)") { git, done in try git.stageHunk(hunk.index, of: path, in: workspace, then: done) }
+            doGit("Staged a change to \(name)") { git, done in try git.stageHunk(hunk.index, of: path, in: workspace, review: review, then: done) }
         case (.stage, false, false):
-            doGit("Staged \(some)") { git, done in try git.stageLines(lines, ofHunk: hunk.index, of: path, in: workspace, then: done) }
+            doGit("Staged \(some)") { git, done in try git.stageLines(lines, ofHunk: hunk.index, of: path, in: workspace, review: review, then: done) }
         case (.unstage, _, true):
             doGit("Unstaged a change to \(name)") { git, done in
-                try git.unstageHunk(hunk.index, of: path, in: workspace, then: done)
+                try git.unstageHunk(hunk.index, of: path, in: workspace, review: review, then: done)
             }
         case (.unstage, _, false):
             doGit("Unstaged \(some)") { git, done in
-                try git.unstageLines(lines, ofHunk: hunk.index, of: path, in: workspace, then: done)
+                try git.unstageLines(lines, ofHunk: hunk.index, of: path, in: workspace, review: review, then: done)
             }
         case (.discard, true, _):
             doGitAsking("Discarded \(name)") { git, agreed, done in
-                try git.discard([path], in: workspace, confirmed: agreed, then: done)
+                try git.discard([path], in: workspace, confirmed: agreed, review: review, then: done)
             }
         case (.discard, false, true):
             doGitAsking("Discarded a change to \(name)") { git, agreed, done in
-                try git.discardHunk(hunk.index, of: path, in: workspace, confirmed: agreed, then: done)
+                try git.discardHunk(hunk.index, of: path, in: workspace, confirmed: agreed, review: review, then: done)
             }
         case (.discard, false, false):
             doGitAsking("Discarded \(some)") { git, agreed, done in
-                try git.discardLines(lines, ofHunk: hunk.index, of: path, in: workspace, confirmed: agreed, then: done)
+                try git.discardLines(lines, ofHunk: hunk.index, of: path, in: workspace, confirmed: agreed, review: review, then: done)
             }
         case (.takeOurs, _, _), (.takeTheirs, _, _), (.takeBoth, _, _):
             break

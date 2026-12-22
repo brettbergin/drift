@@ -776,10 +776,48 @@ impl Repo {
         self.feed(&args, patch).map(drop)
     }
 
+    /// A local freshness check for a displayed diff. Includes the original
+    /// bytes even when display text was decoded lossily.
+    pub fn review_key(&self, diff: &FileDiff, side: Side) -> String {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut key = DefaultHasher::new();
+        self.root().hash(&mut key);
+        (side == Side::Index).hash(&mut key);
+        diff.path.hash(&mut key);
+        diff.header.hash(&mut key);
+        diff.untracked.hash(&mut key);
+        diff.binary.hash(&mut key);
+        for hunk in &diff.hunks {
+            hunk.old_start.hash(&mut key);
+            hunk.new_start.hash(&mut key);
+            for line in &hunk.lines {
+                line.raw.hash(&mut key);
+                line.text.hash(&mut key);
+                std::mem::discriminant(&line.kind).hash(&mut key);
+                line.no_newline.hash(&mut key);
+            }
+        }
+        format!("{:016x}", key.finish())
+    }
+
+    /// Only use a patch from the exact diff that passed the review check.
+    pub fn reviewed_diff(&self, path: &str, side: Side, review: Option<&str>) -> Done<FileDiff> {
+        let diff = self.diff(path, side)?;
+        if review.is_some_and(|key| key != self.review_key(&diff, side)) {
+            return refused("The file changed since review. Reopen the diff and try again.");
+        }
+        Ok(diff)
+    }
+
     /// Stages one hunk of what is not staged of `path`: the hunks are
     /// those `diff(path, Side::Worktree)` gives, counted from 0.
     pub fn stage_hunk(&self, path: &str, hunk: usize) -> Done {
-        let diff = self.diff(path, Side::Worktree)?;
+        self.reviewed_stage_hunk(path, hunk, None)
+    }
+
+    /// Like stage_hunk, refusing a stale review before applying its patch.
+    pub fn reviewed_stage_hunk(&self, path: &str, hunk: usize, review: Option<&str>) -> Done {
+        let diff = self.reviewed_diff(path, Side::Worktree, review)?;
         if diff.untracked && hunk == 0 {
             return self.stage(&[path]);
         }
@@ -792,7 +830,12 @@ impl Repo {
     /// Unstages one hunk of what is staged of `path`: the hunks are
     /// those `diff(path, Side::Index)` gives.
     pub fn unstage_hunk(&self, path: &str, hunk: usize) -> Done {
-        match self.diff(path, Side::Index)?.patch(hunk) {
+        self.reviewed_unstage_hunk(path, hunk, None)
+    }
+
+    /// Like unstage_hunk, refusing a stale review before applying its patch.
+    pub fn reviewed_unstage_hunk(&self, path: &str, hunk: usize, review: Option<&str>) -> Done {
+        match self.reviewed_diff(path, Side::Index, review)?.patch(hunk) {
             Some(patch) => self.apply_to_index(&patch, true),
             None => refused("there is no such change to unstage"),
         }
@@ -802,7 +845,18 @@ impl Repo {
     /// `lines` count every line of the hunk from 0, and each must be
     /// one that was added or removed.
     pub fn stage_lines(&self, path: &str, hunk: usize, lines: &[usize]) -> Done {
-        let diff = self.diff(path, Side::Worktree)?;
+        self.reviewed_stage_lines(path, hunk, lines, None)
+    }
+
+    /// Like stage_lines, refusing a stale review before applying its patch.
+    pub fn reviewed_stage_lines(
+        &self,
+        path: &str,
+        hunk: usize,
+        lines: &[usize],
+        review: Option<&str>,
+    ) -> Done {
+        let diff = self.reviewed_diff(path, Side::Worktree, review)?;
         if diff.untracked {
             return refused("a file git does not know yet can only be staged whole");
         }
@@ -814,8 +868,19 @@ impl Repo {
 
     /// Unstages some lines of a hunk of what is staged of `path`.
     pub fn unstage_lines(&self, path: &str, hunk: usize, lines: &[usize]) -> Done {
+        self.reviewed_unstage_lines(path, hunk, lines, None)
+    }
+
+    /// Like unstage_lines, refusing a stale review before applying its patch.
+    pub fn reviewed_unstage_lines(
+        &self,
+        path: &str,
+        hunk: usize,
+        lines: &[usize],
+        review: Option<&str>,
+    ) -> Done {
         match self
-            .diff(path, Side::Index)?
+            .reviewed_diff(path, Side::Index, review)?
             .patch_of_lines(hunk, lines, Direction::Reverse)
         {
             Some(patch) => self.apply_to_index(&patch, true),
@@ -856,10 +921,21 @@ impl Repo {
     /// `path`: `lines` count every line of the hunk from 0, and each
     /// must be one that was added or removed. Gone for good.
     pub fn discard_lines(&self, path: &str, hunk: usize, lines: &[usize]) -> Done {
+        self.reviewed_discard_lines(path, hunk, lines, None)
+    }
+
+    /// Like discard_lines, refusing a stale review before applying its patch.
+    pub fn reviewed_discard_lines(
+        &self,
+        path: &str,
+        hunk: usize,
+        lines: &[usize],
+        review: Option<&str>,
+    ) -> Done {
         // The file has all of the hunk's changes: the lines chosen are
         // taken back off it, and the rest stay.
         match self
-            .diff(path, Side::Worktree)?
+            .reviewed_diff(path, Side::Worktree, review)?
             .patch_of_lines(hunk, lines, Direction::Reverse)
         {
             Some(patch) => self
@@ -872,7 +948,15 @@ impl Repo {
     /// Throws away one hunk of what is not staged of `path`. Gone for
     /// good.
     pub fn discard_hunk(&self, path: &str, hunk: usize) -> Done {
-        match self.diff(path, Side::Worktree)?.patch(hunk) {
+        self.reviewed_discard_hunk(path, hunk, None)
+    }
+
+    /// Like discard_hunk, refusing a stale review before applying its patch.
+    pub fn reviewed_discard_hunk(&self, path: &str, hunk: usize, review: Option<&str>) -> Done {
+        match self
+            .reviewed_diff(path, Side::Worktree, review)?
+            .patch(hunk)
+        {
             Some(patch) => self
                 .feed(&["apply", "-R", "--whitespace=nowarn", "-"], &patch)
                 .map(drop),

@@ -60,15 +60,16 @@ extension Flow {
 
 /// A look for where a path came in, under way or over.
 public final class FlowOriginLook {
-    public let session: EngineSession
+    private let owner: FlowLook
+    public var session: EngineSession { owner.session }
     public let id: UInt64
 
     private struct Asked: Encodable {
         var origin: UInt64
     }
 
-    fileprivate init(session: EngineSession, id: UInt64) {
-        self.session = session
+    fileprivate init(owner: FlowLook, id: UInt64) {
+        self.owner = owner
         self.id = id
     }
 
@@ -106,6 +107,6 @@ extension FlowLook {
             var origin: UInt64
         }
         let started: Started = try session.run(.flowOrigin, Arguments(flow: id, fingerprint: path.fingerprint ?? ""))
-        return FlowOriginLook(session: session, id: started.origin)
+        return FlowOriginLook(owner: self, id: started.origin)
     }
 }

@@ -261,6 +261,7 @@ public final class Git {
 
     /// The changes to one file.
     public struct FileDiff: Decodable, Equatable, Sendable {
+        public var review: String?
         public var path: String
         public var from: String?
         public var hunks: [Hunk]
@@ -879,13 +880,14 @@ public final class Git {
         var workspace: UInt64
         var paths: [String]
         var confirmed = false
+        var review: String?
     }
 
     @discardableResult
     public func stage(
-        _ paths: [String], in workspace: Workspace, then: @escaping (Result<Void, Failure>) -> Void
+        _ paths: [String], in workspace: Workspace, review: String? = nil, then: @escaping (Result<Void, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
-        try tell(.gitStage, Paths(workspace: workspace.id, paths: paths), then: then)
+        try tell(.gitStage, Paths(workspace: workspace.id, paths: paths, review: review), then: then)
     }
 
     @discardableResult
@@ -911,22 +913,23 @@ public final class Git {
         var hunk: Int
         var lines: [Int] = []
         var confirmed = false
+        var review: String?
     }
 
     /// Stages hunk `hunk` (from 0) of what is not staged of `path`.
     @discardableResult
     public func stageHunk(
-        _ hunk: Int, of path: String, in workspace: Workspace, then: @escaping (Result<Void, Failure>) -> Void
+        _ hunk: Int, of path: String, in workspace: Workspace, review: String? = nil, then: @escaping (Result<Void, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
-        try tell(.gitStageHunk, InHunk(workspace: workspace.id, path: path, hunk: hunk), then: then)
+        try tell(.gitStageHunk, InHunk(workspace: workspace.id, path: path, hunk: hunk, review: review), then: then)
     }
 
     /// Unstages hunk `hunk` of what is staged of `path`.
     @discardableResult
     public func unstageHunk(
-        _ hunk: Int, of path: String, in workspace: Workspace, then: @escaping (Result<Void, Failure>) -> Void
+        _ hunk: Int, of path: String, in workspace: Workspace, review: String? = nil, then: @escaping (Result<Void, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
-        try tell(.gitUnstageHunk, InHunk(workspace: workspace.id, path: path, hunk: hunk), then: then)
+        try tell(.gitUnstageHunk, InHunk(workspace: workspace.id, path: path, hunk: hunk, review: review), then: then)
     }
 
     /// Stages some lines of a hunk: `lines` count every line of the
@@ -934,25 +937,25 @@ public final class Git {
     @discardableResult
     public func stageLines(
         _ lines: [Int], ofHunk hunk: Int, of path: String, in workspace: Workspace,
-        then: @escaping (Result<Void, Failure>) -> Void
+        review: String? = nil, then: @escaping (Result<Void, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
-        try tell(.gitStageLines, InHunk(workspace: workspace.id, path: path, hunk: hunk, lines: lines), then: then)
+        try tell(.gitStageLines, InHunk(workspace: workspace.id, path: path, hunk: hunk, lines: lines, review: review), then: then)
     }
 
     @discardableResult
     public func unstageLines(
         _ lines: [Int], ofHunk hunk: Int, of path: String, in workspace: Workspace,
-        then: @escaping (Result<Void, Failure>) -> Void
+        review: String? = nil, then: @escaping (Result<Void, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
-        try tell(.gitUnstageLines, InHunk(workspace: workspace.id, path: path, hunk: hunk, lines: lines), then: then)
+        try tell(.gitUnstageLines, InHunk(workspace: workspace.id, path: path, hunk: hunk, lines: lines, review: review), then: then)
     }
 
     /// Throws away what is not staged of `paths`. Asks first.
     @discardableResult
     public func discard(
-        _ paths: [String], in workspace: Workspace, confirmed: Bool, then: @escaping (Result<Asked, Failure>) -> Void
+        _ paths: [String], in workspace: Workspace, confirmed: Bool, review: String? = nil, then: @escaping (Result<Asked, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
-        try askFirst(.gitDiscard, Paths(workspace: workspace.id, paths: paths, confirmed: confirmed), then: then)
+        try askFirst(.gitDiscard, Paths(workspace: workspace.id, paths: paths, confirmed: confirmed, review: review), then: then)
     }
 
     /// Throws away one hunk of what is not staged of `path`. Asks
@@ -960,10 +963,10 @@ public final class Git {
     @discardableResult
     public func discardHunk(
         _ hunk: Int, of path: String, in workspace: Workspace, confirmed: Bool,
-        then: @escaping (Result<Asked, Failure>) -> Void
+        review: String? = nil, then: @escaping (Result<Asked, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
         try askFirst(
-            .gitDiscardHunk, InHunk(workspace: workspace.id, path: path, hunk: hunk, confirmed: confirmed), then: then
+            .gitDiscardHunk, InHunk(workspace: workspace.id, path: path, hunk: hunk, confirmed: confirmed, review: review), then: then
         )
     }
 
@@ -972,10 +975,10 @@ public final class Git {
     @discardableResult
     public func discardLines(
         _ lines: [Int], ofHunk hunk: Int, of path: String, in workspace: Workspace, confirmed: Bool,
-        then: @escaping (Result<Asked, Failure>) -> Void
+        review: String? = nil, then: @escaping (Result<Asked, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
         try askFirst(
-            .gitDiscardLines, InHunk(workspace: workspace.id, path: path, hunk: hunk, lines: lines, confirmed: confirmed),
+            .gitDiscardLines, InHunk(workspace: workspace.id, path: path, hunk: hunk, lines: lines, confirmed: confirmed, review: review),
             then: then
         )
     }

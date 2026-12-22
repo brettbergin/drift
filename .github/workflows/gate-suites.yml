@@ -41,6 +41,8 @@ jobs:
             engine/target
             build/grammars
           key: gate-suites-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'engine/Cargo.lock') }}
+      - name: Workspace ownership and reviewed edits
+        run: make workspace-integrity
       - name: The must-refuse suite
         run: make gate-refuse
       - name: The gate, end to end

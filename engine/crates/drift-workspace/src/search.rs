@@ -1174,7 +1174,10 @@ pub(crate) fn restore(root: &Path, written: &[Written], leave: &HashSet<String>)
     let mut done = Restored::default();
     let dirty: HashSet<_> = leave.iter().map(|p| target_of(&root.join(p))).collect();
     for file in written {
-        if leave.contains(&file.path) || dirty.contains(&file.target) {
+        if !file.target.starts_with(root)
+            || leave.contains(&file.path)
+            || dirty.contains(&file.target)
+        {
             done.skipped.push(file.path.clone());
             continue;
         }
@@ -1239,6 +1242,11 @@ pub(crate) fn replace(
             }
             continue;
         };
+        // Only the workspace that owns a destination may bulk-edit it.
+        if !target.starts_with(root) {
+            done.skipped.push(path.clone());
+            continue;
+        }
         if preview.is_some_and(|snapshots| snapshots[index].target != target) {
             done.failed.push(conflict());
             continue;

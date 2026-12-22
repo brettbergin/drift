@@ -897,3 +897,48 @@ private extension NSView {
         return subviews.contains { $0.containsButton(title) }
     }
 }
+
+@MainActor
+struct WorkspaceIntegrityTests {
+    @Test func workspaceIntegrityApplyAndRestore() throws {
+        let repo = try RepoFolder()
+        let window = try repo.window()
+        window.showChat(nil)
+        let pane = try #require(window.chat)
+        let file = repo.path("src/animated-edit-demo.txt")
+        for (action,title) in [("apply","Saved to disk"),("restore","Task undone")] {
+            pane.receive(["workspace":"Review","action":action,"paths":[file]])
+            try repo.write("src/animated-edit-demo.txt",title)
+            pane.receive(["workspace":"Done","action":"done","title":title])
+            #expect(try window.editorDocument.info().path == file)
+            #expect(try window.editorDocument.info().disk != "changed")
+        }
+    }
+}
+
+extension WorkspaceIntegrityTests {
+    @Test func workspaceIntegrityRejectsNonRelativeNames() throws {
+        let repo = try RepoFolder()
+        let window = try repo.window()
+        let workspace = try #require(window.workspace)
+        #expect(workspace.relativePath(of: repo.path("../outside")) == nil)
+        #expect(workspace.relativePath(of: repo.path("/absolute")) == nil)
+    }
+}
+
+extension WorkspaceIntegrityTests {
+    @Test func workspaceIntegrityPreservesEditsDuringApply() throws {
+        let repo = try RepoFolder()
+        let window = try repo.window()
+        window.openFile("a.txt")
+        window.showChat(nil)
+        let pane = try #require(window.chat)
+        let file = repo.path("a.txt")
+        pane.receive(["workspace":"Review","action":"apply","paths":[file]])
+        _ = try window.editorDocument.insert("pending")
+        try repo.write("a.txt","new on disk")
+        pane.receive(["workspace":"Done","action":"done","title":"Saved to disk"])
+        #expect(try window.editorDocument.info().dirty)
+        #expect(try window.editorDocument.info().path == file)
+    }
+}

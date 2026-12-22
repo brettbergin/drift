@@ -102,17 +102,14 @@ extension EditorWindowController {
             wantsGitStatusAgain = true
             return
         }
+        let generation = UUID()
+        gitStatusGeneration = generation
         isAskingGitStatus = askGit({ git, done in try git.status(of: workspace, then: done) }) { [weak self, weak workspace] answer in
-            // Not if the window has let go of the folder it asked about.
-            guard let self, let workspace else { return }
-            guard self.workspace === workspace else {
-                // Another of the window's folders came in front while
-                // it was out: that one is asked about instead.
-                if folders.contains(where: { $0 === workspace }) {
-                    isAskingGitStatus = false
-                    wantsGitStatusAgain = false
-                    refreshGit()
-                }
+            guard let self, gitStatusGeneration == generation else { return }
+            guard let workspace, self.workspace === workspace else {
+                isAskingGitStatus = false
+                wantsGitStatusAgain = false
+                refreshGit()
                 return
             }
             gitStatusAnswered(answer, root: workspace.root)
@@ -192,17 +189,18 @@ extension EditorWindowController {
         // one's repository is shown.
         guard folders.contains(where: { events.contains(.changed(workspace: $0.id)) }) else { return }
         // git may have written files: a discard, a branch switched to.
-        reloadFilesGitChanged()
+        reloadFilesChangedOnDisk()
         refreshGit()
         gitViewsHearChange()
     }
 
     /// Reads again every open file that has changed on disk and has
     /// nothing unsaved in it.
-    private func reloadFilesGitChanged() {
+    func reloadFilesChangedOnDisk(only paths: Set<String>? = nil) {
         var reloaded: [DocumentID] = []
         for tab in tabs {
-            guard let info = try? tab.document.info(), info.disk == "changed", !info.dirty else { continue }
+            guard let info = try? tab.document.info(), info.disk == "changed", !info.dirty,
+                  paths == nil || info.path.map({ paths?.contains($0) == true }) == true else { continue }
             if (try? tab.document.reload()) != nil { reloaded.append(tab.id) }
         }
         if !reloaded.isEmpty { documentsWereReloaded(reloaded) }
@@ -260,7 +258,7 @@ extension EditorWindowController {
     /// in the file on disk, and hands it to `then`. Says why not, if
     /// there is none to `verb`.
     private func withChangeAtCaret(
-        to verb: String, then: @escaping (Git.ChangeAt, _ path: String, Workspace, _ line: UInt64) -> Void
+        to verb: String, then: @escaping (Git.ChangeAt, _ path: String, Workspace, _ line: UInt64, _ review: String?) -> Void
     ) {
         guard let workspace, let status = gitStatus, let info = try? editorDocument.info(), let path = info.path,
               path.hasPrefix(status.root + "/")
@@ -280,7 +278,7 @@ extension EditorWindowController {
                     self?.say("There is no change at the caret to \(verb)")
                     return
                 }
-                then(change, inside, workspace, line)
+                then(change, inside, workspace, line, diff.review)
             }
         }
     }
@@ -288,9 +286,9 @@ extension EditorWindowController {
     /// Stages the change the caret is in: the run of new, changed, or
     /// removed lines that is marked there, and no other.
     @objc public func stageChange(_: Any?) {
-        withChangeAtCaret(to: "stage") { [weak self] change, path, workspace, line in
+        withChangeAtCaret(to: "stage") { [weak self] change, path, workspace, line, review in
             self?.askGit({ git, done in
-                try git.stageLines(change.lines, ofHunk: change.hunk, of: path, in: workspace, then: done)
+                try git.stageLines(change.lines, ofHunk: change.hunk, of: path, in: workspace, review: review, then: done)
             }) { (answer: Result<Void, Git.Failure>) in
                 switch answer {
                 case .success: self?.say("Staged the change at line \(line + 1)")
@@ -303,14 +301,14 @@ extension EditorWindowController {
     /// Throws away the change the caret is in, once that has been
     /// agreed to: its lines go back to what the index has.
     @objc public func discardChange(_: Any?) {
-        withChangeAtCaret(to: "discard") { [weak self] change, path, workspace, line in
-            self?.discard(change, of: path, in: workspace, at: line, confirmed: false)
+        withChangeAtCaret(to: "discard") { [weak self] change, path, workspace, line, review in
+            self?.discard(change, of: path, in: workspace, at: line, review: review, confirmed: false)
         }
     }
 
-    private func discard(_ change: Git.ChangeAt, of path: String, in workspace: Workspace, at line: UInt64, confirmed: Bool) {
+    private func discard(_ change: Git.ChangeAt, of path: String, in workspace: Workspace, at line: UInt64, review: String?, confirmed: Bool) {
         askGit({ git, done in
-            try git.discardLines(change.lines, ofHunk: change.hunk, of: path, in: workspace, confirmed: confirmed, then: done)
+            try git.discardLines(change.lines, ofHunk: change.hunk, of: path, in: workspace, confirmed: confirmed, review: review, then: done)
         }) { [weak self] (answer: Result<Git.Asked, Git.Failure>) in
             guard let self else { return }
             switch answer {
@@ -319,7 +317,7 @@ extension EditorWindowController {
             case .success(.done):
                 say("Discarded the change at line \(line + 1)")
             case let .success(.ask(question)):
-                if confirmGit(question) { discard(change, of: path, in: workspace, at: line, confirmed: true) }
+                if confirmGit(question) { discard(change, of: path, in: workspace, at: line, review: review, confirmed: true) }
             }
         }
     }
@@ -348,6 +346,7 @@ extension EditorWindowController {
         gitSeenRevision = [:]
         gitStatus = nil
         gitOfFolders.forget()
+        gitStatusGeneration = UUID()
         isAskingGitStatus = false
         wantsGitStatusAgain = false
         changesPanel.show(nil)

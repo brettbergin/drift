@@ -135,7 +135,7 @@ pub fn go_to_change(window: &Window, back: bool) {
 fn with_change_at_caret(
     window: &Window,
     verb: &'static str,
-    then: impl FnOnce(u64, String, usize, Vec<usize>, u64) + 'static,
+    then: impl FnOnce(u64, String, usize, Vec<usize>, u64, Value) + 'static,
 ) {
     let Some(editor) = window.front_editor() else {
         return;
@@ -157,7 +157,9 @@ fn with_change_at_caret(
             move |answer| match answer {
                 Err(error) => this.say_briefly(&model::refusal(&error)),
                 Ok(diff) => match Diff::new(&diff).change_at(line) {
-                    Some((hunk, lines)) => then(workspace, path, hunk, lines, line),
+                    Some((hunk, lines)) => {
+                        then(workspace, path, hunk, lines, line, diff["review"].clone())
+                    }
                     None => {
                         this.say_briefly(&format!("There is no change at the caret to {verb}."));
                     }
@@ -173,13 +175,13 @@ pub fn stage_change(window: &Window) {
     with_change_at_caret(
         window,
         "stage",
-        move |workspace, path, hunk, lines, line| {
+        move |workspace, path, hunk, lines, line, review| {
             let said = this.clone();
             gitui::act(
                 &this.window,
                 &this.engine(),
                 "git.stage_lines",
-                json!({ "workspace": workspace, "path": path, "hunk": hunk, "lines": lines }),
+                json!({ "workspace": workspace, "path": path, "hunk": hunk, "lines": lines,"review":review }),
                 move |_: Value| {
                     said.say_briefly(&format!("Staged the change at line {}.", line + 1))
                 },
@@ -195,13 +197,13 @@ pub fn discard_change(window: &Window) {
     with_change_at_caret(
         window,
         "discard",
-        move |workspace, path, hunk, lines, line| {
+        move |workspace, path, hunk, lines, line, review| {
             let said = this.clone();
             gitui::act(
                 &this.window,
                 &this.engine(),
                 "git.discard_lines",
-                json!({ "workspace": workspace, "path": path, "hunk": hunk, "lines": lines }),
+                json!({ "workspace": workspace, "path": path, "hunk": hunk, "lines": lines,"review":review }),
                 move |_: Value| {
                     said.say_briefly(&format!("Discarded the change at line {}.", line + 1));
                 },

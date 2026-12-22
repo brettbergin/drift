@@ -794,7 +794,12 @@ fn git_diff(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         });
     }
     let side = if staged { Side::Index } else { Side::Worktree };
-    engine.git_read(workspace, move |repo| said(&repo.diff(&path, side)?))
+    engine.git_read(workspace, move |repo| {
+        let diff = repo.diff(&path, side)?;
+        let mut value = json!(diff);
+        value["review"] = json!(repo.review_key(&diff, side));
+        Ok(Answer::Said(value))
+    })
 }
 
 #[derive(Deserialize)]
@@ -812,6 +817,7 @@ fn git_show(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
 
 #[derive(Deserialize)]
 struct PathsArgs {
+    review: Option<String>,
     workspace: u64,
     paths: Vec<String>,
     #[serde(default)]
@@ -824,9 +830,18 @@ fn borrowed(paths: &[String]) -> Vec<&str> {
 
 fn git_stage(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let PathsArgs {
-        workspace, paths, ..
+        review,
+        workspace,
+        paths,
+        ..
     } = parse(args)?;
     engine.git_do(workspace, move |repo| {
+        if let Some(key) = review.as_deref() {
+            let [path] = paths.as_slice() else {
+                return Err(Error::Refused("Review one file at a time".into()));
+            };
+            repo.reviewed_diff(path, Side::Worktree, Some(key))?;
+        }
         repo.stage(&borrowed(&paths)).and_then(done)
     })
 }
@@ -852,6 +867,7 @@ fn git_unstage_all(engine: &mut Engine, args: Value) -> Result<Value, CommandErr
 
 #[derive(Deserialize)]
 struct HunkArgs {
+    review: Option<String>,
     workspace: u64,
     path: String,
     /// Which hunk of the file's changes, from 0.
@@ -865,30 +881,35 @@ struct HunkArgs {
 
 fn git_stage_hunk(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let HunkArgs {
+        review,
         workspace,
         path,
         hunk,
         ..
     } = parse(args)?;
     engine.git_do(workspace, move |repo| {
-        repo.stage_hunk(&path, hunk).and_then(done)
+        repo.reviewed_stage_hunk(&path, hunk, review.as_deref())
+            .and_then(done)
     })
 }
 
 fn git_unstage_hunk(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let HunkArgs {
+        review,
         workspace,
         path,
         hunk,
         ..
     } = parse(args)?;
     engine.git_do(workspace, move |repo| {
-        repo.unstage_hunk(&path, hunk).and_then(done)
+        repo.reviewed_unstage_hunk(&path, hunk, review.as_deref())
+            .and_then(done)
     })
 }
 
 fn git_stage_lines(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let HunkArgs {
+        review,
         workspace,
         path,
         hunk,
@@ -896,12 +917,14 @@ fn git_stage_lines(engine: &mut Engine, args: Value) -> Result<Value, CommandErr
         ..
     } = parse(args)?;
     engine.git_do(workspace, move |repo| {
-        repo.stage_lines(&path, hunk, &lines).and_then(done)
+        repo.reviewed_stage_lines(&path, hunk, &lines, review.as_deref())
+            .and_then(done)
     })
 }
 
 fn git_unstage_lines(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let HunkArgs {
+        review,
         workspace,
         path,
         hunk,
@@ -909,18 +932,26 @@ fn git_unstage_lines(engine: &mut Engine, args: Value) -> Result<Value, CommandE
         ..
     } = parse(args)?;
     engine.git_do(workspace, move |repo| {
-        repo.unstage_lines(&path, hunk, &lines).and_then(done)
+        repo.reviewed_unstage_lines(&path, hunk, &lines, review.as_deref())
+            .and_then(done)
     })
 }
 
 /// Throws away what is not staged of some files. Asks first.
 fn git_discard(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let PathsArgs {
+        review,
         workspace,
         paths,
         confirmed,
     } = parse(args)?;
     engine.git_do(workspace, move |repo| {
+        if let Some(key) = review.as_deref() {
+            let [path] = paths.as_slice() else {
+                return Err(Error::Refused("Review one file at a time".into()));
+            };
+            repo.reviewed_diff(path, Side::Worktree, Some(key))?;
+        }
         if confirmed {
             return repo.discard(&borrowed(&paths)).and_then(done);
         }
@@ -958,6 +989,7 @@ fn git_discard(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
 /// Throws away one hunk of what is not staged of a file. Asks first.
 fn git_discard_hunk(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let HunkArgs {
+        review,
         workspace,
         path,
         hunk,
@@ -966,7 +998,9 @@ fn git_discard_hunk(engine: &mut Engine, args: Value) -> Result<Value, CommandEr
     } = parse(args)?;
     engine.git_do(workspace, move |repo| {
         if confirmed {
-            return repo.discard_hunk(&path, hunk).and_then(done);
+            return repo
+                .reviewed_discard_hunk(&path, hunk, review.as_deref())
+                .and_then(done);
         }
         ask(
             format!("Discard this change to {path}?"),
@@ -979,6 +1013,7 @@ fn git_discard_hunk(engine: &mut Engine, args: Value) -> Result<Value, CommandEr
 /// Asks first.
 fn git_discard_lines(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let HunkArgs {
+        review,
         workspace,
         path,
         hunk,
@@ -987,7 +1022,9 @@ fn git_discard_lines(engine: &mut Engine, args: Value) -> Result<Value, CommandE
     } = parse(args)?;
     engine.git_do(workspace, move |repo| {
         if confirmed {
-            return repo.discard_lines(&path, hunk, &lines).and_then(done);
+            return repo
+                .reviewed_discard_lines(&path, hunk, &lines, review.as_deref())
+                .and_then(done);
         }
         ask(
             format!("Discard this change to {path}?"),

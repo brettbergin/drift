@@ -230,6 +230,9 @@ impl JumpList {
 /// (`symbols.definitions`, `symbols.find`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct FolderSymbol {
+    /// Origin returned by a multi-folder symbols.find.
+    #[serde(default)]
+    pub workspace: Option<u64>,
     /// The name.
     pub name: String,
     #[serde(default)]
@@ -606,6 +609,7 @@ mod tests {
 
     fn symbol(path: &str, line: u64, column: u64) -> FolderSymbol {
         FolderSymbol {
+            workspace: None,
             name: "run".to_owned(),
             kind: "function".to_owned(),
             path: path.to_owned(),
@@ -709,4 +713,17 @@ mod tests {
         assert_eq!(line_typed(":0"), Some(Err("Type a line number")));
         assert_eq!(line_typed("main"), None);
     }
+}
+
+#[test]
+fn workspace_integrity_symbols_keep_owners() {
+    let (rows, _) = folder_symbols(
+        &serde_json::json!({"symbols":[
+            {"name":"run","path":"lib.rs","line":0,"column":0,"workspace":1},
+            {"name":"run","path":"lib.rs","line":0,"column":0,"workspace":2}
+        ]}),
+        "symbols",
+    );
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0], rows[1]);
 }

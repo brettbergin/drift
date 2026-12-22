@@ -217,3 +217,44 @@ struct GitFoldersWindowTests {
         #expect(controller.changesPanel.summaryLabel.stringValue == "main, 1 changed")
     }
 }
+
+extension GitFoldersWindowTests {
+    @Test func workspaceIntegrityClosesDiffOnOwnerChange() throws {
+        let (controller, a, b, _) = try window { a,b,_ in
+            try a.write("a.txt","A changed\n")
+            try b.write("a.txt","B changed\n")
+        }
+        try open(a.root + "/a.txt", in: controller)
+        controller.showChanges(of: "a.txt")
+        try settle(controller)
+        #expect(controller.gitViews.diffPath == "a.txt")
+        try open(b.root + "/a.txt", in: controller)
+        #expect(controller.gitViews.diffPath == nil)
+        try settle(controller)
+        #expect(controller.gitViews.diffView == nil)
+    }
+}
+
+extension GitFoldersWindowTests {
+    @Test func workspaceIntegrityReferencesKeepOrigin() throws {
+        let (controller,a,b,_) = try window()
+        try open(a.path("a.txt"), in: controller)
+        controller.search.show(places: [.init(path: a.path("a.txt"), line: 0, column: 0, endLine: 0, endColumn: 1, text: "a")], of: "a", by: "fixture")
+        try open(b.path("a.txt"), in: controller)
+        let hit = SearchHit(line: 0, column: 0, length: 1, text: "a", textColumn: 0, replaced: nil)
+        controller.search.panel.list.onOpen?("a.txt",hit)
+        #expect(try controller.editorDocument.info().path == a.path("a.txt"))
+    }
+
+    @Test func workspaceIntegrityLastOwner() throws {
+        let repo = try RepoFolder()
+        let session = try EngineSession()
+        let a = try Workspace.open(path: repo.root, in: session)
+        let b = try Workspace.open(path: repo.root, in: session)
+        #expect(a.id == b.id)
+        try a.close()
+        _ = try b.status()
+        try b.close()
+        #expect(throws: EngineError.self) { try b.status() }
+    }
+}

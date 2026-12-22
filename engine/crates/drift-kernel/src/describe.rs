@@ -2976,7 +2976,7 @@ const ALL: &[Described] = &[
                 "What the file was called before the commit, if it renamed it.",
             ),
         ],
-        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is the file's hunks, each with its lines.",
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is the file's hunks, each with its lines. Working and staged diffs include a review identifier for guarded edits.",
     },
     Described {
         name: "git.discard",
@@ -2984,6 +2984,7 @@ const ALL: &[Described] = &[
         access: "git",
         changes: "everything",
         params: &[
+            opt("review", STRING, "Check the review identifier from git.diff for this file before changing it."),
             req(
                 "workspace",
                 NUMBER,
@@ -3009,6 +3010,7 @@ const ALL: &[Described] = &[
         access: "git",
         changes: "everything",
         params: &[
+            opt("review", STRING, "Check the review identifier from git.diff for this file before changing it."),
             req(
                 "workspace",
                 NUMBER,
@@ -3040,6 +3042,7 @@ const ALL: &[Described] = &[
         access: "git",
         changes: "everything",
         params: &[
+            opt("review", STRING, "Check the review identifier from git.diff for this file before changing it."),
             req(
                 "workspace",
                 NUMBER,
@@ -3276,6 +3279,7 @@ const ALL: &[Described] = &[
         access: "git",
         changes: "everything",
         params: &[
+            opt("review", STRING, "Check the review identifier from git.diff for this file before changing it."),
             req(
                 "workspace",
                 NUMBER,
@@ -3313,6 +3317,7 @@ const ALL: &[Described] = &[
         access: "git",
         changes: "everything",
         params: &[
+            opt("review", STRING, "Check the review identifier from git.diff for this file before changing it."),
             req(
                 "workspace",
                 NUMBER,
@@ -3344,6 +3349,7 @@ const ALL: &[Described] = &[
         access: "git",
         changes: "everything",
         params: &[
+            opt("review", STRING, "Check the review identifier from git.diff for this file before changing it."),
             req(
                 "workspace",
                 NUMBER,
@@ -3633,6 +3639,7 @@ const ALL: &[Described] = &[
         access: "git",
         changes: "everything",
         params: &[
+            opt("review", STRING, "Check the review identifier from git.diff for this file before changing it."),
             req(
                 "workspace",
                 NUMBER,
@@ -3664,6 +3671,7 @@ const ALL: &[Described] = &[
         access: "git",
         changes: "everything",
         params: &[
+            opt("review", STRING, "Check the review identifier from git.diff for this file before changing it."),
             req(
                 "workspace",
                 NUMBER,
@@ -5096,7 +5104,7 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "workspace.close",
-        about: "Lets go of an open folder, and of its searches, its index, and what git was asked about it.",
+        about: "Releases one owner. On final close, lets go of the folder, its searches, its index, and what git was asked about it.",
         access: "files",
         changes: "everything",
         params: &[req(
@@ -5135,6 +5143,7 @@ const ALL: &[Described] = &[
         changes: "everything",
         params: &[
             req("path", STRING, "The folder to open, by its path."),
+            opt("lease", BOOLEAN, "Keep a share of this workspace until a matching workspace.close. Use for independent window owners."),
             opt(
                 "whole",
                 BOOLEAN,

@@ -263,7 +263,7 @@ extension EditorWindowController {
         guard folders.count == 1, saved.first?.path == folders[0].root else { return }
         for entry in saved.dropFirst() {
             guard let opened = try? Workspace.open(path: entry.path, in: editorDocument.session),
-                  !folders.contains(where: { $0.root == opened.root })
+                  case .new = WindowFolders.placement(of: opened.root, among: folders.map(\.root))
             else { continue }
             folders.append(opened)
             folderWatchers.append(watcher(of: opened))

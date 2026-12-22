@@ -128,12 +128,16 @@ impl Demo {
         ]);
     }
     fn start(&self, overrides: Value) -> Session {
+        self.start_in("", overrides)
+    }
+    fn start_in(&self, folder: &str, overrides: Value) -> Session {
         let mut q = json!({"goal":"Fix counter","scope":"","access":"manage","task":"","repair":true,"rollback":false,"provider":"local","model":"fixture","port":self.listener.local_addr().unwrap().port().to_string()});
         for (k, v) in overrides.as_object().unwrap() {
             q[k] = v.clone();
         }
         let mut p = self
             .cmd(env!("CARGO_BIN_EXE_drift-chat"))
+            .current_dir(self.root.join(folder))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -338,4 +342,27 @@ fn interrupted_install_unwinds_only_task_files() {
     assert!(s.next()["error"].is_string());
     assert!(!d.root.join("a").exists());
     assert_eq!(fs::read_to_string(d.root.join(own)).unwrap(), "mine");
+}
+
+#[test]
+fn workspace_integrity_folder_scope_needs_explicit_checkout_choice() {
+    let d = Demo::new();
+    fs::create_dir(d.root.join("pkg")).unwrap();
+    d.write("pkg/a.py", "inside\n");
+    d.git(&["add", "pkg/a.py"]);
+    d.commit();
+    let mut nested = d.start_in("pkg", json!({}));
+    let list = nested.expect("send");
+    assert!(
+        list.contains("pkg/a.py") && !list.contains("obsolete.py"),
+        "{list}"
+    );
+    d.model(
+        &mut nested,
+        &json!({"plan":"Write","changes":[{"op":"create","path":"other.py","text":"pass\n"}]}),
+    );
+    assert!(nested.next()["error"].is_string());
+    assert!(!d.root.join("other.py").exists());
+    let mut wider = d.start_in("pkg", json!({"scope":"/"}));
+    assert!(wider.expect("send").contains("obsolete.py"));
 }

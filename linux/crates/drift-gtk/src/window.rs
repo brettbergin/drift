@@ -243,7 +243,7 @@ struct Inner {
     asked_disk: RefCell<std::collections::HashSet<Doc>>,
     /// Whether the window's folder is a worktree git made (its `.git` is
     /// a file), which closes when the folder is gone.
-    worktree: Cell<bool>,
+    worktree: RefCell<Option<PathBuf>>,
 }
 
 thread_local! {
@@ -456,7 +456,7 @@ impl Window {
                 loading: RefCell::default(),
                 load_polling: Cell::new(false),
                 asked_disk: RefCell::default(),
-                worktree: Cell::new(false),
+                worktree: RefCell::new(None),
                 feature_panel: RefCell::new(None),
                 looked_at: Cell::new(None),
                 menu_bar: menu_bar.clone(),
@@ -2376,7 +2376,18 @@ impl Window {
         let Some(maker) = MAKER.with(|maker| maker.borrow().clone()) else {
             return;
         };
-        let folder = self.folder();
+        let roots: Vec<_> = self
+            .git_folders()
+            .into_iter()
+            .map(|(_, root)| root)
+            .collect();
+        let path = self.path(self.document_of(tab));
+        let folder = match path {
+            Some(file) => {
+                drift_shell::window_folders::holding(&file, &roots).map(|i| roots[i].clone())
+            }
+            None => self.workspace_opened().map(|(_, root)| root),
+        };
         let Some(fresh) = maker(folder.as_deref()) else {
             return;
         };
@@ -2715,9 +2726,13 @@ impl Window {
                 this.repository_changed();
             }
         });
-        self.inner
-            .worktree
-            .set(sidebar.root().join(".git").is_file());
+        self.inner.worktree.replace(
+            sidebar
+                .root()
+                .join(".git")
+                .is_file()
+                .then(|| sidebar.root()),
+        );
         self.inner.side.set(Page::Files, sidebar.widget());
         self.inner.side.set(Page::Search, search.widget());
         self.inner.side.show(Page::Files);

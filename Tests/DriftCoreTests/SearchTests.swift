@@ -23,6 +23,29 @@ struct SearchTests {
 
     // MARK: Across a folder
 
+    @Test func workspaceIntegritySearchRetainsFolder() throws {
+        let folder = try sample()
+        let query = SearchQuery(pattern: "needle", caseSensitive: true)
+        let search = try open(folder).search(query)
+        try search.wait()
+        #expect(try search.poll().matches == 3)
+    }
+
+    @Test func workspaceIntegrityGroupRetainsFolders() throws {
+        let a = try sample()
+        let b = try sample()
+        let session = try EngineSession()
+        func indexed(_ folder: ScratchFolder) throws -> Workspace {
+            let owner = try Workspace.open(path: folder.path, in: session)
+            try owner.finishIndexing()
+            return owner
+        }
+        let query = SearchQuery(pattern: "needle", caseSensitive: true)
+        let group = try Workspace.search(query, across: [indexed(a), indexed(b)])
+        try group.wait()
+        #expect(try group.poll(after: [0, 0]).map(\.matches) == [3, 3])
+    }
+
     @Test("A folder is searched, and what is found comes back by file and line")
     func across() throws {
         let folder = try sample()

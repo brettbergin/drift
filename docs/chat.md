@@ -371,8 +371,12 @@ without cancelling the task. Stop discards a pending proposal.
 
 Choose Agent with no files attached, describe the task and choose
 **Start**. For example, limit the scope to `src` and ask Drift to
-extract a helper into a new file. The optional scope is a relative
-file or directory. It limits discovery and file operations. The project
+extract a helper into a new file. When you open a subfolder of a Git
+checkout, blank scope limits discovery and file operations to that folder.
+Enter a file or directory relative to the open folder to narrow it, or
+enter `/` to include the entire checkout. The review shows checkout-relative
+paths. Current File and Matches use the open folder as their starting point.
+Undo Task and History belong to the checkout, even in a subfolder. The project
 rule summary, verification and diagnostic references can span the project.
 
 * **Read only** lets the model request files and explain a plan.
