@@ -180,6 +180,7 @@ mod tests {
 
     fn diff() -> Diff {
         Diff {
+            review: None,
             path: "a.rs".to_owned(),
             hunks: vec![Hunk {
                 header: "@@".to_owned(),

@@ -1783,7 +1783,7 @@ Changes to a File: The changes to a file: what is not staged, what is, or what a
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is the file's hunks, each with its lines.
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is the file's hunks, each with its lines. Working and staged diffs include a review identifier for guarded edits.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
@@ -1803,6 +1803,7 @@ Discard Changes: Throws away what is not staged of some files. Asks first.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
+| `review` | string |  | Check the review identifier from git.diff for this file before changing it. |
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 | `paths` | array of string | yes | The files, by their paths from the repository's root. |
 | `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
@@ -1817,6 +1818,7 @@ Discard a Change: Throws away one hunk of what is not staged of a file. Asks fir
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
+| `review` | string |  | Check the review identifier from git.diff for this file before changing it. |
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 | `path` | string | yes | The file, by its path from the repository's root. |
 | `hunk` | number | yes | Which hunk of the file's changes, from 0. |
@@ -1833,6 +1835,7 @@ Discard Lines: Throws away some lines of a hunk of what is not staged of a file.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
+| `review` | string |  | Check the review identifier from git.diff for this file before changing it. |
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 | `path` | string | yes | The file, by its path from the repository's root. |
 | `hunk` | number | yes | Which hunk of the file's changes, from 0. |
@@ -2001,6 +2004,7 @@ Stage: Stages files.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
+| `review` | string |  | Check the review identifier from git.diff for this file before changing it. |
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 | `paths` | array of string | yes | The files, by their paths from the repository's root. |
 | `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
@@ -2027,6 +2031,7 @@ Stage a Change: Stages one hunk of a file's changes.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
+| `review` | string |  | Check the review identifier from git.diff for this file before changing it. |
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 | `path` | string | yes | The file, by its path from the repository's root. |
 | `hunk` | number | yes | Which hunk of the file's changes, from 0. |
@@ -2043,6 +2048,7 @@ Stage Lines: Stages some lines of a hunk.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
+| `review` | string |  | Check the review identifier from git.diff for this file before changing it. |
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 | `path` | string | yes | The file, by its path from the repository's root. |
 | `hunk` | number | yes | Which hunk of the file's changes, from 0. |
@@ -2282,6 +2288,7 @@ Unstage a Change: Takes one hunk out of what is staged.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
+| `review` | string |  | Check the review identifier from git.diff for this file before changing it. |
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 | `path` | string | yes | The file, by its path from the repository's root. |
 | `hunk` | number | yes | Which hunk of the file's changes, from 0. |
@@ -2298,6 +2305,7 @@ Unstage Lines: Takes some lines of a hunk out of what is staged.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
+| `review` | string |  | Check the review identifier from git.diff for this file before changing it. |
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 | `path` | string | yes | The file, by its path from the repository's root. |
 | `hunk` | number | yes | Which hunk of the file's changes, from 0. |
@@ -3279,7 +3287,7 @@ List a Folder: One folder's entries: folders first, then files, each by name.
 
 ### `workspace.close`
 
-Close Folder: Lets go of an open folder, and of its searches, its index, and what git was asked about it.
+Close Folder: Releases one owner. On final close, lets go of the folder, its searches, its index, and what git was asked about it.
 
 - Access: `files`
 - Changes: everything
@@ -3315,6 +3323,7 @@ Open Folder: Opens a folder. The same folder opened again is the same workspace,
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `path` | string | yes | The folder to open, by its path. |
+| `lease` | boolean |  | Keep a share of this workspace until a matching workspace.close. Use for independent window owners. |
 | `whole` | boolean |  | Whether to list every file in it, also those an ignore file names (`.gitignore`, `.ignore`, git's own excludes). For a tree written out of git, where each file is one git holds: `drift check --staged` and `--commit` open what they check so, since git ignores nothing it holds. Without it, what git would leave out is not listed. |
 
 ### `workspace.profile`

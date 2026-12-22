@@ -104,7 +104,16 @@ public struct SearchResults {
     /// file in the order the files first came, each file's places in
     /// the order of its text. A file under `root` is named from there,
     /// as a search names it; one outside it by its whole path.
+    private var referenceRoot: String?
+
+    /// Reference labels survive tab changes. Resolve them against their original folder.
+    public func referenceTarget(_ label: String) -> String? {
+        guard let root = referenceRoot else { return nil }
+        return label.hasPrefix("/") ? label : root + (root.hasSuffix("/") ? "" : "/") + label
+    }
+
     public init(places: [LanguageServers.Location], under root: String?) {
+        referenceRoot = root
         let prefix = root.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
         func named(_ path: String) -> String {
             guard let prefix, path.hasPrefix(prefix) else { return path }

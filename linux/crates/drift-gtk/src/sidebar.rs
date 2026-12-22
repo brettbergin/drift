@@ -1579,7 +1579,10 @@ impl Sidebar {
 /// and its name.
 fn open_folder(engine: &Shared, path: &Path) -> Result<(u64, PathBuf, String), String> {
     let opened = engine
-        .run("workspace.open", json!({ "path": path.to_string_lossy() }))
+        .run(
+            "workspace.open",
+            json!({ "path": path.to_string_lossy(), "lease": true }),
+        )
         .map_err(|failure| failure.message)?;
     let workspace = opened.get("id").and_then(Value::as_u64).unwrap_or(0);
     let root = opened

@@ -157,7 +157,7 @@ public final class FolderSearchController {
     /// folder names it, whatever the window has.)
     private func show(_ path: String, _ hit: SearchHit, takeKeyboard: Bool) {
         guard results.isAcrossFolders else {
-            onShow?(path, hit, takeKeyboard)
+            onShow?(results.referenceTarget(path) ?? path, hit, takeKeyboard)
             return
         }
         guard let whole = wholePath(path) else { return }

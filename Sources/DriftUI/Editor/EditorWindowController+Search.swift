@@ -126,10 +126,11 @@ extension EditorWindowController {
         // From the folder's root, as a search names files; or whole,
         // for a place a language server named outside the folder.
         let whole = path.hasPrefix("/") ? path : workspace.path(of: path)
-        guard let document = try? EditorDocument.open(path: whole, in: workspace.session) else {
-            // Gone, or not readable, since it was found. Opening it to
-            // stay says why.
-            if takeKeyboard { openFile(path) }
+        let document: EditorDocument
+        do {
+            document = try EditorDocument.open(path: whole, in: workspace.session)
+        } catch {
+            if takeKeyboard { tell("Drift could not open " + (whole as NSString).lastPathComponent + ".", String(describing: error)) }
             return
         }
         if let had = tabs.first(where: { $0.id == document.id }) {

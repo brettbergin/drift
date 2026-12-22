@@ -676,13 +676,14 @@ impl GitView {
                     Rc::clone(&model_hunk),
                 );
                 let parent = self.inner.window.clone();
+                let review = diff.review.clone();
                 button.connect_clicked(move |_| {
                     if whole_hunk == "git.stage" {
                         gitui::act(
                             &parent,
                             &engine,
                             "git.stage",
-                            json!({ "workspace": workspace, "paths": [path] }),
+                            json!({ "workspace": workspace, "paths": [path], "review":review }),
                             |_| {},
                         );
                         return;
@@ -693,7 +694,7 @@ impl GitView {
                         .filter_map(|row| usize::try_from(row.index()).ok())
                         .collect();
                     let changed = model::changed_lines(&hunk, &chosen);
-                    let mut args = json!({ "workspace": workspace, "path": path, "hunk": index });
+                    let mut args = json!({ "workspace": workspace, "path": path, "hunk": index, "review":review });
                     let name = if changed.is_empty() {
                         whole_hunk
                     } else {

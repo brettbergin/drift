@@ -356,9 +356,17 @@ impl Window {
         if let Some(changes) = self.inner.changes.borrow().as_ref() {
             changes.set_folders(folders);
         }
-        // Which is in front may have changed with them.
-        self.inner.folder.replace(None);
+        // Reordering changes the selected row even if the owner stays the same.
         self.note_folder_in_front();
+        if let Some((id, _)) = self.workspace_opened()
+            && let Some(index) = self
+                .git_folders()
+                .iter()
+                .position(|(owner, _)| *owner == id)
+            && let Some(changes) = self.inner.changes.borrow().as_ref()
+        {
+            changes.set_front(index);
+        }
         self.update();
         crate::session::book();
     }

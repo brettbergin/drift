@@ -331,6 +331,8 @@ pub struct Hunk {
 /// A file's changes, one side of them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Diff {
+    /// Identity of this reviewed side of the file.
+    pub review: Option<String>,
     /// The file, from the repository's top folder.
     pub path: String,
     /// Its hunks, in order.
@@ -428,6 +430,10 @@ impl Diff {
                 .to_owned(),
             hunks,
             binary: diff.get("binary").and_then(Value::as_bool).unwrap_or(false),
+            review: diff
+                .get("review")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             untracked: diff
                 .get("untracked")
                 .and_then(Value::as_bool)

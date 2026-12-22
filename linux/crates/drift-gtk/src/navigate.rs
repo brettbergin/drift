@@ -438,10 +438,16 @@ fn characters_at(name: &str, positions: &[u64]) -> Vec<usize> {
 }
 
 fn go_to_symbol_in_folder(window: &Window) {
-    let Some((workspace, root)) = window.workspace() else {
+    let folders = window.finder_folders();
+    if folders.is_empty() {
         window.say_briefly("Open a folder to find what it defines");
         return;
     };
+    let ids: Vec<_> = folders.iter().map(|(id, _, _)| *id).collect();
+    let labels: HashMap<_, _> = folders
+        .iter()
+        .map(|(id, _, label)| (*id, label.clone()))
+        .collect();
     let engine = window.engine();
     let shown = Rc::new(RefCell::new(Vec::<FolderSymbol>::new()));
     let listed = Rc::clone(&shown);
@@ -449,7 +455,7 @@ fn go_to_symbol_in_folder(window: &Window) {
         let answer = engine
             .run(
                 "symbols.find",
-                json!({ "workspace": workspace, "query": query, "limit": SYMBOLS_SHOWN }),
+                json!({ "workspaces": ids, "query": query, "limit": SYMBOLS_SHOWN }),
             )
             .unwrap_or(Value::Null);
         let (symbols, indexing) = nav::folder_symbols(&answer, "symbols");
@@ -458,7 +464,15 @@ fn go_to_symbol_in_folder(window: &Window) {
             .map(|symbol| Item {
                 title: symbol.name.clone(),
                 title_marks: characters_at(&symbol.name, &symbol.positions),
-                detail: nav::symbol_detail(symbol),
+                detail: if labels.len() > 1 {
+                    let folder = symbol
+                        .workspace
+                        .and_then(|id| labels.get(&id))
+                        .map_or("", String::as_str);
+                    format!("{folder} / {}", nav::symbol_detail(symbol))
+                } else {
+                    nav::symbol_detail(symbol)
+                },
                 ..Item::default()
             })
             .collect();
@@ -470,8 +484,12 @@ fn go_to_symbol_in_folder(window: &Window) {
     };
     let this = window.clone();
     let choose = move |row: usize| {
-        if let Some(symbol) = shown.borrow().get(row) {
-            go_to_folder_symbol(&this, Some(&root), symbol);
+        if let Some(symbol) = shown.borrow().get(row)
+            && let Some((_, root, _)) = folders.iter().find(|(id, _, _)| {
+                symbol.workspace == Some(*id) || (symbol.workspace.is_none() && folders.len() == 1)
+            })
+        {
+            go_to_folder_symbol(&this, Some(root), symbol);
         }
     };
     let source = Source {
@@ -612,6 +630,7 @@ fn definition_choice(window: &Window, editor: &EditorView) -> Option<Asked> {
                 .into_iter()
                 .filter(|symbol| symbol.name == name)
                 .map(|symbol| FolderSymbol {
+                    workspace: None,
                     name: symbol.name,
                     kind: symbol.kind,
                     path: String::new(),

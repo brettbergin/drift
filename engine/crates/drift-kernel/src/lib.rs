@@ -172,6 +172,7 @@ pub struct Engine {
     languages: RefCell<Languages>,
     /// The open folders.
     workspaces: BTreeMap<u64, Workspace>,
+    workspace_leases: BTreeMap<u64, usize>,
     /// The searches that are running or have run and not been let go
     /// of, each with the folder it is a search of.
     searches: BTreeMap<u64, (u64, Search)>,
@@ -253,6 +254,7 @@ impl Engine {
             commands: BTreeMap::new(),
             languages: RefCell::new(Languages::new(Packs::default())),
             workspaces: BTreeMap::new(),
+            workspace_leases: BTreeMap::new(),
             searches: BTreeMap::new(),
             search_groups: BTreeMap::new(),
             replaces: Vec::new(),

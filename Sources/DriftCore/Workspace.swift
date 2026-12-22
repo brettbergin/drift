@@ -84,6 +84,7 @@ public final class Workspace {
     }
 
     private struct Path: Encodable {
+        let lease = true
         var path: String
     }
 
@@ -120,7 +121,12 @@ public final class Workspace {
     }
 
     /// Closes the folder in the engine. Documents opened from it stay.
+    private var released = false
+    deinit { try? close() }
+
     public func close() throws(EngineError) {
+        guard !released else { return }
+        released = true
         let _: Nothing = try session.run(.workspaceClose, Named(workspace: id))
     }
 
