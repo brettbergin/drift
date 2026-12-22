@@ -20,7 +20,10 @@ public enum TestWindows {
     @MainActor public static func prepareLaunch() -> NSApplication.ActivationPolicy {
         guard isTestRun else { return .regular }
         keepOffScreen()
-        return .prohibited
+        // Smoke and benchmarks must order real windows into AppKit for
+        // layout and typing. A prohibited application cannot do that.
+        if Bundle.main.infoDictionary?["DriftUpdateTestFeed"] as? Bool == true { return .prohibited }
+        return .accessory
     }
 
     /// Whether this process is a test run and not the app.
