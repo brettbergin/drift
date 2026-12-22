@@ -59,6 +59,9 @@ func launch(_ app: URL, arguments: [String]) {
     // What says where drift keeps its session and reads its config goes
     // along, so that the drift that comes back is the one that left.
     var options = ["-n"]
+    if Bundle(url: app)?.infoDictionary?["DriftUpdateTestFeed"] as? Bool == true {
+        options.append("-g")
+    }
     for name in ["DRIFT_SESSION_FILE", "DRIFT_CONFIG_DIR", "XDG_CONFIG_HOME"] {
         if let value = ProcessInfo.processInfo.environment[name], !value.isEmpty {
             options += ["--env", "\(name)=\(value)"]

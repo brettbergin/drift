@@ -1,7 +1,13 @@
 //! Direct, optional text streaming using an OS credential store and
 //! system curl. Secrets and the body are passed by pipe, never argv.
 use crate::{Capabilities, Event, Failure, Provider, Request, process};
-use drift_lsp::client::{Account, EditorService};
+#[cfg(not(target_os = "macos"))]
+use drift_lsp::client::Account;
+use drift_lsp::client::EditorService;
+#[cfg(target_os = "macos")]
+mod keychain;
+#[cfg(target_os = "macos")]
+pub use keychain::store;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -33,6 +39,12 @@ pub struct Api {
     pub model: String,
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn credential(service: Service) -> Result<String, Failure> {
+    keychain::read(service)
+}
+
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn credential(service: Service) -> Result<String, Failure> {
     let account = match service {
         Service::Anthropic => Account::Anthropic,
@@ -146,11 +158,20 @@ impl Stream {
                 });
             }
             Some("error") => {
-                return Err(match item["error"]["type"].as_str() {
-                    Some("authentication_error" | "permission_error") => Failure::Auth,
-                    Some("rate_limit_error") => Failure::Rate,
-                    _ => Failure::Interrupted,
-                });
+                return Err(
+                    match item["code"]
+                        .as_str()
+                        .or_else(|| item["error"]["type"].as_str())
+                    {
+                        Some("authentication_error" | "permission_error" | "invalid_api_key") => {
+                            Failure::Auth
+                        }
+                        Some("rate_limit_error" | "rate_limit_exceeded" | "insufficient_quota") => {
+                            Failure::Rate
+                        }
+                        _ => Failure::Interrupted,
+                    },
+                );
             }
             Some("message_start") => self.input = item["message"]["usage"]["input_tokens"].as_u64(),
             Some("content_block_start") if item["content_block"]["type"] == "tool_use" => {
@@ -165,11 +186,11 @@ impl Stream {
                 ))?;
             }
             Some("message_delta") => {
-                if !matches!(
-                    item["delta"]["stop_reason"].as_str(),
-                    Some("end_turn" | "stop_sequence")
-                ) {
-                    return Err(Failure::Interrupted);
+                match item["delta"]["stop_reason"].as_str() {
+                    Some("end_turn" | "stop_sequence") => (),
+                    Some("max_tokens") => return Err(Failure::Truncated),
+                    Some("refusal") => return Err(Failure::Refused),
+                    _ => return Err(Failure::Interrupted),
                 }
                 self.output = item["usage"]["output_tokens"].as_u64();
             }
@@ -222,7 +243,7 @@ impl Provider for Api {
                 json!({"model":req.model,"input":prompt,"stream":true,"store":false,"tools":[]})
             }
             Service::Anthropic => {
-                json!({"model":req.model,"messages":[{"role":"user","content":prompt}],"max_tokens":4096,"stream":true})
+                json!({"model":req.model,"messages":[{"role":"user","content":prompt}],"max_tokens":if req.model.starts_with("claude-3-") && !req.model.starts_with("claude-3-5-") && !req.model.starts_with("claude-3-7-") {4096} else {8192},"stream":true})
             }
         };
         let input = config(self.service, &credential(self.service)?, &body)?;
@@ -240,6 +261,42 @@ impl Provider for Api {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_stop_reasons_and_top_level_errors() {
+        for (event, expected) in [
+            (
+                json!({"type":"error","code":"invalid_api_key"}),
+                Failure::Auth,
+            ),
+            (
+                json!({"type":"error","code":"insufficient_quota"}),
+                Failure::Rate,
+            ),
+            (
+                json!({"type":"error","code":"rate_limit_exceeded"}),
+                Failure::Rate,
+            ),
+            (
+                json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"}}),
+                Failure::Truncated,
+            ),
+            (
+                json!({"type":"message_delta","delta":{"stop_reason":"refusal"}}),
+                Failure::Refused,
+            ),
+        ] {
+            let mut stream = Stream {
+                body: true,
+                ok: true,
+                ..Default::default()
+            };
+            assert_eq!(
+                stream.line(&format!("data: {event}"), &mut |_| panic!()),
+                Err(expected)
+            );
+        }
+    }
 
     #[test]
     fn status_errors_and_broken_streams_never_print_service_messages() {

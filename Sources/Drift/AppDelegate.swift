@@ -203,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 }
             }
         }
-        NSApp.activate()
+        if NSApp.activationPolicy() != .prohibited { NSApp.activate() }
         listenForQuickEditRequests()
 
         // After an update, tell the helper this version started: it is
@@ -215,7 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         }
 
         if options.contains("--smoke") {
-            // One turn of the run loop, so the window is really on screen.
+            // Let AppKit finish ordering the real window behind the desktop.
             DispatchQueue.main.async { [self] in runSmokeCheck() }
         }
     }
@@ -650,7 +650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         guard let front = frontEditor(), !front.isQuickEdit else { return open(path: path) != nil }
         let added = front.addFolder(path: path)
         front.window?.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        if NSApp.activationPolicy() != .prohibited { NSApp.activate() }
         return added
     }
 
@@ -1085,7 +1085,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         if editors.count > before { controller.isTransient = true }
         waiters[ObjectIdentifier(controller), default: []].append(request.token)
         announce(.opened(pid: ProcessInfo.processInfo.processIdentifier), for: request.token)
-        NSApp.activate()
+        if NSApp.activationPolicy() != .prohibited { NSApp.activate() }
     }
 
     private func announce(_ notice: WaitNotice, for token: String) {
@@ -1391,7 +1391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
               !isDirectory.boolValue
         else { return }
         open(path: request.path, asked: .fromFinder)
-        NSApp.activate()
+        if NSApp.activationPolicy() != .prohibited { NSApp.activate() }
     }
 
     // MARK: Benchmark
@@ -1422,7 +1422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         controller.wrapsLines = wraps
         editors.append(controller)
         controller.showWindow(nil)
-        NSApp.activate()
+        if NSApp.activationPolicy() != .prohibited { NSApp.activate() }
         let info = try? document.info()
         let bytes = (try? FileManager.default.attributesOfItem(atPath: file)[.size] as? UInt64) ?? 0
         var typeAt: TextPosition?
@@ -1475,6 +1475,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             fail("smoke: no editor window")
         }
         guard window.isVisible else { fail("smoke: the editor window is not visible") }
+        guard !NSApp.isActive, NSApp.activationPolicy() == .prohibited, window.alphaValue == 0 else {
+            fail("smoke: the check activated the app or presented its window")
+        }
         guard window.contentView === controller.glass, !window.isOpaque else {
             fail("smoke: the window is not glass")
         }

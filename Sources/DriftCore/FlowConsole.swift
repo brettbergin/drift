@@ -10,6 +10,26 @@ import Foundation
 /// last read, so a change made to the file by hand meanwhile is never
 /// written over: the console reads the file again and says so.
 public enum FlowConsole {
+    /// A reference for building a symbol rule. This only proposes a spelling.
+    /// Try It uses the selected language pack to find actual matches.
+    public struct Example: Equatable {
+        public let text: String
+        public let symbol: String
+        public var generalized: String? {
+            guard symbol.contains("."), let last = symbol.split(separator: ".").last else { return nil }
+            return "*." + last
+        }
+
+        public init?(_ source: String) {
+            let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.utf8.count <= 2048, !text.contains("\n"),
+                  let prefix = text.range(of: #"^[a-zA-Z_][a-zA-Z_0-9]*(?:\.[a-zA-Z_][a-zA-Z_0-9]*)*(?=\s*(?:\(|$))"#, options:.regularExpression)
+            else { return nil }
+            self.text = text
+            symbol = String(text[prefix])
+        }
+    }
+
     /// What the console is called, in its tab and its menu.
     public static let title = "Flow Console"
 

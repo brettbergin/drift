@@ -2551,8 +2551,9 @@ Where it runs:
 - **The hooks** (`drift gate install`, once in a clone): the top
   folder's rules, at each commit.
 - **GitHub** (`.github/workflows/drift-check.yml`): `drift-check`
-  runs the action on the three folders. It is the required check of
-  main, whose ruleset takes pull requests only and lets no one past.
+  runs the action on the three folders. The owner closed #213 without
+  requiring reviews or changing the protection of main. Check the
+  actual results before merging. A missing run gives no assurance.
   It runs on `pull_request_target`, so a pull request is judged by the
   workflow main has and not by one it carries, and the action is
   pinned by commit, not `./`. `gate-suites`
@@ -2581,14 +2582,38 @@ What it does not hold:
 - **A crate added, at a commit.** The hooks hold the top folder; a new
   crate is refused in CI.
 
-An owner turns it on (it is written and not sealed until then): with
-their key, `drift gate seal --init`, `drift gate seal engine --init`
-and `drift gate seal linux --init`, commit `.drift/owners` and
-`.drift/seal` of each in a pull request. After that, a change to the
-rules or to what is accepted that the owner did not seal is refused.
-Once that is merged, give each step of `drift-check` `require-seal:
-true` (drift 0.1.100 or later), so that a folder whose seal is taken
-away whole is refused, not noted.
+**Policy review for #212.** The root, engine and linux each have an
+initial seal from `brettbergin`, serial 1, pinned to drift 0.1.104 and
+the pack digest recorded in each seal. The engine and Linux locks
+record the existing dependencies. The two excluded test fixture trees
+above intentionally contain violations. The seven accepted subprocess
+calls cover specific existing operations.
+
+- `sealing.rs` asks ssh-add for public identities for policy signing.
+- The Git log benchmark in `log-budget.rs` runs Git to set up its
+  disposable repository and uses fast-import to populate its history.
+- GTK's `header.rs` runs the installed checker for the status light.
+- GTK's `main.rs` delegates check and gate to the sibling executable
+  and starts a copy of Drift for --wait when no editor is listening.
+- GTK's `updates.rs` restarts the installed app after an update.
+
+For renewal, inspect the diff against the last trusted commit in each
+affected folder, including the locks, exceptions, fingerprints and
+ignored paths. Check each retained call in its current source. Remove
+obsolete entries and investigate new breaks before signing. Run
+`drift gate seal PATH --status`, then have an owner run
+`drift gate seal PATH --identity NAME --key FILE` after review.
+For a new release pin, run the reviewed release with `--pin` and
+review its pack digest. Commit the seal together with the change and
+verify with `drift check PATH --commit HEAD --base BASE --require-seal`
+from a fresh checkout.
+
+For rotation, a current owner uses `--add-owner NEW.pub --identity NEW`
+with the current signing key. Verify and merge that change before
+the new owner uses `--remove-owner OLD` with the new key. Verify each
+step against its own trusted base in all three folders. Keep private
+keys outside the repository. The workflow does not yet set
+`require-seal` for a folder whose entire policy has been removed.
 
 **What a required check does not stop.** GitHub cannot tell an agent
 working with the owner's own GitHub sign-in from the owner. Such an

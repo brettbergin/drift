@@ -9,12 +9,26 @@ import ObjectiveC
 /// at the machine. In a test process every window is made clear and
 /// put beneath the desktop as it is ordered in: it is still visible to
 /// AppKit, so what the tests ask of it holds, and nobody sees it.
-/// The app itself is never touched.
-enum TestWindows {
+/// This also includes the smoke, benchmark and disposable updater apps.
+public enum TestWindows {
+    static func isBackgroundCheck(arguments: [String], updateTest: Bool) -> Bool {
+        updateTest || arguments.contains { ["--smoke", "--benchmark", "--benchmark-preview"].contains($0) }
+    }
+
+    /// Decide before AppKit can activate the process. Only a test bundle
+    /// carries the update marker. Normal relaunches still activate.
+    @MainActor public static func prepareLaunch() -> NSApplication.ActivationPolicy {
+        guard isTestRun else { return .regular }
+        keepOffScreen()
+        return .prohibited
+    }
+
     /// Whether this process is a test run and not the app.
     static let isTestRun: Bool = {
         let name = ProcessInfo.processInfo.processName
-        return name.contains("swiftpm-testing-helper") || name.contains("xctest")
+        return isBackgroundCheck(arguments: CommandLine.arguments,
+                                 updateTest: Bundle.main.infoDictionary?["DriftUpdateTestFeed"] as? Bool == true)
+            || name.contains("swiftpm-testing-helper") || name.contains("xctest")
             || NSClassFromString("XCTestCase") != nil
     }()
 

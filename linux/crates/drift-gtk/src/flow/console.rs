@@ -34,6 +34,8 @@ use drift_shell::flow_console::{self, Config, Rule, Section};
 /// that drawing again does not lose it.
 #[derive(Clone, Debug, Default)]
 struct Draft {
+    example: String,
+    guided: bool,
     what: String,
     language: Option<String>,
     name: String,
@@ -200,6 +202,8 @@ fn key_of(rule: &Rule) -> String {
 
 fn draft_of(rule: &Rule) -> Draft {
     Draft {
+        example: String::new(),
+        guided: false,
         what: rule.what.clone(),
         language: rule.language.clone(),
         name: rule.name.clone(),
@@ -1182,7 +1186,7 @@ impl Console {
         holder.set_selection_mode(gtk::SelectionMode::None);
         let form: gtk::Widget = if rule.is_none() {
             let expander = adw::ExpanderRow::new();
-            expander.set_title("Add a Rule of This Folder's");
+            expander.set_title("Create a rule from an example");
             expander
                 .set_subtitle("A source, a sink, or a mark, found by names called or by a query");
             expander.set_expanded(self.open.borrow().contains(key));
@@ -1219,6 +1223,7 @@ impl Console {
                     if console.drawing.get() {
                         return;
                     }
+                    console.tried.borrow_mut().remove(&key);
                     if key == "new" {
                         change(&mut console.adding.borrow_mut());
                     } else {
@@ -1238,7 +1243,10 @@ impl Console {
         let store = Rc::new(store);
         if rule.is_none() {
             let what = adw::ComboRow::new();
-            what.set_title("It is a");
+            what.set_title("1. What does the call do?");
+            what.set_subtitle(
+                "Source introduces data. Sink uses it. Mark identifies a step such as a check.",
+            );
             let whats = ["source", "sink", "mark"];
             what.set_model(Some(&gtk::StringList::new(&["Source", "Sink", "Mark"])));
             what.set_selected(whats.iter().position(|w| *w == draft.what).unwrap_or(1) as u32);
@@ -1285,6 +1293,50 @@ impl Console {
             });
             row
         };
+        if rule.is_none() {
+            let example = entry(
+                "2. Enter a call, e.g. db.run_query(user_id)",
+                &draft.example,
+                |d, t| d.example = t,
+            );
+            add(example.upcast_ref());
+            let guide = adw::ActionRow::new();
+            guide.set_title("3. Choose what stays fixed");
+            guide.set_subtitle(
+                "Arguments may vary. Choose a language, then use Try It to check matches on disk.",
+            );
+            for (label, general) in [("Exact name", false), ("Any receiver", true)] {
+                let choose = button(label, false);
+                let weak = Rc::downgrade(self);
+                let example = example.clone();
+                choose.connect_clicked(move |_| {
+                    let Some(console) = weak.upgrade() else {
+                        return;
+                    };
+                    let Some(symbol) = flow_console::example_call(&example.text(), general) else {
+                        example.set_title("Enter one call, such as db.run_query(q)");
+                        example.grab_focus();
+                        return;
+                    };
+                    {
+                        let mut d = console.adding.borrow_mut();
+                        d.guided = true;
+                        if d.name.trim().is_empty() {
+                            d.name = format!("{} {}", d.what, symbol);
+                        }
+                        if d.kind.trim().is_empty() {
+                            d.kind = if d.what == "mark" { "check" } else { "custom" }.to_owned();
+                        }
+                        d.symbols = symbol;
+                        d.query.clear();
+                    }
+                    console.tried.borrow_mut().remove("new");
+                    console.draw();
+                });
+                guide.add_suffix(&choose);
+            }
+            add(guide.upcast_ref());
+        }
         add(entry("Name", &draft.name, |d, t| d.name = t).upcast_ref());
         let kind = entry(
             "Kind, in a word (request, sql, auth)",
@@ -1360,6 +1412,11 @@ impl Console {
                 return;
             };
             let draft = console.current_draft(&saved_key);
+            if draft.guided && (draft.language.is_none() || !console.tried.borrow().get(&saved_key).is_some_and(|review|review.problem.is_none())) {
+                console.tried.borrow_mut().insert(saved_key.clone(),Tried{problem:Some("Choose a language and use Try It to review the current matches before adding this rule.".to_owned()),..Tried::default()});
+                console.draw();
+                return;
+            }
             let what = draft.what.clone();
             let said = format!("{} is written", draft.name.trim());
             if console.apply(

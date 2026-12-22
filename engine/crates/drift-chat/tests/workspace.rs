@@ -19,6 +19,7 @@ struct Demo {
 struct Session {
     process: Child,
     out: BufReader<ChildStdout>,
+    progress: Vec<String>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -35,6 +36,9 @@ impl Session {
             let mut s = String::new();
             self.out.read_line(&mut s).unwrap();
             let v: Value = serde_json::from_str(&s).unwrap();
+            if v["action"] == "working" {
+                self.progress.push(v["title"].as_str().unwrap().to_string());
+            }
             if v["live"].is_null() && v["action"] != "working" {
                 return v;
             }
@@ -143,7 +147,11 @@ impl Demo {
             .spawn()
             .unwrap();
         let out = BufReader::new(p.stdout.take().unwrap());
-        let mut s = Session { process: p, out };
+        let mut s = Session {
+            process: p,
+            out,
+            progress: Vec::new(),
+        };
         s.send(&json!({"workspace":q}).to_string());
         s
     }
@@ -211,6 +219,13 @@ fn discover_check_repair_apply_and_restore() {
     );
     d.model(&mut s, &read());
     assert!(s.expect("send").contains("count = 1"));
+    assert!(s.progress.iter().any(|s| s.contains("Waiting for")));
+    assert!(s.progress.iter().any(|s| s.contains("Receiving")));
+    assert!(
+        s.progress
+            .iter()
+            .any(|s| s.contains("Reading the proposal"))
+    );
     for val in ["wrong", "correct"] {
         d.model(&mut s, &edit(val));
         assert!(s.expect("check").contains("added/moved.py"));
@@ -365,4 +380,57 @@ fn workspace_integrity_folder_scope_needs_explicit_checkout_choice() {
     assert!(!d.root.join("other.py").exists());
     let mut wider = d.start_in("pkg", json!({"scope":"/"}));
     assert!(wider.expect("send").contains("obsolete.py"));
+}
+
+#[test]
+fn repository_status_is_fresh_and_read_only() {
+    let demo = Demo::new();
+    let folder = demo.home.join("fresh");
+    fs::create_dir(&folder).unwrap();
+    let status = || {
+        let mut p = demo
+            .cmd(env!("CARGO_BIN_EXE_drift-chat"))
+            .current_dir(&folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            p.stdin.take().unwrap(),
+            "{}",
+            json!({"repository_status":true})
+        )
+        .unwrap();
+        let v: Value = serde_json::from_slice(&p.wait_with_output().unwrap().stdout).unwrap();
+        v["repository"].clone()
+    };
+    assert_eq!(status(), "missing");
+    assert!(!folder.join(".git").exists());
+    assert!(
+        demo.cmd("git")
+            .current_dir(&folder)
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(status(), "empty");
+    assert!(
+        demo.cmd("git")
+            .current_dir(&folder)
+            .args([
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "user.name=Test",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "Start"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(status(), "ready");
 }

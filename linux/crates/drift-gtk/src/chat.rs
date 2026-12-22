@@ -76,6 +76,7 @@ struct Panel {
     transcript: gtk::TextView,
     send: gtk::Button,
     view: gtk::Button,
+    refresh_git: gtk::Button,
     status: gtk::Label,
     reference: RefCell<String>,
     input: RefCell<Option<Sender<String>>>,
@@ -551,6 +552,7 @@ impl Panel {
     }
 
     fn busy(&self, busy: bool) {
+        self.refresh_git.set_sensitive(!busy);
         self.stop_button.set_sensitive(true);
         self.rules.toggle.set_sensitive(!busy);
         self.transcript.set_editable(false);
@@ -711,12 +713,19 @@ impl Panel {
     }
 
     fn receive(self: &Rc<Self>, value: &Value) -> bool {
+        if value["repository"] == "ready" {
+            self.refresh_git.set_visible(false);
+            self.status
+                .set_label("Git is ready. Your chat and draft are unchanged.");
+            return false;
+        }
         if value["live"].is_object() {
             self.project_lines(&value["live"]);
             return true;
         }
         if value["workspace"].is_string() {
             self.welcome.set_visible(false);
+            self.refresh_git.set_visible(false);
             return self.task_page(value);
         }
         if value["log"].is_object() {
@@ -899,6 +908,10 @@ impl Panel {
                 ));
             } else {
                 self.status.set_label("Ready for your next question.");
+            }
+            if value["truncated"] == true {
+                self.status
+                    .set_label("Reply limit reached. Ask to continue.");
             }
             if value["unsaved"] == true {
                 self.status
@@ -1121,8 +1134,15 @@ impl Panel {
                 panel.clear();
                 return glib::ControlFlow::Break;
             }
+            panel.tick_task();
             for _ in 0..64 {
                 match rx.try_recv() {
+                    Ok(msg) if msg["repository"].is_string() && msg["error"].is_string() => {
+                        panel.refresh_git.set_visible(true);
+                        panel
+                            .status
+                            .set_label(msg["error"].as_str().unwrap_or_default());
+                    }
                     Ok(msg) if rules => {
                         if panel.rules.receive(&msg) {
                             continue;
@@ -1220,6 +1240,7 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
             .build(),
         send: gtk::Button::with_label("Send"),
         view: gtk::Button::with_label("View file"),
+        refresh_git:gtk::Button::with_label("Refresh Git"),
         status: gtk::Label::new(Some(
             "Load models to start chatting. Plan works offline.",
         )),
@@ -1417,6 +1438,9 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     let collapse = gtk::Button::with_label("Hide");
     collapse.set_action_name(Some("win.flow.chat"));
     header.append(&collapse);
+    for button in [&panel.rules.toggle, &panel.log.toggle, &clear, &collapse] {
+        button.add_css_class("flat");
+    }
     body.append(&header);
     panel.history_controls(&body, &clear);
     let repo = gtk::Label::new(Some(&panel.folder.to_string_lossy()));
@@ -1482,6 +1506,18 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     panel.status.add_css_class("caption");
     panel.status.set_xalign(0.);
     body.append(&panel.status);
+    panel.refresh_git.set_visible(false);
+    let weak = Rc::downgrade(panel);
+    panel.refresh_git.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade() {
+            if p.input.borrow().is_some() {
+                return;
+            }
+            p.busy(true);
+            p.start(json!({"repository_status":true}), false);
+        }
+    });
+    body.append(&panel.refresh_git);
     body.append(
         &gtk::ScrolledWindow::builder()
             .has_frame(true)

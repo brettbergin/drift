@@ -12,6 +12,22 @@ are the live record of status and acceptance criteria. The lists below
 are a delivery plan, including work already completed along the way.
 Numbers express sequence, not release dates.
 
+## Agent and Enforcement Maturity
+
+[Milestone 10](https://github.com/brettbergin/drift/milestone/10) covers
+how people set up Agent, follow its work and teach Flow a rule.
+
+1. Filter credential paths, use the Mac Keychain directly and sign the
+   three project policies (#437, #438, #212). The owner closed #213
+   without changing branch protection.
+2. Preserve drafts, refresh Git and saved files, and distinguish provider
+   errors from truncated replies (#475, #476, #477, #479, #439, #440).
+3. Report actual Agent activity while a model generates changes (#478).
+4. Give the conversation more room in the editor sidebar (#481, #484).
+5. Start Flow rules from examples, explain empty scans and document
+   Claude Code hook boundaries (#480, #483, #436).
+6. Keep background checks out of the foreground (#482).
+
 ## Workspace integrity
 
 [Milestone 9](https://github.com/brettbergin/drift/milestone/9) covers

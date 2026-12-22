@@ -230,7 +230,10 @@ Task: {}
             &json!({"action":"send","title":format!("Step {turn} of 6 · Share with {}", q.provider),"workspace":brief,"details":details}),
         );
         self.wait_for("send")?;
-        page("working", "Working on your request…", &q.goal);
+        emit(
+            &json!({"action":"working","title":format!("Waiting for {}",q.model),"workspace":q.goal,"progress":true}),
+        );
+        let mut last_progress = None::<std::time::Instant>;
         let mut response = String::new();
         let mut live = live::Stream::default();
         permissions::execute(self.repo.root(), &profile, &op, approval.confirm(), || {
@@ -242,6 +245,10 @@ Task: {}
                 |event| {
                     if let drift_chat::Event::Text(part) = event {
                         response.push_str(&part);
+                        if !part.is_empty() && last_progress.is_none_or(|at| at.elapsed().as_millis() >= 500) {
+                            emit(&json!({"action":"working","title":format!("Receiving response · {} bytes",response.len()),"workspace":"","progress":true}));
+                            last_progress=Some(std::time::Instant::now());
+                        }
                         live.update(&response, sources, false);
                     }
                 },
@@ -250,6 +257,7 @@ Task: {}
         .map_err(|_| DENIED)?
         .map_err(|e| e.provider_message(&q.provider))?;
         self.current()?;
+        page("working", "Reading the proposal…", &q.goal);
         live.update(&response, sources, true);
         let raw = response.trim();
         let raw = raw

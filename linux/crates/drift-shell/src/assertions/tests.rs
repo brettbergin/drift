@@ -562,7 +562,7 @@ fn the_census_lists_each_family_and_each_way() {
         done: true,
         ..Census::default()
     };
-    assert!(none.said().starts_with("No family the packs know"));
+    assert!(none.said().starts_with("Scan complete"));
 }
 
 fn proposal() -> Proposal {
@@ -1244,7 +1244,8 @@ fn a_census_says_what_it_is_doing_by_the_engines_phase() {
     census.done = true;
     census.phase = "done".to_owned();
     assert!(!census.working());
-    assert!(census.said().starts_with("No family"));
+    assert!(census.said().contains("15031 files"));
+    assert!(census.said().contains("project mark in Rules"));
     // Called off: not working, and said.
     let off = Census {
         cancelled: true,

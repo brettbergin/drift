@@ -176,6 +176,21 @@ and can count toward usage. With consent, choose an entitled model in
 a disposable repository and ask for the word "ready" with no files
 selected. Check stop and sign-out before attaching real work.
 
+## Credential files
+
+Drift filters attachment, selection and suggestion paths by name,
+ignoring case. Excluded path components include the following.
+
+- `.git`, `.drift`, `.ssh`, `.aws`, `.gnupg`, `.kube`, `kubeconfig`
+- `.env`, `.envrc`, `.env.*`, `.env-*`, `*.env`, `.npmrc`, `.netrc`,
+  `.pypirc`, `.git-credentials`, `auth.json` and `credentials`
+- `id_rsa`, `id_dsa`, `id_ed25519`, `id_ecdsa` and files ending in
+  `.pem`, `.key`, `.pfx`, `.p12`, `.jks`, `.keystore` or `.kdbx`
+- `credentials`, `secrets`, `secret`, `service-account` or `service_account`
+  with a JSON, YAML, YML, TOML, XML, INI or properties extension
+
+Names cannot identify every secret. Check the content before sharing.
+
 ## Personal API credentials
 
 The Anthropic adapter sends user-confirmed context to
@@ -183,10 +198,19 @@ The Anthropic adapter sends user-confirmed context to
 using a personal developer API key and an account model ID.
 [Streaming](https://platform.claude.com/docs/en/build-with-claude/streaming)
 provides text and token counts. Only normal end-of-turn and stop
-sequences complete an answer. No provider tools are enabled.
+sequences complete an answer. When Anthropic reaches its output limit,
+Ask marks any partial text and keeps it in the conversation. Ask it to
+continue. A refusal is reported separately. Incomplete edits cannot be
+applied. No provider tools are enabled.
 
-On macOS use Keychain Access to add a generic password with item name
-`io.github.brettbergin.drift.chat` and account `anthropic`. On Linux,
+On macOS enter a key in Settings > AI and choose Save to Keychain.
+The signed chat helper uses the Security framework to read and write
+`io.github.brettbergin.drift.chat.api` for `anthropic` or `openai`.
+Remove the old item after migrating, especially if you previously
+allowed the security command permanent access. Drift can still read
+a legacy key when no new item exists, using the original service
+`io.github.brettbergin.drift.chat` and the corresponding provider account. macOS may prompt for access
+to a legacy item. On Linux,
 use the unlocked Secret Service keyring. The command prompts for the
 key. Do not put it on the command line.
 
@@ -228,6 +252,17 @@ Open a Git repository and click the chat button at the top right of
 the editor. **Flow > Ask Drift...**, the command palette and the
 keyboard shortcut toggle the same right sidebar. Use Command-Option-Shift-A
 on Mac or Ctrl-Alt-Shift-A on Linux.
+
+If the folder has no repository, initialize one with `git init` in
+that folder if you want to use Git. Choose the files to track, review
+them and make a first commit. Choose **Refresh Git** in the sidebar
+to pick up the repository without reopening the folder. Drift leaves
+initialization and the first commit to you.
+
+When Agent starts a workspace task, the prompt stays in the conversation
+and the input clears. Stopping or failing the task can restore the draft.
+The status shows elapsed time while waiting and bytes as the reply arrives.
+Those bytes measure received text. They cannot predict time remaining.
 
 Drag the divider to resize the pane. You can keep editing while a
 reply streams. **Hide** or Escape in the question field collapses the

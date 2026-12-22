@@ -77,6 +77,10 @@ struct SettingsWindowTests {
         let controller = fixture.controller!
         let ai = try #require(SettingsCatalog.categories.first { $0.title == "AI" })
         controller.select(ai.id)
+        for id in ["openai","anthropic"] {
+            #expect(controller.control("ai.key." + id) is NSSecureTextField)
+            #expect(controller.control("ai.save." + id) is NSButton)
+        }
         let provider = try #require(controller.control("ai.provider") as? NSPopUpButton)
         let port = try #require(controller.control("ai.local_port") as? NSTextField)
         #expect(provider.itemTitles == ["GitHub Copilot", "Anthropic", "OpenAI", "Local"])

@@ -28,6 +28,7 @@ extension EditorWindowController {
             pane.writing.grid = grid
             pane.openResult = { [weak self] paths, title in
                 guard let self, let owner = self.workspace, owner.root == root else { return }
+                self.fileTree.tree.reload()
                 self.reloadFilesChangedOnDisk(only: Set(paths))
                 guard let target = paths.first(where: { FileManager.default.fileExists(atPath: $0) }) else { return }
                 // Undo and an explicit whole-checkout task can include siblings.
@@ -164,6 +165,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     let repairs = NSButton(checkboxWithTitle: "Repair failures", target: nil, action: nil)
     let undoTask = NSButton(title: "Undo Task", target: nil, action: nil)
     private let options = NSStackView()
+    private var taskGoal: String?
+    private var progressTimer: Task<Void, Never>?
+    private var generationStart: TimeInterval?
+    private var progressLabel = ""
+    let refreshGit = NSButton(title: "Refresh Git", target: nil, action: nil)
     private var taskAction: String?
     private var taskPaths: [String] = []
     private var previousText: NSAttributedString?
@@ -215,7 +221,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         view.hasVerticalScroller = true
         view.autohidesScrollers = true
         view.scrollerStyle = .overlay
-        view.backgroundColor = .windowBackgroundColor
+        // The editor already supplies the same material behind both sidebars.
+        view.drawsBackground = false
         view.setAccessibilityLabel("Ask Drift")
         provider.title = providerLabel
         provider.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "AI settings")
@@ -275,6 +282,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             return container
         }
         let transcriptScroll = textArea(transcript, editable: false)
+        transcriptScroll.drawsBackground = false
+        transcript.drawsBackground = false
         let conversation = withHint(transcriptScroll, welcome)
         latest.isHidden = true
         latest.toolTip = "Jump to the latest message"
@@ -337,14 +346,39 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         ruleButton.toolTip = "Inspect rules, compare patterns and simulate a standard"
         heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         heading.lineBreakMode = .byTruncatingTail
+        // Rules simulates a standard. History is project-scoped. Both need
+        // distinct shortcuts even when the model name uses all remaining width.
+        for (button, symbol) in [(ruleButton,"checklist"), (logView.toggle,"clock.arrow.circlepath"),
+                                 (reset,"square.and.pencil"), (dismiss,"sidebar.right"),
+                                 (copyReply,"doc.on.doc"), (inspect,"info.circle")] {
+            button.setAccessibilityLabel(button.title)
+            button.toolTip = button.toolTip ?? button.title
+            if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: button.title) {
+                button.image = image
+                button.imagePosition = .imageOnly
+                button.isBordered = false
+                button.contentTintColor = .secondaryLabelColor
+                button.widthAnchor.constraint(equalToConstant: 25).isActive = true
+                button.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
+            }
+        }
+        for action in [setup, provider, reload, files, addCode, retry, previewButton] {
+            action.isBordered = false
+            action.contentTintColor = .secondaryLabelColor
+        }
         let title = NSStackView(views: [heading, setup, NSView(), ruleButton, logView.toggle, reset, dismiss])
         let folder = NSTextField(labelWithString: URL(fileURLWithPath: root).lastPathComponent)
         folder.toolTip = root
         folder.lineBreakMode = .byTruncatingMiddle
         folder.font = .systemFont(ofSize: 11)
         folder.textColor = .secondaryLabelColor
+        refreshGit.target = self
+        refreshGit.action = #selector(refreshRepository)
+        refreshGit.isHidden = true
+        refreshGit.controlSize = .small
+        status.isSelectable = true
         status.lineBreakMode = .byWordWrapping
-        status.maximumNumberOfLines = 3
+        status.maximumNumberOfLines = 5
         status.font = .systemFont(ofSize: 12)
         status.textColor = .secondaryLabelColor
         for field in [folder, file, selection, status] {
@@ -422,10 +456,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
         selection.placeholderString = "Hunks or whole files, e.g. 1 3 F2"
         selection.setAccessibilityLabel("Hunks or file IDs to check")
-        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, scope, options, paths, attached, choices, file, fileActions, inspector, status, composer, selection, controls])
+        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, scope, options, paths, attached, choices, file, fileActions, inspector, status, refreshGit, composer, selection, controls])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 5
+        stack.spacing = 7
         stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.documentView = stack
@@ -509,11 +543,13 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         retry.isHidden = lastQuestion.isEmpty || !prompt.string.isEmpty || exchange != nil
         copyReply.isHidden = lastReply.isEmpty
         inspect.isHidden = payload.isEmpty
+        files.isHidden = workspaceTask && exchange != nil
         files.title = file.isHidden ? "+ Files" : file.stringValue.isEmpty ? "Done" : "Remove files"
         welcome.isHidden = !transcript.string.isEmpty || transcript.isEditable
     }
 
     private func busy(_ running: Bool) {
+        refreshGit.isEnabled = !running
         ruleButton.isEnabled = !running
         logView.busy(running)
         for field: NSControl in [file, provider, mode, reload, source, files] { field.isEnabled = !running }
@@ -528,7 +564,54 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         updateAction()
     }
 
+    @objc private func refreshRepository() {
+        guard active(), exchange == nil else { return }
+        let run = ChatExchange()
+        exchange = run
+        busy(true)
+        status.stringValue = "Checking the current folder…"
+        do {
+            try run.start(helper: helper, root: root, draft: ["repository_status": true]) { [weak self, weak run] reply in
+                guard let self, let run, self.exchange === run, self.active() else { return }
+                self.receive(reply)
+            }
+        } catch {
+            idle()
+            status.stringValue = "Couldn’t start the chat helper."
+        }
+    }
+
+    private func stopProgress() {
+        progressTimer?.cancel()
+        progressTimer = nil
+        generationStart = nil
+    }
+
+    private func progress(_ title: String) {
+        progressLabel = title
+        if generationStart == nil {
+            generationStart = ProcessInfo.processInfo.systemUptime
+            progressTimer = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    guard let self else { return }
+                    self.tick()
+                }
+            }
+        }
+        tick()
+    }
+
+    private func tick() {
+        guard let start = generationStart else { return }
+        let seconds = Int(ProcessInfo.processInfo.systemUptime - start)
+        status.stringValue = "\(progressLabel) · \(seconds)s elapsed"
+    }
+
     private func idle() {
+        stopProgress()
+        if let taskGoal { prompt.string = taskGoal }
+        taskGoal = nil
         writing.clear()
         taskAction = nil
         taskPaths = []
@@ -757,6 +840,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 guard let self, let run, self.exchange === run else { return }
                 guard self.active() else { self.clear(); return }
                 self.idle()
+                self.refreshGit.isHidden = value["repository"] == nil
                 if let error = value["error"] as? String {
                     self.status.stringValue = self.selectedModel == nil ? error : "Refresh failed. \(error)"
                     return
@@ -801,6 +885,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 guard self.active() else { self.clear(); return }
                 self.receive(message)
             }
+            if !undo {
+                taskGoal = prompt.string
+                prompt.string = ""
+                updateAction()
+            }
         } catch {
             idle()
             status.stringValue = "Could not start Agent."
@@ -808,11 +897,19 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func taskPage(_ action: String, _ text: String, _ message: [String: Any]) {
+        refreshGit.isHidden = true
         let title = message["title"] as? String ?? "Agent"
+        if action == "working", message["progress"] as? Bool == true {
+            progress(title)
+            sendButton.isEnabled = false
+            if !text.isEmpty { transcript.string = text }
+            return
+        }
+        stopProgress()
         status.stringValue = title
         if action == "done" {
             let affected = taskPaths
-            let goal = prompt.string
+            let goal = taskGoal ?? prompt.string
             idle()
             if title != "Task undone" { showQuestion(goal, references: "Agent") }
             append("Drift  ·  " + title + "\n", headingColor: Self.driftColor)
@@ -907,6 +1004,14 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     func receive(_ value: [String: Any]) {
         welcome.isHidden = true
+        if let repository = value["repository"] as? String {
+            refreshGit.isHidden = repository == "ready"
+            if repository == "ready" {
+                idle()
+                status.stringValue = "Git is ready. Your chat and draft are unchanged."
+                return
+            }
+        }
         if let frame = value["live"] as? [String: Any] {
             if view.superview != nil { writing.render(frame, theme: codeTheme(), session: session) }
         } else if let action = value["action"] as? String, let content = value["workspace"] as? String {
@@ -1031,6 +1136,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             let count = history.turns.count
             status.stringValue = count == 0 ? "Ready for your next question."
                 : "Next Ask includes \(count) recent \(count == 1 ? "turn" : "turns")."
+            if value["truncated"] as? Bool == true { status.stringValue = "Reply limit reached. Ask to continue." }
             if value["unsaved"] as? Bool == true { status.stringValue = "Reply received but could not be saved. Copy it before leaving." }
             idle()
         }
@@ -1130,7 +1236,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             sendButton.isEnabled = false
             if ["apply", "restore"].contains(taskAction) { cancel.isEnabled = false }
             details.enclosingScrollView?.isHidden = true
-            status.stringValue = "Working…"
+            status.stringValue = ["send":"Waiting for the model…","apply":"Writing the approved files…","restore":"Restoring the checkpoint…","check":"Checking proposed changes…","run":"Starting verification…"][taskAction] ?? "Working…"
             exchange?.taskDecision(taskAction)
             return
         }

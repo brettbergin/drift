@@ -386,6 +386,14 @@ struct ChatSheetTests {
         #expect(host.grid.frame.minX == full.minX)
         let pane = try #require(host.chat)
         #expect(pane.view.window === window)
+        #expect(!pane.chatScroll.drawsBackground)
+        #expect(!pane.transcript.drawsBackground)
+        #expect(pane.view.containsButton("History") && pane.view.containsButton("Rules"))
+        pane.receive(["action":"working","workspace":"Build it","title":"Waiting for fixture","progress":true])
+        #expect(pane.status.stringValue.contains("elapsed"))
+        pane.receive(["action":"working","workspace":"","title":"Receiving response","progress":true])
+        #expect(pane.transcript.string == "Build it")
+        pane.stop(nil)
         pane.mode.selectItem(withTitle: "Agent")
         pane.receive(["live": ["path":"one.py","kind":"Editing","rows":[[1,"-","x=1"],[1,"+","x=2"]],"focus":1] as [String:Any]])
         window.layoutIfNeeded()
@@ -940,5 +948,66 @@ extension WorkspaceIntegrityTests {
         pane.receive(["workspace":"Done","action":"done","title":"Saved to disk"])
         #expect(try window.editorDocument.info().dirty)
         #expect(try window.editorDocument.info().path == file)
+    }
+}
+
+extension ChatSheetTests {
+    @Test func AgentMaturityDraftAndRefresh() async throws {
+        let root = try TestFolder([:])
+        let script = URL(fileURLWithPath: root.path).appendingPathComponent("fixture")
+        let stub = #"""
+        #!/bin/sh
+        read -r draft
+        case "$draft" in
+            *repository_status*) echo '{"action":"done","repository":"ready"}';;
+            *) echo '{"action":"send","workspace":"One file","title":"Review"}'
+               read -r choice
+               echo '{"error":"Open a Git repository first.","repository":"missing"}';;
+        esac
+        """#
+        try Data(stub.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:script.path)
+        let pane = ChatSheet(root:root.path,file:"",helper:script)
+        pane.mode.selectItem(withTitle:"Agent")
+        pane.model.addItem(withTitle:"fixture")
+        pane.model.selectItem(withTitle:"fixture")
+        pane.prompt.string = "Create the app"
+        pane.submit()
+        try await waitOnMain(seconds:3) { pane.sendButton.isEnabled }
+        #expect(pane.prompt.string.isEmpty)
+        pane.send()
+        try await waitOnMain(seconds:3) { pane.provider.isEnabled }
+        #expect(pane.prompt.string == "Create the app")
+        #expect(!pane.refreshGit.isHidden)
+        pane.refreshGit.performClick(nil)
+        try await waitOnMain(seconds:3) { pane.provider.isEnabled }
+        #expect(pane.refreshGit.isHidden && pane.status.stringValue.contains("Git is ready"))
+        #expect(pane.prompt.string == "Create the app")
+    }
+}
+
+extension WorkspaceIntegrityTests {
+    @Test func AgentMaturityReadmeAndSiblings() throws {
+        let repo = try RepoFolder()
+        try repo.write("README.md","Initial\n")
+        let window = try repo.window()
+        window.openFile("README.md")
+        window.showChat(nil)
+        let pane = try #require(window.chat)
+        var failures = [String]()
+        window.tell = { message,_ in failures.append(message) }
+        let paths = ["README.md","app.py","requirements.txt"]
+        pane.receive(["workspace":"Review","action":"apply","paths":paths.map { repo.path($0) }])
+        for path in paths { try repo.write(path,"Updated \(path)\n") }
+        pane.receive(["workspace":"Done","action":"done","title":"Saved to disk"])
+        #expect(failures.isEmpty)
+        #expect(try window.editorDocument.text(in:TextRange(start:0,end:200)) == "Updated README.md\n")
+        let names = window.fileTree.tree.rows.map(\.entry.name)
+        #expect(paths.allSatisfy(names.contains))
+        // A directory in place of a file must report only the open failure.
+        let bad = repo.path("blocked.txt")
+        try FileManager.default.createDirectory(atPath:bad,withIntermediateDirectories:false)
+        pane.openResult([bad],"Saved to disk")
+        #expect(failures == ["Saved to disk. Drift could not open blocked.txt."])
     }
 }

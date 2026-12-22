@@ -786,30 +786,17 @@ fn service_command(service: EditorService<'_>) -> io::Result<Command> {
             }
             cmd
         }
+        #[cfg(target_os = "macos")]
+        EditorService::Credential(_) => return Err(io::ErrorKind::Unsupported.into()),
+        #[cfg(not(target_os = "macos"))]
         EditorService::Credential(account) => {
             let id = match account {
                 Account::OpenAi => "openai",
                 Account::Anthropic => "anthropic",
             };
-            #[cfg(target_os = "macos")]
-            {
-                let mut cmd = Command::new("/usr/bin/security");
-                cmd.args([
-                    "find-generic-password",
-                    "-s",
-                    "io.github.brettbergin.drift.chat",
-                    "-a",
-                    id,
-                    "-w",
-                ]);
-                cmd
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let mut cmd = Command::new("/usr/bin/secret-tool");
-                cmd.args(["lookup", "application", "drift", "provider", id]);
-                cmd
-            }
+            let mut cmd = Command::new("/usr/bin/secret-tool");
+            cmd.args(["lookup", "application", "drift", "provider", id]);
+            cmd
         }
         EditorService::LocalChat(port) | EditorService::LocalModels(port) => {
             let mut cmd = Command::new("/usr/bin/curl");
@@ -996,8 +983,13 @@ mod service_policy {
         assert_eq!(curl.get_args().next().unwrap(), "-q");
         assert!(curl.get_args().any(|arg| arg == "=https"));
         assert!(!curl.get_args().any(|arg| arg == "--location"));
+        #[cfg(target_os = "macos")]
+        assert!(service_command(EditorService::Credential(Account::OpenAi)).is_err());
+        #[cfg(not(target_os = "macos"))]
         let lookup = service_command(EditorService::Credential(Account::OpenAi)).unwrap();
+        #[cfg(not(target_os = "macos"))]
         assert!(Path::new(lookup.get_program()).is_absolute());
+        #[cfg(not(target_os = "macos"))]
         assert!(lookup.get_args().any(|arg| arg == "openai"));
         let helper = service_command(EditorService::Assistant(Path::new("/tmp/sample"))).unwrap();
         assert_eq!(

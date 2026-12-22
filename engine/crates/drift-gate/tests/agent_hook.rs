@@ -154,6 +154,10 @@ fn a_new_file_is_checked_as_an_addition_not_refused() {
         "allow"
     );
     // The same through Claude Code's Write, before and after.
+    for tool in ["Write", "Edit"] {
+        let outside = json!({"hook_event_name":"PreToolUse","tool_name":tool,"tool_input":{"file_path":repo.root().parent().unwrap().join("outside.py"),"content":"pass","old_string":"a","new_string":"b"}});
+        assert_eq!(send(&repo, "claude", outside).status.code(), Some(2));
+    }
     let file = repo.root().join("report.py");
     let write = |content: &str| json!({"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":file,"content":content}});
     assert_eq!(
