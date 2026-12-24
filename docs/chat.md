@@ -31,7 +31,7 @@ executes a tool. Only Agent mode can surface structured proposals to
 the host for a new permission decision.
 
 Provider credentials belong to the transport. No credential field is
-accepted in the request. Errors use fixed messages. Completed Ask
+accepted in the request. Provider errors use fixed messages. Completed Ask
 messages are saved in [local history](#chat-history). Avoid putting
 secrets in prompts and excerpts. File-name exclusions cannot detect
 arbitrary secrets in source text.
@@ -322,6 +322,14 @@ the last commit (HEAD). Use **+ Selection** for newer or unsaved code.
 Uncheck the box to share rules, example references and findings for
 the files instead. **View file** always shows a local snapshot, even
 when the provider receives only rules. Selected excerpts are separate.
+
+If a file is missing from the last commit, Ask names it and keeps the
+draft. On Mac, with **Include committed source** checked, open that file
+and click **Attach editor text** to replace its path with a snapshot of
+the open tab, including unsaved changes. This counts as one selection
+and leaves other attachments in place. Click **Preview** to check the
+text or **Send** to share it. To share only part of the file, remove
+its path and use **+ Selection**.
 
 File paths and the checkbox choice stay for follow-up questions.
 Each Send includes those files again. Use **Remove files** to clear

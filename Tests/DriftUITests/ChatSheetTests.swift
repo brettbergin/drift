@@ -684,6 +684,8 @@ struct ChatSheetTests {
             #expect(sheet.prompt.string.isEmpty)
         }
         #expect(sheet.history.turns.count == 2)
+        let details = try #require(sheet.view.enabledButton("Details"))
+        #expect(details.imagePosition == .imageOnly)
         sheet.attach("sample.py")
         sheet.prompt.string = "with files"
         sheet.preview()
@@ -745,6 +747,64 @@ struct ChatSheetTests {
         sheet.mode.selectItem(withTitle: "Plan")
         sheet.attach("demo.py")
         #expect(sheet.source.state == .off)
+    }
+
+    @Test("An uncommitted Ask attachment can be replaced with the open text before sending")
+    func uncommittedAttachment() throws {
+        let repo = try RepoFolder()
+        try repo.write("new.py", "saved\n")
+        let host = try repo.window()
+        defer { host.window?.close() }
+        host.openFile("new.py")
+        try host.editorDocument.insert("unsaved 🙂\n")
+        let cursors = try host.editorDocument.cursors().cursors
+        host.showChat(nil)
+        let pane = try #require(host.chat)
+        pane.prompt.string = "now?"
+        pane.attach("new.py")
+        let error = ["error": "new.py is missing from the last commit.", "missing_file": "new.py"]
+        pane.receive(error)
+        #expect(pane.status.stringValue.contains("Not sent"))
+        #expect(pane.status.stringValue.contains("new.py"))
+        #expect(pane.file.stringValue == "new.py" && pane.excerpts.isEmpty)
+        let attach = try #require(pane.view.enabledButton("Attach editor text"))
+        host.openFile("a.txt")
+        attach.performClick(nil)
+        #expect(pane.file.stringValue == "new.py" && pane.excerpts.isEmpty)
+        host.openFile("new.py")
+        attach.performClick(nil)
+        #expect(pane.file.stringValue.isEmpty && pane.source.state == .off)
+        #expect(pane.prompt.string == "now?" && pane.transcript.string.isEmpty)
+        #expect(pane.excerpts.map(\.label) == ["new.py:1-2"])
+        #expect(pane.excerpts.first?.text == "unsaved 🙂\nsaved\n")
+        #expect(try host.editorDocument.cursors().cursors == cursors)
+        #expect(!pane.view.containsButton("Attach editor text"))
+        #expect(try repo.read("new.py") == "saved\n")
+
+        pane.clear()
+        pane.attach("a.txt")
+        pane.attach("new.py")
+        pane.receive(error)
+        try #require(pane.view.enabledButton("Attach editor text")).performClick(nil)
+        #expect(pane.file.stringValue == "a.txt" && pane.source.state == .on)
+        #expect(pane.excerpts.count == 1)
+        pane.clear()
+        pane.attach("new.py")
+        pane.receive(error)
+        try host.editorDocument.insert(String(repeating: "🙂", count: 16384))
+        try #require(pane.view.enabledButton("Attach editor text")).performClick(nil)
+        #expect(pane.status.stringValue.contains("64 KiB"))
+        #expect(pane.file.stringValue == "new.py" && pane.excerpts.isEmpty)
+        try host.editorDocument.setCursors([TextCursor(anchor: TextPosition(line: 0, column: 0),
+                                                      head: TextPosition(line: 0, column: 7))])
+        pane.addSelection()
+        #expect(pane.excerpts.map(\.text) == ["unsaved"])
+        #expect(pane.file.stringValue.isEmpty && !pane.view.containsButton("Attach editor text"))
+        pane.clear()
+        pane.attach("new.py")
+        pane.source.performClick(nil)
+        pane.receive(error)
+        #expect(!pane.view.containsButton("Attach editor text"))
     }
 
     @Test("Send and Return dispatch attached Ask turns once without opening the inspector")
@@ -900,9 +960,17 @@ struct ChatSheetTests {
 }
 
 private extension NSView {
+    func enabledButton(_ title: String) -> NSButton? {
+        guard !isHidden else { return nil }
+        if let b = self as? NSButton, b.title == title && b.isEnabled { return b }
+        for child in subviews {
+            if let b = child.enabledButton(title) { return b }
+        }
+        return nil
+    }
+
     func containsButton(_ title: String) -> Bool {
-        if !isHidden, let b = self as? NSButton, b.title == title && b.isEnabled { return true }
-        return subviews.contains { $0.containsButton(title) }
+        enabledButton(title) != nil
     }
 }
 

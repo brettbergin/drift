@@ -52,6 +52,10 @@ extension EditorWindowController {
                 guard let self, let owner = self.workspace, owner.root == root, let path = self.currentTab.path else { return nil }
                 return owner.file(absolute: path)?.relative
             }
+            pane.editorText = { [weak self] path in
+                guard let self, let owner = self.workspace, owner.root == root else { return nil }
+                return try? ChatExcerpt.wholeFile(self.editorDocument, in: owner, path: path)
+            }
             pane.selectedCode = { [weak self, weak pane] in
                 guard let self, let pane else { return [] }
                 let doc = self.editorDocument
@@ -127,6 +131,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     let prompt = NSTextView()
     let details = NSTextView()
     var currentFile: () -> String? = { nil }
+    var editorText: (String) -> ChatExcerpt? = { _ in nil }
     var selectedCode: () -> [ChatExcerpt] = { [] }
     private(set) var excerpts: [ChatExcerpt] = []
     private let addCode = NSButton(title: "+ Selection", target: nil, action: nil)
@@ -156,6 +161,13 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private let inspect = NSButton(title: "Details", target: nil, action: nil)
     private let files = NSButton(title: "+ Files", target: nil, action: nil)
     private let fileActions = NSStackView()
+    private let attachText = NSButton(title: "Attach editor text", target: nil, action: nil)
+    private var missingFile: String? {
+        didSet {
+            attachText.isHidden = missingFile == nil
+            status.textColor = missingFile == nil ? .secondaryLabelColor : .systemOrange
+        }
+    }
     private let matches = NSPopUpButton(frame: .zero, pullsDown: true)
     let writing = AgentWriting()
     var openResult: ([String], String) -> Void = { _, _ in }
@@ -399,6 +411,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         addCode.target = self
         addCode.action = #selector(addSelection)
         addCode.toolTip = "Attach highlighted code from the editor, including unsaved changes"
+        attachText.target = self
+        attachText.action = #selector(attachEditorText)
+        attachText.toolTip = "Replace the missing attachment with a snapshot of the entire editor buffer, including unsaved changes"
+        attachText.isHidden = true
         scope.placeholderString = "Open folder by default. / for entire checkout"
         scope.setAccessibilityLabel("Agent scope")
         access.addItems(withTitles: ["Read only", "Create and edit", "Manage files"])
@@ -456,7 +472,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
         selection.placeholderString = "Hunks or whole files, e.g. 1 3 F2"
         selection.setAccessibilityLabel("Hunks or file IDs to check")
-        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, scope, options, paths, attached, choices, file, fileActions, inspector, status, refreshGit, composer, selection, controls])
+        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, scope, options, paths, attached, choices, file, fileActions, inspector, status, attachText, refreshGit, composer, selection, controls])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 7
@@ -549,6 +565,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func busy(_ running: Bool) {
+        if running { missingFile = nil }
         refreshGit.isEnabled = !running
         ruleButton.isEnabled = !running
         logView.busy(running)
@@ -692,6 +709,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func showFiles(_ visible: Bool) {
+        missingFile = nil
         file.isHidden = !visible
         fileActions.isHidden = !visible
         fileChoices.isHidden = !visible
@@ -713,6 +731,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc private func fileChanged() {
+        missingFile = nil
         referenceButton.isEnabled = false
         updateAction()
         guard mode.indexOfSelectedItem == 0 else { return }
@@ -728,10 +747,36 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             status.stringValue = "Highlight code in a project tab, then choose + Selection."
             return
         }
+        attachExcerpts(batch)
+    }
+
+    @objc private func attachEditorText() {
+        guard active(), exchange == nil, canSendDirectly, source.state == .on,
+              let path = missingFile, fileNames.contains(path) else { return }
+        guard currentFile() == path else {
+            status.stringValue = "Open \(path) in the editor first."
+            return
+        }
+        guard let excerpt = editorText(path) else {
+            status.stringValue = "Couldn't attach \(path). Choose up to 64 KiB of text with + Selection."
+            return
+        }
+        attachExcerpts([excerpt])
+    }
+
+    private func attachExcerpts(_ batch: [ChatExcerpt]) {
         let combined = excerpts + batch.filter { !excerpts.contains($0) }
         guard combined.count <= 8, combined.reduce(0, { $0 + $1.text.utf8.count }) <= 65536 else {
             status.stringValue = "Choose at most eight ranges totaling 64 KiB."
             return
+        }
+        // Only replace the failed path once its replacement fits the selection budget.
+        if let path = missingFile, batch.contains(where: { $0.path == path }) {
+            let remaining = fileNames.filter { $0 != path }
+            file.stringValue = remaining.joined(separator: ", ")
+            if remaining.isEmpty { source.state = .off }
+            showFiles(!remaining.isEmpty)
+            fileChanged()
         }
         excerpts = combined
         displayExcerpts()
@@ -763,8 +808,12 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         status.stringValue = "Selection removed."
     }
 
+    private var fileNames: [String] {
+        file.stringValue.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
     func attach(_ path: String) {
-        var list = file.stringValue.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        var list = fileNames
         guard !path.isEmpty, !path.contains(","), path == path.trimmingCharacters(in: .whitespacesAndNewlines),
               path.rangeOfCharacter(from: .controlCharacters) == nil, list.count < 8, !list.contains(path) else {
             status.stringValue = "Choose up to eight distinct tracked paths without commas."
@@ -1069,7 +1118,6 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             details.string = preview
             details.scrollToBeginningOfDocument(nil)
             inspect.isHidden = false
-            inspect.title = "Details"
             reference = value["reference"] as? String ?? ""
             location = "\(value["path"] as? String ?? "") @ \(value["revision"] as? String ?? "")"
             referenceButton.isEnabled = !(value["path"] as? String ?? "").isEmpty
@@ -1096,8 +1144,14 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             if pending != nil {
                 append(replyStart == nil ? "No reply received" : "\nReply interrupted", headingColor: .controlAccentColor)
             }
-            status.stringValue = error
             idle()
+            if let path = value["missing_file"] as? String, canSendDirectly, source.state == .on,
+               fileNames.contains(path) {
+                missingFile = path
+                status.stringValue = "Not sent. \(path) isn’t in the last commit. Attach its editor text, including unsaved changes, or remove the file."
+            } else {
+                status.stringValue = error
+            }
         } else if let event = value["event"] as? [String: Any], let text = event["text"] as? String {
             answer += text
             if pending != nil && replyStart == nil {

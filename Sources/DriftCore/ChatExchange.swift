@@ -1,12 +1,30 @@
 import Foundation
 
-/// The exact characters selected in one editor view at attachment time.
+/// The exact characters attached from one editor view at attachment time.
 public struct ChatExcerpt: Equatable {
     public let path: String
     public let first, last: UInt64
     public let text: String
     public var label: String { first == last ? "\(path):\(first)" : "\(path):\(first)-\(last)" }
     public var fields: [String: Any] { ["path": path, "first": first, "last": last, "text": text] }
+
+    private init(path: String, first: UInt64, text: String) {
+        self.path = path
+        self.first = first
+        self.text = text
+        last = first + UInt64(text.utf8.filter { $0 == 10 }.count) - (text.utf8.last == 10 ? 1 : 0)
+    }
+
+    /// Capture only the requested open document, without moving the user's selection.
+    public static func wholeFile(_ document: EditorDocument, in workspace: Workspace, path: String) throws -> ChatExcerpt? {
+        let info = try document.info()
+        guard let name = info.path.flatMap({ workspace.file(absolute: $0)?.relative }),
+              name.utf8.elementsEqual(path.utf8), !info.binary, info.loading == nil, info.loadFailed == nil,
+              info.length > 0, info.length <= 65536 else { return nil }
+        let text = try document.text(in: TextRange(start: 0, end: info.length))
+        guard !text.isEmpty, text.utf8.count <= 65536, !text.utf8.contains(0) else { return nil }
+        return ChatExcerpt(path: name, first: 1, text: text)
+    }
 
     public static func capture(_ document: EditorDocument, path: String) throws -> [ChatExcerpt] {
         let cursors = try document.cursors().cursors
@@ -15,8 +33,7 @@ public struct ChatExcerpt: Equatable {
         return zip(cursors, texts).compactMap { cursor, text in
             guard !text.isEmpty else { return nil }
             let first = min(cursor.anchor.line, cursor.head.line) + 1
-            let last = first + UInt64(text.utf8.filter { $0 == 10 }.count) - (text.utf8.last == 10 ? 1 : 0)
-            return ChatExcerpt(path: path, first: first, last: last, text: text)
+            return ChatExcerpt(path: path, first: first, text: text)
         }
     }
 }

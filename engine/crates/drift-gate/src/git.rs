@@ -15,6 +15,15 @@ pub struct Repo {
     repo: drift_git::Repo,
 }
 
+/// Why a bounded read from a commit failed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CommittedFileError {
+    /// Git successfully listed the exact path and found no entry.
+    Missing,
+    /// Invalid, non-regular, too large, or could not be read.
+    Unavailable,
+}
+
 /// A folder of the gate's own, gone when this is dropped.
 pub struct Scratch(PathBuf);
 
@@ -97,11 +106,22 @@ impl Repo {
     /// Missing, non-regular and oversized entries return None.
     #[must_use]
     pub fn committed_file(&self, revision: &str, path: &str, limit: usize) -> Option<Vec<u8>> {
+        self.read_committed_file(revision, path, limit).ok()
+    }
+
+    /// Like `committed_file`, distinguishing an absent path from an unreadable entry.
+    pub fn read_committed_file(
+        &self,
+        revision: &str,
+        path: &str,
+        limit: usize,
+    ) -> Result<Vec<u8>, CommittedFileError> {
+        use CommittedFileError::{Missing, Unavailable};
         if !matches!(revision.len(), 40 | 64)
             || !revision.bytes().all(|b| b.is_ascii_hexdigit())
             || !drift_flow::policy::valid_path(path)
         {
-            return None;
+            return Err(Unavailable);
         }
         let git = self.local_reader();
         let listing = git
@@ -116,25 +136,35 @@ impl Repo {
                     path,
                 ],
             )
-            .ok()?;
+            .map_err(|_| Unavailable)?;
+        if listing.is_empty() {
+            return Err(Missing);
+        }
         let (meta, exact) = std::str::from_utf8(&listing)
-            .ok()?
-            .strip_suffix('\0')?
-            .split_once('\t')?;
+            .map_err(|_| Unavailable)?
+            .strip_suffix('\0')
+            .and_then(|line| line.split_once('\t'))
+            .ok_or(Unavailable)?;
         let mut fields = meta.split_ascii_whitespace();
         if exact != path
-            || !matches!(fields.next()?, "100644" | "100755")
-            || fields.next()? != "blob"
+            || !matches!(fields.next(), Some("100644" | "100755"))
+            || fields.next() != Some("blob")
         {
-            return None;
+            return Err(Unavailable);
         }
-        let oid = fields.next()?;
-        let size = fields.next()?.parse::<usize>().ok()?;
+        let oid = fields.next().ok_or(Unavailable)?;
+        let size = fields
+            .next()
+            .ok_or(Unavailable)?
+            .parse::<usize>()
+            .map_err(|_| Unavailable)?;
         if size > limit {
-            return None;
+            return Err(Unavailable);
         }
-        let bytes = git.run(self.root(), &["cat-file", "blob", oid]).ok()?;
-        (bytes.len() == size).then_some(bytes)
+        let bytes = git
+            .run(self.root(), &["cat-file", "blob", oid])
+            .map_err(|_| Unavailable)?;
+        (bytes.len() == size).then_some(bytes).ok_or(Unavailable)
     }
 
     fn run(&self, args: &[&str]) -> Result<String, Error> {

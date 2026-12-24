@@ -7,7 +7,7 @@ use drift_chat::{
     copilot::Copilot,
 };
 use drift_gate::{
-    git::Repo,
+    git::{CommittedFileError, Repo},
     permissions::{self, Action, Operation},
     sha256,
 };
@@ -526,7 +526,20 @@ fn session() -> Result<(), &'static str> {
         if !drift_chat::allowed_path(path) {
             return Err(NO_FILE);
         }
-        let bytes = repo.committed_file(&revision, path, 65536).ok_or(NO_FILE)?;
+        let bytes = match repo.read_committed_file(&revision, path, 65536) {
+            Ok(bytes) => bytes,
+            Err(CommittedFileError::Missing)
+                if input.mode == Mode::Ask && input.handoff.is_none() =>
+            {
+                let name = paths.relative(path).ok_or(NO_FILE)?;
+                emit(&json!({
+                    "missing_file": name,
+                    "error": format!("Not sent. {name} isn't in the last commit. Remove it from Files, then use + Selection to attach code from the editor.")
+                }));
+                return Ok(());
+            }
+            Err(_) => return Err(NO_FILE),
+        };
         let source = String::from_utf8(bytes).map_err(|_| NO_FILE)?;
         if source.contains('\0') {
             return Err(NO_FILE);
