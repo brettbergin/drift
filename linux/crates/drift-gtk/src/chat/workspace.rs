@@ -103,7 +103,7 @@ impl Panel {
                 .engine()
                 .run(
                     "edit.snapshot",
-                    json!({"paths":*self.task.paths.borrow(),"disk":true}),
+                    json!({"paths":*self.task.paths.borrow(),"disk":true,"restoring":action=="restore"}),
                 )
                 .is_err()
         {

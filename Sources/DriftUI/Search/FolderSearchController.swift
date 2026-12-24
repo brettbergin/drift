@@ -536,7 +536,7 @@ public final class FolderSearchController {
     /// left alone and named.
     public func undoReplace() {
         guard let workspace, !lastUndos.isEmpty else { return }
-        // Once, however it goes: the engine has let go of it.
+        // Only files skipped for pending edits remain eligible.
         let undos = lastUndos
         lastUndos = []
         panel.notice = .none
@@ -544,12 +544,14 @@ public final class FolderSearchController {
             // Each folder's, as it was written.
             var each: [UndoOutcome] = []
             for undo in undos {
-                each.append(try workspace.undoReplace(undo))
+                let result = try workspace.undoReplace(undo)
+                if !result.skipped.isEmpty { lastUndos.append(undo) }
+                each.append(result)
             }
             let outcome = UndoOutcome.across(each)
             // What is listed, if anything, was found after the replace.
             if !results.rows.isEmpty { start() }
-            panel.summaryLabel.stringValue = outcome.summary
+            panel.summaryLabel.stringValue = outcome.summary + (lastUndos.isEmpty ? "" : " Resolve unsaved edits and retry Undo.")
             onUndone?(outcome.reloaded)
             if let problems = outcome.problems { report(outcome.summary, problems) }
         } catch {

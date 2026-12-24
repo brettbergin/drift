@@ -107,7 +107,7 @@ fn take(
     problems.extend(languages.take_problems());
     shared.finish(|progress| {
         progress.census = Some((found, Arc::new(read)));
-        progress.problems = problems;
+        progress.problems.extend(problems);
     });
 }
 

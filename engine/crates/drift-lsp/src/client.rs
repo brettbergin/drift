@@ -899,6 +899,7 @@ pub fn verify_target(
         .env_clear()
         .env("HOME", home)
         .env("TMPDIR", home)
+        .env("LC_ALL", "C")
         .env(
             "PATH",
             "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin",

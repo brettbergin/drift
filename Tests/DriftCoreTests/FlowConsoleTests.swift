@@ -10,6 +10,13 @@ import Testing
 /// The engine tests need the packs' grammars built: `make grammars`.
 @Suite("Flow Console")
 struct FlowConsoleTests {
+    @Test func examplesDescribeOneUnambiguousCall() {
+        #expect(FlowConsole.Example("db.run_query(q)")?.generalized == "*.run_query")
+        for source in ["db.connect().run_query(q)", "a(b())", "a(x); b(y)", "a("] {
+            #expect(FlowConsole.Example(source) == nil)
+        }
+    }
+
     private static let rules = """
     # Rules for this folder.
     disable = ["Template rendering"]   # too noisy here

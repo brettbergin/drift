@@ -12,6 +12,32 @@ are the live record of status and acceptance criteria. The lists below
 are a delivery plan, including work already completed along the way.
 Numbers express sequence, not release dates.
 
+## Reliability and accessible editing
+
+[Milestone 11](https://github.com/brettbergin/drift/milestone/11) follows
+the technical and usability assessment of 0.1.105. Each phase has a
+failure case to check before release.
+
+1. **Protect files during review** (#503, #504, #513, #514). Change a
+   file between review and confirmation, including an untracked binary.
+   Discard and language-server refactors must leave the new bytes intact.
+2. **Preserve recovery state** (#487, #488, #497, #505). Exercise an
+   in-place external save, metadata copy failure, a dirty tab during
+   Replace undo and a failed Linux draft or session write.
+3. **Make checks trustworthy** (#491, #492, #494, #506, #507, #508).
+   Inspect the policy job's three folder results on a live PR. Exercise
+   skipped Make recipes, ambiguous rule examples and incomplete scans.
+4. **Make Agent review and recovery reliable** (#489, #493, #500, #501,
+   #502, #515, #516). Review distant hunks, line endings and scoped
+   listings. Undo a move with the original tab open and recover an
+   interrupted checkpoint before starting another task.
+5. **Make the Mac editor navigable** (#509, #510, #511, #512). Read,
+   select and replace text in a split view, navigate the file tree,
+   and select, drag and close documents with forty tabs open.
+6. **Protect chat continuity** (#490, #495, #496, #498, #499). Switch
+   sessions with a draft, restore an archived conversation, find accented
+   terms and check what the next request contains after a partial reply.
+
 ## Agent and Enforcement Maturity
 
 [Milestone 10](https://github.com/brettbergin/drift/milestone/10) covers

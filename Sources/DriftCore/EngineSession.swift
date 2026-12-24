@@ -227,6 +227,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case docSave = "doc.save"
     case docSelectedText = "doc.selected_text"
     case docSetLanguage = "doc.set_language"
+    case docLineRange = "doc.line_range"
     case docText = "doc.text"
     case editBeginGroup = "edit.begin_group"
     case editDelete = "edit.delete"

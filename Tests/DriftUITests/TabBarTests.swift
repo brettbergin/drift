@@ -23,6 +23,61 @@ struct TabBarTests {
         return (controller, session)
     }
 
+    @Test func accessibleSplitText() throws {
+        let (controller, _) = try window("one\n😀 two")
+        let first = controller.editor
+        let editor = try #require(controller.split(toward: .right))
+        #expect(editor.accessibilityRole() == .textArea)
+        #expect(editor.accessibilityLabel()?.isEmpty == false)
+        #expect(editor.accessibilityNumberOfCharacters() == 10)
+        #expect(editor.accessibilityRange(forLine: 1) == NSRange(location: 4, length: 6))
+        #expect(editor.accessibilityLine(for: 4) == 1)
+        #expect(editor.accessibilityVisibleCharacterRange().length > 0)
+        editor.setAccessibilitySelectedTextRange(NSRange(location: 4, length: 2))
+        #expect(editor.accessibilitySelectedText() == "😀")
+        #expect(editor.accessibilityInsertionPointLineNumber() == 1)
+        editor.setAccessibilitySelectedText("part")
+        #expect(first.accessibilityValue() as? String == "one\npart two")
+    }
+
+    @Test func accessibleTreeAndOverflow() throws {
+        _ = NSApplication.shared
+        let tree = FileTreeView(theme: .standard)
+        tree.tree = FileTree { path in
+            path.isEmpty ? [.init(name: "src", path: "src", kind: .folder, ignored: false)] :
+                [.init(name: "app", path: "src/app", kind: .file, ignored: false)]
+        }
+        let folder = try #require(tree.accessibilityChildren()?.first as? AccessibleItem)
+        #expect(folder.accessibilityPerformPress())
+        let rows = try #require(tree.accessibilityRows() as? [AccessibleItem])
+        #expect(rows.first === folder)
+        #expect(folder.isAccessibilityExpanded())
+        var opened = ""
+        tree.onOpen = { opened = $0.path }
+        #expect(rows.last?.accessibilityPerformPress() == true)
+        #expect(opened == "src/app")
+
+        let bar = TabBarView(theme: .standard)
+        bar.frame = CGRect(x: 0, y: 0, width: 380, height: 28)
+        bar.items = (0..<40).map { .init(title: "doc\($0)", isDirty: $0 == 0, isCurrent: $0 == 39) }
+        let frames = bar.tabFrames()
+        #expect(frames.allSatisfy { $0.width >= 110 })
+        #expect(bar.bounds.contains(frames[39]))
+        let tab = try #require(bar.accessibilityTabs()?.first as? AccessibleItem)
+        #expect(tab.accessibilityLabel()?.contains("unsaved") == true)
+        bar.onSelect = { [weak bar] index in
+            bar?.items[39].isCurrent = false
+            bar?.items[index].isCurrent = true
+        }
+        #expect(tab.accessibilityPerformPress())
+        #expect(bar.bounds.contains(bar.tabFrames()[0]))
+        #expect(bar.gapAlong(bar.tabFrames()[1].minX) == 1)
+        var closed: Int?
+        bar.onClose = { closed = $0 }
+        bar.click(at: middle(bar.closeFrame(1)))
+        #expect(closed == 1)
+    }
+
     private func type(_ text: String, in view: EditorView) {
         view.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
     }

@@ -544,3 +544,22 @@ fn saving_refreshes_the_stamp() {
     );
     assert_eq!(disk_state(&path, &saved.stamp), DiskState::Unchanged);
 }
+
+#[test]
+fn save_rechecks_bytes_even_when_the_file_identity_size_and_mtime_match() {
+    let scratch = Scratch::new();
+    let path = scratch.path("in-place.txt");
+    let mut bytes = vec![b'a'; 256 * 1024];
+    fs::write(&path, &bytes).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let stamp = load(&path).unwrap().stamp;
+    use drift_buffer::file::before_save;
+    assert_eq!(before_save(&path, &stamp), DiskState::Unchanged);
+    bytes[200_000] = b'x';
+    fs::write(&path, &bytes).unwrap();
+    fs::File::open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert_eq!(before_save(&path, &stamp), DiskState::Changed);
+}

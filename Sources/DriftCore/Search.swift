@@ -430,8 +430,8 @@ extension Workspace {
     }
 
     /// Puts back the files a replace wrote, as they were before it:
-    /// `undo` is what that replace's outcome gave. Once; and a file
-    /// that has changed since is left alone and named.
+    /// Pass the handle from the replace outcome. Retrying it only revisits
+    /// files skipped because of unsaved edits. Changed files are left alone.
     public func undoReplace(_ undo: UInt64) throws(EngineError) -> UndoOutcome {
         try session.run(.searchUndo, Undo(undo: undo))
     }

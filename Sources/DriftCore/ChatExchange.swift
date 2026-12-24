@@ -115,7 +115,7 @@ public final class ChatExchange: @unchecked Sendable {
 
     public func chooseStandard(_ index: Int) { write(Data("{\"choice\":\(index)}\n".utf8)) }
     public func taskDecision(_ action: String) {
-        guard ["send","check","run","apply","restore"].contains(action) else { stop(); return }
+        guard ["send","check","run","apply","restore","retire"].contains(action) else { stop(); return }
         write(Data((action+"\n").utf8))
     }
     public func apply() { write(Data("apply\n".utf8)) }

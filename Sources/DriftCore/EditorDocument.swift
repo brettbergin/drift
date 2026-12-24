@@ -133,6 +133,22 @@ public final class EditorDocument {
         let behindFrom: UInt64?
     }
 
+    public struct LineBounds: Decodable {
+        public let line: Int
+        public let start: Int
+        public let end: Int
+    }
+
+    public func lineBounds(line: Int? = nil, index: Int? = nil) throws(EngineError) -> LineBounds {
+        struct Query: Encodable {
+            let doc: DocumentID
+            let view: ViewID
+            let line: Int?
+            let index: Int?
+        }
+        return try session.run(.docLineRange, Query(doc: id, view: view, line: line, index: index))
+    }
+
     private struct AtLine: Encodable {
         let doc: DocumentID
         let view: ViewID

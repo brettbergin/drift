@@ -113,6 +113,42 @@ impl Panel {
         if self.input.borrow().is_some() || root(&self.host).as_ref() != Some(&self.folder) {
             return;
         }
+        let current = self.log.current.get() == Some(id);
+        if action == "open" && current {
+            self.status.set_label("This chat is already open.");
+            return;
+        }
+        if (action == "open" || (action == "archive" && current))
+            && (!self.draft().is_empty()
+                || !self.file.text().is_empty()
+                || !self.excerpts.borrow().is_empty())
+        {
+            let alert = adw::AlertDialog::new(
+                Some("Discard your unsent message and attachments?"),
+                Some("Switching chats clears this draft."),
+            );
+            alert.add_responses(&[("cancel", "Keep Editing"), ("discard", "Discard Draft")]);
+            alert.set_default_response(Some("cancel"));
+            alert.set_close_response("cancel");
+            alert.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+            let weak = Rc::downgrade(self);
+            let action = action.to_owned();
+            alert.connect_response(None, move |_, response| {
+                if response == "discard"
+                    && let Some(panel) = weak.upgrade()
+                {
+                    panel.manage_confirmed(&action, id);
+                }
+            });
+            alert.present(Some(&self.host.window));
+            return;
+        }
+        self.manage_confirmed(action, id);
+    }
+    fn manage_confirmed(self: &Rc<Self>, action: &str, id: i64) {
+        if self.input.borrow().is_some() || root(&self.host).as_ref() != Some(&self.folder) {
+            return;
+        }
         self.busy(true);
         self.start(json!({"log":{"action":action,"id":id,"confirmed":action=="delete",
             "archived":self.log.archived.is_active(),"query":self.log.query.text().as_str(),"offset":self.log.offset.get()}}),false);
@@ -238,7 +274,11 @@ impl Panel {
             self.answer.replace(answer.to_owned());
             self.render_reply(true);
             self.answer.take();
-            if turn["plain"] == true
+            if turn["truncated"] == true {
+                self.append("\nReply stopped at the limit. Paste the last lines to continue.\n");
+            }
+            if turn["truncated"] != true
+                && turn["plain"] == true
                 && Some(model) == self.selected_model().as_deref()
                 && turn["provider"].as_str() == Some(self.service.get())
                 && (self.service.get() != "local"

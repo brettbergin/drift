@@ -84,6 +84,9 @@ pub struct FileDiff {
     /// Whether git does not know the file yet. Its one hunk is then all
     /// of it, and it can only be staged whole.
     pub untracked: bool,
+    /// Binary files have no rendered lines. Bind reviews to the bytes read.
+    #[serde(skip)]
+    pub binary_review: u64,
 }
 
 /// `patch` a line at a time, each with its line feed if it has one.
@@ -589,6 +592,10 @@ impl FileDiff {
         };
         // Not text: nothing to show a line at a time.
         if text.iter().take(8000).any(|byte| *byte == 0) {
+            use std::hash::{DefaultHasher, Hasher};
+            let mut state = DefaultHasher::new();
+            state.write(text);
+            diff.binary_review = state.finish();
             diff.binary = true;
             return diff;
         }

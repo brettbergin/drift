@@ -702,13 +702,17 @@ fn session() -> Result<(), &'static str> {
             live.update(&response, &originals, true);
         }
         if input.save_chat {
+            if result.is_err() {
+                saved["plain"] = json!(false);
+                saved["truncated"] = json!(true);
+            }
             saved["assistant"] = Value::String(response);
             match log.as_mut().ok_or(LOG_ERROR)?.append(input.chat_id, &saved) {
                 Ok(id) if result.is_err() => {
                     emit(&json!({"event":"done","chat_id":id,"truncated":true}))
                 }
                 Ok(id) => emit(&json!({"event":"done","chat_id":id})),
-                Err(_) => emit(&json!({"event":"done","unsaved":true})),
+                Err(_) => emit(&json!({"event":"done","unsaved":true,"truncated":result.is_err()})),
             }
             return Ok(());
         }

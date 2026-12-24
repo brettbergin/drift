@@ -1121,6 +1121,19 @@ const ALL: &[Described] = &[
         result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.",
     },
     Described {
+        name: "doc.line_range",
+        about: "Locate a line without copying its text.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt("doc", NUMBER, "The document number."),
+            opt("view", NUMBER, "The view number."),
+            opt("index", NUMBER, "UTF-16 offset to locate. Takes precedence over line."),
+            opt("line", NUMBER, "Zero-based line number. Defaults to the first line."),
+        ],
+        result: "The zero-based `line` and its UTF-16 `start` and exclusive `end` including the line break, clamped to the document.",
+    },
+    Described {
         name: "doc.text",
         about: "The text of a range of a document.",
         access: "read",
@@ -1442,6 +1455,7 @@ const ALL: &[Described] = &[
         access: "read",
         changes: "nothing",
         params: &[req("paths",ARRAY,"Absolute paths of the files.").items(STRING),
+            opt("restoring",BOOLEAN,"Allow missing clean tabs when restoring an Agent checkpoint."),
             opt("disk", BOOLEAN, "For a disk change, check up to sixteen targets for conflicting open documents and return an empty list.")],
         result: "One record per path, with path and binding, the document number and revision.",
     },

@@ -241,7 +241,9 @@ enum Lane {
 }
 
 /// The work git is doing for the engine, and what has come of it.
+type DiscardReviews = VecDeque<((u64, Vec<String>), Vec<String>)>;
 pub(crate) struct GitWork {
+    discards: Arc<Mutex<DiscardReviews>>,
     /// Where git is looked for before the search path.
     folders: Vec<PathBuf>,
     /// The program to run, if one was named outright.
@@ -314,6 +316,7 @@ impl Default for GitWork {
             program: None,
             env: Vec::new(),
             found: None,
+            discards: Arc::default(),
             last_request: 0,
             let_go: HashMap::new(),
             last_serial: 0,
@@ -945,12 +948,45 @@ fn git_discard(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         paths,
         confirmed,
     } = parse(args)?;
+    let pending = engine.git.discards.clone();
     engine.git_do(workspace, move |repo| {
         if let Some(key) = review.as_deref() {
             let [path] = paths.as_slice() else {
                 return Err(Error::Refused("Review one file at a time".into()));
             };
             repo.reviewed_diff(path, Side::Worktree, Some(key))?;
+        }
+        // Both shells round-trip paths and workspace. Remember the entire set
+        // on the worker so a second change cannot hide behind the first path.
+        let identity = (workspace, paths.clone());
+        let mut states = paths
+            .iter()
+            .map(|path| {
+                repo.diff(path, Side::Worktree)
+                    .map(|diff| repo.review_key(&diff, Side::Worktree))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        states.push(repo.discard_index_key(&borrowed(&paths))?);
+        {
+            let mut pending = pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let previous = pending
+                .iter()
+                .position(|(id, _)| id == &identity)
+                .and_then(|i| pending.remove(i));
+            if confirmed {
+                if previous.is_none_or(|(_, old)| old != states) {
+                    return Err(Error::Refused(
+                        "The selection changed. Review the files before discarding.".into(),
+                    ));
+                }
+            } else {
+                if pending.len() >= 64 {
+                    pending.pop_front();
+                }
+                pending.push_back((identity, states));
+            }
         }
         if confirmed {
             return repo.discard(&borrowed(&paths)).and_then(done);

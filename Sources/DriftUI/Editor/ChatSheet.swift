@@ -520,10 +520,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
         placeholder.isHidden = !prompt.string.isEmpty || !prompt.isEditable
         logView.recall.isHidden = !canSendDirectly || readOnlyChat || (logView.stack.isHidden && logView.recall.state == .off)
-        primary.isEnabled = !readOnlyChat
+        prompt.isEditable = exchange == nil && !readOnlyChat
+        primary.isEnabled = exchange == nil
         previewButton.isEnabled = !readOnlyChat
         addCode.isHidden = mode.indexOfSelectedItem != 0 || handoff != nil
-        addCode.isEnabled = exchange == nil
+        addCode.isEnabled = exchange == nil && !readOnlyChat
         for case let button as NSButton in attached.arrangedSubviews { button.isEnabled = exchange == nil }
         agentOptions.configure(visible: workspaceTask, enabled: exchange == nil && !readOnlyChat)
         let keyboardHelp = workspaceTask ? "Agent task. Return to review the request, Shift Return for a new line." :
@@ -534,9 +535,9 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             inspectIconWidth.isActive = !workspaceTask
             inspect.imagePosition = workspaceTask ? .imageLeading : .imageOnly
         }
-        primary.title = workspaceTask ? "Review request" : canSendDirectly ? "Send" : mode.indexOfSelectedItem == 1 ? "Plan" : "Review"
+        primary.title = readOnlyChat ? "Restore Chat" : workspaceTask ? "Review request" : canSendDirectly ? "Send" : mode.indexOfSelectedItem == 1 ? "Plan" : "Review"
         previewButton.isHidden = !canSendDirectly || exchange != nil
-        retry.isHidden = lastQuestion.isEmpty || !prompt.string.isEmpty || exchange != nil
+        retry.isHidden = readOnlyChat || lastQuestion.isEmpty || !prompt.string.isEmpty || exchange != nil
         copyReply.isHidden = lastReply.isEmpty
         inspect.isHidden = payload.isEmpty
         files.isHidden = workspaceTask && exchange != nil
@@ -970,7 +971,13 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         sendButton.isEnabled = true
     }
 
-    @objc func submit() { begin(directly: true) }
+    @objc func submit() {
+        if readOnlyChat, let chatID {
+            manage(["action":"restore", "id":chatID])
+            return
+        }
+        begin(directly: true)
+    }
     @objc func preview() { begin(directly: false) }
 
     private func begin(directly: Bool) {
@@ -1154,7 +1161,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                     idle()
                     return
                 }
-                if plain { history.remember(user: pending, assistant: answer) }
+                if plain && value["truncated"] as? Bool != true { history.remember(user: pending, assistant: answer) }
                 renderReply(finished: true)
                 lastReply = answer
                 lastQuestion = pending
@@ -1169,7 +1176,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             let count = history.turns.count
             status.stringValue = count == 0 ? "Ready for your next question."
                 : "Next Ask includes \(count) recent \(count == 1 ? "turn" : "turns")."
-            if value["truncated"] as? Bool == true { status.stringValue = "Reply limit reached. Ask to continue." }
+            if value["truncated"] as? Bool == true { status.stringValue = "Reply stopped at the limit. Paste the last lines to continue." }
             if value["unsaved"] as? Bool == true { status.stringValue = "Reply received but could not be saved. Copy it before leaving." }
             idle()
         }
@@ -1185,6 +1192,22 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     private func manage(_ request: [String: Any]) {
         guard active(), exchange == nil else { return }
+        let action = request["action"] as? String
+        if action == "open" && request["id"] as? Int == chatID {
+            logView.stack.isHidden = true
+            updateAction()
+            focus()
+            return
+        }
+        if (action == "open" || (action == "archive" && request["id"] as? Int == chatID)),
+           !prompt.string.isEmpty || !file.stringValue.isEmpty || !excerpts.isEmpty {
+            let warning = NSAlert()
+            warning.messageText = "Discard your unsent message and attachments?"
+            warning.informativeText = "Switching chats clears this draft."
+            warning.addButton(withTitle:"Keep Editing")
+            warning.addButton(withTitle:"Discard Draft")
+            guard warning.runModal() == .alertSecondButtonReturn else { focus(); return }
+        }
         let run = ChatExchange()
         exchange = run
         busy(true)
@@ -1205,7 +1228,12 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         let id = result["id"] as? Int
         if let rows = result["rows"] as? [[String: Any]] {
             if id != nil && id == chatID {
-                if result["action"] as? String == "restore" { readOnlyChat = false }
+                if result["action"] as? String == "restore" {
+                    readOnlyChat = false
+                    logView.stack.isHidden = true
+                    updateAction()
+                    focus()
+                }
                 else { clear(); logView.stack.isHidden = false }
             }
             logView.display(rows, more: result["more"] as? Bool == true, current: chatID)
@@ -1229,13 +1257,15 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             answer = ""
             lastQuestion = user
             lastReply = text
-            if turn["plain"] as? Bool == true, name == selectedModel,
+            if turn["truncated"] as? Bool == true {
+                append("\nReply stopped at the limit. Paste the last lines to continue.\n")
+            } else if turn["plain"] as? Bool == true, name == selectedModel,
                let service = turn["provider"] as? String, service == destination.rawValue,
                service != "local" || turn["port"] as? String == String(localPort) {
                 history.remember(user: user, assistant: text)
             }
         }
-        status.stringValue = readOnlyChat ? "Archived chat #\(id). Restore in History to continue."
+        status.stringValue = readOnlyChat ? "Archived chat #\(id) is read-only. Choose Restore Chat to continue."
             : "Chat #\(id) • Saved on this Mac."
         showSetup(!heading.isHidden)
         updateAction()
@@ -1258,10 +1288,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         sendButton.isEnabled = false
         if let taskAction {
             if ["apply", "restore"].contains(taskAction) {
-                struct Disk: Encodable { let paths: [String]; let disk = true }
-                guard let session, (try? session.run(.editSnapshot, Disk(paths: taskPaths), as: [String].self)) != nil else {
+                struct Disk: Encodable { let paths: [String]; let disk = true; let restoring: Bool }
+                guard let session, (try? session.run(.editSnapshot, Disk(paths: taskPaths, restoring: taskAction == "restore"), as: [String].self)) != nil else {
                     stop(nil)
-                    status.stringValue = "Save or set aside pending edits before changing these files."
+                    status.stringValue = "Resolve unsaved or external changes in the affected tabs before continuing."
                     return
                 }
             }

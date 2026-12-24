@@ -72,6 +72,7 @@ public struct AgentOptions: Equatable {
             return "Run \(target.title)"
         case "apply": return "Apply to Disk"
         case "restore": return "Restore"
+        case "retire": return "Keep Recovery Copy"
         default: return "Stop"
         }
     }

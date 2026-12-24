@@ -56,6 +56,12 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
         didSet {
             fit()
             if tree.expandedPaths != oldValue.expandedPaths { onExpandedChange?() }
+            if !accessibleRows.isEmpty {
+                NSAccessibility.post(element: self, notification: .layoutChanged)
+                if tree.selection != oldValue.selection {
+                    NSAccessibility.post(element: self, notification: .selectedRowsChanged)
+                }
+            }
         }
     }
 
@@ -184,6 +190,45 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
     private func row(at point: CGPoint) -> Int? {
         let index = Int(((point.y - top) / rowHeight).rounded(.down))
         return point.y >= top && tree.rows.indices.contains(index) ? index : nil
+    }
+
+    private var accessibleRows: [String: AccessibleItem] = [:]
+
+    public override func isAccessibilityElement() -> Bool { true }
+    public override func accessibilityRole() -> NSAccessibility.Role? { .outline }
+    public override func accessibilityLabel() -> String? { "Files" }
+    public override func accessibilityRows() -> [Any]? { accessibilityChildren() }
+    public override func accessibilitySelectedRows() -> [Any]? {
+        let rows = accessibilityChildren() ?? []
+        return tree.selectedRows.compactMap { rows.indices.contains($0) ? rows[$0] : nil }
+    }
+
+    public override func accessibilityChildren() -> [Any]? {
+        var current: [String: AccessibleItem] = [:]
+        let selected = Set(tree.selectedRows)
+        let children = tree.rows.enumerated().map { index, row in
+            let path = row.entry.path
+            let item = accessibleRows[path] ?? AccessibleItem()
+            current[path] = item
+            item.configure(in: self, frame: rowFrame(index), label: row.entry.name,
+                           role: .row, selected: selected.contains(index))
+            item.setAccessibilityIndex(index)
+            item.setAccessibilityDisclosureLevel(row.depth)
+            if row.entry.kind == .folder {
+                item.setAccessibilityExpanded(row.isExpanded)
+                item.setAccessibilityDisclosed(row.isExpanded)
+            }
+            item.press = { [weak self] in
+                guard let self, let index = self.row(of: path) else { return false }
+                self.tree.select(index)
+                self.scrollToVisible(self.rowFrame(index))
+                self.activateSelection()
+                return true
+            }
+            return item
+        }
+        accessibleRows = current
+        return children
     }
 
     // MARK: Acting

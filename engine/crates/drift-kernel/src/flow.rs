@@ -617,11 +617,26 @@ pub(crate) fn read_folder_with(
     kept: &Mutex<Kept>,
     shared: &Shared,
 ) -> Option<(Vec<File>, std::collections::BTreeSet<String>)> {
+    let unread = Mutex::new((0_usize, Vec::new()));
     let text_of = |path: &str| {
-        unsaved
-            .get(path)
-            .cloned()
-            .or_else(|| fs::read_to_string(root.join(path)).ok())
+        if let Some(text) = unsaved.get(path) {
+            return Some(text.clone());
+        }
+        match fs::read_to_string(root.join(path)) {
+            Ok(text) => Some(text),
+            Err(e) => {
+                // The reader also probes for optional manifests such as go.mod.
+                if !files.iter().any(|file| file == path) {
+                    return None;
+                }
+                let mut skipped = unread.lock().unwrap_or_else(PoisonError::into_inner);
+                skipped.0 += 1;
+                if skipped.1.len() < 8 {
+                    skipped.1.push(format!("Skipped {path}: {e}"));
+                }
+                None
+            }
+        }
     };
     let mut tests_left_out = 0;
     let mut left_as_tests = std::collections::BTreeSet::new();
@@ -665,7 +680,17 @@ pub(crate) fn read_folder_with(
     if read.stopped || shared.cancelled.load(Ordering::Relaxed) {
         return None;
     }
-    shared.change(|progress| progress.parsed = read.parsed);
+    let (count, mut errors) = unread.into_inner().unwrap_or_else(PoisonError::into_inner);
+    shared.change(|progress| {
+        progress.parsed = read.parsed;
+        progress.read = progress.read.saturating_sub(count);
+        if count > 0 {
+            progress.problems.push(format!(
+                "Incomplete scan. Could not read {count} source file(s)."
+            ));
+            progress.problems.append(&mut errors);
+        }
+    });
     // What is kept stays as it is: the search has its own of each.
     Some((
         read.files.iter().map(|file| File::clone(file)).collect(),
