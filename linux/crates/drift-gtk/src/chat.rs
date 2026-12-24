@@ -103,6 +103,7 @@ impl Panel {
         self.heading_label.set_visible(expanded);
         self.settings.set_visible(expanded);
         self.setup.set_visible(selected.is_some());
+        self.setup.set_hexpand(!expanded);
         let name = |list: &gtk::DropDown| {
             list.selected_item()
                 .and_downcast::<gtk::StringObject>()
@@ -1213,7 +1214,11 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
             .placeholder_text("Hunks or whole files, e.g. 1 3 F2")
             .build(),
         setup: gtk::Button::new(),
-        summary: gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::Middle).build(),
+        summary: gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .build(),
         settings:gtk::Box::new(gtk::Orientation::Vertical,4),
         heading_label:gtk::Label::new(Some("Ask Drift")),
         latest:gtk::Button::with_label("↓ Latest"),
@@ -1427,16 +1432,20 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     body.set_margin_end(12);
     body.set_margin_top(12);
     body.set_margin_bottom(12);
-    let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    // Keep the mode, provider and model together across the full pane.
+    // The actions used to leave room for just an ellipsis at dock widths.
+    let header = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    header.add_css_class("drift-chat-header");
+    let heading = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    header.append(&heading);
     let title = &panel.heading_label;
     title.add_css_class("heading");
     title.set_hexpand(true);
     title.set_xalign(0.0);
-    header.append(title);
+    heading.append(title);
     panel.setup.set_child(Some(&panel.summary));
-    panel.setup.set_hexpand(true);
     panel.setup.add_css_class("flat");
-    header.append(&panel.setup);
+    heading.append(&panel.setup);
     let weak = Rc::downgrade(panel);
     panel.setup.connect_clicked(move |_| {
         if let Some(p) = weak.upgrade() {
@@ -1445,15 +1454,15 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     });
     let clear = gtk::Button::with_label("New Chat");
     clear.set_tooltip_text(Some("Stop and start a new saved chat in this project"));
-    header.append(&panel.rules.toggle);
-    header.append(&panel.log.toggle);
-    header.append(&clear);
     let collapse = gtk::Button::with_label("Hide");
     collapse.set_action_name(Some("win.flow.chat"));
-    header.append(&collapse);
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     for button in [&panel.rules.toggle, &panel.log.toggle, &clear, &collapse] {
         button.add_css_class("flat");
+        button.set_hexpand(true);
+        actions.append(button);
     }
+    header.append(&actions);
     body.append(&header);
     panel.history_controls(&body, &clear);
     let repo = gtk::Label::new(Some(&panel.folder.to_string_lossy()));
@@ -2167,7 +2176,7 @@ mod tests {
         assert_eq!(p.excerpts.borrow().len(), 1);
         p.clear();
         engine.run("edit.undo", json!({"view":view})).unwrap();
-        // Keep the reading position through a raw delta and the final Markdown layout.
+        // Check the allocated header at a typical width and the dock minimum.
         host.window.present();
         let settle = || {
             let context = gtk::glib::MainContext::default();
@@ -2178,6 +2187,40 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
         };
+        p.configure(drift_shell::settings::AI_PROVIDERS[0], 11434);
+        p.mode.set_selected(3);
+        p.set_models(&["fixture".into()]);
+        p.model.set_selected(1);
+        settle();
+        let sidebar = dock.split.end_child().unwrap();
+        let resize = |width| {
+            dock.split
+                .set_position(dock.split.position() + sidebar.width() - width);
+            settle();
+            assert_eq!(sidebar.width(), width);
+        };
+        resize(480);
+        assert!(
+            p.summary
+                .text()
+                .contains("Agent · GitHub Copilot · fixture")
+        );
+        assert!(
+            !p.summary.layout().is_ellipsized(),
+            "the full Agent header must fit"
+        );
+        assert_eq!(p.summary.layout().line_count(), 1);
+        resize(350);
+        let long = "local/".to_owned() + &"a".repeat(100);
+        p.set_models(std::slice::from_ref(&long));
+        p.model.set_selected(1);
+        settle();
+        assert!(p.summary.text().contains(&long));
+        assert!(!p.summary.layout().is_ellipsized());
+        assert!(p.summary.layout().line_count() > 1);
+        assert_eq!(sidebar.width(), 350);
+
+        // Keep the reading position through a raw delta and the final Markdown layout.
         p.mode.set_selected(0);
         p.set_models(&["fixture".into()]);
         p.model.set_selected(1);
