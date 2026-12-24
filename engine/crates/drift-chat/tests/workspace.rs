@@ -20,6 +20,7 @@ struct Session {
     process: Child,
     out: BufReader<ChildStdout>,
     progress: Vec<String>,
+    frames: Vec<Value>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -38,6 +39,9 @@ impl Session {
             let v: Value = serde_json::from_str(&s).unwrap();
             if v["action"] == "working" {
                 self.progress.push(v["title"].as_str().unwrap().to_string());
+            }
+            if !v["live"].is_null() {
+                self.frames.push(v["live"].clone());
             }
             if v["live"].is_null() && v["action"] != "working" {
                 return v;
@@ -151,6 +155,7 @@ impl Demo {
             process: p,
             out,
             progress: Vec::new(),
+            frames: Vec::new(),
         };
         s.send(&json!({"workspace":q}).to_string());
         s
@@ -260,11 +265,27 @@ fn discover_check_repair_apply_and_restore() {
     }
     let preview = s.expect("apply");
     assert!(preview.contains("Move  old.py -> added/moved.py"));
-    assert!(preview.contains("Delete  obsolete.py"));
+    assert!(preview.contains("Delete  obsolete.py  (+0 -1)"));
+    assert!(preview.contains("Edit  a.py  (+1 -1)"));
+    assert!(preview.contains("Create  added/test.py  (+1 -0)"));
+    assert!(preview.contains("Read 3 committed files"));
+    for kind in ["1 · Editing", "2 · Moving", "3 · Removing", "4 · Creating"] {
+        assert!(
+            s.frames
+                .iter()
+                .any(|v| v["kind"].as_str().unwrap().starts_with(kind)),
+            "{kind}: {:?}",
+            s.frames
+        );
+    }
     assert!(preview.contains("obsolete.py") && preview.contains("correct"));
     assert!(!d.root.join("added").exists());
     s.send("apply");
-    s.expect("done");
+    let saved = s.expect("done");
+    assert!(
+        saved.contains("Edit  a.py  (+1 -1)") && saved.contains("Move  old.py -> added/moved.py")
+    );
+    assert!(!saved.contains("count ="));
     let get = |name: &str| fs::read_to_string(d.root.join(name)).unwrap();
     assert_eq!(get("a.py"), "count = 2\n");
     assert_eq!(get("added/moved.py"), "old\n");
@@ -296,7 +317,7 @@ fn revisions_need_fresh_approval_and_stop_after_two() {
         d.model(
             &mut s,
             &json!({"plan":"Add file","changes":[
-                {"op":"create","path":"added/test.py","text":"wrong"}
+                {"op":"create","path":"added/test.py","text":format!("wrong {attempt}")}
             ]}),
         );
         assert!(s.expect("run").contains("make -f Makefile test"));
@@ -487,4 +508,123 @@ fn repository_status_is_fresh_and_read_only() {
             .success()
     );
     assert_eq!(status(), "ready");
+}
+
+#[test]
+fn repeated_images_stop_before_another_check() {
+    let d = Demo::new();
+    let mut s = d.start(json!({"task":"test"}));
+    s.expect("send");
+    for plan in ["Add file", "Different explanation"] {
+        d.model(
+            &mut s,
+            &json!({"plan":plan,"changes":[{"op":"create","path":"added/test.py","text":"wrong"}]}),
+        );
+        if plan == "Add file" {
+            s.expect("run");
+            s.send("run");
+            assert!(s.expect("send").contains("missing_value"));
+        }
+    }
+    let end = s.expect("done");
+    assert!(
+        end.contains("same changes")
+            && end.contains("missing_value")
+            && end.contains("No changes applied")
+    );
+    assert!(!d.root.join("added").exists());
+}
+
+#[test]
+fn scoped_search_is_local_literal_and_reviewed() {
+    let d = Demo::new();
+    fs::create_dir(d.root.join("src")).unwrap();
+    d.write("src/helper.py", "# NO_SHARE\nvalue = 'find.me'\n");
+    d.write("src/other.py", "findXme");
+    d.write("src/secret.py", "find.me");
+    d.write("src/skip.py", "find.me");
+    d.write(".gitignore", "generated.py\nsrc/skip.py\n");
+    d.write("outside.py", "find.me");
+    d.git(&["add", "-f", "src", "outside.py", ".gitignore"]);
+    d.commit();
+    d.write("src/helper.py", "local edits");
+    let mut s = d.start(json!({"scope":"src","access":"read"}));
+    s.expect("send");
+    d.model(&mut s, &json!({"plan":"Locate helper","search":"find.me"}));
+    let preview = s.next();
+    assert_eq!(preview["action"], "send", "{preview}");
+    for field in ["workspace", "details"] {
+        let text = preview[field].as_str().unwrap();
+        assert!(
+            text.contains("src/helper.py:2") && text.contains("2 of 2"),
+            "{text}"
+        );
+        for forbidden in [
+            "NO_SHARE",
+            "local edits",
+            "src/other.py:1",
+            "skip.py",
+            "outside.py",
+            "secret.py",
+        ] {
+            assert!(!text.contains(forbidden), "{text}");
+        }
+    }
+    d.model(
+        &mut s,
+        &json!({"plan":"Read the match","read":["src/helper.py"]}),
+    );
+    assert!(s.expect("send").contains("NO_SHARE"));
+    s.send("stop");
+    assert_eq!(
+        fs::read_to_string(d.root.join("src/helper.py")).unwrap(),
+        "local edits"
+    );
+}
+
+#[test]
+fn large_catalog_shows_limits_and_stopping_a_preview_preserves_disk() {
+    let d = Demo::new();
+    for i in 0..1100 {
+        d.write(&format!("doc{i:04}.txt"), "marker\n");
+    }
+    d.git(&["add", "--", "*.txt"]);
+    d.commit();
+    let mut s = d.start(json!({}));
+    assert!(s.expect("send").contains("Partial list: showing 1000"));
+    d.model(&mut s, &json!({"plan":"Search","search":"marker"}));
+    let hits = s.expect("send");
+    assert!(
+        hits.contains("64 of 1000") && hits.contains("first 8"),
+        "{hits}"
+    );
+    d.model(
+        &mut s,
+        &json!({"plan":"Write","changes":[{"op":"create","path":"proposal.py","text":"a\nb\n"}]}),
+    );
+    assert!(s.expect("apply").contains("Create  proposal.py  (+2 -0)"));
+    s.send("stop");
+    drop(s);
+    assert!(!d.root.join("proposal.py").exists());
+}
+
+#[test]
+fn separated_hunks_count_changes_and_preserve_final_newlines() {
+    let d = Demo::new();
+    d.write("a.py", "a\nb\nc\nd\n");
+    d.git(&["add", "a.py"]);
+    d.commit();
+    let mut s = d.start(json!({}));
+    s.expect("send");
+    d.model(&mut s, &json!({"plan":"Inspect","read":["a.py"]}));
+    s.expect("send");
+    d.model(&mut s,&json!({"plan":"Fix","changes":[{"op":"edit","path":"a.py","old":"a\nb\nc\nd\n","new":"A\nb\nc\nd"}]}));
+    let text = s.expect("apply");
+    assert!(
+        text.contains("(+2 -2)")
+            && text.matches("@@ -").count() == 2
+            && text.contains("No newline"),
+        "{text}"
+    );
+    s.send("stop");
 }

@@ -869,6 +869,7 @@ pub fn run_init(
         ..check::Options::default()
     })
     .map_err(|why| why.0)?;
+    crate::first_run::guard_init(&folder)?;
     let resources = resources::find(
         &options.resources,
         |name| std::env::var(name).ok(),

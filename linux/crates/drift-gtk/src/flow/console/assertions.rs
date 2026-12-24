@@ -1739,7 +1739,7 @@ impl Console {
         let group = adw::PreferencesGroup::new();
         group.set_title("Standardize");
         group.set_description(Some(&esc(&match &census {
-            None => "How does this folder do each thing today? A scan lists every place it encrypts, hashes a password, opens a connection, and the rest. Choose the standard way, and what is there already is allowed as an exception, so the commit check blocks only what is new.".to_owned(),
+            None => "Scan this folder and choose a shared helper. Preview which new calls would be blocked. For a sample rule, run drift check --demo in Terminal. Run drift check --start for a suggestion here.".to_owned(),
             // What it is doing is said beside a spinner, below.
             Some(census) if census.working() => "How this folder does each thing today.".to_owned(),
             Some(census) => census.said(),

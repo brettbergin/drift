@@ -204,3 +204,45 @@ fn a_pasted_line_ending_survives_save_and_reopen_as_one() {
     save(&mut again, doc);
     assert_eq!(fs::read(&path).unwrap(), b"!x\r\nend\r\n");
 }
+
+/// Repeated edits in one session, checking the entire buffer at each
+/// checkpoint and then what the next session opens from disk.
+#[test]
+fn maturity_long_session_reopens_exact_text() {
+    let scratch = Scratch::new();
+    let path = scratch.file("session.txt", b"end\r\n");
+    let mut engine = Engine::new();
+    let (doc, _) = open(&mut engine, &path);
+    let mut expected = String::new();
+    for i in 1..=1000 {
+        let row = format!("row {i} 🦀\n");
+        run(&mut engine, "edit.paste", json!({"doc":doc,"text":row}));
+        assert_eq!(
+            run(&mut engine, "edit.undo", json!({"doc":doc}))["changed"],
+            true
+        );
+        assert_eq!(
+            run(&mut engine, "edit.redo", json!({"doc":doc}))["changed"],
+            true
+        );
+        expected.push_str(&row);
+        if i % 100 == 0 {
+            save(&mut engine, doc);
+            let text = format!("{expected}end\n");
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                text.replace('\n', "\r\n")
+            );
+            let mut reader = Engine::new();
+            let (reopened, _) = open(&mut reader, &path);
+            assert_eq!(
+                run(
+                    &mut reader,
+                    "doc.text",
+                    json!({"doc":reopened,"start":0,"end":text.encode_utf16().count()})
+                ),
+                text
+            );
+        }
+    }
+}

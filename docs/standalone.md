@@ -1,7 +1,7 @@
 # Install the standalone checker
 
 Choose a reviewed [brettbergin/drift release](https://github.com/brettbergin/drift/releases).
-These examples start at 0.1.86. For an existing signed project, read
+These examples start at 0.1.109. For an existing signed project, read
 `drift` and `packs` in its trusted base revision's `.drift/seal` first.
 Install that exact release. Older Mac releases carry the checker inside
 drift.app. Do not change a seal to make a newer binary run.
@@ -17,6 +17,35 @@ a directory managed by another tool. A version string alone cannot
 authenticate an installation. Avoid packages picked by name from npm
 or PyPI.
 
+Drift retains its name so existing installations, hooks, signed policy
+pins, update feeds and action references continue working. This decision
+leaves a name collision. Use the repository name when sharing installation
+instructions. Keep the two installations in separate directories. After
+verifying the download, use its absolute path for every command here.
+
+```sh
+"$checker" --identity
+"$checker" --identity --json
+```
+
+Expect `brettbergin/drift`, the intended version and executable, and the
+project root you mean to inspect. On desktop the equivalent command is
+`drift check --identity`. An older checker may reject this flag. Confirm
+the pinned version and origin separately. The report is self-description.
+Only verification of the archive establishes its provenance.
+
+A regular `.drift/flow.toml` is a filename hint. Confirm ownership with
+the maintainer even when it is present. A directory containing only known
+side files (for example `servers.toml`) may precede the first rule.
+`--start` and `gate init` stop on an unrecognized or empty directory,
+a linked directory or a linked policy. Do not remove, rename or combine
+another tool's files. Use `--demo` while ownership is uncertain.
+
+The suggested preview uses that same executable by absolute path, even
+when another tool comes first on PATH. For scripts use the argument array
+`preview_args` from `--start --json` with your verified checker path.
+It is absent when there is no candidate.
+
 ## Download
 
 Use Bash with Git, curl and OpenSSH. Run in a temporary directory.
@@ -24,7 +53,7 @@ Keep the installation folder separate from your repository.
 
 ```sh
 set -eu
-v=0.1.86
+v=0.1.109
 dest="$HOME/.local/share/brettbergin-drift/$v"
 base="https://github.com/brettbergin/drift/releases/download/v$v"
 work=$(mktemp -d)
@@ -77,7 +106,7 @@ checker="$dest/drift-check"
 "$checker" check --packs-digest
 ```
 
-Expect `drift check 0.1.86` for this example. Compare the pack digest
+Expect `drift check 0.1.109` for this example. Compare the pack digest
 with the seal when present. Keep the adjacent packs, grammars, license
 and third-party notices. Remove the temporary download directory once
 you have left it. In a new shell set `checker` to the same absolute path.

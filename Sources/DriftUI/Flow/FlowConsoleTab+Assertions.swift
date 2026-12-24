@@ -777,9 +777,7 @@ extension FlowConsoleTab {
         } else {
             views.append(note(working
                 ? "How this folder does each thing today."
-                : "How does this folder do each thing today? A scan lists every place it encrypts, hashes a password, "
-                + "opens a connection, and the rest. Choose the standard way, and what is there already is allowed as "
-                + "exceptions, so the commit check blocks only what is new."))
+                : "Scan this folder and choose a shared helper. Preview which new calls would be blocked. For a sample rule, run drift check --demo in Terminal. Run drift check --start for a suggestion here."))
             let take = button("Standardize", "census.take") { [weak self] in self?.takeCensus() }
             take.isEnabled = !working
             take.keyEquivalent = working ? "" : "\r"

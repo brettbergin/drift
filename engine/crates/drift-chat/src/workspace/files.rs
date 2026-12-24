@@ -108,7 +108,7 @@ pub struct Image {
     #[serde(default)]
     attributes: BTreeMap<String, Vec<u8>>,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 pub struct Pair {
     pub before: Option<Image>,
     pub after: Option<Image>,
@@ -658,7 +658,7 @@ mod review_tests {
                 },
             )]),
         };
-        let text = super::super::render(&batch);
+        let (_, text) = super::super::render(&batch);
         assert_eq!(text.lines().filter(|s| s.starts_with("@@")).count(), 2);
         assert!(!text.contains("context"));
         assert_eq!(batch.files["test.txt"].after.as_ref().unwrap().text, after);

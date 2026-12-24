@@ -50,7 +50,7 @@ pub fn frame(path: &str, original: &str, old: &str, new: &str, kind: &str) -> Op
     for (i, line) in tail.lines().take(10).enumerate() {
         rows.push(json!([first + count + i, " ", line]));
     }
-    Some(json!({"path":path,"kind":kind,"rows":rows,"focus":focus}))
+    Some(json!({"path":path,"kind":kind,"rows":rows,"focus":focus,"line":first}))
 }
 
 fn read_frame(path: &str, text: &str, kind: &str) -> Value {
@@ -95,7 +95,18 @@ impl Stream {
         // A provider may batch multiple complete operations in one event.
         // Emit each changed region once and follow only the unfinished one.
         for (index, op) in changes.iter().enumerate().skip(self.finished) {
-            if let Some(v) = region(op, sources) {
+            if let Some(mut v) = region(op, sources) {
+                // A partial array has no reliable total. Use the ordinal and
+                // original source location, never a percentage or save claim.
+                let line = v["line"]
+                    .as_u64()
+                    .map(|n| format!(" · L{n}"))
+                    .unwrap_or_default();
+                v["kind"] = json!(format!(
+                    "{} · {}{line}",
+                    index + 1,
+                    v["kind"].as_str().unwrap_or_default()
+                ));
                 if self.shown.as_ref() != Some(&v) {
                     emit(&json!({"live":v}));
                     self.shown = Some(v);

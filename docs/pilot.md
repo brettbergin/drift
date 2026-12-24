@@ -61,3 +61,39 @@ sample size beside every timing and reviewed error rate. Keep reasons
 anonymous and remove identifying examples. Summarize the largest
 repeated obstacle and prioritize a fix by impact and frequency.
 Five teams can reveal obstacles. They cannot estimate market share.
+
+## Private intake
+
+Use Python 3.9 or newer. Choose a new local folder outside any checkout.
+
+```sh
+python3 Scripts/pilot.py init "$HOME/Drift Pilot"
+cd "$HOME/Drift Pilot"
+python3 pilot.py report .
+```
+
+The private folder holds five blank records, a guide and a standalone
+copy of the reporting script. There is no upload step. Keep the files
+owner-only. Review the fixed-category counts for disclosure risk before
+sharing anything. The records contain no required identity fields.
+
+Missing times have no sample. A zero is a measured value. Check duration
+uses milliseconds and nearest-rank p95. Time to first result, CI setup
+and help use minutes. Withdrawals stay in the enrollment denominator
+and contribute no timings, audits or interviews. The complete flag
+requires five enrollments past day 30, a known outcome or withdrawal
+for each, and all four observations for every remaining team. Missing
+follow-up stays explicit. Report reasons and caveats separately by hand.
+
+## Interviews
+
+The guide covers rule distribution, visibility across projects, approvals
+and reporting. Record cases where existing tools suffice. A recurring gap
+needs positive monthly frequency and time cost. Rank by independent teams
+with concrete trial or funding evidence, then funding count, teams with
+recurring gaps and total estimated monthly minutes. Supporting teams need
+an identified buyer, known data limits and deployment compatible with local
+checking. A tie, fewer than three complete interviews, partial responses or
+fewer than two supporting teams defer an experiment. These are exploratory
+thresholds. No amount of interview evidence grants policy signing authority
+or authorizes sending private material to a service.

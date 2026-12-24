@@ -26,6 +26,8 @@ the [control socket](extending.md#the-socket) have separate locations.
 Use rustup, a C toolchain, pkg-config, GTK 4.14+ and libadwaita 1.5+.
 On Debian or Ubuntu, use `libgtk-4-dev` and `libadwaita-1-dev`.
 The smoke test also uses `xvfb`, `xdotool`, `dbus-x11` and `imagemagick`.
+The separate `make linux-update-check` builds a local signed feed. It
+needs `apt-utils` (for `apt-ftparchive`), `jq`, `gnupg`, `gpgv` and `dpkg-dev`.
 See the [CI setup](../.berg-runner/ci.yaml) for the build environment.
 
 ```sh
