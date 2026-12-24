@@ -84,7 +84,7 @@ you have left it. In a new shell set `checker` to the same absolute path.
 
 ## Hooks, upgrades and removal
 
-Start with [the disposable trial](../README.md). In an existing project
+Start with [the disposable trial](../README.md#try-the-checker). In an existing project
 run `"$checker" gate status` before installing any hooks. Install only
 after reviewing the existing hooks and the project's baseline. Store
 the checker outside the repository. Keep the old directory when you
@@ -99,11 +99,4 @@ To remove, run `"$checker" gate uninstall` in each repository that uses
 it, then remove that version's installation directory. Policy and
 accepted exceptions are tracked project files. Leave them in place.
 
-## CI
-
-The [composite action](../.github/actions/drift-check/action.yml)
-downloads the standalone Linux checker. Use Linux x86_64 or arm64
-runners with glibc 2.39 or later, Git, curl, jq, tar and ssh-keygen.
-The action does not run on macOS. Its default version selector reads
-the seal when present. The action reference selects the workflow code
-separately. See [the gate](gate.md#in-ci) for pinning and owner checks.
+For automated checks, see [CI setup](gate.md#in-ci).

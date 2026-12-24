@@ -19,7 +19,7 @@ at results. Exclude toy repositories and the drift project itself.
 
 ## Day 1
 
-Follow [the installation and trial](adoption.md) in the team's normal
+Follow [the installation and trial](../README.md#try-the-checker) in the team's normal
 editor. Time the first independently judged useful result and first
 working CI check separately. Keep an advisory job outside required
 branch checks. Let only the team decide whether to require it. Record
@@ -28,7 +28,7 @@ maintainer help. Leave disabled rules disabled unless the team opts in.
 
 ## Days 7, 14, 21 and 30
 
-Use the same definitions as [the sample](gate-sample.md). Ask a
+Use the [per-change record and definitions](gate-sample.md#local-pilot-report). Ask a
 reviewer to label each audited change independently before matching it
 to the tool result. Include a selection of changes the gate allowed.
 Inspect every reported block where the team can do so. Keep findings

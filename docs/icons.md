@@ -1,66 +1,36 @@
 # File icons
 
-Each row of the folder tree has a picture of what it is: a language's
-or a tool's mark for a file, a marked folder for a folder whose name
-says what it holds. The pictures and the table of names are Material
-Icon Theme's, under the MIT License (`icons/NOTICE.md`); drift decides
-only the order things are looked up in.
+The folder tree uses [Material Icon Theme](../icons/NOTICE.md). Drift
+selects a light variant when available on a light background.
 
-![The folder tree of a small project: each file with its language's or tool's mark, and marked folders for assets, docs, scripts, src and tests](images/icons.png)
+![Files and folders with language and tool icons](images/icons.png)
 
 ## Which picture a file gets
 
-The first of these that the table has a line for:
+The first matching entry in [the lookup table](../icons/icons.json) wins.
 
-1. Its whole name, in any case: `Dockerfile`, `Makefile`, `LICENSE`,
-   `README.md`, `go.mod`, `Cargo.toml`, `package.json`, `.gitignore`.
-   Some names count only in a folder of a given name:
-   `.github/FUNDING.yml`.
-2. Its extensions, longest first: `types.d.ts` is `d.ts` before it is
-   `ts`, and `.env` is `env`.
-3. The language a pack knows it as (`docs/packs.md`): by the pack's
-   `[detect]` table, and for a name with no extension by how the file
-   begins, so a script that starts `#!/usr/bin/env python3` is Python.
-   The engine says so in each entry of `workspace.children`
-   (`language`).
-4. Failing all three, a plain page.
+1. Match the full name, ignoring case. Some names depend on the parent
+   directory, for example `.github/FUNDING.yml`.
+2. Try extensions longest first. For `types.d.ts`, try `d.ts` before `ts`.
+3. Use the [language pack](packs.md#languagetoml) identified by
+   `workspace.children`. This covers extensionless scripts with a shebang.
+4. Fall back to a plain file icon.
 
-A folder gets the picture of its name (`src`, `tests`, `docs`,
-`node_modules`), open or closed; `.name`, `_name`, `-name`, and
-`__name__` count as `name`. Any other folder is a plain one.
+Folders use their name and open or closed state. The names `.name`,
+`_name`, `-name` and `__name__` all match `name`. Unmatched folders
+use the generic folder icon.
 
-On a light background a picture that has a form drawn for one is shown
-in that form.
+## Change an icon
 
-## Where it is
+Edit [the generator](../Scripts/icons.py). Update `VERSION` and `SHA256`
+for a new theme, `EXTRA_NAMES` for missing names or `PACK_ICONS` when
+a pack and its icon use different names. Run `make icons` with network
+access, then `make test`. Commit the generated table and SVGs.
+For a theme update, verify the version and credits in
+[the notice](../icons/NOTICE.md) and run `make notices`.
 
-| What | Where |
-|---|---|
-| The pictures, as SVG | `icons/svg` |
-| The table: names, extensions, folders, packs | `icons/icons.json` |
-| Whose they are | `icons/NOTICE.md`, and in `THIRD_PARTY_NOTICES.txt` |
-| What writes `icons/` | `Scripts/icons.py` (`make icons`) |
-| Which picture a name gets | `Sources/DriftCore/FileIcons.swift` |
-| Drawing them, each once for a size | `Sources/DriftUI/Editor/FileIconImages.swift` |
-| In the app | `Contents/Resources/icons` (`Scripts/bundle.sh`) |
-
-## Changing it
-
-- **A newer version of the theme:** change `VERSION` and `SHA256` in
-  `Scripts/icons.py`, run `make icons`, then `make test` and
-  `make notices`, and say the version in `icons/NOTICE.md`. The script
-  needs the network; nothing else does, because what it writes is
-  committed.
-- **A name the theme has no line for:** add it to `EXTRA_NAMES` in the
-  script, with a picture the theme has, and run `make icons`. Do not
-  edit `icons/icons.json` by hand: the next run would lose it.
-- **A new language pack:** it gets the picture of its own name. If the
-  theme calls it something else, say so in `PACK_ICONS`. A test fails
-  for a pack with no picture.
-- **A picture from anywhere else** needs its license looked at first:
-  only what a public repository may carry (MIT, Apache, CC-BY and the
-  like), credited in `icons/NOTICE.md`. Not another editor's own icons.
-
-A test draws every picture and fails for one that comes out empty;
-macOS draws one of the theme's as nothing, and the script leaves it out
-(`UNDRAWN`).
+Tests check that every pack has an icon and that images render.
+`UNDRAWN` excludes images macOS renders blank. For lookup and rendering,
+see [FileIcons](../Sources/DriftCore/FileIcons.swift) and
+[FileIconImages](../Sources/DriftUI/Editor/FileIconImages.swift).
+[Packaging](../Scripts/bundle.sh) copies the assets into `Contents/Resources/icons`.

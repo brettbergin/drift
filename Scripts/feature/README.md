@@ -1,61 +1,31 @@
 # __TITLE__
 
-A feature for drift, written outside drift. It adds a command, "Add to
-__TITLE__", and a panel, "__TITLE__". The command adds an item to the
-panel, and so does saving a file (to look it over); choosing an item
-marks it done.
+This Python 3 feature keeps a review list in drift. From this directory
+with drift running, start the feature and open **Show __TITLE__** in
+the command palette.
 
-It also shows each other thing a feature can add, small enough to
-read: the same items as a tree ("__TITLE__ by State") and as a table
-("__TITLE__ as a Table"); a form ("New in __TITLE__") whose button
-adds an item with the words typed into it; a status item at the end of
-drift's status line that says how many are left to do; a mark in the
-margin of the first line of a file that was saved, until its item is
-done; and two settings.
-
-Run it while drift is running, and stop it with Ctrl+C:
-
-```
+```sh
 python3 __NAME__.py
 ```
 
-Its command is then in drift's Features menu and its command palette,
-and its panel under Features > Show __TITLE__. What it added goes when
-it stops. drift is not rebuilt, and this folder can be anywhere.
+Use **Add to __TITLE__** or save a file to add an item. Select it in
+the panel to mark it done. Try the tree, table and form views too.
+The status line counts pending items. Saving a file marks its first
+line until you finish the item. Ctrl+C stops the feature and removes
+its UI.
 
-On Linux drift has no menu bar: the command and Show __TITLE__ are in
-the command palette (Ctrl+Shift+P), and the panel is down the side.
+## Customize the example
 
-To have drift start it, put this folder in drift's features folder,
-`~/.config/drift/features` (or where `DRIFT_FEATURES_DIR` says). drift
-runs what `run` in `feature.toml` says, from this folder, whenever it
-starts; starts it again if it stops; and stops it when drift quits.
-A key for its command goes in `~/.config/drift/keys.toml`:
+- In `__NAME__.py`, `Drift` manages the connection. Edit `Feature.register`
+  to change the controls and `Feature.handle` to respond to events.
+- Run `python3 -m unittest test___MODULE__.py` to test against a
+  stand-in for drift.
+- Review `feature.toml` before [enabling automatic startup](https://github.com/brettbergin/drift/blob/main/docs/extending.md#features-drift-starts).
+  This manifest specifies how to run the feature, its permissions and
+  the defaults for `item` and `mark_saved`.
 
-```toml
-__NAME__.add = "cmd+ctrl+t"
-```
-
-Its settings are declared in `feature.toml`, and changed in
-`~/.config/drift/config.toml`; the feature is told when you save it:
-
-```toml
-[features.__NAME__]
-item = "Task"
-mark_saved = false
-```
-
-- `__NAME__.py`: the feature. `Drift` is the connection; `Feature` is
-  what it adds and what it does when it is used. Change `register` and
-  `handle` into what you want.
-- `test___MODULE__.py`: its tests, against a stand-in for drift.
-  `python3 -m unittest test___MODULE__.py`
-- `feature.toml`: what it is, how drift runs it (`run`), its settings
-  (`[settings]`), and what it may ask of drift when drift starts it
-  (`permissions`): a command outside them is refused `not_allowed`.
-  Add to the list what your feature comes to need: `edit` to change
-  documents, `files` to open and save, `git`, `run`.
-
-`docs/extending.md` in drift's repository lists what a feature can ask
-of drift and what drift tells it. `drift ctl <command>` asks the same
-things from a terminal.
+Use [Settings > Extensions](https://github.com/brettbergin/drift/blob/main/docs/config.md#a-features-settings)
+to override defaults. Bind `__NAME__.add` in
+[Settings > Keys](https://github.com/brettbergin/drift/blob/main/docs/keys.md#feature-commands).
+The [feature protocol](https://github.com/brettbergin/drift/blob/main/docs/extending.md)
+covers commands, panels and permissions.

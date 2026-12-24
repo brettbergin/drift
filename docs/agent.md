@@ -1,4 +1,9 @@
-# Local agent evidence
+# External coding agents
+
+Use the CLI, [MCP](#reading-the-same-evidence-over-mcp) or
+[edit hooks](#edit-hooks) to give an agent evidence from a committed
+revision. Keep [commit checks](gate.md) independent of the agent.
+For the desktop assistant, see [Ask Drift](chat.md).
 
 From the repository containing the selected file, run
 
