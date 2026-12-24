@@ -36,7 +36,7 @@ jobs:
           rustup target add x86_64-pc-windows-gnu
       - run: make windows-lint windows-test windows-port-test
       - run: make windows-dist windows-test-exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows-preview-tests
           retention-days: 5
@@ -51,7 +51,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: windows-preview-tests
       - name: Exercise the portable app, engine and language packs on Windows
@@ -68,12 +68,12 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: windows-preview-tests
       - run: sudo apt-get update && sudo apt-get install -y nsis
       - run: make windows-setup
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows-preview-installer
           retention-days: 5
@@ -88,10 +88,10 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: windows-preview-tests
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: windows-preview-installer
       - name: Check the installation against the portable ZIP and remove it
