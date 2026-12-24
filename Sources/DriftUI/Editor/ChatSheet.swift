@@ -197,7 +197,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     var session: EngineSession?
     var didApply: () -> Void = {}
     private var buffers: ChatBuffers?
-    private let selection = NSTextField()
+    let selection = NSTextField()
     var active: () -> Bool = { true }
     private var exchange: ChatExchange?
     private var handoff: [String: Any]?
@@ -1304,9 +1304,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             return
         }
         if sendButton.title == "Check" {
+            // Read before it is turned off: that drops what is being typed.
+            let chosen = selection.stringValue
             selection.isEnabled = false
             status.stringValue = "Checking selected edits against HEAD..."
-            exchange?.approve(selection.stringValue)
+            exchange?.approve(chosen)
             return
         }
         if sendButton.title == "Apply" {

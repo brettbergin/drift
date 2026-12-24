@@ -702,6 +702,45 @@ struct ChatSheetTests {
         #expect(!sheet.sendButton.isEnabled)
     }
 
+    @Test("Check sends the IDs the field shows, with the caret still in it")
+    func checkSendsWhatIsShown() async throws {
+        let root = try TestFolder(["one.py": "x\n"])
+        let script = URL(fileURLWithPath: root.path).appendingPathComponent("helper")
+        let got = URL(fileURLWithPath: root.path).appendingPathComponent("got")
+        try Data("""
+        #!/bin/sh
+        read -r request
+        echo '{"review":"F1 one.py"}'
+        read -r answer
+        printf '%s' "$answer" > '\(got.path)'
+        echo '{"checked":"passed"}'
+        read -r last
+        """.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let sheet = ChatSheet(root: root.path, file: "one.py", helper: script)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 700), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { sheet.stop(nil); window.close() }
+        window.contentView = sheet.view
+        let session = try EngineSession()
+        sheet.session = session
+        let document = try EditorDocument.open(path: script.deletingLastPathComponent().appendingPathComponent("one.py").path, in: session)
+        defer { withExtendedLifetime(document) {} }
+        sheet.mode.selectItem(withTitle: "Agent")
+        sheet.setModels(["m"])
+        sheet.model.selectItem(withTitle: "m")
+        sheet.source.state = .on
+        sheet.prompt.string = "change it"
+        sheet.preview()
+        try await waitOnMain(seconds: 5) { sheet.sendButton.title == "Check" }
+        sheet.selection.selectText(nil)
+        let editor = try #require(sheet.selection.currentEditor() as? NSTextView)
+        editor.insertText("F1", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        sheet.sendButton.performClick(nil)
+        try await waitOnMain(seconds: 5) { FileManager.default.fileExists(atPath: got.path) }
+        #expect(try String(contentsOf: got, encoding: .utf8) == #"{"approve":"F1"}"#)
+    }
+
     @Test("Plans are editable and handoff still requires another preview")
     func plans() {
         let sheet = ChatSheet(root: "/tmp", file: "one.py, two.py")

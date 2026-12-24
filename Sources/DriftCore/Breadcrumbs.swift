@@ -64,6 +64,14 @@ public enum Breadcrumbs {
         return found
     }
 
+    /// Says that `file` is outside the window's folder, called `folder`,
+    /// and which it is in, the part of that at `home` written `~`.
+    public static func outside(file: String, of folder: String, home: String) -> String {
+        var place = (file as NSString).deletingLastPathComponent
+        if place == home || place.hasPrefix(home + "/") { place = "~" + place.dropFirst(home.count) }
+        return "Outside \(folder), in \(place)"
+    }
+
     /// The crumbs for the caret at `caret` in the file at `file`: the
     /// folders down to it from the window's folder and the file, then
     /// the things in `symbols` the caret is inside. `relative` is the

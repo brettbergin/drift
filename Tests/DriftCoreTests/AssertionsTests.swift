@@ -842,6 +842,23 @@ struct AssertionsTests {
         // With no launcher, the app's own program, said: it stays while
         // the app is where it is, and is updated in place.
         #expect(other.said == "The commit check's hooks run \(helper): they keep working as drift updates itself, and stop if the app is moved or deleted. Install the drift command (make install, or Homebrew) and turn the commit check on again to have them run that.")
+        // A launcher from before the gate opens files and nothing else: a
+        // hook that ran it would refuse every commit. The app's own is
+        // named, and why.
+        let old = Assertions.gateProgram(
+            app: app, home: "/Users/ada", searchPath: nil,
+            resolve: { ["/Users/ada/.local/bin/drift": "/Users/ada/.local/bin/drift", helper: helper][$0] },
+            runsGate: { $0 != "/Users/ada/.local/bin/drift" }
+        )
+        #expect(old.path == helper)
+        #expect(old.said?.contains("/Users/ada/.local/bin/drift is too old to run the commit check") == true)
+        // Homebrew's stands where the one before it is too old.
+        let next = Assertions.gateProgram(
+            app: app, home: "/Users/ada", searchPath: "/opt/homebrew/bin",
+            resolve: { ["/Users/ada/.local/bin/drift": "/Users/ada/.local/bin/drift", "/opt/homebrew/bin/drift": launcher, helper: helper][$0] },
+            runsGate: { $0 != "/Users/ada/.local/bin/drift" }
+        )
+        #expect(next == Assertions.GateProgram(path: "/opt/homebrew/bin/drift", said: nil))
         // Nothing at all.
         let none = Assertions.gateProgram(app: app, home: "/Users/ada", searchPath: nil, resolve: { _ in nil })
         #expect(none.path == nil)

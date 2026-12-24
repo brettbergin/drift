@@ -208,6 +208,47 @@ struct SplitScreenTests {
         #expect(controller.paneBars.isEmpty)
     }
 
+    @Test("Closing a tab two panes show closes it in that pane alone", arguments: [PaneLayout.Direction.right, .down], [0, 1])
+    func closingOneOfTwoViews(direction: PaneLayout.Direction, pane index: Int) throws {
+        let controller = try window()
+        let first = controller.tabs[0]
+        _ = try #require(controller.split(toward: direction))
+        controller.window?.layoutIfNeeded()
+        // With an edit: it stays in the other view, so nothing is asked.
+        try controller.editorDocument.insert("typed ")
+        let itsBar = try bar(controller, pane: index)
+        let tab = try #require(itsBar.items.firstIndex { $0.isCurrent })
+        itsBar.onClose?(tab)
+        controller.window?.layoutIfNeeded()
+        #expect(controller.tabs.contains { $0 === first }, "the document stays open")
+        #expect(controller.editors.contains { $0.document.id == first.id }, "and is still shown")
+        #expect((try? first.document.text(in: TextRange(start: 0, end: 6))) == "typed ")
+        if index == 1 {
+            #expect(controller.editors.count == 1, "a pane left with nothing closes")
+            #expect(held(controller) == [["typed one", "two"]])
+        } else {
+            #expect(held(controller) == [["two"], ["typed one"]], "the other tab shows in its place")
+        }
+        // The last view of it closes the document, and asks.
+        var asked = false
+        controller.askToSave = { _ in asked = true; return .discard }
+        let last = try bar(controller, pane: index == 1 ? 0 : 1)
+        let shown = try #require(last.items.firstIndex { $0.isCurrent })
+        last.onClose?(shown)
+        #expect(asked)
+        #expect(!controller.tabs.contains { $0 === first })
+    }
+
+    @Test("Close Tab in the menu of a tab two panes show closes that pane's alone")
+    func closingOneOfTwoViewsByMenu() throws {
+        let controller = try window()
+        _ = try #require(controller.split(toward: .right))
+        controller.window?.layoutIfNeeded()
+        try choose("Close Tab", pane: 1, tab: 0, of: controller)
+        #expect(held(controller) == [["one", "two"]])
+        #expect(controller.currentTab === controller.tabs[0])
+    }
+
     @Test("A saved session keeps which tabs each pane held")
     func session() throws {
         let controller = try window(3)

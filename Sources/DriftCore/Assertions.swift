@@ -1236,6 +1236,10 @@ public enum Assertions {
         public var state: String
         public var program: String?
         public var programPresent: Bool
+        /// Whether that program can run the gate: a drift command from
+        /// before it is there, and only opens files. Not in the JSON:
+        /// asked of the program (`GateHelper.status(of:)`).
+        public var programRunsGate = true
 
         private enum CodingKeys: String, CodingKey {
             case name, state, program, programPresent
@@ -1437,7 +1441,9 @@ public enum Assertions {
                 for hook in status.hooks {
                     let wrong: String
                     switch hook.state {
-                    case "drift" where hook.programPresent: continue
+                    case "drift" where hook.programPresent && hook.programRunsGate: continue
+                    case "drift" where hook.programPresent:
+                        wrong = "its program \(hook.program ?? "drift-check") cannot run the commit check, and refuses every commit"
                     case "drift": wrong = "its program \(hook.program ?? "drift-check") is gone"
                     case "stale": wrong = "drift's, but not as this drift writes it"
                     case "other": wrong = "there, and not drift's"
@@ -1449,7 +1455,10 @@ public enum Assertions {
                 if status.hooksPath.away {
                     lines.append("core.hooksPath points git at \(status.hooksDir), not where the commit check put its hooks: git does not run its hooks.")
                 }
-                let held = "Commits are not checked until it is put back."
+                let refuses = status.hooks.contains { $0.state == "drift" && $0.programPresent && !$0.programRunsGate }
+                let held = refuses
+                    ? "Every commit is refused until it is put back: the drift command its hooks run is too old for it."
+                    : "Commits are not checked until it is put back."
                 lines.append(held)
                 return GateStrip(
                     title: "The commit check is NOT in place", lines: lines, install: "Put It Back in Place", uninstall: true, unchecked: unchecked,
@@ -1675,21 +1684,39 @@ public enum Assertions {
     ///   updates replace in place, said: moving or deleting the app
     ///   leaves the hooks with no program, and then they refuse commits.
     ///
+    /// A drift command that cannot run the gate (`runsGate`), from
+    /// before there was one, is passed over: a hook that ran it would
+    /// refuse every commit. That is said if the app's own is named.
+    ///
     /// `resolve` says where a path really is, following links, or nil if
     /// there is nothing there.
     public static func gateProgram(
-        app: String, home: String, searchPath: String?, resolve: (String) -> String?
+        app: String, home: String, searchPath: String?, resolve: (String) -> String?, runsGate: (String) -> Bool = { _ in true }
     ) -> GateProgram {
         let installed = "\(home)/.local/bin/drift"
-        if resolve(installed) != nil { return GateProgram(path: installed, said: nil) }
+        var old: String?
+        if resolve(installed) != nil {
+            if runsGate(installed) { return GateProgram(path: installed, said: nil) }
+            old = installed
+        }
         for folder in (searchPath ?? "").split(separator: ":") where !folder.isEmpty {
             let path = "\(folder)/drift"
             if let real = resolve(path), real.hasSuffix(".app/Contents/Resources/drift") {
+                guard runsGate(path) else {
+                    old = old ?? path
+                    continue
+                }
                 return GateProgram(path: path, said: nil)
             }
         }
         let helper = "\(app)/Contents/Helpers/drift-check"
         guard resolve(helper) != nil else { return GateProgram(path: nil, said: noGateProgram) }
+        if let old {
+            return GateProgram(
+                path: helper,
+                said: "\(old) is too old to run the commit check, so its hooks run \(helper): they stop if the app is moved or deleted. Install the drift command again (make install, or Homebrew) and turn the commit check on again to have them run that."
+            )
+        }
         return GateProgram(
             path: helper,
             said: "The commit check's hooks run \(helper): they keep working as drift updates itself, and stop if the app is moved or deleted. Install the drift command (make install, or Homebrew) and turn the commit check on again to have them run that."

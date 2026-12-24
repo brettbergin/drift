@@ -37,6 +37,20 @@ struct TabTitlesTests {
         #expect(titles(["/notes.txt", "/work/notes.txt"]) == ["notes.txt - /", "notes.txt - work"])
     }
 
+    @Test("A file outside the window's folders says which folder it is in, though no other tab has its name")
+    func outside() {
+        let titles = TabTitles.unique(
+            [("README.md", "/work/a/README.md"), ("app.py", "/work/b/src/app.py"), ("untitled", nil)],
+            isOutside: { !$0.hasPrefix("/work/b/") }
+        )
+        #expect(titles == ["README.md - a", "app.py", "untitled"])
+        // With another of its name, no less than tells them apart.
+        let two = TabTitles.unique(
+            [("README.md", "/x/a/docs/README.md"), ("README.md", "/x/b/docs/README.md")], isOutside: { $0.hasPrefix("/x/a/") }
+        )
+        #expect(two == ["README.md - a/docs", "README.md - b/docs"])
+    }
+
     @Test("Documents that were never saved keep the one name they have")
     func untitled() {
         #expect(titles([nil, nil, "/work/untitled"]) == ["untitled", "untitled", "untitled"])

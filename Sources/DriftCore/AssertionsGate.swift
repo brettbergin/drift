@@ -130,13 +130,36 @@ extension Assertions {
             Assertions.run(program, arguments, in: folder, environment: environment.merging(["SSH_ASKPASS_REQUIRE": "force"]) { $1 })
         }
 
+        /// How the gate stands in `folder`. The program its hooks name,
+        /// where that is another than this one, is asked whether it can
+        /// run the gate: `gate status` sees only that it is there.
         public func status(of folder: String) -> Gate {
-            gate(run(["gate", "status", "--json"], in: folder))
+            let stands = gate(run(["gate", "status", "--json"], in: folder))
+            guard case var .status(status) = stands else { return stands }
+            var asked = [program: true]
+            for (index, hook) in status.hooks.enumerated() where hook.state == "drift" && hook.programPresent {
+                guard let named = hook.program else { continue }
+                let runs = asked[named] ?? Assertions.runsGate(named, environment: environment)
+                asked[named] = runs
+                status.hooks[index].programRunsGate = runs
+            }
+            if status.hooks.contains(where: { !$0.programRunsGate }) {
+                status.inPlace = false
+                status.ok = false
+            }
+            return .status(status)
         }
 
         public func seal(of folder: String) -> Seal {
             Assertions.seal(run(["gate", "seal", "--status", "--json"], in: folder))
         }
+    }
+
+    /// Whether `program`, a drift command or a `drift-check`, can run the
+    /// gate. One from before it takes `gate` for a file to open, and
+    /// fails.
+    public static func runsGate(_ program: String, environment: [String: String] = [:]) -> Bool {
+        run(program, ["gate", "--help"], in: "/", environment: environment).exit == 0
     }
 
     /// Runs `program` with `arguments` in `folder` and waits for it.

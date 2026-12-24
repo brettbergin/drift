@@ -117,6 +117,13 @@ struct BreadcrumbsTests {
         #expect(crumbs.map(\.path) == [nil])
     }
 
+    @Test("A file outside the folder the window is on says so, and where it is")
+    func outsideTheFolder() {
+        #expect(Breadcrumbs.outside(file: "/Users/ada/code/a/README.md", of: "b", home: "/Users/ada") == "Outside b, in ~/code/a")
+        #expect(Breadcrumbs.outside(file: "/Users/ada/x.md", of: "b", home: "/Users/ada") == "Outside b, in ~")
+        #expect(Breadcrumbs.outside(file: "/Users/adam/x.md", of: "b", home: "/Users/ada") == "Outside b, in /Users/adam")
+    }
+
     @Test("The folder of a crumb on a path is where what is beside it is listed from")
     func beside() {
         #expect(Breadcrumbs.Crumb.folder(of: "src/hello/greeter.py") == "src/hello")
