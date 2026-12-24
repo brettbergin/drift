@@ -2,6 +2,7 @@
 //! No GTK in here: everything is tested with plain `cargo test`, and a
 //! shell for another platform could share it.
 
+pub mod agent_options;
 pub mod arch;
 pub mod assertions;
 pub mod bench;

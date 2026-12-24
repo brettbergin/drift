@@ -171,12 +171,9 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private let matches = NSPopUpButton(frame: .zero, pullsDown: true)
     let writing = AgentWriting()
     var openResult: ([String], String) -> Void = { _, _ in }
-    let scope = NSTextField()
-    let access = NSPopUpButton()
-    let verification = NSPopUpButton()
-    let repairs = NSButton(checkboxWithTitle: "Repair failures", target: nil, action: nil)
-    let undoTask = NSButton(title: "Undo Task", target: nil, action: nil)
-    private let options = NSStackView()
+    let agentOptions = AgentOptionsView()
+    private let hint = NSTextField(labelWithString: "⇧ Return for a new line")
+    private lazy var inspectIconWidth = inspect.widthAnchor.constraint(equalToConstant: 25)
     private var taskGoal: String?
     private var progressTimer: Task<Void, Never>?
     private var generationStart: TimeInterval?
@@ -313,7 +310,6 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         inspector.heightAnchor.constraint(equalToConstant: 132).isActive = true
         composerHeight = composer.heightAnchor.constraint(equalToConstant: 40)
         composerHeight?.isActive = true
-        prompt.setAccessibilityLabel("Message Drift. Return to send, Shift Return for a new line.")
         prompt.alignment = .left
         prompt.delegate = self
         placeholder.font = prompt.font
@@ -370,7 +366,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 button.imagePosition = .imageOnly
                 button.isBordered = false
                 button.contentTintColor = .secondaryLabelColor
-                button.widthAnchor.constraint(equalToConstant: 25).isActive = true
+                if button !== inspect { button.widthAnchor.constraint(equalToConstant: 25).isActive = true }
                 button.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
             }
         }
@@ -415,28 +411,9 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         attachText.action = #selector(attachEditorText)
         attachText.toolTip = "Replace the missing attachment with a snapshot of the entire editor buffer, including unsaved changes"
         attachText.isHidden = true
-        scope.placeholderString = "Open folder by default. / for entire checkout"
-        scope.setAccessibilityLabel("Agent scope")
-        access.addItems(withTitles: ["Read only", "Create and edit", "Manage files"])
-        access.selectItem(at: 1)
-        access.target = self
-        access.action = #selector(updateAction)
-        access.setAccessibilityLabel("Agent file access")
-        access.toolTip = "Manage files also permits reviewed moves and deletions."
-        verification.addItems(withTitles: ["Drift check", "+ make build", "+ make test", "+ make lint"])
-        verification.setAccessibilityLabel("Agent verification")
-        undoTask.target = self
-        undoTask.action = #selector(restoreTask)
-        repairs.state = .on
-        repairs.toolTip = "Allow up to two repairs after a failed check."
-        for button in [access,verification,repairs,undoTask] as [NSControl] { button.controlSize = .small }
-        options.orientation = .vertical
-        options.alignment = .leading
-        options.spacing = 5
-        for row in [NSStackView(views: [access, verification, NSView()]),NSStackView(views: [repairs,NSView(),undoTask])] {
-            options.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: options.widthAnchor).isActive = true
-        }
+        agentOptions.undo.target = self
+        agentOptions.undo.action = #selector(restoreTask)
+        agentOptions.scope.delegate = self
         let paths = NSStackView(views: [files, addCode, NSView(), copyReply, inspect])
         fileActions.addArrangedSubview(source)
         fileActions.addArrangedSubview(NSView())
@@ -460,19 +437,18 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
         primary.bezelColor = .controlAccentColor
         sendButton.bezelColor = .controlAccentColor
-        let hint = NSTextField(labelWithString: "⇧ Return for a new line")
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .secondaryLabelColor
         hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         hint.lineBreakMode = .byTruncatingTail
-        let controls = NSStackView(views: [latest, hint, NSView(), retry, previewButton, primary, cancel, sendButton])
+        let controls = NSStackView(views: [latest, hint, agentOptions.approval, NSView(), retry, previewButton, primary, cancel, sendButton])
         for group in [controls, paths, choices, fileActions, title] {
             group.spacing = 4
             for case let button as NSButton in group.arrangedSubviews { button.controlSize = .small }
         }
         selection.placeholderString = "Hunks or whole files, e.g. 1 3 F2"
         selection.setAccessibilityLabel("Hunks or file IDs to check")
-        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, scope, options, paths, attached, choices, file, fileActions, inspector, status, attachText, refreshGit, composer, selection, controls])
+        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, agentOptions, paths, attached, choices, file, fileActions, inspector, status, attachText, refreshGit, composer, selection, controls])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 7
@@ -549,12 +525,16 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         addCode.isHidden = mode.indexOfSelectedItem != 0 || handoff != nil
         addCode.isEnabled = exchange == nil
         for case let button as NSButton in attached.arrangedSubviews { button.isEnabled = exchange == nil }
-        options.isHidden = !workspaceTask
-        scope.isHidden = !workspaceTask
-        for field in [access, verification, scope, repairs, undoTask] as [NSControl] { field.isEnabled = exchange == nil && !readOnlyChat }
-        verification.isEnabled = verification.isEnabled && access.indexOfSelectedItem != 0
-        repairs.isEnabled = verification.isEnabled
-        primary.title = workspaceTask ? "Start" : canSendDirectly ? "Send" : mode.indexOfSelectedItem == 1 ? "Plan" : "Review"
+        agentOptions.configure(visible: workspaceTask, enabled: exchange == nil && !readOnlyChat)
+        let keyboardHelp = workspaceTask ? "Agent task. Return to review the request, Shift Return for a new line." :
+            "Message Drift. Return to send, Shift Return for a new line."
+        if prompt.accessibilityLabel() != keyboardHelp { prompt.setAccessibilityLabel(keyboardHelp) }
+        hint.isHidden = workspaceTask
+        if inspect.image != nil {
+            inspectIconWidth.isActive = !workspaceTask
+            inspect.imagePosition = workspaceTask ? .imageLeading : .imageOnly
+        }
+        primary.title = workspaceTask ? "Review request" : canSendDirectly ? "Send" : mode.indexOfSelectedItem == 1 ? "Plan" : "Review"
         previewButton.isHidden = !canSendDirectly || exchange != nil
         retry.isHidden = lastQuestion.isEmpty || !prompt.string.isEmpty || exchange != nil
         copyReply.isHidden = lastReply.isEmpty
@@ -918,13 +898,12 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         let run = ChatExchange()
         exchange = run
         previousText = NSAttributedString(attributedString: transcript.attributedString())
-        var task: [String: Any] = [
-            "scope": scope.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
-            "access": ["read","edit","manage"][access.indexOfSelectedItem],
-            "task": access.indexOfSelectedItem == 0 ? "" : ["","build","test","lint"][verification.indexOfSelectedItem],
-            "goal": prompt.string, "repair": repairs.state == .on, "rollback": undo,
-            "provider": destination.rawValue, "model": selectedModel ?? ""
-        ]
+        var task = agentOptions.selection.fields
+        task["scope"] = agentOptions.scope.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        task["goal"] = prompt.string
+        task["rollback"] = undo
+        task["provider"] = destination.rawValue
+        task["model"] = selectedModel ?? ""
         if destination == .local { task["port"] = String(localPort) }
         busy(true)
         status.stringValue = undo ? "Checking the latest checkpoint…" : "Finding project files…"
@@ -987,7 +966,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         taskPaths = message["paths"] as? [String] ?? []
         transcript.string = text
         transcript.scrollRangeToVisible(NSRange(location: 0, length: 0))
-        sendButton.title = ["send":"Send", "check":"Check", "run":"Run", "apply":"Apply to Disk", "restore":"Restore"][action] ?? "Stop"
+        sendButton.title = AgentOptions.decisionTitle(action, message: message)
         sendButton.isEnabled = true
     }
 
@@ -1429,10 +1408,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc func clear() {
-        scope.stringValue = ""
-        access.selectItem(at: 1)
-        verification.selectItem(at: 0)
-        repairs.state = .on
+        agentOptions.reset()
         if !rules.view.isHidden { rules.close() }
         chatID = nil
         readOnlyChat = false
@@ -1480,7 +1456,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         logView.recall.state = .off
         showSetup(!heading.isHidden)
         if mode.indexOfSelectedItem != 0 { showFiles(!workspaceTask) }
-        if workspaceTask { status.stringValue = "Describe a task. Agent finds files in the latest commit. Review before writing." }
+        if workspaceTask { status.stringValue = "Agent finds files in the latest commit." }
         updateAction()
     }
 
@@ -1515,7 +1491,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        if selector == #selector(NSResponder.cancelOperation(_:)) { onCollapse(); return true }
+        if selector == #selector(NSResponder.cancelOperation(_:)) {
+            if !agentOptions.collapse(focus: true) { onCollapse() }
+            return true
+        }
         guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
         if NSApp.currentEvent?.modifierFlags.contains(.shift) == true { return false }
         submit()
@@ -1531,7 +1510,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     func control(_: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
         guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
-        onCollapse()
+        if !agentOptions.collapse(focus: true) { onCollapse() }
         return true
     }
 

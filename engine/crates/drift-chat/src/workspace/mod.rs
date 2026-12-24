@@ -60,6 +60,15 @@ struct Session<'a> {
     rx: Receiver<String>,
 }
 
+/// Keep the review separate from model instructions and the raw proposal.
+/// Details always shows the full request, including this prompt.
+#[derive(Default)]
+struct Feedback {
+    prompt: String,
+    review: String,
+    attempt: usize,
+}
+
 fn page(action: &str, title: &str, text: &str) {
     emit(&json!({"action":action,"title":title,"workspace":text}));
 }
@@ -67,6 +76,15 @@ fn page(action: &str, title: &str, text: &str) {
 fn render(batch: &Batch) -> String {
     let mut text = String::new();
     for (path, pair) in &batch.files {
+        // A move carries the identical image to a new path. Keep both paths
+        // together even if they are far apart in the sorted file list.
+        if let Some(to) = batch.moves.get(path) {
+            let _ = writeln!(text, "\nMove  {path} -> {to}  (contents unchanged)");
+            continue;
+        }
+        if batch.moves.values().any(|to| to == path) {
+            continue;
+        }
         let op = match (&pair.before, &pair.after) {
             (None, _) => "Create",
             (_, None) => "Delete",
@@ -131,7 +149,11 @@ impl Session<'_> {
         paths: &[std::path::PathBuf],
     ) -> Result<()> {
         self.current()?;
-        emit(&json!({"action":action,"title":title,"workspace":text,"paths":paths}));
+        let mut message = json!({"action":action,"title":title,"workspace":text,"paths":paths});
+        if action == "run" {
+            message["target"] = json!(self.query.task);
+        }
+        emit(&message);
         self.wait_for(action)
     }
     fn wait_for(&self, action: &str) -> Result<()> {
@@ -144,7 +166,7 @@ impl Session<'_> {
         &self,
         catalog: &[String],
         sources: &Sources,
-        feedback: &str,
+        feedback: &Feedback,
         turn: usize,
     ) -> Result<(Reply, String)> {
         let q = &self.query;
@@ -171,7 +193,7 @@ Task: {}
             json!(rules),
             json!(catalog),
             json!(q.goal),
-            feedback
+            feedback.prompt
         );
         let mut provider = for_model(&q.provider, &q.model)?;
         let request = Request {
@@ -210,11 +232,8 @@ Task: {}
             catalog.len(),
             sources.len()
         );
-        if !feedback.is_empty() {
-            let note = feedback
-                .split_once("\nPrevious proposal:")
-                .map_or(feedback, |(log, _)| log);
-            let _ = writeln!(brief, "\n{note}");
+        if !feedback.review.is_empty() {
+            let _ = writeln!(brief, "\n{}", feedback.review);
         }
         for (name, source) in sources {
             let _ = writeln!(brief, "\n{name}  ·  {} bytes\n{source}", source.len());
@@ -225,10 +244,16 @@ Task: {}
             preview.summary(),
             drift_chat::prompt(&request).map_err(|e| e.message())?
         );
+        let repair_attempt = feedback.attempt;
+        let mut title = format!("Step {turn} of 6 · Share with {}", q.provider);
+        if repair_attempt > 0 {
+            title = format!("Revision {repair_attempt} of 2 · {title}");
+        }
         self.current()?;
-        emit(
-            &json!({"action":"send","title":format!("Step {turn} of 6 · Share with {}", q.provider),"workspace":brief,"details":details}),
-        );
+        emit(&json!({
+            "action":"send","title":title,"workspace":brief,"details":details,
+            "repair_attempt":repair_attempt
+        }));
         self.wait_for("send")?;
         emit(
             &json!({"action":"working","title":format!("Waiting for {}",q.model),"workspace":q.goal,"progress":true}),
@@ -344,7 +369,17 @@ Task: {}
             ],
             &payload,
         )?;
-        self.confirm("run",&format!("Run make {task}?"),&format!("Verify with make {task}\n{command}\n\nRuns project code with your user permissions from a temporary copy of this commit plus the changes below. This is not a sandbox. Code can access your computer and network. Only run a trusted project. Undo covers Agent files only.\n\n{summary}"),&[])?;
+        self.confirm(
+            "run",
+            &format!("Run make {task}?"),
+            &format!(
+                "{command}\n\n\
+                 Runs project code with your user permissions from a temporary copy of this commit plus the changes below. \
+                 This is not a sandbox. Code can access your computer and network. Only run a trusted project. \
+                 Undo Task cannot reverse command side effects.\n\n{log}\n\n{summary}"
+            ),
+            &[],
+        )?;
         page("working", &format!("Running make {task}…"), summary);
         self.validate_reviews(reviews, &payload)?;
         let (ok, output) = drift_lsp::client::verify_target(tree.root(), home.root(), task, || {
@@ -433,7 +468,7 @@ Task: {}
         let notice = if undo {
             "Restore the previous contents of these paths."
         } else {
-            "Saving replaces your previous Undo Task checkpoint."
+            "Apply writes these changes unstaged and replaces your previous Undo Task checkpoint."
         };
         self.confirm(
             action,
@@ -497,8 +532,7 @@ Task: {}
             bytes < 32768
         });
         let mut sources = Sources::new();
-        let mut feedback = String::new();
-        let mut attempts = 0;
+        let mut feedback = Feedback::default();
         for turn in 1..=6 {
             let (reply, raw) = self.model(&catalog, &sources, &feedback, turn)?;
             if !reply.read.is_empty() {
@@ -518,11 +552,13 @@ Task: {}
                     live::reading(&path, &text);
                     sources.insert(path, text);
                 }
-                let _ = writeln!(feedback, "\nAgent plan\n{}", reply.plan);
+                let plan = format!("\nAgent plan\n{}\n", reply.plan);
+                feedback.prompt.push_str(&plan);
+                feedback.review.push_str(&plan);
                 continue;
             }
             if reply.changes.is_empty() {
-                let title = if attempts == 0 {
+                let title = if feedback.attempt == 0 {
                     "Agent summary"
                 } else {
                     "Checks unresolved · No changes applied"
@@ -547,12 +583,15 @@ Task: {}
             if passed {
                 return self.apply(&batch, &format!("{log}\n\n{summary}"), false);
             }
-            attempts += 1;
-            if !q.repair || attempts >= 3 || turn == 6 {
+            if !q.repair || feedback.attempt >= 2 || turn == 6 {
                 page("done", "Checks failed · No changes applied", &log);
                 return Ok(());
             }
-            feedback = format!(
+            feedback.attempt += 1;
+            feedback.review = format!(
+                "Checks failed. No changes applied.\nSend for revision shares the previous proposal, findings and any command output.\n\n{log}"
+            );
+            feedback.prompt = format!(
                 "Checks failed. Repair against the original files and return a complete proposal. Includes the previous proposal and command output.\n\n{log}\nPrevious proposal:\n{}",
                 json!(raw)
             );

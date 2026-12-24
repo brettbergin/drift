@@ -6,6 +6,130 @@ import DriftCore
 @MainActor
 @Suite("Chat review and cancellation")
 struct ChatSheetTests {
+    @Test("Workspace options disclose one group and keep choices until a new chat")
+    func workspaceOptions() throws {
+        _ = NSApplication.shared
+        let pane = ChatSheet(root: "/tmp", file: "")
+        let options = pane.agentOptions
+        #expect(options.isHidden)
+        pane.mode.selectItem(withTitle: "Agent")
+        _ = pane.mode.sendAction(pane.mode.action, to: pane.mode.target)
+        #expect(!options.isHidden)
+        #expect(pane.prompt.accessibilityLabel()?.contains("Return to review") == true)
+        #expect(options.files.accessibilityLabel() == "File changes, Create & edit")
+        #expect(options.files.value.stringValue == "Create & edit")
+        #expect(options.checks.value.stringValue == "Drift rules · Offer revisions")
+        #expect(options.filePanel.isHidden && options.checkPanel.isHidden)
+        #expect(options.target.itemTitles == ["No command", "make build", "make test", "make lint"])
+        #expect(options.repair.state == .on)
+        options.files.performClick(nil)
+        #expect(!options.filePanel.isHidden && options.checkPanel.isHidden)
+        #expect(options.files.isAccessibilityExpanded())
+        options.choices[2].performClick(nil)
+        #expect(options.files.value.stringValue.contains("delete"))
+        #expect(options.choices.filter { $0.state == .on }.count == 1)
+        options.checks.performClick(nil)
+        #expect(options.filePanel.isHidden && !options.checkPanel.isHidden)
+        #expect(!options.files.isAccessibilityExpanded() && options.checks.isAccessibilityExpanded())
+        options.target.selectItem(withTitle: "make test")
+        _ = options.target.sendAction(options.target.action, to: options.target.target)
+        options.repair.performClick(nil)
+        #expect(options.checks.value.stringValue == "Drift + make test · Stop on failure")
+        #expect(options.selection.fields["task"] as? String == "test")
+        #expect(options.selection.fields["access"] as? String == "manage")
+        options.files.performClick(nil)
+        options.choices[0].performClick(nil)
+        #expect(options.checks.value.stringValue == "No changes to check")
+        #expect(!options.checks.isEnabled && !options.target.isEnabled && !options.repair.isEnabled)
+        #expect(options.selection.fields["task"] as? String == "")
+        #expect(options.selection.fields["access"] as? String == "read")
+        #expect(options.undo.isEnabled)
+        options.choices[1].performClick(nil)
+        #expect(options.checks.isEnabled && options.selection.target == .test && !options.selection.repair)
+        #expect(pane.textView(pane.prompt, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        #expect(options.filePanel.isHidden && options.checkPanel.isHidden)
+        options.scope.stringValue = "src"
+        pane.file.stringValue = "a.py"
+        pane.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: pane.file))
+        #expect(options.isHidden && pane.view.containsButton("Review"))
+        #expect(pane.prompt.accessibilityLabel()?.contains("Return to review") == false)
+        pane.clear()
+        #expect(options.selection == AgentOptions() && options.scope.stringValue.isEmpty)
+        #expect(options.repair.state == .on && options.target.indexOfSelectedItem == 0)
+        pane.receive(["handoff":"Plan", "scope":"a.py"])
+        pane.mode.selectItem(withTitle: "Agent")
+        _ = pane.mode.sendAction(pane.mode.action, to: pane.mode.target)
+        #expect(options.isHidden)
+    }
+
+    @Test("Agent summaries and explanations wrap at the minimum dock width")
+    func workspaceOptionsLayout() throws {
+        _ = NSApplication.shared
+        let pane = ChatSheet(root: "/tmp", file: "")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 330, height: 560),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = try #require(window.contentView)
+        host.addSubview(pane.view)
+        NSLayoutConstraint.activate([
+            pane.view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            pane.view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            pane.view.topAnchor.constraint(equalTo: host.topAnchor),
+            pane.view.bottomAnchor.constraint(equalTo: host.bottomAnchor)
+        ])
+        pane.mode.selectItem(withTitle: "Agent")
+        _ = pane.mode.sendAction(pane.mode.action, to: pane.mode.target)
+        let options = pane.agentOptions
+        window.layoutIfNeeded()
+        let help = options.scope.hint
+        #expect(help.stringValue.contains("entire checkout"))
+        #expect(help.isHidden)
+        #expect(window.makeFirstResponder(options.scope))
+        #expect(!help.isHidden)
+        #expect(window.makeFirstResponder(pane.prompt))
+        #expect(help.isHidden)
+        let collapsed = options.frame.height
+        options.files.performClick(nil)
+        options.choices[2].performClick(nil)
+        func check(_ view: NSView) {
+            guard !view.isHidden else { return }
+            if let label = view as? NSTextField, !label.isEditable {
+                #expect(label.bounds.width > 0)
+                let size = label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: label.bounds.width, height: 1000))
+                #expect(label.bounds.height + 1 >= (size?.height ?? 0), "\(label.stringValue)")
+            }
+            for child in view.subviews { check(child) }
+        }
+        window.layoutIfNeeded()
+        #expect(options.frame.height > collapsed)
+        check(options)
+        options.checks.performClick(nil)
+        options.target.selectItem(withTitle: "make build")
+        _ = options.target.sendAction(options.target.action, to: options.target.target)
+        window.layoutIfNeeded()
+        #expect(options.frame.width <= 306)
+        check(options)
+        options.configure(visible: true, enabled: false)
+        #expect(options.checkPanel.isHidden && !options.files.isEnabled && !options.undo.isEnabled)
+    }
+
+    @Test("Workspace Agent starts with a review, and labels each approval separately")
+    func workspaceDecisions() {
+        let pane = ChatSheet(root: "/tmp", file: "")
+        pane.mode.selectItem(withTitle: "Agent")
+        _ = pane.mode.sendAction(pane.mode.action, to: pane.mode.target)
+        #expect(pane.view.containsButton("Review request"))
+        pane.receive(["action":"send", "workspace":"Check failed", "repair_attempt":1])
+        #expect(pane.sendButton.title == "Send for revision")
+        pane.receive(["action":"run", "workspace":"Review command", "target":"test"])
+        #expect(pane.sendButton.title == "Run make test")
+        pane.receive(["action":"apply", "workspace":"Review files"])
+        #expect(pane.sendButton.title == "Apply to Disk")
+        pane.stop(nil)
+        #expect(!pane.sendButton.isEnabled)
+    }
+
     @Test("Rules in the sidebar preserve the draft and wait for human review")
     func rulesSidebar() async throws {
         let root = try TestFolder([:])
