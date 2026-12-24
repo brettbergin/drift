@@ -98,6 +98,7 @@ impl Stream {
             if let Some(mut v) = region(op, sources) {
                 // A partial array has no reliable total. Use the ordinal and
                 // original source location, never a percentage or save claim.
+                v["note"] = json!(note(op["op"].as_str().unwrap_or("edit")));
                 let line = v["line"]
                     .as_u64()
                     .map(|n| format!(" · L{n}"))
@@ -130,6 +131,21 @@ fn partial(raw: &str) -> Option<Value> {
     ["", suffix, &format!("}}{suffix}"), &format!("\"}}{suffix}")]
         .iter()
         .find_map(|ending| serde_json::from_str(&format!("{raw}{ending}")).ok())
+}
+
+/// What a proposed operation has not done yet, in a line for the shells
+/// to show with it: the lines stand over a tab that is something else.
+fn note(op: &str) -> &'static str {
+    match op {
+        "create" => {
+            "Preview of a new file, not saved yet. Your open tabs are unchanged. The project tree updates after Apply to Disk."
+        }
+        "move" => "Preview of a move, not moved yet. The project tree updates after Apply to Disk.",
+        "delete" => {
+            "Preview of a removal, not removed yet. The project tree updates after Apply to Disk."
+        }
+        _ => "Preview of a proposed change, not applied yet.",
+    }
 }
 
 fn region(op: &Value, sources: &BTreeMap<String, String>) -> Option<Value> {

@@ -1917,7 +1917,10 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap(), "run");
         assert!(rx.try_recv().is_err());
         p.stop();
-        assert!(p.receive(&json!({"live":{"path":"one.py","kind":"Editing","rows":[[1,"-","x=1"],[1,"+","x=2"]],"focus":1}})));
+        assert!(p.receive(&json!({"live":{"path":"one.py","kind":"Editing","note":"Preview, not applied yet.","rows":[[1,"-","x=1"],[1,"+","x=2"]],"focus":1}})));
+        let writing = p.task.writing.buffer();
+        let written = writing.text(&writing.start_iter(), &writing.end_iter(), true);
+        assert!(written.starts_with("Editing   /   one.py\nPreview, not applied yet.\n\n"));
         fn projected(widget: &gtk::Widget) -> bool {
             if let Some(text) = widget.downcast_ref::<gtk::TextView>() {
                 let b = text.buffer();

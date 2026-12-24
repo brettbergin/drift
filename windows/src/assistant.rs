@@ -499,7 +499,10 @@ impl Review {
             let live = &v["live"];
             self.step = Step::Busy;
             self.title = format!("{}  ·  {}", word(&live["kind"]), word(&live["path"]));
-            self.page = String::new();
+            self.page = live["note"]
+                .as_str()
+                .map(|n| format!("{n}\n\n"))
+                .unwrap_or_default();
             for row in items(&live["rows"]) {
                 let _ = writeln!(
                     self.page,

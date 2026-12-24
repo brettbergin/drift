@@ -247,7 +247,8 @@ first matching line number in each. Narrow Scope if the search is partial.
 Opening a match for the model requires a separate source review.
 
 The live preview numbers operations in response order and follows their
-source lines. Review shows additions and removals for each file and pairs
+source lines. Each says it is a proposal: the open tabs and the project
+tree stay as they are until it is applied. Review shows additions and removals for each file and pairs
 the paths of a move. Counts follow the displayed hunks, including changes
 to a final newline. Only **Apply to Disk** writes the proposal. The saved
 summary keeps the file list and counts. If a revision repeats failed

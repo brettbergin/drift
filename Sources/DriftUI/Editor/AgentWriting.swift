@@ -8,6 +8,8 @@ final class AgentWriting {
     weak var grid: NSView?
     private let view = NSView()
     private let caption = NSTextField(labelWithString: "")
+    /// That the lines are a proposal, and what is still to happen.
+    private let note = NSTextField(wrappingLabelWithString: "")
     private let code = NSTextView()
     private let scroll = NSScrollView()
     private var path = ""
@@ -17,6 +19,16 @@ final class AgentWriting {
     init() {
         caption.font = .systemFont(ofSize: 12, weight: .medium)
         caption.lineBreakMode = .byTruncatingMiddle
+        note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        note.isSelectable = false
+        note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let header = NSStackView(views: [caption, note])
+        header.orientation = .vertical
+        header.alignment = .leading
+        header.spacing = 3
+        header.edgeInsets = NSEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
+        header.setHuggingPriority(.required, for: .vertical)
+        caption.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.wantsLayer = true
         code.isEditable = false
         code.isSelectable = true
@@ -31,19 +43,18 @@ final class AgentWriting {
         scroll.documentView = code
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        for child in [caption, scroll] as [NSView] {
+        for child in [header, scroll] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
         view.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            caption.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            caption.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            caption.topAnchor.constraint(equalTo: view.topAnchor),
-            caption.heightAnchor.constraint(equalToConstant: 32),
+            header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            header.topAnchor.constraint(equalTo: view.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: caption.bottomAnchor),
+            scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         NotificationCenter.default.addObserver(
@@ -79,6 +90,9 @@ final class AgentWriting {
         path = name
         caption.stringValue = "\(kind)    /    \(name)"
         caption.textColor = theme.text
+        note.stringValue = frame["note"] as? String ?? ""
+        note.isHidden = note.stringValue.isEmpty
+        note.textColor = theme.text
         code.backgroundColor = theme.background
         scroll.backgroundColor = theme.background
         view.layer?.backgroundColor = theme.currentLine.cgColor

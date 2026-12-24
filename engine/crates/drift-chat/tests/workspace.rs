@@ -278,6 +278,28 @@ fn discover_check_repair_apply_and_restore() {
             s.frames
         );
     }
+    // A preview says it is one, and when the tree will show it.
+    for (kind, says) in [
+        ("1 · Editing", "not applied yet"),
+        ("2 · Moving", "not moved yet"),
+        ("3 · Removing", "not removed yet"),
+        ("4 · Creating", "not saved yet"),
+    ] {
+        let of_kind = |v: &&Value| v["kind"].as_str().unwrap().starts_with(kind);
+        for frame in s.frames.iter().filter(of_kind) {
+            let note = frame["note"].as_str().unwrap_or_default();
+            assert!(note.contains(says), "{kind}: {note}");
+            if !kind.ends_with("Editing") {
+                assert!(note.contains("tree updates after Apply to Disk"), "{note}");
+            }
+        }
+    }
+    assert!(
+        s.frames
+            .iter()
+            .filter(|v| v["kind"] == "Reading")
+            .all(|v| v["note"].is_null())
+    );
     assert!(preview.contains("obsolete.py") && preview.contains("correct"));
     assert!(!d.root.join("added").exists());
     s.send("apply");

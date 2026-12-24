@@ -545,6 +545,25 @@ fn workspace_writes_require_clean_documents_and_explicit_approval() {
 }
 
 #[test]
+fn a_proposed_file_says_it_is_not_saved_yet() {
+    let dir = Scratch::new();
+    let mut e = Editor::new();
+    e.folder(&dir.0).unwrap();
+    let mut review = crate::assistant::Review::default();
+    review
+        .begin(&mut e, &json!({"workspace":{"goal":"add a package"}}))
+        .unwrap();
+    let mut live = json!({"path":"pkg/new.py","kind":"1 · Creating","note":"Preview, not saved yet.","rows":[[1,"+","x = 1"]],"focus":0});
+    review.receive(&mut e, json!({"live":live})).unwrap();
+    assert_eq!(review.title, "1 · Creating  ·  pkg/new.py");
+    assert!(review.page.starts_with("Preview, not saved yet.\n\n"));
+    assert!(review.page.contains("+  x = 1"));
+    live["note"] = json!(null);
+    review.receive(&mut e, json!({"live":live})).unwrap();
+    assert!(!review.page.contains("Preview"));
+}
+
+#[test]
 fn unknown_actions_never_authorize_a_reply() {
     let mut e = Editor::new();
     let mut review = crate::assistant::Review::default();
