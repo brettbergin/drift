@@ -16,12 +16,18 @@ cp -R "$work/old" "$work/new"
 check=$work/old/drift-check
 cd "$work/shop"
 git init -q -b main
+"$check" --identity >"$work/identity"
+grep -q 'github.com/brettbergin/drift' "$work/identity"
+"$check" --demo
+test ! -e .drift
 git config user.name Example
 git config user.email example@example.invalid
 printf 'import os\n\ndef read(key):\n    return os.getenv(key)\n' >settings.py
 printf 'import os\nlegacy = os.getenv("LEGACY")\n' >legacy.py
 git add .
 git commit -qm initial
+"$check" --start >"$work/start"
+grep -Fq 'config=settings.py::read --dry-run' "$work/start"
 "$check" capabilities >"$work/census"
 grep -q settings.py "$work/census"
 test ! -e .drift

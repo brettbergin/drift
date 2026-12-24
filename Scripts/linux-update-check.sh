@@ -20,6 +20,14 @@
 #
 # Usage: Scripts/linux-update-check.sh BINARY   (a release build)
 set -uo pipefail
+# A missing feed builder or verifier otherwise looks like a failure of
+# every update scenario, obscuring the first actionable error.
+for tool in apt-ftparchive jq gpg gpgv dpkg-deb; do
+  command -v "$tool" >/dev/null || {
+    echo "linux-update-check: missing $tool (see docs/linux.md)" >&2
+    exit 1
+  }
+done
 cd "$(dirname "$0")/.." || exit 1
 binary=$(realpath "$1")
 here=$(pwd)
@@ -69,7 +77,7 @@ standin() { # standin VERSION SAYS STATUS
 
 publish() { # publish: the site, from what is in files/
   # Relative folders, as the release workflow passes them.
-  (cd "$work" && DRIFT_TARBALL_BASE="file://$work/files" "$here/Scripts/linux-apt-repo.sh" site files >/dev/null)
+  (cd "$work" && DRIFT_TARBALL_BASE="file://$work/files" "$here/Scripts/linux-apt-repo.sh" site files >/dev/null) || exit 1
 }
 
 fresh_install() {

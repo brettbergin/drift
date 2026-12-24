@@ -27,6 +27,21 @@ mistake in a disposable project.
 
 [Install the standalone checker](docs/standalone.md) for Apple silicon
 or Linux and set `checker` to the verified executable's absolute path.
+For Drift 0.1.109 or later, try the offline rule trial first.
+
+```sh
+"$checker" --identity
+"$checker" --demo
+```
+
+Check for `brettbergin/drift` and the expected path. The trial checks a
+disposable project, refuses a new direct configuration read, and checks
+the corrected code. In a real project, use `"$checker" --start` for a
+read-only suggestion. The desktop equivalents are `drift check --identity`,
+`drift check --demo` and `drift check --start`.
+
+### Walk through the same example by hand
+
 Use a new Bash shell. The first command only prints the version.
 The rest creates a temporary Git repository with two ways to read
 configuration. It leaves your other repositories and hooks alone.

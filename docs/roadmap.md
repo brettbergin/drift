@@ -20,6 +20,16 @@ plan records sequencing and dependencies, including completed work.
 | [Workspace integrity](https://github.com/brettbergin/drift/milestone/9) | Exercise [ownership contracts](workspaces.md#ownership-contracts) in the shared and native tests, including approved Git writes, Agent scope, navigation and final close (#467-474). |
 | [Agent and enforcement maturity](https://github.com/brettbergin/drift/milestone/10) | Validate credentials, policy signatures, draft recovery, progress, provider errors, rule discovery and unobtrusive checks (#212, #436-440, #475-484). |
 | [Reliability and accessible editing](https://github.com/brettbergin/drift/milestone/11) | Verify file safety, recovery, checks, Agent review, accessibility and chat continuity in the [release scenarios](#reliability-and-accessible-editing). |
+| [Product maturity and adoption](https://github.com/brettbergin/drift/milestone/12) | Try the installed checker, verify Agent under load and gather independent evidence of adoption. |
+
+## Product maturity and adoption
+
+1. Keep the name and document [installation identity](standalone.md#identify-the-tool) and coexistence (#214, #521).
+2. Run [the trial](../README.md#try-the-checker) and preview a project rule (#522, #523). In Git, `--start` uses the index, just like adoption. Review proposed places and existing exceptions. No hook or rule is installed by the preview.
+3. Exercise [scoped search and multi-file review](chat.md#agent-in-a-workspace), including repeated failed repairs (#524-526).
+4. Run `make maturity-check` on a Mac (#527). It uses a loopback fixture with over 1,100 files, interruption and recovery, 1,000 edit cycles with ten reopen checks, accessibility contracts and private study fixtures. Run both full desktop and updater checks for release. Report trial time separately from installation and user setup. Use [manual checks](editor-validation.md) for real assistive technology and provider behavior.
+5. Use [private intake](pilot.md#private-intake) for the five-team study (#528). Keep #220 open until real follow-up and an anonymous decision record.
+6. Compare evidence across [four workflows](pilot.md#interviews) (#529). Decide on #221 only after interviews.
 
 ## Reliability and accessible editing
 

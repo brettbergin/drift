@@ -1166,6 +1166,23 @@ fn policy_main(options: &Options, path: &str) -> Result<(String, i32), String> {
     Ok((out, EXIT_CLEAN))
 }
 
+pub(crate) fn first_scan(folder: PathBuf) -> Result<Value, String> {
+    let mut opened = open(&Options {
+        path: Some(folder),
+        ..Options::default()
+    })?;
+    // gate init takes its baseline from the index. Untracked helpers or
+    // unstaged edits must not turn into unusable recommendations.
+    let indexed = crate::baseline::indexed(&mut opened.engine, &opened.folder)?;
+    let id = match &indexed {
+        Some(snapshot) => snapshot.census,
+        None => census(&mut opened, None)?,
+    };
+    let mut scan = polled(&mut opened.engine, id, None, false)?;
+    scan["indexed"] = json!(indexed.is_some());
+    Ok(scan)
+}
+
 fn census_main(options: &Options) -> Result<(String, i32), String> {
     let mut opened = open(options)?;
     let id = census(&mut opened, None)?;

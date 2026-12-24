@@ -55,7 +55,7 @@ impl Missing {
 }
 
 /// `text` as one word of `sh`, in single quotes.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 

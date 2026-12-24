@@ -58,6 +58,10 @@ the current folder is in, or the current folder.
                       rest counted
   --verbose           say how long each part took, on standard error
   -h, --help          this
+  --identity          identify this checker and inspect .drift (no verification)
+  --demo              try a rule in a disposable folder, offline
+  --start             find a first rule to preview in this project
+                      Use these options alone or with --json.
   --version           drift's version
   --license           print drift's license and exit
   --packs-digest      the digest of the language packs a check here
@@ -1441,6 +1445,9 @@ fn run_inner(
 /// `drift check` with `args`: what it prints, and its exit status.
 #[must_use]
 pub fn main(args: &[String]) -> i32 {
+    if let Some(code) = crate::first_run::dispatch(args) {
+        return code;
+    }
     let options = match Options::parse(args) {
         Ok(options) => options,
         Err(why) => {

@@ -53,6 +53,9 @@ said=$("$drift" check --version)
 [[ $said == "$("$prefix/bin/drift-check" --version)" ]] || fail "drift check is not the drift-check beside it"
 "$drift" gate --help | grep -q "gate install" || fail "drift gate --help does not say install"
 "$drift" capabilities --help | grep -q "capabilities choose" || fail "drift capabilities --help does not say choose"
+identity=$("$drift" check --identity)
+[[ $identity == *"github.com/brettbergin/drift"* ]] || fail "unexpected checker identity"
+"$drift" check --demo || fail "the installed rule trial failed"
 echo "linux-gate-check: $said, from $drift"
 
 # A repository with one way to encrypt.

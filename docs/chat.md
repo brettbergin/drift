@@ -240,6 +240,19 @@ When the task starts, the prompt stays in the conversation. Stopping
 or failing can restore the draft. Status shows elapsed time and bytes
 received. Neither predicts the remaining time.
 
+Agent can look for literal text before requesting source. Search reads
+up to the first 64 listed committed files locally, each up to 64 KiB.
+The next review shows coverage and up to eight matching paths with the
+first matching line number in each. Narrow Scope if the search is partial.
+Opening a match for the model requires a separate source review.
+
+The live preview numbers operations in response order and follows their
+source lines. Review shows additions and removals for each file and pairs
+the paths of a move. Counts follow the displayed hunks, including changes
+to a final newline. Only **Apply to Disk** writes the proposal. The saved
+summary keeps the file list and counts. If a revision repeats failed
+file contents, Drift stops and shows the earlier findings.
+
 ### File changes
 
 * **Read only** lets the model request committed files and explain a

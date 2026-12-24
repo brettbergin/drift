@@ -92,8 +92,18 @@ notices:
 	DRIFT_WRITE_NOTICES=1 $(CARGO) test $(CARGO_FLAGS) -p drift-ffi --test notices
 
 test: engine grammars
+	python3 -B Scripts/pilot-test.py
 	$(CARGO) test $(CARGO_FLAGS) --workspace
 	swift test $(TEST_FLAGS)
+
+# Targeted desktop checks for onboarding, interrupted tasks and long sessions.
+.PHONY: maturity-check
+maturity-check: engine grammars
+	$(CARGO) test $(CARGO_FLAGS) -p drift-gate --test first_run
+	$(CARGO) test $(CARGO_FLAGS) -p drift-chat --test workspace
+	$(CARGO) test $(CARGO_FLAGS) -p drift-kernel --test line_endings maturity_long_session
+	swift test $(TEST_FLAGS) --filter 'TabBarTests.accessible'
+	python3 -B Scripts/pilot-test.py
 
 # Ownership contracts shared by both shells. The full platform checks
 # additionally exercise native window and navigation behavior.

@@ -38,6 +38,7 @@ pub mod capabilities;
 pub mod check;
 pub mod describe_change;
 pub mod drive;
+mod first_run;
 pub mod gate;
 pub mod git;
 mod guide;
