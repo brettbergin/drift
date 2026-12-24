@@ -2,8 +2,8 @@
 # held to what it must refuse (make gate-refuse), to its end-to-end run
 # (make gate-e2e), and to the action's choice of release, on Linux. It
 # builds and runs the pull request's own code, so it is on pull_request
-# and not a required check: what holds main is drift-check
-# (drift-check.yml).
+# and is separate from the read-only policy check (drift-check.yml).
+# See the repository Rules settings for current merge requirements.
 
 name: gate suites
 

@@ -1554,6 +1554,12 @@ impl Census {
                 )
             };
         }
+        if self.read < self.files && !self.problems.is_empty() {
+            return format!(
+                "Incomplete scan. Read {} of {} files. Check the skipped files below.",
+                self.read, self.files
+            );
+        }
         if self.families.is_empty() {
             let result = if self.read == 0 {
                 "No source files were scanned.".to_owned()
@@ -1563,6 +1569,12 @@ impl Census {
                     count(self.read, "file", "files")
                 )
             };
+            if self.tests_left_out > 0 {
+                return format!(
+                    "Scan complete. {result} Excluded {}. Set tests = true to include them.",
+                    count(self.tests_left_out, "test file", "test files")
+                );
+            }
             return format!(
                 "Scan complete. {result} Check the folder and language support, or add a project mark in Rules."
             );

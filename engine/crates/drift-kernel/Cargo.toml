@@ -19,7 +19,7 @@ serde_json = "1"
 # What Flow finds in files, kept beyond one run (src/flow_store.rs), and
 # what a person has set and drift comes with (src/config_store.rs):
 # SQLite, built in, so that the Mac and Linux builds use the same one.
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled","functions"] }
 # Settings for language servers are TOML, as drift's other settings are.
 # Listed in docs/PLAN.md section 5 (serde).
 toml = "1"

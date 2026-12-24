@@ -174,7 +174,16 @@ struct GitLinesWindowTests {
         // The file's changes are discarded on disk through the engine
         // (not through this window, which would ask to save first).
         let workspace = try #require(controller.workspace)
-        let discarding = try controller.git.discard(["long.txt"], in: workspace, confirmed: true) { _ in }
+        var reviewed = false
+        let review = try controller.git.discard(["long.txt"], in: workspace, confirmed: false) { result in
+            if case .success(.ask) = result { reviewed = true }
+        }
+        try controller.git.wait(for: review, timeout: 30)
+        try #require(reviewed)
+        let discarding = try controller.git.discard(["long.txt"], in: workspace, confirmed: true) { result in
+            if case .success(.done) = result { return }
+            Issue.record("The confirmed discard did not complete")
+        }
         try controller.git.wait(for: discarding, timeout: 30)
         try settle(controller)
         #expect(try folder.read("long.txt") == Self.twenty, "git put the file back")

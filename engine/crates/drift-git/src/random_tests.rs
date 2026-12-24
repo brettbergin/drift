@@ -476,6 +476,7 @@ fn file_diff(random: &mut Random) -> FileDiff {
         ),
         hunks: (0..=random.below(3)).map(|_| hunk(random)).collect(),
         binary: false,
+        binary_review: 0,
         untracked: false,
     }
 }

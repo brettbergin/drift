@@ -78,15 +78,34 @@ pub struct Decoded {
 /// A file's identity, size and modification time at one moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileStamp {
+    // The kernel updates change time even when another writer restores mtime.
+    changed: (i64, i64),
+    contents: Option<u64>,
     device: u64,
     inode: u64,
     len: u64,
     modified: Option<SystemTime>,
 }
 
+fn fingerprint<'a>(parts: impl Iterator<Item = &'a [u8]>) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut hash = DefaultHasher::new();
+    for part in parts {
+        hash.write(part);
+    }
+    hash.finish()
+}
+
 impl FileStamp {
+    fn with_bytes(mut self, bytes: &[u8]) -> Self {
+        self.contents = Some(fingerprint(std::iter::once(bytes)));
+        self
+    }
+
     fn of(metadata: &Metadata) -> Self {
         Self {
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+            contents: None,
             device: metadata.dev(),
             inode: metadata.ino(),
             len: metadata.len(),
@@ -292,6 +311,7 @@ fn load_counted(path: &Path, read: &AtomicU64, cancelled: &AtomicBool) -> io::Re
     }
     let bytes = fs::read(path)?;
     read.store(bytes.len() as u64, Ordering::Relaxed);
+    let stamp = stamp.with_bytes(&bytes);
     let decoded = decode_owned(bytes);
     Ok(Loaded {
         text: Rope::from(decoded.text.as_str()),
@@ -342,13 +362,18 @@ fn load_plain_utf8(
         |text| memchr::memchr(b'\r', text.as_bytes()).is_none(),
     )?;
     Ok(text.map(|text| Loaded {
+        stamp: FileStamp {
+            contents: Some(fingerprint(
+                text.chunks(0..text.len_bytes()).map(str::as_bytes),
+            )),
+            ..stamp
+        },
         text,
         format: FileFormat {
             encoding: Encoding::Utf8,
             line_ending: LineEnding::Lf,
         },
         is_binary: head.contains(&0),
-        stamp,
     }))
 }
 
@@ -532,7 +557,7 @@ pub fn save(path: &Path, text: &Rope, format: FileFormat) -> io::Result<Saved> {
     }
     Ok(Saved {
         format,
-        stamp: FileStamp::of(&fs::metadata(&target)?),
+        stamp: FileStamp::of(&fs::metadata(&target)?).with_bytes(&bytes),
     })
 }
 
@@ -635,8 +660,52 @@ fn replace_file(target: &Path, bytes: &[u8], existing: Option<&Metadata>) -> io:
 /// What has happened to the file at `path` since `stamp` was taken.
 #[must_use]
 pub fn disk_state(path: &Path, stamp: &FileStamp) -> DiskState {
+    compare_disk(path, stamp, false)
+}
+
+/// Recheck actual file bytes before replacing a document, including on
+/// filesystems with timestamps too coarse to distinguish adjacent writes.
+#[must_use]
+pub fn before_save(path: &Path, stamp: &FileStamp) -> DiskState {
+    compare_disk(path, stamp, true)
+}
+
+fn compare_disk(path: &Path, stamp: &FileStamp, writing: bool) -> DiskState {
+    use std::hash::{DefaultHasher, Hasher};
+    use std::io::Read as _;
     match fs::metadata(path) {
-        Ok(metadata) if FileStamp::of(&metadata) == *stamp => DiskState::Unchanged,
+        Ok(metadata)
+            if FileStamp::of(&metadata)
+                == (FileStamp {
+                    contents: None,
+                    ..*stamp
+                })
+                && !writing =>
+        {
+            DiskState::Unchanged
+        }
+        Ok(metadata)
+            if metadata.ino() == stamp.inode
+                && metadata.dev() == stamp.device
+                && metadata.len() == stamp.len
+                && metadata.modified().ok() == stamp.modified =>
+        {
+            let Some(expected) = stamp.contents else {
+                return DiskState::Changed;
+            };
+            let Ok(mut file) = File::open(path) else {
+                return DiskState::Changed;
+            };
+            let mut hash = DefaultHasher::new();
+            let mut buf = vec![0; 65536];
+            loop {
+                match file.read(&mut buf) {
+                    Ok(0) if hash.finish() == expected => return DiskState::Unchanged,
+                    Ok(0) | Err(_) => return DiskState::Changed,
+                    Ok(n) => hash.write(&buf[..n]),
+                }
+            }
+        }
         Ok(_) => DiskState::Changed,
         Err(_) => DiskState::Missing,
     }

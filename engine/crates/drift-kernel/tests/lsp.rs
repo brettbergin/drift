@@ -2380,7 +2380,13 @@ fn a_file_is_not_renamed_onto_another_unless_the_edit_says_what_to_do() {
     assert_eq!(fs::read_to_string(&to).unwrap(), A);
 }
 
-/// `edit` as it is once asked about.
+fn review_and_apply(engine: &mut Engine, edit: Value) -> Value {
+    let question = run(engine, "lsp.apply", edit.clone());
+    assert!(question.get("asked").is_some(), "{question}");
+    run(engine, "lsp.apply", confirmed(edit))
+}
+
+/// A response to a review request.
 fn confirmed(mut edit: Value) -> Value {
     edit["confirmed"] = json!(true);
     edit
@@ -2392,13 +2398,12 @@ fn making_a_file_over_an_open_one_leaves_its_document_with_only_what_follows() {
     let (mut engine, _) = project.engine();
     let (doc, _) = project.open(&mut engine, "dest.demo");
     let dest = project.path("dest.demo");
-    let applied = run(
+    let applied = review_and_apply(
         &mut engine,
-        "lsp.apply",
-        confirmed(edit_of(
+        edit_of(
             json!([{"kind": "create", "path": dest, "overwrite": true}]),
             json!([put(&dest, "X")]),
-        )),
+        ),
     );
     assert_eq!(applied["failed"], json!([]));
     assert_eq!(applied["created"], json!([dest]));
@@ -2420,13 +2425,12 @@ fn making_a_file_over_a_closed_one_writes_only_what_follows() {
     let project = Project::new(json!({}), &[("dest.demo", "old")]);
     let (mut engine, _) = project.engine();
     let dest = project.path("dest.demo");
-    let applied = run(
+    let applied = review_and_apply(
         &mut engine,
-        "lsp.apply",
-        confirmed(edit_of(
+        edit_of(
             json!([{"kind": "create", "path": dest, "overwrite": true}]),
             json!([put(&dest, "X")]),
-        )),
+        ),
     );
     assert_eq!(applied["failed"], json!([]));
     assert_eq!(applied["created"], json!([dest]));
@@ -2445,13 +2449,12 @@ fn a_file_is_not_made_over_one_open_with_unsaved_changes() {
         json!({"view": view, "text": "typed "}),
     );
     let dest = project.path("dest.demo");
-    let applied = run(
+    let applied = review_and_apply(
         &mut engine,
-        "lsp.apply",
-        confirmed(edit_of(
+        edit_of(
             json!([{"kind": "create", "path": dest, "overwrite": true}]),
             json!([put(&dest, "X")]),
-        )),
+        ),
     );
     let failed = applied["failed"].as_array().unwrap();
     assert_eq!(failed.len(), 2, "{applied}");
@@ -2478,13 +2481,12 @@ fn renaming_onto_an_open_file_leaves_its_document_with_what_was_moved_there() {
     let (mut engine, _) = project.engine();
     let (doc, _) = project.open(&mut engine, "dest.demo");
     let (src, dest) = (project.path("src.demo"), project.path("dest.demo"));
-    let applied = run(
+    let applied = review_and_apply(
         &mut engine,
-        "lsp.apply",
-        confirmed(edit_of(
+        edit_of(
             json!([{"kind": "rename", "path": src, "to": dest, "overwrite": true}]),
             json!([put(&dest, "X")]),
-        )),
+        ),
     );
     assert_eq!(applied["failed"], json!([]));
     assert_eq!(applied["changed"], json!([doc]));
@@ -2506,13 +2508,12 @@ fn renaming_an_open_file_onto_another_open_one_is_refused_and_each_keeps_its_own
     let (moving, _) = project.open(&mut engine, "src.demo");
     let (staying, _) = project.open(&mut engine, "dest.demo");
     let (src, dest) = (project.path("src.demo"), project.path("dest.demo"));
-    let applied = run(
+    let applied = review_and_apply(
         &mut engine,
-        "lsp.apply",
-        confirmed(edit_of(
+        edit_of(
             json!([{"kind": "rename", "path": src, "to": dest, "overwrite": true}]),
             json!([put(&dest, "X")]),
-        )),
+        ),
     );
     let failed = applied["failed"].as_array().unwrap();
     assert_eq!(failed.len(), 2, "{applied}");
@@ -2548,13 +2549,12 @@ fn renaming_onto_a_file_open_with_unsaved_changes_is_refused() {
         json!({"view": view, "text": "typed "}),
     );
     let (src, dest) = (project.path("src.demo"), project.path("dest.demo"));
-    let applied = run(
+    let applied = review_and_apply(
         &mut engine,
-        "lsp.apply",
-        confirmed(edit_of(
+        edit_of(
             json!([{"kind": "rename", "path": src, "to": dest, "overwrite": true}]),
             json!([put(&dest, "X")]),
-        )),
+        ),
     );
     let failed = applied["failed"].as_array().unwrap();
     assert_eq!(failed.len(), 2, "{applied}");
@@ -2673,17 +2673,15 @@ fn a_folder_is_deleted_only_if_the_edit_says_with_what_is_in_it() {
     let project = Project::new(json!({}), &[("a.demo", A), ("old/in/b.demo", "other\n")]);
     let (mut engine, _) = project.engine();
     let folder = project.path("old");
-    let applied = run(
+    let applied = review_and_apply(
         &mut engine,
-        "lsp.apply",
-        json!({"confirmed": true, "edit": {"operations": [{"kind": "delete", "path": folder}], "files": []}}),
+        json!({"edit": {"operations": [{"kind": "delete", "path": folder}], "files": []}}),
     );
     assert_eq!(applied["failed"].as_array().unwrap().len(), 1, "{applied}");
     assert!(Path::new(&project.path("old/in/b.demo")).exists());
-    let applied = run(
+    let applied = review_and_apply(
         &mut engine,
-        "lsp.apply",
-        json!({"confirmed": true, "edit": {
+        json!({"edit": {
             "operations": [{"kind": "delete", "path": folder, "recursive": true}], "files": [],
         }}),
     );
@@ -3465,4 +3463,30 @@ fn nested_module_roots_stop_at_the_open_folder_and_close_with_it() {
         json!({"workspace": workspace}),
     );
     assert_eq!(project.sent_of("exit", 3).len(), 3);
+}
+
+#[test]
+fn deletion_requires_successful_text_edits_and_unchanged_destinations() {
+    let project = Project::new(json!({}), &[("old.demo", A)]);
+    let (mut engine, _) = project.engine();
+    let old = project.path("old.demo");
+    let new = project.path("new.demo");
+    let edit = edit_of(
+        json!([{"kind":"delete","path":old,"before":1}]),
+        json!([put(&new, "text")]),
+    );
+    run(&mut engine, "lsp.apply", edit.clone());
+    let result = run(&mut engine, "lsp.apply", confirmed(edit));
+    assert!(!result["failed"].as_array().unwrap().is_empty());
+    assert!(Path::new(&old).exists());
+    let create = edit_of(
+        json!([{"kind":"delete","path":old},{"kind":"create","path":new,"overwrite":true}]),
+        json!([]),
+    );
+    run(&mut engine, "lsp.apply", create.clone());
+    fs::write(&new, "other work").unwrap();
+    let result = run(&mut engine, "lsp.apply", confirmed(create));
+    assert!(!result["failed"].as_array().unwrap().is_empty());
+    assert_eq!(fs::read_to_string(new).unwrap(), "other work");
+    assert!(Path::new(&old).exists());
 }

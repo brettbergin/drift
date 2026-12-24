@@ -68,6 +68,13 @@ impl ChatLog {
 
     fn init(db: Connection, project: String) -> rusqlite::Result<Self> {
         db.busy_timeout(std::time::Duration::from_secs(3))?;
+        db.create_scalar_function(
+            "drift_lower",
+            1,
+            rusqlite::functions::FunctionFlags::SQLITE_UTF8
+                | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+            |ctx| Ok(ctx.get::<String>(0)?.to_lowercase()),
+        )?;
         db.execute_batch("PRAGMA foreign_keys=ON;
             PRAGMA secure_delete=ON;
             CREATE TABLE IF NOT EXISTS sessions(
@@ -102,9 +109,9 @@ impl ChatLog {
             let mut stmt = self.db.prepare("SELECT s.id,s.title,s.touched,(SELECT count(*) FROM turns WHERE session=s.id)
                 FROM sessions s WHERE s.project=?1 AND s.archived=?2 AND
                 CASE WHEN ?5 IS NOT NULL THEN s.id=?5
-                ELSE (?3='' OR instr(lower(s.title),lower(?3)) OR EXISTS
+                ELSE (?3='' OR instr(drift_lower(s.title),drift_lower(?3)) OR EXISTS
                 (SELECT 1 FROM turns WHERE session=s.id AND
-                (instr(lower(json_extract(data,'$.user')),lower(?3)) OR instr(lower(json_extract(data,'$.assistant')),lower(?3)))))
+                (instr(drift_lower(json_extract(data,'$.user')),drift_lower(?3)) OR instr(drift_lower(json_extract(data,'$.assistant')),drift_lower(?3)))))
                 END ORDER BY s.touched DESC,s.id DESC LIMIT 6 OFFSET ?4")?;
             let page =
                 stmt.query_map(params![project, archived, query, offset, selected], |row| {
@@ -292,12 +299,17 @@ impl ChatLog {
                 continue;
             }
             let excerpt = |s: &str| {
-                let small = s.to_lowercase();
-                let start = terms
-                    .iter()
-                    .filter_map(|term| small.find(term))
-                    .min()
-                    .map_or(0, |i| small[..i].chars().count().saturating_sub(160));
+                let mut offset = 0_usize;
+                let mut start = 0;
+                for piece in s.split_inclusive(|ch: char| !ch.is_alphanumeric() && ch != '_') {
+                    let word =
+                        piece.trim_end_matches(|ch: char| !ch.is_alphanumeric() && ch != '_');
+                    if terms.contains(&word.to_lowercase().as_str()) {
+                        start = offset.saturating_sub(160);
+                        break;
+                    }
+                    offset += piece.chars().count();
+                }
                 s.chars().skip(start).take(650).collect::<String>()
             };
             best.push((
@@ -330,6 +342,26 @@ impl ChatLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn history_finds_unicode_and_anchors_excerpts_at_whole_words() {
+        let db = crate::config_store::chat_database(std::path::Path::new(":memory:")).unwrap();
+        let mut log = ChatLog::init(db, "one".into()).unwrap();
+        let id = log.append(None, &json!({
+            "user":"Übergröße 🐱", "assistant":format!("catalog {} cat ÉDITION", "あ".repeat(900)),
+            "plain":false, "truncated":true
+        })).unwrap();
+        for query in ["ÜBERGRÖßE", "édition", "🐱"] {
+            let result = log.manage(&json!({"action":"list","query":query})).unwrap();
+            assert_eq!(result["rows"][0]["id"], id);
+        }
+        let matched = log.search("cat").unwrap();
+        let excerpt = matched[0]["assistant"].as_str().unwrap();
+        assert!(excerpt.contains("cat ÉDITION"));
+        assert!(excerpt.chars().count() <= 650);
+        let result = log.manage(&json!({"action":"open","id":id})).unwrap();
+        assert_eq!(result["turns"][0]["truncated"], true);
+    }
+
     #[test]
     fn search_by_session_number_is_exact_and_paged() {
         let db = crate::config_store::chat_database(std::path::Path::new(":memory:")).unwrap();

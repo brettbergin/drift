@@ -199,8 +199,10 @@ using a personal developer API key and an account model ID.
 [Streaming](https://platform.claude.com/docs/en/build-with-claude/streaming)
 provides text and token counts. Only normal end-of-turn and stop
 sequences complete an answer. When Anthropic reaches its output limit,
-Ask marks any partial text and keeps it in the conversation. Ask it to
-continue. A refusal is reported separately. Incomplete edits cannot be
+Ask labels partial text in the conversation and leaves it out of
+automatic follow-up context, including after reopening a chat. To
+continue, paste the last few lines into the next message and choose
+Preview to see exactly what will be sent. A refusal is reported separately. Incomplete edits cannot be
 applied. No provider tools are enabled.
 
 On macOS enter a key in Settings > AI and choose Save to Keychain.

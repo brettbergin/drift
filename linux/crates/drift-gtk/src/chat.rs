@@ -904,7 +904,10 @@ impl Panel {
                 self.render_reply(true);
             }
             if let Some(user) = self.pending.take() {
-                self.remember(user, self.answer.take());
+                let answer = self.answer.take();
+                if value["truncated"] != true {
+                    self.remember(user, answer);
+                }
                 if let Some(id) = value["chat_id"].as_i64() {
                     self.log.current.set(Some(id));
                 }
@@ -921,7 +924,7 @@ impl Panel {
             }
             if value["truncated"] == true {
                 self.status
-                    .set_label("Reply limit reached. Ask to continue.");
+                    .set_label("Reply stopped at the limit. Paste the last lines to continue.");
             }
             if value["unsaved"] == true {
                 self.status

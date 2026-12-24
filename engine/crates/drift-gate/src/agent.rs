@@ -464,29 +464,40 @@ pub fn command_copy(repo: &Repo, revision: &str, stop: impl Fn() -> bool) -> Ans
 /// # Errors
 /// A stale or oversized tree is refused.
 pub fn catalog(repo: &Repo, revision: &str) -> Answer<Vec<String>> {
-    if repo.commit_of("HEAD").as_deref() != Ok(revision) {
+    scoped_catalog(repo, revision, "")
+}
+
+/// Enumerate the literal scope before limiting the Git response.
+/// # Errors
+/// Refuses invalid scope, stale HEAD or oversized listings.
+pub fn scoped_catalog(repo: &Repo, revision: &str, scope: &str) -> Answer<Vec<String>> {
+    if (!scope.is_empty() && !canonical(scope)) || repo.commit_of("HEAD").as_deref() != Ok(revision)
+    {
         return Err(UNAVAILABLE);
     }
-    let listing = repo
-        .local_reader()
-        .run(repo.root(), &["ls-tree", "-rz", revision])
-        .map_err(|_| UNAVAILABLE)?;
-    if listing.len() > 16 * 1024 * 1024 {
-        return Err(LIMIT);
-    }
-    let excluded = repo
-        .local_reader()
-        .run(
-            repo.root(),
-            &[
-                "ls-files",
-                "-z",
-                "--cached",
-                "--ignored",
-                "--exclude-standard",
-            ],
-        )
-        .map_err(|_| UNAVAILABLE)?;
+    let enumerate = |args: &[&str]| {
+        let mut command = vec!["--literal-pathspecs"];
+        command.extend_from_slice(args);
+        if !scope.is_empty() {
+            command.extend(["--", scope]);
+        }
+        let output = repo
+            .local_reader()
+            .run(repo.root(), &command)
+            .map_err(|_| UNAVAILABLE)?;
+        if output.len() > 16 * 1024 * 1024 {
+            return Err(LIMIT);
+        }
+        Ok(output)
+    };
+    let listing = enumerate(&["ls-tree", "-rz", revision])?;
+    let excluded = enumerate(&[
+        "ls-files",
+        "-z",
+        "--cached",
+        "--ignored",
+        "--exclude-standard",
+    ])?;
     let ignored: BTreeSet<_> = excluded.split(|&b| b == 0).collect();
     let mut names = Vec::new();
     for entry in listing.split(|&byte| byte == 0) {

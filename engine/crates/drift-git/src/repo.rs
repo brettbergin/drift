@@ -787,6 +787,13 @@ impl Repo {
         diff.header.hash(&mut key);
         diff.untracked.hash(&mut key);
         diff.binary.hash(&mut key);
+        diff.binary_review.hash(&mut key);
+        if side == Side::Worktree
+            && let Ok(m) = self.root().join(&diff.path).symlink_metadata()
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            (m.dev(), m.ino(), m.mode(), m.ctime(), m.ctime_nsec()).hash(&mut key);
+        }
         for hunk in &diff.hunks {
             hunk.old_start.hash(&mut key);
             hunk.new_start.hash(&mut key);
@@ -886,6 +893,15 @@ impl Repo {
             Some(patch) => self.apply_to_index(&patch, true),
             None => refused("those are not changed lines that can be unstaged"),
         }
+    }
+
+    /// Capture the exact staged versions that a whole-file discard would restore.
+    pub fn discard_index_key(&self, paths: &[&str]) -> Done<String> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut state = DefaultHasher::new();
+        self.run_on(&["ls-files", "--stage", "-z"], paths)?
+            .hash(&mut state);
+        Ok(format!("{:016x}", state.finish()))
     }
 
     /// Throws away what is not staged of `paths`: a file git knows goes

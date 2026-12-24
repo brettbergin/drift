@@ -617,6 +617,7 @@ impl Server {
 /// Every language server the engine has started, and what has been
 /// asked of them.
 pub(crate) struct Lsp {
+    approval: Option<(Value, Vec<ReviewPath>)>,
     /// Where to look for a server's program after the project's own
     /// folders. Unless the shell says, wherever this process looks.
     path: Option<Vec<PathBuf>>,
@@ -658,6 +659,7 @@ impl Default for Lsp {
             path: None,
             timeout: USUAL_TIMEOUT,
             servers: Vec::new(),
+            approval: None,
             last_server: 0,
             missing: Vec::new(),
             last_request: 0,
@@ -1192,6 +1194,36 @@ fn name_of(path: &str) -> String {
     )
 }
 
+#[derive(PartialEq)]
+struct ReviewPath {
+    resolved: PathBuf,
+    identity: Option<(u64, u64, u64, i64, i64)>,
+    target: Option<file::FileStamp>,
+}
+
+fn review_paths(edit: &WorkspaceEdit) -> std::io::Result<Vec<ReviewPath>> {
+    use std::os::unix::fs::MetadataExt as _;
+    edit.operations
+        .iter()
+        .flat_map(|op| std::iter::once(&op.path).chain(op.to.iter()))
+        .chain(edit.files.iter().map(|f| &f.path))
+        .map(|name| {
+            let resolved = settled(Path::new(name));
+            let identity = match resolved.symlink_metadata() {
+                Ok(m) => Some((m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(e),
+            };
+            let target = file::stamp(&resolved).ok();
+            Ok(ReviewPath {
+                resolved,
+                identity,
+                target,
+            })
+        })
+        .collect()
+}
+
 /// What to ask before `edit` is made, if making it would lose
 /// something for good: a file or folder it deletes, or one it makes
 /// or renames another over.
@@ -1629,9 +1661,80 @@ impl Engine {
         if !applied.failed.is_empty() {
             return applied;
         }
-        if !confirmed && let Some(asked) = question_before(edit) {
-            applied.asked = Some(asked);
+        // Treat confirmation as a single use of a particular reviewed request.
+        // A late second response must not authorize the next pending edit.
+        if confirmed
+            && !self.lsp.approval.take().is_some_and(|(request, paths)| {
+                request == json!(edit) && review_paths(edit).ok().as_ref() == Some(&paths)
+            })
+        {
+            applied.failed.push((
+                String::new(),
+                "The files changed during review. Request the edit again.".into(),
+            ));
             return applied;
+        }
+        if !confirmed && let Some(asked) = question_before(edit) {
+            match review_paths(edit) {
+                Ok(paths) => {
+                    self.lsp.approval = Some((json!(edit), paths));
+                    applied.asked = Some(asked);
+                }
+                Err(e) => applied.failed.push((String::new(), e.to_string())),
+            }
+            return applied;
+        }
+        // Fail before a destructive resource operation for text failures
+        // that can already be determined. A prior create/rename may supply
+        // a different buffer, so check those edits in sequence below.
+        if edit
+            .operations
+            .iter()
+            .any(|op| op.overwrite || matches!(op.kind, OperationKind::Delete))
+        {
+            for (index, file) in edit.files.iter().enumerate() {
+                if edit.operations.iter().any(|op| {
+                    op.before <= index
+                        && (op.path == file.path || op.to.as_ref() == Some(&file.path))
+                }) || edit.files[..index]
+                    .iter()
+                    .any(|prior| prior.path == file.path)
+                {
+                    continue;
+                }
+                let path = Path::new(&file.path);
+                let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+                let source = if let Some(doc) = self
+                    .documents
+                    .values()
+                    .find(|d| d.path() == Some(real.as_path()))
+                {
+                    Some(doc.buffer.text().clone())
+                } else {
+                    file::load(path)
+                        .ok()
+                        .filter(|v| {
+                            !v.is_binary
+                                && path.metadata().is_ok_and(|m| !m.permissions().readonly())
+                        })
+                        .map(|v| v.text)
+                };
+                if !source.is_some_and(|rope| {
+                    let edits = in_bytes(&rope, &file.edits);
+                    Buffer::from_rope(rope).apply_edits(edits)
+                }) {
+                    applied.failed.push((
+                        file.path.clone(),
+                        "Cannot apply this text edit. No files were changed.".into(),
+                    ));
+                    applied.failed.extend(
+                        edit.operations
+                            .iter()
+                            .map(|operation| (operation.path.clone(), NOT_REACHED.to_owned())),
+                    );
+                    return applied;
+                }
+            }
         }
         let mut operations = edit.operations.iter().peekable();
         let mut stopped = false;
@@ -1667,6 +1770,7 @@ impl Engine {
                         applied.changed.push(document.id);
                     }
                 } else {
+                    stopped = !edit.operations.is_empty();
                     applied
                         .failed
                         .push((file.path.clone(), NOT_MADE.to_owned()));
@@ -1679,7 +1783,10 @@ impl Engine {
                         applied.written.push(file.path.clone());
                     }
                 }
-                Err(why) => applied.failed.push((file.path.clone(), why)),
+                Err(why) => {
+                    stopped = !edit.operations.is_empty();
+                    applied.failed.push((file.path.clone(), why));
+                }
             }
         }
         for wanted in &edit.unsupported {
@@ -2643,7 +2750,8 @@ impl Engine {
                 // a server is not kept waiting on a person: it is told
                 // no, and whoever shows the question makes the edit
                 // (`lsp.apply`) if the answer is yes.
-                if let Some((message, detail)) = question_before(&edit) {
+                let applied = self.lsp_apply(&edit, false);
+                if let Some((message, detail)) = &applied.asked {
                     self.lsp.events.push_back(json!({
                         "type": "edit_asked",
                         "server": self.lsp.servers[index].id,
@@ -2657,7 +2765,6 @@ impl Engine {
                         "failureReason": "it deletes or overwrites a file, which drift asks its user about first",
                     }));
                 }
-                let applied = self.lsp_apply(&edit, false);
                 let mut event = applied.described();
                 event["type"] = json!("edited");
                 if let Some(said) = event.as_object_mut() {

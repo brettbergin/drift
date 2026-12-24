@@ -926,7 +926,16 @@ impl SearchPanel {
         let mut answers = Vec::new();
         for undo in undos {
             match inner.engine.run("search.undo", json!({ "undo": undo })) {
-                Ok(answer) => answers.push(answer),
+                Ok(answer) => {
+                    if answer["skipped"].as_array().is_some_and(|v| !v.is_empty()) {
+                        inner.last_replace.borrow_mut().push(undo);
+                        inner.undo.set_visible(true);
+                        inner
+                            .undo
+                            .set_tooltip_text(Some("Resolve unsaved edits and retry Undo"));
+                    }
+                    answers.push(answer);
+                }
                 Err(failure) => {
                     crate::log::problem("an undo of a replace did not run", &failure.message);
                     self.tell("The files could not be put back", &failure.message);

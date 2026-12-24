@@ -356,7 +356,7 @@ fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     // overwrites. Never let an ordinary Save silently make that choice.
     if path.is_none()
         && let Some(open) = &document.file
-        && file::disk_state(&open.path, &open.stamp) == file::DiskState::Changed
+        && file::before_save(&open.path, &open.stamp) == file::DiskState::Changed
     {
         return Err(CommandError::new(
             "disk_changed",
@@ -615,6 +615,30 @@ fn doc_loading(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         "failed": failed,
         "info": document.info(view),
     }))
+}
+
+fn doc_line_range(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    #[derive(Deserialize)]
+    struct Query {
+        #[serde(flatten)]
+        target: Target,
+        index: Option<u64>,
+        line: Option<usize>,
+    }
+    let query: Query = parse(args)?;
+    let (document, _) = engine.target(&query.target)?;
+    let text = document.buffer.text();
+    let line = query.index.map_or_else(
+        || query.line.unwrap_or(0).min(text.len_lines() - 1),
+        |offset| text.byte_to_line(document.offset_at_utf16(offset)),
+    );
+    let start = text.line_range(line).start;
+    let end = if line + 1 < text.len_lines() {
+        text.line_range(line + 1).start
+    } else {
+        text.len_bytes()
+    };
+    Ok(json!({"line": line, "start": text.byte_to_utf16(start), "end": text.byte_to_utf16(end)}))
 }
 
 fn doc_text(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
@@ -902,6 +926,8 @@ fn edit_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
 struct Capture {
     #[serde(default)]
     disk: bool,
+    #[serde(default)]
+    restoring: bool,
     paths: Vec<PathBuf>,
 }
 
@@ -974,7 +1000,11 @@ fn identify(engine: &Engine, path: &Path) -> Result<(u64, Value), CommandError> 
 }
 
 fn edit_snapshot(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let Capture { paths, disk } = parse(args)?;
+    let Capture {
+        paths,
+        disk,
+        restoring,
+    } = parse(args)?;
     if disk {
         if !(1..=16).contains(&paths.len()) || paths.iter().any(|p| !p.is_absolute()) {
             return Err(stale());
@@ -988,6 +1018,16 @@ fn edit_snapshot(engine: &mut Engine, args: Value) -> Result<Value, CommandError
                             .is_some_and(|c| Some(c) == path.canonicalize().ok())
                 })
             {
+                // Undo can recreate a path removed by Agent. The helper
+                // validates the exact absent image against the checkpoint.
+                if restoring
+                    && doc.info(0)["dirty"] == false
+                    && path
+                        .symlink_metadata()
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                {
+                    continue;
+                }
                 identify(engine, path)?;
             }
         }
@@ -1541,6 +1581,11 @@ pub const BUILT_IN: &[CommandSpec] = &[
         name: "doc.info",
         title: "Document Information",
         run: doc_info,
+    },
+    CommandSpec {
+        name: "doc.line_range",
+        title: "Document Line Range",
+        run: doc_line_range,
     },
     CommandSpec {
         name: "doc.loading",

@@ -98,10 +98,17 @@ pub fn save() {
     let drafts_folder = session::drafts_folder(&file);
     let windows = window::all();
     let mut kept = Session::default();
-    let mut named: HashMap<Doc, String> = HashMap::new();
+    let mut named = HashMap::new();
+    let mut failed = false;
     // A window opened for `drift --wait` is not one to come back to.
     for window in windows.iter().filter(|window| !window.is_transient()) {
-        let mut draft_of = |doc: Doc| draft(&engine, &drafts_folder, doc, &mut named);
+        let mut draft_of = |doc: Doc| match draft(&engine, &drafts_folder, doc, &mut named) {
+            Ok(name) => name,
+            Err(()) => {
+                failed = true;
+                None
+            }
+        };
         let state = window.session_state(&mut draft_of);
         if !state.tabs.is_empty() || state.folder.is_some() {
             kept.windows.push(state);
@@ -115,24 +122,26 @@ pub fn save() {
         .run("highlight.list", json!({}))
         .map(|listed| pins::read(&listed))
         .unwrap_or_default();
-    // Drafts of documents gone, or saved to a file since, go.
-    KEEPER.with(|keeper| {
-        keeper
-            .borrow_mut()
-            .drafts
-            .retain(|doc, _| named.contains_key(doc));
-    });
-    let names = kept.drafts();
-    if let Ok(entries) = std::fs::read_dir(&drafts_folder) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if session::is_draft_name(&name) && !names.contains(&name) {
-                let _ = std::fs::remove_file(entry.path());
-            }
-        }
+    // The close handler may bypass a prompt only for committed drafts.
+    let old = KEEPER.with(|k| std::mem::take(&mut k.borrow_mut().drafts));
+    if failed {
+        crate::log::problem(
+            "Could not save drafts",
+            "Save untitled documents before quitting.",
+        );
+        return;
     }
     if let Err(problem) = write_atomically(&file, &kept.write()) {
         crate::log::problem("the session could not be kept", &problem.to_string());
+        return;
+    }
+    let names = kept.drafts();
+    KEEPER.with(|k| k.borrow_mut().drafts = named);
+    // Never sweep orphaned recovery files after an earlier failed save.
+    for (name, _) in old.into_values() {
+        if session::is_draft_name(&name) && !names.contains(&name) {
+            let _ = std::fs::remove_file(drafts_folder.join(name));
+        }
     }
 }
 
@@ -142,48 +151,39 @@ fn draft(
     engine: &Shared,
     folder: &Path,
     doc: Doc,
-    named: &mut HashMap<Doc, String>,
-) -> Option<String> {
-    let info = engine.run("doc.info", json!({ "doc": doc })).ok()?;
+    named: &mut HashMap<Doc, (String, Option<u64>)>,
+) -> Result<Option<String>, ()> {
+    let info = engine
+        .run("doc.info", json!({ "doc": doc }))
+        .map_err(|_| ())?;
     let revision = info.get("revision").and_then(Value::as_u64);
     let had = KEEPER.with(|keeper| keeper.borrow().drafts.get(&doc).cloned());
     if let Some((name, written)) = &had
         && *written == revision
+        && folder.join(name).is_file()
     {
-        named.insert(doc, name.clone());
-        return Some(name.clone());
+        named.insert(doc, (name.clone(), revision));
+        return Ok(Some(name.clone()));
     }
     let length = info.get("length").and_then(Value::as_u64).unwrap_or(0);
     let text = engine
         .run("doc.text", json!({ "doc": doc, "start": 0, "end": length }))
-        .ok()?
+        .map_err(|_| ())?
         .as_str()
-        .map(str::to_owned)?;
+        .map(str::to_owned)
+        .ok_or(())?;
     if text.is_empty() && had.is_none() {
-        return None;
+        return Ok(None);
     }
-    let name = had.map_or_else(
-        || {
-            let seed = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_nanos())
-                ^ (u128::from(std::process::id()) << 64)
-                ^ u128::from(doc);
-            session::new_draft_name(seed)
-        },
-        |(name, _)| name,
-    );
-    if write_atomically(&folder.join(&name), &text).is_err() {
-        return None;
-    }
-    KEEPER.with(|keeper| {
-        keeper
-            .borrow_mut()
-            .drafts
-            .insert(doc, (name.clone(), revision));
-    });
-    named.insert(doc, name.clone());
-    Some(name)
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos())
+        ^ (u128::from(std::process::id()) << 64)
+        ^ u128::from(doc);
+    let name = session::new_draft_name(seed);
+    write_atomically(&folder.join(&name), &text).map_err(|_| ())?;
+    named.insert(doc, (name.clone(), revision));
+    Ok(Some(name))
 }
 
 fn write_atomically(file: &Path, text: &str) -> std::io::Result<()> {

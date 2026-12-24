@@ -569,7 +569,7 @@ fn failures(failed: &[(String, String)]) -> Vec<Value> {
 
 /// Undoes a replace across files: puts back each file it wrote as it
 /// was, unless it has changed since or is open with unsaved changes.
-/// A replace is undone once; after that it is forgotten.
+/// Keep only transiently skipped paths for another guarded attempt.
 fn search_undo(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let UndoArgs { undo } = parse(args)?;
     let at = engine
@@ -584,9 +584,14 @@ fn search_undo(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         })?;
     let workspace = engine.replaces[at].1;
     let (leave, unchanged) = engine.dirty_and_clean_under(workspace)?;
-    let (_, _, written) = engine.replaces.remove(at);
+    let (_, _, mut written) = engine.replaces.remove(at);
     let done = engine.workspace(workspace)?.restore(&written, &leave);
     let reloaded = engine.reload_written(&done.files, &written, &unchanged);
+    let retry: std::collections::HashSet<_> = done.skipped.iter().collect();
+    written.retain(|entry| retry.contains(&entry.path));
+    if !written.is_empty() {
+        engine.replaces.insert(at, (undo, workspace, written));
+    }
     Ok(json!({
         "files": done.files,
         "skipped": done.skipped,

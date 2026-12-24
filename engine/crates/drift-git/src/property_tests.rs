@@ -820,6 +820,7 @@ fn file_diff_of(file: &DiffFile) -> FileDiff {
         header,
         hunks: file.hunks.clone(),
         binary,
+        binary_review: 0,
         untracked: false,
     }
 }

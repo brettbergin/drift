@@ -102,6 +102,7 @@ pub fn decision_title(action: &str, v: &serde_json::Value) -> &'static str {
     match action {
         "apply" => "Apply to Disk",
         "restore" => "Restore",
+        "retire" => "Keep Recovery Copy",
         "run" => match v["target"].as_str() {
             Some("build") => "Run make build",
             Some("test") => "Run make test",

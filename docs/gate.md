@@ -2554,9 +2554,14 @@ Where it runs:
   runs the action on the three folders. The owner closed #213 without
   requiring reviews or changing the protection of main. Check the
   actual results before merging. A missing run gives no assurance.
-  It runs on `pull_request_target`, so a pull request is judged by the
-  workflow main has and not by one it carries, and the action is
-  pinned by commit, not `./`. `gate-suites`
+  The read-only `pull_request` job reports directly on the proposed
+  head. Its workflow can change in the PR. A second `workflow_run`
+  job from main checks the same head independently when the PR's
+  gate suites finish. Both invoke the action pinned by commit and
+  consume no build artifacts from the PR. To verify which checks
+  are required, inspect Settings > Rules or run
+  `gh api repos/brettbergin/drift/rules/branches/main`.
+  `gate-suites`
   (`.github/workflows/gate-suites.yml`) runs `make gate-refuse`, `make
   gate-e2e` and `make action-check` on the pull request's own build;
   it reports and is not required.

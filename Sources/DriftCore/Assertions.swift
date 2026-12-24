@@ -787,8 +787,12 @@ public enum Assertions {
                 if files == 0 { return "Counting the ways: listing the folder's files..." }
                 return "Counting the ways: \(read) of \(files) files read..."
             }
+            if read < files && !problems.isEmpty { return "Incomplete scan. Read \(read) of \(files) files. Check the skipped files below." }
             if families.isEmpty {
                 let result = read == 0 ? "No source files were scanned." : "No calls matched a built-in pattern or project mark in " + count(read, "file", "files") + "."
+                if testsLeftOut > 0 {
+                    return "Scan complete. " + result + " Excluded \(count(testsLeftOut, "test file", "test files")). Set tests = true to include them."
+                }
                 return "Scan complete. " + result + " Check the folder and language support, or add a project mark in Rules."
             }
             let several = families.count { $0.ways.count > 1 }

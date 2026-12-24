@@ -105,6 +105,8 @@ pub enum Change {
 pub struct Image {
     pub text: String,
     mode: u32,
+    #[serde(default)]
+    attributes: BTreeMap<String, Vec<u8>>,
 }
 #[derive(Serialize, Deserialize)]
 pub struct Pair {
@@ -119,6 +121,17 @@ pub struct Batch {
     #[serde(skip)]
     pub moves: BTreeMap<String, String>,
     dirs: BTreeSet<String>,
+}
+
+fn match_endings(original: &str, new: String) -> String {
+    let rest = original.replace("\r\n", "");
+    if original.contains("\r\n") && !rest.contains(['\n', '\r']) {
+        new.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else if !original.contains('\r') && original.contains('\n') {
+        new.replace("\r\n", "\n")
+    } else {
+        new
+    }
 }
 
 fn disk(root: &Path, name: &str) -> Result<Option<Image>> {
@@ -148,6 +161,10 @@ fn disk(root: &Path, name: &str) -> Result<Option<Image>> {
                 return Ok(Some(Image {
                     text,
                     mode: m.mode() & 0o777,
+                    #[cfg(target_os = "macos")]
+                    attributes: attributes::read(&file)?,
+                    #[cfg(not(target_os = "macos"))]
+                    attributes: BTreeMap::new(),
                 }));
             }
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -234,9 +251,15 @@ impl Batch {
         };
         for op in changes {
             match op {
-                Change::Create { path, text } => {
-                    add(path, None, Some(Image { text, mode: 0o600 }))?
-                }
+                Change::Create { path, text } => add(
+                    path,
+                    None,
+                    Some(Image {
+                        text,
+                        mode: 0o600,
+                        attributes: BTreeMap::new(),
+                    }),
+                )?,
                 Change::Edit { path, old, new } => {
                     let original = prior(&path)?;
                     if old.is_empty()
@@ -245,9 +268,11 @@ impl Batch {
                     {
                         return Err(BAD);
                     }
+                    let new = match_endings(&original.text, new);
                     let next = Image {
                         text: original.text.replacen(&old, &new, 1),
                         mode: original.mode,
+                        attributes: original.attributes.clone(),
                     };
                     add(path, Some(original), Some(next))?;
                 }
@@ -328,8 +353,10 @@ fn install(root: &Path, name: &str, old: &Option<Image>, next: &Option<Image>) -
         .open(&tmp)
         .map_err(|_| IO)?;
     let result = (|| {
-        f.write_all(im.text.as_bytes())
-            .and_then(|()| f.set_permissions(fs::Permissions::from_mode(im.mode)))
+        f.write_all(im.text.as_bytes()).map_err(|_| IO)?;
+        #[cfg(target_os = "macos")]
+        attributes::install(&f, &im.attributes)?;
+        f.set_permissions(fs::Permissions::from_mode(im.mode))
             .and_then(|()| f.sync_all())
             .map_err(|_| IO)?;
         if &disk(root, name)? != old {
@@ -384,6 +411,25 @@ impl Journal {
         lock.try_lock()
             .map_err(|_| "Another task is changing this project. Try again.")?;
         Ok(Self { path, _lock: lock })
+    }
+
+    pub fn interrupted(&self) -> Result<bool> {
+        self.path
+            .with_extension("pending")
+            .try_exists()
+            .map_err(|_| IO)
+    }
+
+    pub fn retire(&self) -> Result<PathBuf> {
+        let pending = self.path.with_extension("pending");
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| IO)?
+            .as_nanos();
+        let saved = self.path.with_extension(format!("recovered-{stamp}"));
+        fs::hard_link(&pending, &saved).map_err(|_| IO)?;
+        fs::remove_file(pending).map_err(|_| IO)?;
+        Ok(saved)
     }
 
     pub fn reverse(&self, repo: &Repo, revision: &str) -> Result<Batch> {
@@ -480,5 +526,162 @@ impl Journal {
             fs::remove_file(&pending).map_err(|_| IO)?;
         }
         Ok(())
+    }
+}
+
+// Keep Finder metadata in the private checkpoint, never in a model request.
+// Fail closed when the source has unreadable or oversized attributes.
+#[cfg(target_os = "macos")]
+mod attributes {
+    use super::{BTreeMap, File, Path, Result};
+    use std::{
+        ffi::{CStr, CString, c_char},
+        os::fd::AsRawFd,
+    };
+
+    const ERROR: &str = "Could not preserve file attributes. The original file was kept.";
+    const LIMIT: usize = 1024 * 1024;
+    unsafe extern "C" {
+        fn flistxattr(fd: i32, names: *mut u8, len: usize, options: i32) -> isize;
+        fn fgetxattr(
+            fd: i32,
+            name: *const c_char,
+            value: *mut u8,
+            len: usize,
+            position: u32,
+            options: i32,
+        ) -> isize;
+        fn fsetxattr(
+            fd: i32,
+            name: *const c_char,
+            value: *const u8,
+            len: usize,
+            position: u32,
+            options: i32,
+        ) -> i32;
+    }
+    pub(super) fn read(path: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
+        let file = File::open(path).map_err(|_| ERROR)?;
+        let fd = file.as_raw_fd();
+        let mut names = vec![0u8; 65536];
+        // SAFETY: live descriptor and a writable buffer of the advertised size.
+        let n = usize::try_from(unsafe { flistxattr(fd, names.as_mut_ptr(), names.len(), 0) })
+            .map_err(|_| ERROR)?;
+        let mut attributes = BTreeMap::new();
+        let mut remaining = LIMIT;
+        for bytes in names[..n].split_inclusive(|b| *b == 0) {
+            let name = CStr::from_bytes_with_nul(bytes).map_err(|_| ERROR)?;
+            let key = name.to_str().map_err(|_| ERROR)?;
+            // macOS manages provenance independently on every new inode.
+            if key == "com.apple.provenance" {
+                continue;
+            }
+            // SAFETY: the name is NUL terminated. A null buffer queries size.
+            let size = usize::try_from(unsafe {
+                fgetxattr(fd, name.as_ptr(), std::ptr::null_mut(), 0, 0, 0)
+            })
+            .map_err(|_| ERROR)?;
+            remaining = remaining.checked_sub(size).ok_or(ERROR)?;
+            let mut value = vec![0; size];
+            // SAFETY: value has exactly size writable bytes.
+            if usize::try_from(unsafe {
+                fgetxattr(fd, name.as_ptr(), value.as_mut_ptr(), size, 0, 0)
+            })
+            .ok()
+                != Some(size)
+            {
+                return Err(ERROR);
+            }
+            attributes.insert(key.to_owned(), value);
+        }
+        Ok(attributes)
+    }
+
+    pub(super) fn install(file: &File, attributes: &BTreeMap<String, Vec<u8>>) -> Result<()> {
+        for (key, value) in attributes {
+            let name = CString::new(key.as_bytes()).map_err(|_| ERROR)?;
+            // SAFETY: the open sibling, C string and byte slice outlive the call.
+            if unsafe {
+                fsetxattr(
+                    file.as_raw_fd(),
+                    name.as_ptr(),
+                    value.as_ptr(),
+                    value.len(),
+                    0,
+                    0,
+                )
+            } != 0
+            {
+                return Err(ERROR);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    #[test]
+    fn replacements_follow_consistent_endings_without_adding_a_final_newline() {
+        for (before, new, expected) in [
+            ("a\r\nb", "c\nd", "c\r\nd"),
+            ("a\r\nb", "c\r\nd", "c\r\nd"),
+            ("a\nb", "c\r\nd", "c\nd"),
+            ("a\nb\r\nc", "c\nd", "c\nd"),
+        ] {
+            assert_eq!(match_endings(before, new.into()), expected);
+        }
+    }
+
+    #[test]
+    fn review_separates_distant_edits_and_preserves_the_original_payload() {
+        let image = |text| {
+            Some(Image {
+                text,
+                mode: 0o600,
+                attributes: BTreeMap::new(),
+            })
+        };
+        let repeated = "context\n".repeat(90);
+        let after = format!("first\n{repeated}last");
+        let batch = Batch {
+            revision: "base".into(),
+            moves: BTreeMap::new(),
+            dirs: BTreeSet::new(),
+            files: BTreeMap::from([(
+                "test.txt".into(),
+                Pair {
+                    before: image(format!("old\n{repeated}end\n")),
+                    after: image(after.clone()),
+                },
+            )]),
+        };
+        let text = super::super::render(&batch);
+        assert_eq!(text.lines().filter(|s| s.starts_with("@@")).count(), 2);
+        assert!(!text.contains("context"));
+        assert_eq!(batch.files["test.txt"].after.as_ref().unwrap().text, after);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn metadata_survives_install_and_restore_and_failed_copy_leaves_original() {
+        let temp = drift_gate::seal::Private::new().unwrap();
+        let path = temp.file("note.txt", b"original").unwrap();
+        let root = path.parent().unwrap();
+        let attrs = BTreeMap::from([("com.example.driftTest".into(), vec![0, 255, 9])]);
+        attributes::install(&fs::File::open(&path).unwrap(), &attrs).unwrap();
+        let old = disk(root, "note.txt").unwrap();
+        let mut changed = old.clone().unwrap();
+        changed.text = "changed".into();
+        let next = Some(changed.clone());
+        install(root, "note.txt", &old, &next).unwrap();
+        assert_eq!(attributes::read(&path).unwrap(), attrs);
+        install(root, "note.txt", &next, &old).unwrap();
+        changed.attributes.insert("invalid\0key".into(), vec![1]);
+        assert!(install(root, "note.txt", &old, &Some(changed)).is_err());
+        assert_eq!(attributes::read(&path).unwrap(), attrs);
+        assert_eq!(fs::read_to_string(path).unwrap(), "original");
     }
 }

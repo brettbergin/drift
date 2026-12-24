@@ -1775,3 +1775,24 @@ fn workspace_integrity_stale_review_cannot_discard_or_stage() {
     }
     assert_eq!(fixture.read("f.txt"), "unreviewed\n");
 }
+
+#[test]
+fn whole_discard_rechecks_every_path_even_without_a_diff_view() {
+    let fixture = Fixture::new();
+    changed_in_two_places(&fixture);
+    fixture.write("new.txt", "\0alpha");
+    let (mut engine, workspace) = fixture.engine();
+    let args = json!({"workspace":workspace,"paths":["f.txt","new.txt"]});
+    question(&mut engine, "git.discard", args.clone());
+    let diff = json!({"workspace":workspace,"path":"new.txt"});
+    let before = ask(&mut engine, "git.diff", diff.clone());
+    fixture.write("new.txt", "\0bravo");
+    let after = ask(&mut engine, "git.diff", diff);
+    assert_ne!(before["review"], after["review"]);
+    assert!(
+        asked(&mut engine, "git.discard", confirmed(args))
+            .0
+            .is_err()
+    );
+    assert_eq!(fixture.short(), vec![" M f.txt", "?? new.txt"]);
+}

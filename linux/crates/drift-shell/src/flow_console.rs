@@ -682,6 +682,13 @@ pub fn example_call(example: &str, general: bool) -> Option<String> {
     if example.len() > 2048 || example.contains(['\n', '\r']) {
         return None;
     }
+    if let Some((_, args)) = example.split_once('(')
+        && !args
+            .strip_suffix(')')
+            .is_some_and(|body| !body.contains(['(', ')', ';']))
+    {
+        return None;
+    }
     let name = example
         .split_once('(')
         .map_or(example, |pair| pair.0)
@@ -719,6 +726,9 @@ mod tests {
             example_call("read_input()", true).as_deref(),
             Some("read_input")
         );
+        for example in ["db.connect().run_query(q)", "a(b())", "a(x); b(y)", "a("] {
+            assert_eq!(example_call(example, false), None);
+        }
         assert_eq!(example_call("return a.b(value)", false), None);
     }
 

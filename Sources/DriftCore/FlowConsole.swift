@@ -22,9 +22,12 @@ public enum FlowConsole {
 
         public init?(_ source: String) {
             let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty, text.utf8.count <= 2048, !text.contains("\n"),
+            guard !text.isEmpty, text.utf8.count <= 2048, !text.contains(where: \.isNewline),
                   let prefix = text.range(of: #"^[a-zA-Z_][a-zA-Z_0-9]*(?:\.[a-zA-Z_][a-zA-Z_0-9]*)*(?=\s*(?:\(|$))"#, options:.regularExpression)
             else { return nil }
+            let tail = text[prefix.upperBound...].trimmingCharacters(in: .whitespaces)
+            guard tail.isEmpty || (tail.first == "(" && tail.last == ")"
+                && !tail.dropFirst().dropLast().contains(where: { "();".contains($0) })) else { return nil }
             self.text = text
             symbol = String(text[prefix])
         }

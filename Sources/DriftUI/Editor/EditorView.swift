@@ -739,6 +739,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// case, the view scrolls to the caret; a fold made with the mouse
     /// leaves the view where the mouse is.
     private func adopt(_ change: DocumentChange, revealing: Bool = true) {
+        defer { notifyAccessibility(change) }
         commandHover = nil
         caret = change.caret
         selection = change.selection
@@ -770,6 +771,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         let caretTop = wrapsLines ? rowTop(line: caret.line, row: caretRow) ?? -.infinity : top(of: caret.line)
         let caretWasOnScreen = caretTop + lineHeight > 0 && caretTop < bounds.height
         guard let state = try? document.refresh() else { return }
+        defer { notifyAccessibility(state) }
         let lineBefore = caret.line
         caret = state.caret
         selection = state.selection
@@ -2327,6 +2329,91 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         markedOnLine = nil
         try? document.endUndoGroup()
         needsDisplay = true
+    }
+
+    // MARK: Accessible text
+
+    private var announcedRevision: UInt64?
+    private var announcedSelection: DriftCore.TextRange?
+
+    private func notifyAccessibility(_ state: DocumentChange) {
+        guard window != nil else { return }
+        if announcedRevision != state.revision {
+            announcedRevision = state.revision
+            NSAccessibility.post(element: self, notification: .valueChanged)
+        }
+        if announcedSelection != state.selection {
+            announcedSelection = state.selection
+            NSAccessibility.post(element: self, notification: .selectedTextChanged)
+        }
+    }
+
+    public override func isAccessibilityElement() -> Bool { true }
+    public override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
+    public override func accessibilityLabel() -> String? { (try? document.info().name) ?? "Editor" }
+    public override func accessibilityNumberOfCharacters() -> Int { Int((try? document.info().length) ?? 0) }
+    public override func accessibilitySelectedTextRange() -> NSRange { selectedRange() }
+    public override func accessibilityInsertionPointLineNumber() -> Int { Int(caret.line) }
+
+    public override func accessibilityValue() -> Any? {
+        accessibilityString(for: NSRange(location: 0, length: accessibilityNumberOfCharacters()))
+    }
+
+    public override func accessibilitySelectedText() -> String? {
+        accessibilityString(for: selectedRange())
+    }
+
+    // Clients can request successive ranges in large documents. Never flatten
+    // an entire large buffer in response to a single accessibility query.
+    public override func accessibilityString(for range: NSRange) -> String? {
+        guard range.location >= 0, range.location != NSNotFound,
+              (0...1_048_576).contains(range.length), range.location <= Int.max - range.length else { return nil }
+        return try? document.text(in: Self.range(range))
+    }
+
+    public override func accessibilityAttributedString(for range: NSRange) -> NSAttributedString? {
+        accessibilityString(for: range).map { NSAttributedString(string: $0) }
+    }
+
+    public override func setAccessibilitySelectedTextRange(_ range: NSRange) {
+        let count = accessibilityNumberOfCharacters()
+        guard (0...count).contains(range.location), (0...(count - range.location)).contains(range.length) else { return }
+        perform { try document.setSelection(Self.range(range)) }
+    }
+
+    public override func setAccessibilitySelectedText(_ text: String?) {
+        guard let text, !takesNoEdits else { return }
+        insertText(text, replacementRange: selectedRange())
+    }
+
+    public override func accessibilityLine(for index: Int) -> Int {
+        (try? document.lineBounds(index: index).line) ?? NSNotFound
+    }
+
+    public override func accessibilityRange(forLine line: Int) -> NSRange {
+        guard line >= 0, let span = try? document.lineBounds(line: line), span.line == line else {
+            return NSRange(location: NSNotFound, length: 0)
+        }
+        return NSRange(location: span.start, length: span.end - span.start)
+    }
+
+    public override func accessibilityVisibleCharacterRange() -> NSRange {
+        let top = position(at: .zero)
+        let bottom = position(at: NSPoint(x: bounds.maxX, y: max(0, bounds.maxY - 1)))
+        let start = accessibilityRange(forLine: Int(top.line))
+        let end = accessibilityRange(forLine: Int(bottom.line))
+        guard start.location != NSNotFound, end.location != NSNotFound else { return selectedRange() }
+        return NSRange(location: start.location, length: max(0, NSMaxRange(end) - start.location))
+    }
+
+    public override func accessibilityFrame(for range: NSRange) -> NSRect {
+        guard let window, let span = try? document.lineBounds(index: range.location),
+              range.location >= span.start, range.location <= span.end else { return .zero }
+        let line = UInt64(span.line)
+        let start = rect(at: TextPosition(line: line, column: UInt64(range.location - span.start)))
+        let length = max(0, min(range.length, span.end - range.location))
+        let end = rect(at: TextPosition(line: line, column: UInt64(range.location + length - span.start)))
+        return window.convertToScreen(convert(start.union(end), to: nil))
     }
 
     public func selectedRange() -> NSRange {

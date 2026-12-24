@@ -45,7 +45,11 @@ public final class TabBarView: NSView {
     /// The tabs, in order.
     public var items: [Item] = [] {
         didSet {
-            if items != oldValue { needsDisplay = true }
+            if items != oldValue {
+                revealCurrent = true
+                needsDisplay = true
+                if !accessibleTabs.isEmpty { NSAccessibility.post(element: self, notification: .layoutChanged) }
+            }
         }
     }
 
@@ -84,7 +88,7 @@ public final class TabBarView: NSView {
     /// How far a press moves before it is a drag rather than a click.
     private static let dragDistance: CGFloat = 4
 
-    /// The tab the pointer is over, whose close mark shows.
+    /// The tab the pointer is over, whose close mark is emphasized.
     private var hovered: Int? {
         didSet {
             if hovered != oldValue { needsDisplay = true }
@@ -119,14 +123,63 @@ public final class TabBarView: NSView {
         return item.isPreview ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font
     }
 
+    private var accessibleTabs: [AccessibleItem] = []
+
+    public override func isAccessibilityElement() -> Bool { true }
+    public override func accessibilityRole() -> NSAccessibility.Role? { .tabGroup }
+    public override func accessibilityLabel() -> String? { "Documents" }
+    public override func accessibilityTabs() -> [Any]? { accessibilityChildren() }
+
+    public override func accessibilityChildren() -> [Any]? {
+        let frames = tabFrames()
+        accessibleTabs = items.indices.map { index in
+            let item = items[index]
+            let node = accessibleTabs.indices.contains(index) ? accessibleTabs[index] : AccessibleItem()
+            node.configure(in: self, frame: frames[index], label: item.title + (item.isDirty ? ", unsaved" : ""),
+                           role: .radioButton, selected: item.isCurrent)
+            node.setAccessibilityValue(item.isCurrent)
+            node.press = { [weak self] in
+                guard let self, self.items.indices.contains(index) else { return false }
+                self.onSelect?(index)
+                return true
+            }
+            node.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Close tab") { [weak self] in
+                guard let self, self.items.indices.contains(index) else { return false }
+                self.onClose?(index)
+                return true
+            }])
+            return node
+        }
+        return accessibleTabs
+    }
+
+    private var scrollOffset: CGFloat = 0
+    private var revealCurrent = true
+    private var previousRoom: CGFloat = 0
+
+    override public func scrollWheel(with event: NSEvent) {
+        let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
+        scrollOffset -= delta * (event.hasPreciseScrollingDeltas ? 1 : 24)
+        needsDisplay = true
+    }
+
     /// Where each tab is, in this view.
     func tabFrames() -> [CGRect] {
         guard !items.isEmpty else { return [] }
         let inset = theme.scaled(Self.inset)
         let room = max(0, bounds.width - 2 * inset)
-        let width = min(theme.scaled(Self.widestTab), room / CGFloat(items.count))
+        let width = min(theme.scaled(Self.widestTab), max(theme.scaled(116), room / CGFloat(items.count)))
+        if revealCurrent || previousRoom != room {
+            if let index = items.firstIndex(where: { $0.isCurrent }) {
+                let left = CGFloat(index) * width
+                scrollOffset = min(left, max(scrollOffset, left + width - room))
+            }
+            revealCurrent = false
+            previousRoom = room
+        }
+        scrollOffset = max(0, min(scrollOffset, CGFloat(items.count) * width - room))
         return items.indices.map { index in
-            CGRect(x: inset + CGFloat(index) * width, y: 0, width: width, height: bounds.height)
+            CGRect(x: inset + CGFloat(index) * width - scrollOffset, y: 0, width: width, height: bounds.height)
         }
     }
 
@@ -159,8 +212,8 @@ public final class TabBarView: NSView {
 
     override public func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        click(at: point)
-        // A press on a tab, not on its close mark, may become a drag.
+        // Capture the hit before selection scrolls the bar or Close removes a tab.
+        defer { click(at: point) }
         if let index = tab(at: point), !closeFrame(index).contains(point), items.indices.contains(index) {
             drag = Drag(index: index, start: point)
         } else {
@@ -192,6 +245,10 @@ public final class TabBarView: NSView {
         if !drag.dragging {
             guard hypot(point.x - drag.start.x, point.y - drag.start.y) >= Self.dragDistance else { return }
             drag.dragging = true
+        }
+        if bounds.contains(point) {
+            if point.x < 20 { scrollOffset -= 14 }
+            if point.x > bounds.maxX - 20 { scrollOffset += 14 }
         }
         drag.gap = gap(at: point)
         self.drag = drag
@@ -250,12 +307,13 @@ public final class TabBarView: NSView {
 
     // MARK: Drawing
 
-    override public func draw(_: NSRect) {
+    override public func draw(_ dirtyRect: NSRect) {
         let frames = tabFrames()
         // Everything across a tab is as much bigger as the bar.
         let scale = theme.scale
         for (index, item) in items.enumerated() {
             let frame = frames[index]
+            guard frame.intersects(dirtyRect) else { continue }
             if item.isCurrent {
                 // The shown tab sits on the editor's own current-line tint.
                 let pill = NSBezierPath(
@@ -266,7 +324,7 @@ public final class TabBarView: NSView {
             }
             let color = item.isCurrent ? theme.text : theme.statusText
             let closes = closeFrame(index)
-            let showsClose = closes != .zero && (hovered == index || item.isCurrent)
+            let showsClose = closes != .zero
 
             // A dot before the name while there is something unsaved.
             var textStart = frame.minX + 12 * scale
@@ -299,7 +357,7 @@ public final class TabBarView: NSView {
                 cross.line(to: CGPoint(x: mark.minX, y: mark.maxY))
                 cross.lineWidth = 1.2 * scale
                 cross.lineCapStyle = .round
-                color.withAlphaComponent(0.75).setStroke()
+                color.withAlphaComponent(hovered == index || item.isCurrent ? 0.85 : 0.60).setStroke()
                 cross.stroke()
             }
         }

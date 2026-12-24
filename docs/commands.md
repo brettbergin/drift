@@ -445,6 +445,21 @@ Document Information: Everything about a document that is shown around its text.
 | `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
 | `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
 
+### `doc.line_range`
+
+Document Line Range: Locate a line without copying its text.
+
+- Access: `read`
+- Changes: nothing
+- Gives: The zero-based `line` and its UTF-16 `start` and exclusive `end` including the line break, clamped to the document.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document number. |
+| `view` | number |  | The view number. |
+| `index` | number |  | UTF-16 offset to locate. Takes precedence over line. |
+| `line` | number |  | Zero-based line number. Defaults to the first line. |
+
 ### `doc.loading`
 
 Loading Progress: How the reading of a document's file is getting on, for a large file that `doc.open` opened with only its first lines. The asking that finds the file read puts the whole text in place of the first lines, with every view's cursors where they were; nothing else does. A document that was never loading answers that it is not.
@@ -750,6 +765,7 @@ Identify Open Documents: Identifies one to eight clean open documents for a late
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `paths` | array of string | yes | Absolute paths of the files. |
+| `restoring` | boolean |  | Allow missing clean tabs when restoring an Agent checkpoint. |
 | `disk` | boolean |  | For a disk change, check up to sixteen targets for conflicting open documents and return an empty list. |
 
 ### `edit.toggle_comment`
