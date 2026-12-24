@@ -34,7 +34,8 @@
 #   - A job container starts empty, so the build, the crates, the grammars and Node are kept
 #     in cache directories between runs: a cold run compiles everything, a warm one only
 #     what changed. CARGO_INCREMENTAL=0 keeps the cached target directory from growing with
-#     every run.
+#     every run. Omit debug symbols to keep linking and the cache small on the Pi.
+#     Tests keep their debug assertions and overflow checks.
 
 on:
   pull_request: {}
@@ -44,7 +45,11 @@ jobs:
   engine:
     name: Rust engine (fmt, clippy, tests on Linux)
     image: docker.io/library/rust:1.100.0@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254
-    env: {CARGO_TARGET_DIR: /cache/target, CARGO_INCREMENTAL: "0"}
+    env:
+      CARGO_TARGET_DIR: /cache/target
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     cache: [/cache, /usr/local/cargo/registry, /root/.npm]
     timeout: 60m
     steps:
@@ -61,16 +66,21 @@ jobs:
       - name: The gate, built
         run: cargo build --manifest-path engine/Cargo.toml --release -p drift-gate
       - name: The must-refuse suite
-        run: DRIFT_PACKS=packs DRIFT_GRAMMARS=build/grammars Scripts/gate-refuse.sh "$CARGO_TARGET_DIR/release/drift-check"
+        run: DRIFT_PACKS="$PWD/packs" DRIFT_GRAMMARS="$PWD/build/grammars" Scripts/gate-refuse.sh "$CARGO_TARGET_DIR/release/drift-check"
       - name: The gate, end to end
-        run: DRIFT_PACKS=packs DRIFT_GRAMMARS=build/grammars Scripts/gate-e2e.sh "$CARGO_TARGET_DIR/release/drift-check"
+        run: DRIFT_PACKS="$PWD/packs" DRIFT_GRAMMARS="$PWD/build/grammars" Scripts/gate-e2e.sh "$CARGO_TARGET_DIR/release/drift-check"
       - name: drift, held by its own gate
         run: DRIFT_SELF_CHECK_CACHE=/cache/drift-check Scripts/drift-self-check.sh "$CARGO_TARGET_DIR/release/drift-check"
 
   linux-app:
     name: drift for Linux (GTK 4 shell; fmt, clippy, tests, smoke run)
     image: docker.io/library/rust:1.100.0@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254
-    env: {CARGO_TARGET_DIR: /cache/linux-target, CARGO_INCREMENTAL: "0", DEBIAN_FRONTEND: noninteractive}
+    env:
+      CARGO_TARGET_DIR: /cache/linux-target
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      DEBIAN_FRONTEND: noninteractive
     cache: [/cache, /usr/local/cargo/registry]
     timeout: 60m
     steps:
@@ -102,11 +112,10 @@ jobs:
       - {name: Test, run: cargo test --manifest-path linux/Cargo.toml --workspace}
       - name: The gate, installed
         run: |
-          cargo build --manifest-path linux/Cargo.toml
-          cargo build --manifest-path engine/Cargo.toml -p drift-gate
+          # Build the same editor, checker and chat helper as a local install.
+          make linux
           Scripts/linux-gate-check.sh "$CARGO_TARGET_DIR/debug/drift"
       - name: Smoke run
         run: |
-          cargo build --manifest-path linux/Cargo.toml
           # A Pi is slower than the laptop the smoke run's waits were set on.
           DRIFT_SMOKE_PACE=3 Scripts/linux-smoke.sh "$CARGO_TARGET_DIR/debug/drift" build/linux

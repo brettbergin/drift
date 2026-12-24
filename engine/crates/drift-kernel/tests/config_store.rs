@@ -511,3 +511,27 @@ fn off_lets_go_of_the_database() {
     assert_eq!(error.code, "no_config");
     assert!(scratch.db().is_file());
 }
+
+#[test]
+fn simultaneous_first_windows_all_get_the_seeded_preferences() {
+    let scratch = Scratch::new("concurrent-open");
+    let start = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        let windows: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut engine = Engine::new();
+                    start.wait();
+                    let result = run(&mut engine, "config.open", json!({"path": scratch.db()}));
+                    assert_eq!(get(&mut engine, "setting", "control.socket")["value"], true);
+                    result["revision"].as_u64().unwrap()
+                })
+            })
+            .collect();
+        let revision = windows
+            .into_iter()
+            .map(|w| w.join().unwrap())
+            .collect::<Vec<_>>();
+        assert!(revision.iter().all(|&r| r > 0 && r == revision[0]));
+    });
+}
