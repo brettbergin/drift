@@ -33,7 +33,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Deserialize;
@@ -105,8 +105,20 @@ impl Store {
         }
         let db = Connection::open(path).map_err(|why| why.to_string())?;
         let made = || -> rusqlite::Result<()> {
-            db.busy_timeout(std::time::Duration::from_secs(5))?;
-            db.pragma_update(None, "journal_mode", "WAL")?;
+            // Two windows can try to enable WAL on the same new database.
+            // SQLite can return BUSY on lock upgrade without invoking the
+            // busy handler. Retry that pragma within the same wait budget.
+            let wait = Duration::from_secs(5);
+            db.busy_timeout(wait)?;
+            let started = Instant::now();
+            while let Err(error) = db.pragma_update(None, "journal_mode", "WAL") {
+                if error.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy)
+                    || started.elapsed() >= wait
+                {
+                    return Err(error);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
             // What a person set is not to be lost to a crash.
             db.pragma_update(None, "synchronous", "FULL")?;
             db.execute_batch(
@@ -182,20 +194,23 @@ impl Store {
     fn seed(&mut self, kind: &str, entries: &Map<String, Value>) -> Result<bool, CommandError> {
         let text = Value::Object(entries.clone()).to_string();
         let key = format!("seed:{kind}");
-        let before: Option<String> = self
-            .db
-            .query_row(
-                "SELECT value FROM meta WHERE key = ?1",
-                params![key],
-                |row| row.get(0),
+        let current = |db: &Connection| {
+            db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM meta WHERE key = ?1 AND value = ?2)",
+                params![key, text],
+                |row| row.get::<_, bool>(0),
             )
-            .optional()
-            .map_err(|why| sql(&why))?;
-        if before.as_deref() == Some(text.as_str()) {
+        };
+        if current(&self.db).map_err(|why| sql(&why))? {
             return Ok(false);
         }
         let now = now();
         self.write(|transaction, kinds| {
+            // A different window may have installed this seed while we
+            // waited for the write lock. Do not advance the revision twice.
+            if current(transaction)? {
+                return Ok(false);
+            }
             transaction.execute(
                 "DELETE FROM config WHERE kind = ?1 AND origin = 'seed'",
                 params![kind],
@@ -219,9 +234,8 @@ impl Store {
                 params![key, text],
             )?;
             kinds.push(kind.to_owned());
-            Ok(())
-        })?;
-        Ok(true)
+            Ok(true)
+        })
     }
 
     fn revision(&self) -> Result<i64, CommandError> {
