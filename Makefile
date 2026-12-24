@@ -365,8 +365,9 @@ windows-engine:
 	@CARGO_PROFILE_RELEASE_STRIP=debuginfo $(WIN_CARGO) build $(CARGO_FLAGS) \
 		--locked --target $(WIN_TARGET) -p drift-gate --bin drift-check $(WIN_RELEASE)
 
+# Windows shares the host source cache but writes DLLs to its own folder.
 windows-grammars:
-	mkdir -p build
+	mkdir -p build/windows-grammars
 	DRIFT_WINDOWS_CC="$(CURDIR)/windows/tools/zig-cc" $(CARGO) run $(CARGO_FLAGS) \
 		--locked --quiet -p drift-syntax --bin drift-grammars -- packs build/windows-grammars
 
