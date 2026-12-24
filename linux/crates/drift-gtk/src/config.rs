@@ -528,6 +528,7 @@ fn css(theme: &ThemeColors, settings: &Settings) -> String {
          window.drift-window headerbar {{ border-bottom: 1px solid {rule}; }}
          window.drift-window .bottom-bar {{ border-top: 1px solid {rule}; }}
          window.drift-window headerbar .subtitle {{ color: {subtext}; }}
+         box.drift-chat-header button.flat {{ min-height: 26px; padding: 1px 6px; }}
          label.drift-status {{ color: {subtext}; padding: 3px 14px; font-size: 0.85em; }}
          button.drift-palette-field {{ background-color: {raised}; border: 1px solid {rule};
             border-radius: 6px; min-width: 360px; padding: 2px 12px; }}
