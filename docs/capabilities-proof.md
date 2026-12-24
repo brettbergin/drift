@@ -1,7 +1,13 @@
-# Capabilities, held to real code
+# Capability trials on real projects
 
-See the [0.1.80 labeled changes](gate-sample.md) for staged and CI
-results, latency and an anonymous reporting template.
+These reports preserve the results for each build tested. For current
+instructions, see [choosing a standard](capabilities.md).
+
+- [0.1.80 labeled changes](gate-sample.md) covers staged and CI verdicts and latency.
+- [0.1.68](#ten-applications-with-the-0168-rules-2026-12-12) retests ten applications.
+- [0.1.63 through 0.1.65](#only-lookups-block-0163-0165) records individual false blocks and timings.
+- Earlier trials cover [the switch to effects](#after-the-lists-were-deleted)
+  and [the original corpus](#original-trial-on-0161).
 
 ## Ten applications, with the 0.1.68 rules (2026-12-12)
 
@@ -27,8 +33,7 @@ its limits are stated after the table.
 
 What was done to each, from a copy of its tracked files as one
 commit (flask, GitLab, juice-shop, cli and ripgrep at the commits
-this document names, Django at the one docs/assertions-proof.md
-names, the others at their default branch of 2026-12-11 or -12):
+this document names, Django at the [assertion trial revision](assertions-proof.md#what-was-read), the others at their default branch of 2026-12-11 or -12):
 the census; `drift gate seal --init` with a throwaway key; `drift
 gate init --capability CAP=PLACE` for the three widest capabilities
 at their first sure way, and for http and config where present;
@@ -507,8 +512,7 @@ were fixed test-first:
 - **Ruby had no "handed out".** A gem's environment read was
   configuration wherever it was, so rubyzip's `return unless
   ENV[..]`, labkit's and tty's debug switches and OAuth2's held. Ruby
-  now asks it as Python, Go, JavaScript and Rust do (docs/flow.md,
-  "Handed out"), with Ruby's own forms: a method's last line is what
+  now asks it as Python, Go, JavaScript and Rust do, with Ruby's own forms: a method's last line is what
   it hands back, `@x = ENV[..]` puts it in a member, and what a
   trailing `if`, `unless`, `while` or `until` tests is only tested.
   Test: drift-flow `tests/env_handed.rs`,
@@ -519,8 +523,7 @@ were fixed test-first:
   were false, 4 arguable.
 - **A Ruby class made reached every method certainly.** `X.new` is
   now its `initialize`, certain, and the class's other methods by a
-  guess, as a constructor in Go and Rust already was (docs/flow.md,
-  "A name the folder calls"). 10 sites no longer hold:
+  guess, as a constructor in Go and Rust already was. 10 sites no longer hold:
   `Octokit::Client.new` 2, `CFPropertyList::List.new`, Kroki,
   Coverband's `HashRedisStore`, `GraphQL::Query.new`,
   `Asciidoctor::Block.new` (false), and Akismet, DuoApi and Snowplow
@@ -568,8 +571,7 @@ The 12 still false, each by a rule taken on purpose:
   constant is credited with its calls.
 - Faraday's verbs are built by `class_eval` strings, so
   `Faraday.get` reaches nothing, gems installed or not.
-- A package read only live is not seen by the hook, since the staged
-  files are checked where its install is not. Record it with `sync`.
+- The [staged package limitation](#limits-after-the-first-fixes) persisted.
 
 ## After the second fixes
 
@@ -607,7 +609,7 @@ What changed, each with its test:
   the package hands it out** of the name the folder calls: in what a
   function returns, in a member of what it was handed or calls its
   own, or in a value written out that it returns, at the door and at
-  each call on the way (docs/flow.md, "Handed out"). Otherwise the
+  each call on the way. Otherwise the
   effect is `certain = false`, `inside = true`, never holds, and in
   weighing a call's capability is weighed only where nothing else
   fits. Tests: drift-flow `tests/env_handed.rs`, packages in Python,
@@ -638,10 +640,8 @@ What changed, each with its test:
 
 Still open:
 
-- A package read only live is not seen by the hook, since the staged
-  files are checked where its install is not. Record it with `sync`.
-- Python, JavaScript and Ruby constructors still reach all of their
-  class's methods as certain. Only Go's and Rust's were made a guess.
+- The [staged package limitation](#limits-after-the-first-fixes) persisted.
+- The [constructor limitation](#limits-after-the-first-fixes) persisted.
 - Handed out is by names, roughly: a function that returns an error
   it got from a call that read the environment is taken to hand the
   read out (Go's `_, err := f(); return err`).
@@ -682,7 +682,7 @@ expectations changed, and why):
   methods is a guess.
 - Rust's `OpenOptions::new`, `File::options` and `libc::open` are
   never sure writes. The door key that marks them is `unsure = true`
-  (docs/packs.md).
+  ([pack reference](packs.md#its-runtimes-doors-effectstoml)).
 - A function's header hands it its parameters' names, not the names
   in their types or defaults.
 - The hook prints, on a pass, one line for each use in the change
@@ -851,7 +851,7 @@ juice-shop (95) and sqlmap (500, and 500 with `limit = 3000`), at
 most likely to move them was the one to what a function is handed,
 which Flow reads too. On these three corpora it moved none.
 
-### What is still open
+### Limits after the first fixes
 
 - `md2man.Render`: an effect certainly in a package and incidental
   to the call still decides its capability.
@@ -867,9 +867,9 @@ which Flow reads too. On these three corpora it moved none.
 - Python, JavaScript and Ruby constructors still reach all of their
   class's methods as certain. Only Go's and Rust's were made a guess.
 
----
+## Original trial on 0.1.61
 
-What follows is the first run, before the fixes, as it was written.
+These results precede the fixes described above.
 
 An agent that adds a second way to do a held capability, written the
 way agents write it (`os.environ[...]`, `fetch(...)`,
@@ -881,9 +881,8 @@ and was told what to use instead. The sanctioned way, and debt moved
 within its file, went through in all six. Choosing the three widest
 capabilities of each left 0 new blocking breaks.
 
-It does not yet do all that docs/capabilities.md promises. **Zero
-false blocks was not met**: of the accepted sites that would block if
-new, 23 are false, and four were refused as new commits
+**False blocks remained.** Of the accepted sites that would block if
+new, 23 were false positives. Four were refused as new commits
 (`werkzeug.utils.send_file` as hashing, `semver.satisfies` as
 configuration, `huh.NewInput` as running a program,
 `same_file::Handle::from_path` as writing a file). Every false one
@@ -904,10 +903,9 @@ cannot see (a package not installed, axios's verbs, Faraday without
 its gems, Ruby's `attr_encrypted`) is said by nobody but `drift
 capabilities sync`, which lists the unknown packages.
 
-This is milestone C9 of docs/capabilities.md; December 2026, drift
-0.1.61 (commit 836ae25), release build, four cores, one reader. It
-proves less than it may seem to: six repositories at one commit each,
-read by one person, and a few dozen commits made by a script.
+The December 2026 trial used the 0.1.61 release build (836ae25)
+on four cores. One person reviewed six repositories at one commit
+each and a few dozen scripted changes.
 
 ## What was read
 
@@ -950,7 +948,7 @@ not what it says a call does:
   a source file, and its top way to run a program is
   `benchsuite/benchsuite`, a Python script with no extension;
   juice-shop's HTTP is led by the Angular front end. All are counted
-  as docs/flow.md says they are; an owner who takes the first way
+  by the [census](flow.md#the-census-over-capabilities). An owner who takes the first way
   takes these. (Here they were taken, as the first way, on purpose.)
 - **Go's `exec.Command(..)` then `cmd.Run()`** is one sure site and
   one not sure, so 48 of the CLI's 84 ways to run a program are "not
@@ -1049,9 +1047,8 @@ Causes, in the engine (an auditor's reading; nothing was changed):
    `fs.read`, `clock`; by name: `crypto.digest`) is hashing (70), not
    files read (30); and a name whose only effect is an incidental
    `env` is configuration.
-3. **A Go constructor is all of its type's methods** (docs/flow.md,
-   Dependencies, Go, "What can be wrong the other way"), and what it
-   reaches through them is `certain`.
+3. **Go constructors** reached all methods of their type in this
+   build. Effects reached through them counted as `certain`.
 4. **`OpenOptions::new` is a write** by the Rust table's choice
    (`packs/rust/effects.toml:80`), whatever `.read(true)` says after
    it. ripgrep's own code has no such call; a folder that does would
@@ -1147,7 +1144,7 @@ them "not sure" lines about other files.
 
 `drift check --staged --base HEAD --verbose` with one new file staged,
 three runs, warm, the base kept. While a capability is required every
-file is read (docs/gate.md), so this is the cost of holding one.
+file is read, so this is the cost of holding one.
 
 | Repository | Staged check | Of which: written out, checked | `git commit` through the hooks |
 |---|---|---|---|
@@ -1270,12 +1267,11 @@ In order of harm.
 7. **Speed while a capability is held.** Every staged check reads
    everything: 3 to 4 s on repositories of a few hundred files, 3.4
    to 9.5 s on GitLab, where writing the index out is most of it.
-   The narrow check by changed files (docs/assertions-proof.md) is for
+   The narrow check by changed files ([assertion trial](assertions-proof.md)) is for
    `calls =` alone.
 8. **Smaller**: the census leads with tooling, fixtures, a `mod tests`
    and benches; `drift capabilities --json` counts lines from 0 where
-   `drift check --json` counts from 1 (docs/gate.md says JSON counts
-   from 1); `use:` for a Python package under `src/` says
+   `drift check --json` counts from 1 ([gate JSON](gate.md#json)). `use:` for a Python package under `src/` says
    `src.flask.helpers.get_debug_flag`, not what is imported; "is called
    here" is said of `os.environ[..]`, which is not called; Ruby's
    `OpenSSL::HMAC.digest` is hashing where Python's `hmac` is signing

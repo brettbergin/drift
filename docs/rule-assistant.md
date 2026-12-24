@@ -10,7 +10,7 @@ chat history out of the scan.
 The sidebar shows the latest commit's policy and the state of local
 commit hooks. Enter a project-relative path and choose **Scan locally**
 to see which standards govern it. A path can name a future file. The
-inheritance chain follows the same resolution order as the gate. The
+[inheritance chain](capabilities.md#which-rule-applies-to-a-file) follows the gate. The
 path is for lookup only. A new standard applies to the whole project.
 
 Recent policy changes list up to eight Git commits touching the rules,
@@ -36,8 +36,8 @@ capabilities. The two views can differ when the project has local edits.
    sites, existing violations, proposed exceptions and uncertain calls.
    A shared helper can be called from a new file. A new direct output
    call there would violate this standard. Existing exceptions apply
-   according to the [baseline rules](capabilities.md). Uncertain
-   evidence cannot block a change.
+   according to the [baseline rules](capabilities.md#definition-choosing-the-way).
+   Check [confidence thresholds](gate.md#confidence-and-blocking) separately.
 4. **Review in Rules** runs another scan on the working folder. A
    missing or uncertain candidate, changed rule or different finding
    fingerprints invalidates the handoff. Check the full proposal and
@@ -47,12 +47,12 @@ capabilities. The two views can differ when the project has local edits.
 5. In **Manage Rules**, sign off where required, enable commit checks
    and review the policy diff before committing it. The assistant never
    grants an exception, edits an existing rule or signs on your behalf.
-   Follow your repository's owner and separate-change requirements.
+   Follow the [review requirements](gate.md#review-authority-for-a-capability).
 6. After committing, use Plan or Agent on a tracked file. Review the
    effective rule and example references. Check a proposed change.
    If refused, inspect the approved alternatives and any repair request.
    Send and check the revised selection again before applying. See
-   [Agent review](chat.md#delegating-an-agent-task).
+   [Agent review](chat.md#agent-in-a-workspace).
 
 ## Limits
 

@@ -1,19 +1,9 @@
-# Theme
+# Syntax colors
 
-drift takes its colors from the theme you pick (Settings > Appearance,
-or `appearance.theme_dark` and `appearance.theme_light` in
-[config.md](config.md), which also says how to write a theme of your
-own): the foreground, the background, and the sixteen colors of the
-palette. Source text is painted by role (a keyword, a string, a
-comment), and each role takes one of those colors, so drift follows the
-theme through light and dark with nothing to set.
-
-To give a role another color, pick it in Settings > Syntax Colors. What
-you pick is kept in drift's settings database with the rest of your
-settings, on the Mac and on Linux ([config.md](config.md), The settings
-database). A `theme.toml` put in drift's settings folder
-(`~/.config/drift`) is still taken in, and renamed
-`theme.toml.imported`; it is written like this:
+Choose a [theme](config.md#themes) in **Settings > Appearance**.
+Override individual roles in **Settings > Syntax Colors** or
+[import](config.md#import-toml) a `theme.toml` file. Palette indices
+follow the active theme. Hex colors stay fixed.
 
 ```toml
 [syntax]
@@ -22,24 +12,15 @@ comment = 8             # one of the palette's sixteen, 0 to 15
 string = "foreground"   # or "background"
 ```
 
-- Every window takes a change in at once.
-- A color you name stays that color when the theme changes; a palette
-  number follows the theme.
-- A mistake is reported in the system log (`make logs`) and on
-  standard error, and changes nothing else.
-
-A parameter is told from any other variable by its slant, not its
-color: it is drawn in your font's italic, or in the font leaned over if
-the font has none. Which roles are slanted is yours to say as well:
+Parameters inherit the variable color unless overridden. By default
+they use italics, synthesized when the font has no italic face.
+Use the same file to change which roles are italic.
 
 ```toml
 [italic]
 parameter = false       # upright, like any other variable
 comment = true          # and comments slanted
 ```
-
-A parameter has the color `variable` has, also when you give
-`variable` another, until you give `parameter` one of its own.
 
 ## Every role
 

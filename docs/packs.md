@@ -1,8 +1,9 @@
 # Language packs
 
-A language is a folder under `packs/`, named for the language. Adding a
-language is adding its folder; no Rust and no Swift changes. `make
-grammars` builds its grammar, the tests find it, and the app carries it.
+Add a folder under [packs](../packs/) with a manifest, grammar,
+queries and test samples. Run `make grammars` and [check the snapshots](#highlight-snapshots).
+For [Flow](flow.md) support, add a catalog and runtime effects.
+A pack can provide editing without supporting every check.
 
 ```
 packs/python/
@@ -13,8 +14,8 @@ packs/python/
     tags.scm           what a file defines (optional)
     folds.scm          what folds where indentation does not say (optional)
     locals.scm         where names are declared and used (optional)
-  flow.toml            its sources and sinks, for flow (optional; flow.md)
-  effects.toml         its runtime's doors (optional; below, and flow.md)
+  flow.toml            its sources and sinks, for flow (optional)
+  effects.toml         its runtime's doors (optional)
   tests/
     sample.py          a sample, named as such a file would be
     expect.txt         what a person would say its pieces are
@@ -69,14 +70,14 @@ another pack brings in.
 
 `make grammars` fetches exactly `rev`, checks that is what it got, and
 builds `src/parser.c` and `src/scanner.c`, on the Mac for the oldest
-macOS the app runs on (docs/releasing.md, The oldest macOS). The
+macOS the app runs on ([deployment target](releasing.md#the-oldest-macos)). The
 repository must carry the generated parser; a C++ scanner is not
 built.
 
-## Its tests
+## Test files
 
-`[tests]` says which of the language's files are its tests and not its
-program. Flow leaves them out (`docs/flow.md`).
+Declare file and folder conventions under `[tests]` in `language.toml`.
+For the impact on review and enforcement, see [check exclusions](gate.md#what-a-check-leaves-out).
 
 ```toml
 [tests]
@@ -84,45 +85,31 @@ files = ["test_*.py", "*_test.py", "conftest.py"]   # whole names
 folders = ["tests", "src/test"]                     # folders' names
 ```
 
-A name in `files` is a file's whole name, `*` standing for any run of
-characters; it has no `/` in it. A name in `folders` makes a test of
-every file of the language under a folder of that name, at any depth;
-with a `/` in it, under such a run of folders (`src/test` is
-`app/src/test/...`, not `src/main/test/...`). Names are matched against
-the path from the folder's root, in the case they are written in. Both
-are optional; a pack with no convention for its tests says none. Only a
-file of the pack's own language is its test: Python's `tests` is not a
-Go file's.
-
-What the packs say:
-
-| Pack                              | Files                          | Folders          |
-|-----------------------------------|--------------------------------|------------------|
-| Go                                | `*_test.go`                    | `testdata`       |
-| Python                            | `test_*.py`, `*_test.py`, `conftest.py` | `tests` |
-| JavaScript, TypeScript, TSX       | `*.test.*`, `*.spec.*`         | `__tests__`, `test`, `tests` |
-| Rust                              |                                | `tests`          |
-| C                                 |                                | `test`, `tests`  |
-| Swift                             |                                | `Tests`          |
-| Bash                              |                                | `test`, `tests`  |
-
-Rust's tests written inside a file (`#[cfg(test)] mod tests`) are part
-of that file, and are read with it.
+Both lists are optional and apply only to this language. Match file
+names case-sensitively with `*` for any run of characters. A file
+pattern cannot contain `/`. Folder paths match at any depth relative
+to the project root. For example, `src/test` matches `app/src/test`
+but skips `src/main/test`. Inline tests such as Rust's `#[cfg(test)]`
+remain part of the file. See the [pack manifests](../packs/) for defaults.
 
 ## What Flow reads: flow.toml
 
-`flow.toml` is the pack's catalog for Flow: what a function and a call
-are in the language, and its sources, sinks and marks. docs/flow.md
-("Rules") says how each is read. Its queries are tree-sitter queries
-over the pack's grammar, each a key:
+Start with a [working catalog](../packs/python/flow.toml). The queries
+below capture syntax using the pack's grammar. The [folder rules](flow.md#folder-rules)
+guide explains how to match sources, sinks and marks.
 
 | Key | What it finds |
 |---|---|
 | `functions` | A function, as `@function`, by its `@name`; `@local` too where the name is bound where it is written |
 | `calls` | A call, as `@call`, and what is called, as `@callee`; a macro's call as `@macro` too |
-| `imports` | What a file imports: the `@module`, the name it is known by as `@local`, the `@name` taken from it. A module taken in with no name the file can call it by is `@loaded`, alone (`from m import *`, `import "./m"`, Rust's `mod m;`), and a file taken in by its path `@loaded.path` (Rust's `#[path = "m.rs"]`, `include!`): they bind nothing, and say only what the folder's own code reaches (docs/flow.md, What is left out, and what the gate still holds) |
+| `imports` | What a file imports: the `@module`, the name it is known by as `@local`, the `@name` taken from it. A module taken in with no name the file can call it by is `@loaded`, alone (`from m import *`, `import "./m"`, Rust's `mod m;`), and a file taken in by its path `@loaded.path` (Rust's `#[path = "m.rs"]`, `include!`): they bind nothing, and say only what the folder's own code reaches ([check exclusions](gate.md#what-a-check-leaves-out)) |
 | `spaces` | What functions are written in, each all of it as `@space`: by its `@name` and as `@module` (Rust's `mod name { }`, Ruby's `class` and `module`), as `@type` (Rust's `impl` and trait, a Go method), or as `@own` (Ruby's `class << self` and `def self.name`); and the package a file says it is of, as `@package` (Go). Optional. Calls between files in Go, Rust and Ruby are worked out from it: without it they are found by name alone |
-| `uses` | What may be a mention of a door (effects.toml, below): a name or a chain of names as `@use`; what holds names that are no mention as `@skip`; a type only as `@typed`; what is asked about and not used as `@tested`; a type made a value of as `@made` (with `@use`); a call that takes a name out of what it is handed (`getattr`) as `@looked`. A door named and not called is found through it (docs/flow.md, Mentions), so a pack without it finds calls only |
+| `uses` | What may be a mention of a door (effects.toml, below): a name or a chain of names as `@use`; what holds names that are no mention as `@skip`; a type only as `@typed`; what is asked about and not used as `@tested`; a type made a value of as `@made` (with `@use`); a call that takes a name out of what it is handed (`getattr`) as `@looked`. A door named and not called is found through it ([mentions](flow.md#mentions)), so a pack without it finds calls only |
+
+Use `inherits` to extend another pack's catalog, as
+[TypeScript](../packs/typescript/flow.toml) does for JavaScript.
+`builtins` lists common method names to skip when searching other files
+by name. Local definitions still count. See [call resolution](flow.md#resolving-calls).
 
 Its `[literals]` table names the kinds of node its grammar writes a
 number and a string as, for the constants of algorithms and protocols
@@ -138,27 +125,16 @@ A kind the grammar does not have is said as a problem. A pack without
 the table finds no constants; one that inherits another's catalog
 (TypeScript, of JavaScript) inherits it too.
 
-Its marks are what places are for, to be passed or to be held to one
-place: a pack ships few. The lists of libraries it once shipped as
-families (`cipher`, `http-client`, and the rest) are retired into
-capabilities: what makes a call one of a family is the effect it has
-(effects.toml, and capabilities.toml, below), and `calls = "cipher"`
-is read as the capability `encryption` (docs/flow.md, "Families, read
-as capabilities"). The engine keeps one table of the names those rules
-had, family and language to rule name, so that a break accepted under
-one is known by it still; it names no library, and nothing is added to
-it. `deserialize` (`pickle.loads`, `yaml.load`, `Marshal.load`) stays a
-mark of the Python, JavaScript and Ruby packs: unsafe loading is a
-property of an interface, not an effect.
+Use a mark for a property of an interface, such as `deserialize`
+for unsafe loading. Use effects for work a program does. Preserve
+[legacy family mappings](assertions.md#legacy-families) so existing
+exceptions keep their identities.
 
 ## Its runtime's doors: effects.toml
 
-`effects.toml` is the pack's boundary table: the names of the
-language's own runtime and standard library through which a program
-touches the world outside itself, each with the one effect it has
-(docs/capabilities.md, docs/flow.md "Effects"). It is read with the
-pack's `flow.toml`, and only a pack that has a `flow.toml` is read at
-all.
+List the runtime and standard library entry points that cross a
+boundary. Each [door](flow.md#effects) has one effect. Drift reads
+`effects.toml` only in packs with a `flow.toml`.
 
 ```toml
 # One [[door]] for each group of names of one module with one effect.
@@ -257,15 +233,14 @@ unsure = true              # what it opens for is said after it: never sure
   Neither has an effect. A loader called with a module that holds
   doors, written out, is a mention of them; one handed anything else,
   and every runner, is said as not sure under each requirement over a
-  capability (docs/capabilities.md, "Mentions of a door"). A loader
+  capability ([mentions](flow.md#mentions)). A loader
   may say `arg`, which thing it is handed names what is taken in
   (from 0), and `path = true`: it is handed a file's path and no
   module's name (`runpy.run_path`, `require_relative`). Such a one is
   no mention of a door. A loader handed strings written out that name
   a file of the folder's also says that the file is taken in: what
   the folder's own code reaches under a directory left out by its
-  name (docs/flow.md, What is left out, and what the gate still
-  holds).
+  name ([check exclusions](gate.md#what-a-check-leaves-out)).
 - `writes = true`, with `uses = true`, makes the door one only where
   a value is put in the mention or a part of it, or it is deleted:
   `os.environ["X"] = v`, `os.environ["X"] += v`, `del
@@ -318,10 +293,9 @@ unsure = true              # what it opens for is said after it: never sure
   every global is a member of too (`window.fetch` is `fetch`).
 - Go: `module` is the import path, whatever the file calls the
   package; the pack's `imports` query says a package given no name
-  is known by the last part of its path (`@path`, docs/flow.md).
+  is known by the last part of its path (`@path`).
 - In Rust and in Ruby a file says what is called another way, and a
-  door is written to match (docs/flow.md "Effects", "Rust" and
-  "Ruby"). In Rust `module` and a name are one path, joined by `::`
+  door is written to match. In Rust `module` and a name are one path, joined by `::`
   (`std::fs` and `File::open`), found as the path is written or as
   the file's `use`s bring it in; a macro is named with its `!`
   (`println!`), and the pack's `calls` query captures a macro's call
@@ -347,11 +321,8 @@ unsure = true              # what it opens for is said after it: never sure
 
 ## The capabilities: capabilities.toml
 
-One file for every language, `packs/capabilities.toml`, beside the
-packs' folders: the kinds of work drift tells apart by effects alone
-(docs/capabilities.md; docs/flow.md, Capabilities). It is read with
-the packs, from the folder they are in. A folder of packs without it
-has no capabilities and nothing wrong.
+All packs share [capabilities.toml](../packs/capabilities.toml). Without
+this file the catalog has no built-in capabilities.
 
 ```toml
 [[capability]]
@@ -377,84 +348,41 @@ weight = 100
 words = ["query", "sql", "execute", "transaction", "cursor"]
 ```
 
-- `name`, `title`, `does` and `effects` are required; `except`,
-  `quiet`, `weight` and `words` are not. `weight` (50 left out) decides
-  which capabilities a call of a package's name carries where its
-  effects fit several: only the heaviest (docs/flow.md, Capabilities). An effect is one of those `effects.toml` may name.
-- A place carries the capability if its effect is one of `effects` or
-  under one, and is not one of `except` or under one.
-- `quiet = true` is for what a program does everywhere by its nature
-  (reading a file, reading the clock, printing): the census counts it
-  as any other and says it last. It is a flag and not a rank: among
-  the quiet, and among the rest, the order is by what the folder does.
-- `words` are words, in lower case, that a package's own names use
-  for this kind of work (`query` for `database`, `encrypt` for
-  `encryption`). They tell nothing by themselves and no call carries a
-  capability by them: the census suggests a package whose calls carry
-  no capability but other network, or none, as one a folder might
-  claim for each capability whose words its names say (docs/flow.md,
-  "Unclaimed packages"). They are words of a kind of work, never names
-  of libraries.
-- `may_be` are effects of other capabilities that may be this one
-  though no table says so, each with those under it (`net.raw` and
-  `proc` for `http`): a call of such a door is said as not sure under
-  a requirement over this capability, and never blocks
-  (docs/capabilities.md, "What may carry another").
-- An entry that is wrong is left out and said (a name that is not
-  lower-case words with hyphens, an effect that is none, no effects,
-  something excepted that is under none of them, a second of one
-  name, a key that is not one of these); the rest stand.
-- The order of the file is the order capabilities are said in where
-  nothing else orders them.
+- Supply `name`, `title`, `does` and `effects`. A capability includes
+  every listed effect and its descendants, excluding `except` and its
+  descendants. For package calls matching several capabilities, only
+  those with the highest `weight` (default 50) apply.
+- `quiet = true` moves ubiquitous capabilities to the end of the
+  census. File order breaks ties when no other ordering applies.
+- `words` lists lowercase terms for the work, such as `query` or
+  `encrypt`. They suggest [unclaimed packages](flow.md#unclaimed-packages)
+  and cannot establish a capability on their own.
+- `may_be` lists other effects (including descendants) that might
+  provide this capability, such as `net.raw` or `proc` for HTTP.
+  See [confidence and blocking](gate.md#confidence-and-blocking).
+- Drift reports and skips invalid entries. Use unique lowercase names
+  with hyphens, known fields and effects, a nonempty effects list and
+  exceptions under those effects.
 
-A folder's own `.drift/flow.toml` takes the same keys in its
-`[[capability]]` tables, with `sanctioned`, `functions`, `packages`
-and `dismissed_packages`, over these (docs/flow.md, Capabilities).
-
-A family that was retired is read as one of these, and some of an
-effect of it (docs/flow.md, "Families, read as capabilities"):
-`cipher` is `encryption`, `password-hash` and `hash` are `hashing` by
-`crypto.kdf` and `crypto.digest`, `token` is `signing`, `random` is
-`random`, `sql-connect` is `database`, `http-client` is `http`, and
-`subprocess` is `subprocess`. A name of these that a family's mapping
-uses is not to be changed.
+See [project overrides](capabilities.md#define-a-project-capability)
+for additional fields in `.drift/flow.toml`.
 
 ## The constants of algorithms: constants.toml
 
-One file for every language, `packs/constants.toml`, beside
-capabilities.toml: the numbers and strings a package's own code cannot
-help writing when it does a kind of work itself (SHA-256's round
-constants, the AES S-box, Postgres's startup codes), each set evidence
-of a capability (docs/flow.md, "Constants as evidence"). Evidence is
-said with a suggestion and in a review, and nothing more: no call
-carries a capability by it, and nothing blocks on it. A folder of
-packs without the file has no sets and nothing wrong.
+All languages share [constants.toml](../packs/constants.toml). A set
+matches characteristic numbers or strings in a package's source. These
+matches support review only. They cannot establish a capability or
+block a change. Omitting the file disables this evidence.
+
+For example, this set needs a plugin name and three handshake flags.
+See the catalog for complete integer sequences and lookup tables.
 
 ```toml
-[[set]]
-name = "SHA-256 round constants"   # what evidence calls it
-capability = "hashing"             # what it is evidence of
-integers = [0x428a2f98, 0x71374491, ...]   # 64 of them
-at_least = 16                      # how many must be written
-
-[[set]]
-name = "SHA-512 round constants"
-capability = "hashing"
-integers = ["0x428a2f98d728ae22", ...]     # wider than TOML's integers
-halves = true                      # or both 32-bit halves in one file
-at_least = 16
-
-[[set]]
-name = "AES S-box values"
-capability = "encryption"
-table = [0x63, 0x7c, 0x77, 0x7b, ...]      # matched as a run
-at_least = 16                      # this long a run
-
 [[set]]
 name = "MySQL handshake values"
 capability = "database"
 strings = ["mysql_native_password", "caching_sha2_password", "sha256_password"]
-with = { integers = [0x200, 0x8000, 0x80000, ...], at_least = 3 }
+with = { integers = [0x00000200, 0x00002000, 0x00008000, 0x00010000, 0x00020000, 0x00080000, 0x00100000, 0x00200000, 0x01000000], at_least = 3 }
 at_least = 1
 ```
 
@@ -523,56 +451,53 @@ video).
 
 ## Its language server
 
-`[lsp]` names the programs that can serve the language. drift starts
-the first one it finds when a file of the language is opened in a
-window, one server for each folder. When none is found, drift gets the
-first itself if it says how (`provide`, below) and the
-`languages.get_servers` setting lets it; otherwise it says which is
-missing and shows `install`, the command a person would run to get it.
+List candidate programs in preference order. Set `lsp.language_id`
+when a server uses a different name for the language, for example
+`"shellscript"` for Bash. A Python pack could offer these two choices.
 
 ```toml
 [lsp]
-language_id = "shellscript"   # what servers call the language, when
-                              # that is not the pack's name
-
-[[lsp.servers]]               # the one to try first, first
+[[lsp.servers]]
 name = "pyright"
 command = ["pyright-langserver", "--stdio"]
 install = "npm install -g pyright"
+provide = { by = "npm", package = "pyright" }
 
 [[lsp.servers]]
 name = "pylsp"
 command = ["pylsp"]
 install = "pip install python-lsp-server"
 
-[lsp.servers.settings.pylsp.plugins.pycodestyle]   # optional: settings
-enabled = false                                    # for the server above
+[lsp.servers.settings.pylsp.plugins.pycodestyle]
+enabled = false
 ```
 
-A server can set `root_markers = ["go.work", "go.mod"]`, as the Go
-pack does. Each marker is a file name. From the document's directory
-up to the opened folder, the nearest directory containing any marker
-becomes the server's working directory and sole workspace folder.
-Modules with different roots get separate servers. With no match or
-no markers the opened folder is used. Program lookup and folder
-settings stay with the opened folder. Closing it stops all its servers.
+When a file opens, drift tries the project (`node_modules/.bin`,
+`.venv/bin`, `venv/bin`), then the shell search path and drift's
+server directory. A relative path such as `tools/bin/server` starts
+at the project root. See [server settings](config.md#language-servers)
+for command overrides and configuration precedence.
+
+The innermost open folder containing the document sets its workspace.
+For a standalone file, use the nearest enclosing project below the
+home directory or the file's own directory. Within that workspace,
+`root_markers = ["go.work", "go.mod"]` selects the closest ancestor of
+the file containing either marker. With no match the workspace itself
+is the server root. Identical commands share a server only for the
+same workspace and root. Closing the workspace stops its servers.
+See [server selection](../engine/crates/drift-kernel/src/lsp.rs).
 
 ### Servers drift gets itself
 
-```toml
-[[lsp.servers]]
-name = "pyright"
-command = ["pyright-langserver", "--stdio"]
-install = "npm install -g pyright"
-provide = { by = "npm", package = "pyright" }
-```
+When no candidate is installed and `languages.get_servers` is on,
+drift can install the first candidate with `provide`. Otherwise it
+shows `install`. An explicit user command disables automatic supply.
+Downloads live outside the signed app.
 
-`provide` says how drift gets the server when its program is found
-nowhere, and it is got only then, once, when a file of the language is
-opened. Everything is got into `~/Library/Application
-Support/drift/servers`, whose `bin` is looked in after the search path:
-a server you installed yourself is always used first, and one your
-settings start some other way (`servers.<name>.command`) is never got.
+- macOS uses `~/Library/Application Support/drift/servers`.
+- Linux uses `$XDG_DATA_HOME/drift/servers`, normally
+  `~/.local/share/drift/servers`. `DRIFT_DATA_DIR` overrides the
+  drift data directory.
 
 | `by` | What drift does | Pinned by |
 |---|---|---|
@@ -580,33 +505,10 @@ settings start some other way (`servers.<name>.command`) is never got.
 | `go` | `go install package@version`, with the Go on the search path. | `version`, which must be a version and not `latest`. |
 | `gem` | `gem install package --version version`, into drift's folder, with the Ruby on the search path, which must be Ruby 3 or later. The program runs with that Ruby. | `version`. |
 
-drift does not get Go or Ruby: without them, it says so and shows
-`install`. Nothing got is part of the app, so the app's signature does
-not cover it, and nothing in the app is needed to run it: Node is
-signed by its makers, and the rest is scripts and what Go builds on
-this Mac. The servers drift gets this way are pyright (MIT),
-typescript-language-server (Apache-2.0) with TypeScript (Apache-2.0),
-vscode-langservers-extracted (MIT, the HTML, CSS, and JSON servers),
-gopls (BSD-3-Clause), and ruby-lsp (MIT), with Node (MIT).
-
-A server's `settings` are given to it as its options when it starts
-(`initializationOptions`), and when it asks for its configuration it is
-answered from them by section: `pylsp.plugins` is the table under
-`pylsp` and then `plugins`, no section is all of them, and a section
-that is not there is answered with nothing.
-
-The program is looked for in the project (`node_modules/.bin`,
-`.venv/bin`, `venv/bin`) and then on your shell's search path. Given
-with a folder (`"tools/bin/server"`), it is that file, from the
-project's root. Two packs that name the same command share one running
-server, which is how TypeScript, TSX, and JavaScript are one. A pack
-no file is in by itself names none.
-
-A code block in Markdown, or any language named inside another, is
-found by any name the pack answers to, in any case: its own, then an
-alias, a modeline's name, an extension, a `#!` program. So `py`,
-`python3`, and `golang` need no alias, and `cpp` and `c++` select
-the C++ pack. `syntax.languages` lists each pack's `names`.
+Go and Ruby must already be installed. Server dependencies include
+Pyright (MIT), typescript-language-server and TypeScript (Apache-2.0),
+vscode-langservers-extracted (MIT, HTML, CSS and JSON), gopls
+(BSD-3-Clause), ruby-lsp (MIT) and Node (MIT).
 
 ## Kinds of project
 
@@ -626,17 +528,17 @@ tasks = [
 ]
 ```
 
-Only `kind` and `markers` are needed; `manager` names what manages its
-packages. A task with `when` is offered
-only if one of those files is in the project's folder. Every name is a
-file's or folder's name in the project's folder, never a path. A
-folder under the root with a marker is a project of its own, and a
-file's language server starts in the nearest folder above it that is a
-project of any kind. Where the code already found a kind in a folder,
-a pack's detector of the same kind adds nothing there: the code is for
-the kinds whose files need reading.
+Only `kind` and `markers` are required. `manager` names the package
+manager. Use file or directory names within the project for markers,
+runtime and environment. A task with `when` needs at least one of the
+listed files. A nested project can have its own marker. Built-in
+detectors take precedence for the same kind in the same directory.
 
 ## Queries
+
+Embedded language names, including Markdown fences, match a pack's
+name, aliases, modelines, extensions or shebang interpreters in that
+order, ignoring case. `syntax.languages` lists the accepted `names`.
 
 A pack's queries are its own files of the usual names. To use others,
 or another pack's, list them:
@@ -730,7 +632,7 @@ first member. Blank lines at the end of what is captured stay in view.
 Where a pack and indentation would both fold a line, the pack's is the
 fold.
 
-## Tests
+## Highlight snapshots
 
 `expect.txt` is written by hand, from the language and before looking
 at what the queries do. One line each, `role: text`: the first `text`
@@ -770,4 +672,4 @@ A validation rule can still check values and an active configuration
 rule still runs. An omitted list keeps the existing behavior for
 packs with a nonempty effects table. A missing effects table cannot
 establish coverage. A listed capability describes the cases tested
-in the language matrix, with the limits in docs/conformance.md.
+in the [language matrix](language-matrix.md). See [coverage limits](conformance.md).

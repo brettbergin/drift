@@ -1,17 +1,8 @@
-# A first decision from any editor
+# Reproduce the adoption trial
 
-Use the [standalone installation guide](standalone.md) in a fresh
-shell. Set `checker` to the verified binary's absolute path and follow
-[the terminal example](../README.md#try-the-checker). In a team
-repository, start from a clean checkout and stage only the intended
-files. Run the census and preview before writing policy. Stop if the
-suggested helper is wrong or the exception list includes a file you
-would not knowingly keep.
-
-## Repeatable trial
-
-From a matching source checkout run the following after extracting
-the checker. No app, model account or editor plugin is needed.
+For a hands-on walkthrough, use the [terminal example](../README.md#try-the-checker).
+To measure the same refusal and correction automatically, start with
+a [verified standalone checker](standalone.md) and a matching checkout.
 
 ```sh
 bash Scripts/checker-smoke.sh "$checker"
@@ -53,23 +44,10 @@ and verified the same signed correction there.
 | macOS 27.2.1 | 1.75 s | 3.12 s |
 | Linux arm64 | 0.44 s | 0.70 s |
 
-The README shell steps also passed in separate clean Git directories.
-The trial required explicit staging before preview and an absolute
-checker path after changing directories. The scripts automate these
-steps. These timings exclude downloading, human review, key setup for
+These timings exclude downloading, human review, key setup for
 a real owner and hosted runner queues. No independent team has been
 timed here.
 
-## Remove or give feedback
-
-For a real installation follow [hooks and removal](standalone.md#hooks-upgrades-and-removal).
-Keep this feedback form locally outside the repository. Nothing sends it.
-
-```text
-Platform, release, pack digest and selected rule
-Time to first correct decision and time to CI
-Expected result, observed result, coverage gaps
-Where help was needed and minutes spent
-Review work saved, new work introduced
-Decision to keep, change or remove the rule and why
-```
+See the [pilot protocol and feedback form](pilot.md) for team trials
+and the [removal instructions](standalone.md#hooks-upgrades-and-removal)
+for real installations.

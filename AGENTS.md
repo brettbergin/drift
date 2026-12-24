@@ -12,8 +12,8 @@ rest) are built on the same engine.
 It is a Rust engine (`engine/`) with two shells: Swift/AppKit on the Mac
 (`Sources/`) and GTK4 on Linux (`linux/`, docs/linux.md); `drift check`
 and `drift gate` are the engine without a window (`engine/crates/drift-gate`).
-Read [docs/PLAN.md](docs/PLAN.md) before changing anything; it holds the
-decisions, the architecture, and the milestone you are in.
+Read the [architecture and decisions](docs/PLAN.md) before changing
+anything. See the [roadmap](docs/roadmap.md) for milestones.
 
 ## Commands
 

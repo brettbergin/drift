@@ -10,13 +10,14 @@
   <img alt="Linux GTK4" src="https://img.shields.io/badge/Linux-GTK4-informational">
 </p>
 
-drift checks code changes against a team's architecture rules. If a
-person or a coding agent bypasses the approved configuration reader,
-the checker shows the call and the helper to use. Run it in a terminal
-and CI. The optional native Mac and Linux editors let you explore call
-paths and manage rules. Open the [Ask Drift sidebar](docs/chat.md#asking-a-question)
-to chat alongside your code, including with a [local model](docs/chat.md#local-models)
-such as Qwen.
+drift checks architecture rules in Git. If a change reads configuration
+directly, for example, drift can point to the exact call and the team's
+approved reader. Use it from any editor, a coding agent or CI.
+
+- [Try the checker](#try-the-checker) or [check pull requests](#check-pull-requests).
+- [Install the native editor](#install) for code navigation, Git, call
+  paths and optional [chat](docs/chat.md).
+- [Browse the documentation](docs/README.md) or [build from source](CONTRIBUTING.md#build-from-source).
 
 ## Try the checker
 
@@ -73,118 +74,17 @@ git add feature.py
 Expect no new break and one accepted finding. Close the trial shell
 and discard the temporary folder when finished. This trial leaves
 the policy unsigned. For a shared project, an owner reviews and
-[signs the policy](docs/gate.md#drift-gate-seal). Only
-`"$checker" gate install` installs local hooks. Add the
-[GitHub Actions check](#check-pull-requests) for contributors who
-do not use the hooks.
-
-A **block** fails the check. A **warning** calls for review and
-does not by itself fail the check. **Unchecked** means drift could
-not establish coverage. Review exclusions and incomplete analysis
-even after a pass. Support for editing a language does not imply
-that all its capabilities are checked. See [pack coverage](packs/)
-and [what a check leaves out](docs/gate.md#what-a-check-leaves-out).
-
-Use your existing editor or [install the native editors](#install).
-[Flow](#how-it-works-flow) explores call paths and helps manage rules.
-
-## How drift finds these calls
-
-- **Found from effects, not from lists.** drift works out what code
-  does from the doors of the language's runtime it reaches (a socket,
-  a file, the environment, a process, the clock, a cipher, a database
-  driver), followed up the call graph and into the packages the folder
-  imports, read where they are installed and recorded in
-  `.drift/effects.lock`. A library written next year, or a folder's own
-  wrapper round `socket`, is found because of what it does.
-- **The census.** `drift capabilities` (and the console in the editor)
-  says, for each capability, every way the folder does it today, ranked
-  by how far each has spread.
-- **Held by the gate.** Choose the sanctioned way (`drift capabilities
-  choose http=app/net/client.py::request`, or Make This the Sanctioned
-  Way in the editor) and drift writes the rule, accepts what is there
-  today as debt, and from then on refuses a commit that adds a call
-  carrying that capability anywhere else, with what to use instead. It
-  blocks only on a lookup: a door in the language's table, or what a
-  person declared or confirmed. What drift read of a package is said
-  until a person confirms it (`drift capabilities confirm`), and a
-  guess is never enforced. A dependency a manifest adds that
-  `.drift/effects.lock` does not record is refused at its line, once
-  `drift gate init` turns that on: record it with `drift capabilities
-  sync`, or `drift capabilities record NAME --none`.
-- **Sealed by its owners.** The rules and the accepted debt in `.drift/`
-  count only once an owner signs them with their SSH key, so an agent
-  cannot loosen what holds it.
-
-drift also holds paths: you mark the places that hold your codebase up
-(the one `encrypt`, the one login check, the data layer) and state what
-must stay true over them, and drift underlines the exact line where an
-assertion breaks as you type and as an agent edits. The design is in
-[docs/capabilities.md](docs/capabilities.md) and
-[docs/assertions.md](docs/assertions.md).
-
-![Find Flows on a small Flask app, then F9 walking one path from request.args through two calls to cursor.execute](docs/images/demo.gif)
-
-## How it works: Flow
-
-**Flow** follows the calls in your code from where data comes in (a
-request, an argument, the environment) to where it lands (SQL, a shell,
-`eval`, a file, your data layer).
-
-- **Assertions.** Declare marks and requirements in `.drift/flow.toml`.
-  A broken one is a problem like any compiler error: underlined, listed,
-  and reachable with F8.
-- **Find Flows.** List every source-to-sink path, each with a trust
-  score. F9 and Shift+F9 walk a path one step at a time, and the editor
-  follows into each file.
-- **Flow Console** (Cmd+Opt+Shift+F). One tab for everything Flow knows
-  about a folder: sources, sinks, marks, requirements and how each
-  stands, reviewed paths, and how far a look goes. Every change is
-  written back to `.drift/flow.toml`, comments kept.
-- **Graph and reports.** Draw the paths as a graph, or write them out as
-  Markdown or SARIF.
-
-```toml
-# .drift/flow.toml
-[[mark]]
-name = "Login check"
-kind = "auth"
-symbols = ["require_login", "*.require_login"]
-
-[[require]]
-name = "Handlers check the login before the database"
-from = "request"
-to = "sql"
-through = "auth"
-message = "call require_login first"
-```
-
-Flow is reachability, not proof: it follows calls, and values only by
-name. [docs/flow.md](docs/flow.md) has the rules, the bounds, and what
-it does not do.
-
-![The list of paths with the SQL path open, and the source and current call tinted in the editor](docs/images/flow.png)
-
-## It is also a full editor
-
-A native app with its own Rust engine, not a browser in disguise: the
-Mac app is Swift/AppKit and the Linux app is GTK4. Multiple cursors,
-tabs and split panes, a command palette, fuzzy file finder, find in
-files, git (staging, history, blame, worktrees), language servers,
-Markdown preview, several folders in one window, and seventeen
-languages out of the box.
-
-Save, Replace in Files and its Undo stop before replacing a file with
-multiple hard links. This keeps the names attached to the same data.
-Use Save As with a fresh name to make an independent copy.
+[signs the policy](docs/gate.md#drift-gate-seal). See [local hooks](docs/gate.md#the-gate)
+and [how to interpret a check](docs/gate.md#what-blocks) before rolling
+it out. The [language matrix](docs/conformance.md) shows tested coverage.
 
 ## Install
 
 **macOS 14+ (Apple silicon).** Download `drift-<version>.dmg` from the
 [latest release](https://github.com/brettbergin/drift/releases/latest)
 and drag drift into Applications. Releases are signed and notarized,
-and drift updates itself (drift > Check for Updates). Or with
-Homebrew:
+and drift updates itself (drift > Check for Updates). For Homebrew,
+run the following commands.
 
 ```bash
 brew tap brettbergin/drift https://github.com/brettbergin/drift
@@ -192,7 +92,7 @@ brew install --cask brettbergin/drift/drift
 ```
 
 **Linux (Ubuntu 24.04+, Debian 13+, x86-64 and arm64).** Install from
-the apt repository at <https://brettbergin.github.io/drift/>:
+the [apt repository](https://brettbergin.github.io/drift/).
 
 ```bash
 curl -fsSL https://brettbergin.github.io/drift/drift.gpg | sudo tee /usr/share/keyrings/drift.gpg >/dev/null
@@ -200,18 +100,11 @@ echo "deb [signed-by=/usr/share/keyrings/drift.gpg] https://brettbergin.github.i
 sudo apt update && sudo apt install drift
 ```
 
-**Command line.** `drift file`, `drift folder`, and
-`git config --global core.editor "drift --wait"`. On the Mac,
-`make install` puts the launcher in `~/.local/bin`.
-
 ## Check pull requests
 
-Save as `.github/workflows/architecture.yml`. The Linux action compares
-each pull request with its base. Start with an advisory job, then make
-it required when the team is ready. Full history is needed. The tag
-after `@` selects the action code. The default selector reads the
-checker version from the project's seal, falling back to the newest
-release with a compatible checker for an unpinned project.
+Save this as `.github/workflows/architecture.yml`. The action needs
+full history. Start with an advisory job and review the [action inputs
+and trust boundaries](docs/gate.md#in-ci) before requiring it.
 
 ```yaml
 name: Architecture
@@ -228,35 +121,13 @@ jobs:
       - uses: brettbergin/drift/.github/actions/drift-check@v0.1.77
 ```
 
-See [CI options and trust boundaries](docs/gate.md#in-ci).
+## Explore a call path
 
-## Build from source
+[Flow](docs/flow.md) lets you step from a source to a sink and inspect
+each call in the [editor](docs/editor.md). A path shows possible
+reachability. Inspect the code before drawing conclusions about the data.
 
-```bash
-git clone https://github.com/brettbergin/drift.git && cd drift
-make run            # Mac: debug build, opened (Xcode, Swift 6.2+, rustup)
-make linux-check    # Linux: build and test the GTK app (docs/linux.md)
-```
-
-`make check` is the full gate on a Mac. Read [AGENTS.md](AGENTS.md)
-before contributing.
-
-## Docs
-
-The [product strategy](docs/strategy.md), [enforcement and assistant
-design](docs/enforcement-architecture.md) and [delivery roadmap](docs/roadmap.md)
-describe planned work and how to check its progress.
-
-| | |
-|---|---|
-| [docs/capabilities.md](docs/capabilities.md) | Capabilities: one way to do each common thing, found from effects |
-| [docs/assertions.md](docs/assertions.md) | Assertions and the commit gate: the design |
-| [docs/gate.md](docs/gate.md) | `drift check` and `drift gate`: the commit gate |
-| [docs/flow.md](docs/flow.md) | Flow: paths, catalogs, a folder's rules, the console |
-| [docs/config.md](docs/config.md), [docs/keys.md](docs/keys.md), [docs/theme.md](docs/theme.md) | Settings, keys, colors |
-| [docs/linux.md](docs/linux.md) | drift for Linux |
-| [docs/extending.md](docs/extending.md) | `drift ctl` and features |
-| [docs/PLAN.md](docs/PLAN.md) | The architecture and milestones |
+![Find Flows on a small Flask app, then F9 walking one path from request.args through two calls to cursor.execute](docs/images/demo.gif)
 
 ## License
 

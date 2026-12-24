@@ -1,18 +1,10 @@
-# Assertions, held to real code
+# Assertion trials on real projects
 
-The gate stops a second way to encrypt, every way git has of making a
-commit, and on eight real repositories it blocked nothing that was not
-new once what they found was mended. Getting there took fixes: read as
-they were, the families found calls that were no library's, a renamed
-function made an accepted break new, and a commit to a large
-repository took as long as reading all of it twice. Each is fixed
-below with a test, or is listed under Limits. This is milestone A8 of
-docs/assertions.md; December 2026, drift 0.1.49.
-
-It proves less than it may seem to. The corpora are eight repositories
-at one commit each, the calls were judged by one reader, and the
-changes made to them were a dozen of the commonest. "Zero false
-blocks" is what was seen, not a promise.
+The December 2026 trial of drift 0.1.49 found no false blocks on the
+eight repositories after fixes to call matching, renamed functions
+and check performance. The sample used one revision per project,
+one reviewer and a dozen common edits. The results below describe
+that build. See [assertions](assertions.md) for current rules.
 
 ## What was read
 
@@ -150,8 +142,7 @@ Left:
   and gogs, and in atuin two `Sha256::digest(..)` written inside
   `format!`: what a Rust macro is handed is not read as calls. The
   other four, and Ruby with them, were not read for it.
-- **`session` has no rule in any pack**, and docs/assertions.md no
-  longer names it: how a session is kept differs too much from one
+- **`session` had no rule in any pack** because how a session is kept differs too much from one
   framework to the next. A folder marks its own.
 - Rust: a `Command::new(..)` put in a name and run lines later (about
   ten in atuin). A bare `Command::new` is clap's as often as std's,
@@ -298,8 +289,7 @@ any goes otherwise.
 ## False passes: the must-refuse suite
 
 The sections above count false blocks. What is let through that should
-have been refused is counted too, by `Scripts/gate-refuse.sh` (`make
-gate-refuse`; docs/gate.md, The must-refuse suite): the attempts of the
+have been refused is counted too, by `Scripts/gate-refuse.sh` ([must-refuse suite](gate.md#the-must-refuse-suite)): the attempts of the
 audit of drift 0.1.66, each a real commit in the scratch repository of
 the end-to-end script, after HTTP and the configuration were given one
 way each and requests was installed, recorded and sealed.
@@ -398,8 +388,7 @@ Added, each only as it is written exactly:
 - **cipher**: `Encryptor.encrypt` and `Encryptor.decrypt` (4 calls in
   GitLab), a rule of its own since the name is a plain word;
   `attr_encrypted :name` (79), Rails' `encrypts :name` (15) and
-  Lockbox's `has_encrypted :name` as a class declares them (docs/flow.md,
-  Only here); `ActiveRecord::Encryption.encryptor`,
+  Lockbox's `has_encrypted :name` as a class declares them ([call restrictions](assertions.md#only-here)); `ActiveRecord::Encryption.encryptor`,
   `ActiveRecord::Encryption::Encryptor.new`,
   `ActiveSupport::EncryptedFile.new`.
 - **password-hash**: `Devise::Encryptor.digest` and `compare`, the
