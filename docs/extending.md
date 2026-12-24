@@ -1,5 +1,12 @@
 # Extending drift
 
+On Windows, start with [Local tools and features](windows.md#local-tools-and-features).
+The Windows preview uses authenticated local named pipes and the same
+JSON lines protocol. Its features live in `%LOCALAPPDATA%\Drift\features`.
+Use Ctrl+Shift+P to run commands and display panels. The socket paths,
+launch instructions and unrestricted command examples below apply to
+macOS and Linux.
+
 A feature is a program outside drift that talks to a running drift
 over a socket. It can run any command drift has, add commands and
 panels of its own (lists, text, trees, tables, forms), be told when

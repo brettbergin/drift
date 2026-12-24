@@ -13,7 +13,14 @@ drift's status line that says how many are left to do; a mark in the
 margin of the first line of a file that was saved, until its item is
 done; and two settings.
 
-Run it while drift is running, and stop it with Ctrl+C:
+On Windows, use a trusted Python 3 installation on PATH. Change
+`python3` in `feature.toml` to `python.exe`. Copy this folder to
+`%LOCALAPPDATA%\Drift\features\__NAME__`. Drift starts it and supplies
+the named pipe and token. Open Ctrl+Shift+P for its command and panels,
+Ctrl+Alt+K to bind the command. Put overrides under `[features.__NAME__]`
+in `%LOCALAPPDATA%\Drift\features.toml`. Remove the folder to uninstall.
+
+On macOS or Linux, run it while drift is running and stop it with Ctrl+C:
 
 ```
 python3 __NAME__.py

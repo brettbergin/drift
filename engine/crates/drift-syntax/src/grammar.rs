@@ -1,11 +1,14 @@
 //! Loading a built grammar: a shared library with one function that
 //! returns its language.
 
-use std::ffi::{CStr, CString, c_char, c_int, c_void};
+#[cfg(unix)]
+use std::ffi::{CStr, c_int};
+use std::ffi::{CString, c_char, c_void};
 use std::path::Path;
 
 use tree_sitter_language::LanguageFn;
 
+#[cfg(unix)]
 unsafe extern "C" {
     fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
@@ -14,9 +17,11 @@ unsafe extern "C" {
 
 /// Resolve every symbol now, so a broken library fails here and not in
 /// the middle of a parse.
+#[cfg(unix)]
 const RTLD_NOW: c_int = 2;
 
 /// What the loader last complained about.
+#[cfg(unix)]
 fn loader_error() -> String {
     // SAFETY: dlerror returns null or a NUL-terminated string that is
     // valid until the next call into the loader on this thread.
@@ -31,16 +36,10 @@ fn loader_error() -> String {
     }
 }
 
-/// The language in the library at `file`, which `symbol` returns.
-///
-/// The library is never unloaded: a language is used for as long as the
-/// engine runs. Whoever built the library is trusted with the process;
-/// `drift-grammars` builds each one from a pinned commit, and the app
-/// ships them inside its signed bundle.
-pub fn load(file: &Path, symbol: &str) -> Result<tree_sitter::Language, String> {
+#[cfg(unix)]
+fn resolve(file: &Path, name: &CString) -> Result<*mut c_void, String> {
     let path = CString::new(file.to_string_lossy().as_bytes())
         .map_err(|_| "its path has a NUL in it".to_string())?;
-    let name = CString::new(symbol).map_err(|_| "its symbol has a NUL in it".to_string())?;
     // SAFETY: `path` is a valid NUL-terminated string. Loading runs the
     // library's initializers, which is the trust described above.
     let handle = unsafe { dlopen(path.as_ptr(), RTLD_NOW) };
@@ -48,7 +47,38 @@ pub fn load(file: &Path, symbol: &str) -> Result<tree_sitter::Language, String> 
         return Err(format!("it does not load ({})", loader_error()));
     }
     // SAFETY: `handle` came from dlopen and `name` is NUL-terminated.
-    let function = unsafe { dlsym(handle, name.as_ptr()) };
+    Ok(unsafe { dlsym(handle, name.as_ptr()) })
+}
+
+#[cfg(windows)]
+fn resolve(file: &Path, name: &CString) -> Result<*mut c_void, String> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryExW(file: *const u16, reserved: *mut c_void, flags: u32) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    let file = file.canonicalize().map_err(|e| e.to_string())?;
+    let wide: Vec<_> = file.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: absolute, NUL-terminated filename. Only search System32
+    // for dependencies, never the open project or the working directory.
+    let module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0x800) };
+    if module.is_null() {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    // SAFETY: the library stays loaded and the export name is terminated.
+    Ok(unsafe { GetProcAddress(module, name.as_ptr()) })
+}
+
+/// The language in the library at `file`, which `symbol` returns.
+///
+/// The library is never unloaded: a language is used for as long as the
+/// engine runs. Whoever built the library is trusted with the process;
+/// `drift-grammars` builds each one from a pinned commit, and the app
+/// ships them inside its signed bundle.
+pub fn load(file: &Path, symbol: &str) -> Result<tree_sitter::Language, String> {
+    let name = CString::new(symbol).map_err(|_| "its symbol has a NUL in it".to_string())?;
+    let function = resolve(file, &name)?;
     if function.is_null() {
         return Err(format!("it has no {symbol}"));
     }

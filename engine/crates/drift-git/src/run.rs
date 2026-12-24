@@ -12,7 +12,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 /// What git said when it would not do what it was asked.
 #[derive(Debug)]
@@ -327,7 +329,7 @@ impl Git {
             .iter()
             .cloned()
             .chain(std::env::split_paths(&path))
-            .map(|folder| folder.join("git"))
+            .map(|folder| folder.join(if cfg!(windows) { "git.exe" } else { "git" }))
             .find(|program| is_program(program))
             .map(Self::at)
     }
@@ -428,6 +430,8 @@ impl Git {
     /// git, ready to run in `dir` with `args`, told what every run is.
     fn command(&self, dir: &Path, args: &[&str]) -> Command {
         let mut command = Command::new(&self.program);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
         command
             .current_dir(dir)
             // Names as they are, not escaped; no colors; no pager.

@@ -18,6 +18,10 @@ paths and manage rules. Open the [Ask Drift sidebar](docs/chat.md#asking-a-quest
 to chat alongside your code, including with a [local model](docs/chat.md#local-models)
 such as Qwen.
 
+A [native Windows x64 preview](docs/windows.md) uses the same Rust engine.
+Build a portable ZIP with `make windows-dist`, an optional per-user setup
+with `make windows-installer`, or a validation kit with `make windows-test-kit`.
+
 ## Try the checker
 
 [Watch the refusal and correction](docs/demo/config.cast) or

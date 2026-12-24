@@ -334,7 +334,11 @@ fn keep(db: &mut Connection, entries: &[(String, Vec<u8>)]) {
 #[must_use]
 pub fn usual_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
-    let caches = if cfg!(target_os = "macos") {
+    let caches = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    } else if cfg!(target_os = "macos") {
         home.map(|home| PathBuf::from(home).join("Library/Caches"))
     } else {
         std::env::var_os("XDG_CACHE_HOME")

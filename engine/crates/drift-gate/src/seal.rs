@@ -494,6 +494,7 @@ impl Private {
                     .duration_since(UNIX_EPOCH)
                     .map_or(0, |since| since.subsec_nanos())
             ));
+            #[cfg(unix)]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             {
@@ -502,7 +503,11 @@ impl Private {
             }
             // Made new or not at all: one that is already there is
             // someone else's.
-            match builder.create(&path) {
+            #[cfg(unix)]
+            let created = builder.create(&path);
+            #[cfg(windows)]
+            let created = drift_buffer::win_file::private::directory(&path, false);
+            match created {
                 Ok(()) => return Ok(Self(path)),
                 Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(why) => return Err(format!("a scratch folder could not be made: {why}")),

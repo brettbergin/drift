@@ -22,6 +22,10 @@ impl RepositoryPath {
 }
 
 fn valid(path: &str) -> bool {
+    #[cfg(windows)]
+    if !drift_buffer::win_file::safe_relative(path) {
+        return false;
+    }
     !path.contains('\0') && path.split('/').all(|p| !matches!(p, "" | "." | ".."))
 }
 
@@ -30,6 +34,8 @@ impl WorkspacePaths {
     #[must_use]
     pub fn new(folder: &Path, checkout: &Path) -> Option<Self> {
         let prefix = folder.strip_prefix(checkout).ok()?.to_str()?;
+        #[cfg(windows)]
+        let prefix = &prefix.replace('\\', "/");
         if !checkout.is_absolute() || (!prefix.is_empty() && !valid(prefix)) {
             return None;
         }
@@ -46,9 +52,10 @@ impl WorkspacePaths {
             return None;
         }
         let full = self.folder.join(relative);
-        Some(RepositoryPath(
-            full.strip_prefix(&self.checkout).ok()?.to_str()?.to_owned(),
-        ))
+        let relative = full.strip_prefix(&self.checkout).ok()?.to_str()?;
+        #[cfg(windows)]
+        let relative = &relative.replace('\\', "/");
+        Some(RepositoryPath(relative.to_owned()))
     }
 
     /// Return a display name only for entries within the opened folder.
@@ -67,13 +74,12 @@ impl WorkspacePaths {
     pub fn scope(&self, selected: &str) -> Option<String> {
         match selected {
             "/" => Some(String::new()),
-            "" => Some(
-                self.folder
-                    .strip_prefix(&self.checkout)
-                    .ok()?
-                    .to_str()?
-                    .to_owned(),
-            ),
+            "" => {
+                let prefix = self.folder.strip_prefix(&self.checkout).ok()?.to_str()?;
+                #[cfg(windows)]
+                let prefix = &prefix.replace('\\', "/");
+                Some(prefix.to_owned())
+            }
             other => Some(self.repository_path(other)?.0),
         }
     }

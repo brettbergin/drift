@@ -63,7 +63,7 @@ fn call(
     cancel: &AtomicBool,
     receive: impl FnMut(&str) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    let home = std::env::var_os("HOME")
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .filter(|s| std::path::Path::new(s).is_absolute())
         .ok_or(Failure::Auth)?;
     let scratch = drift_gate::seal::Private::new().map_err(|_| Failure::Offline)?;

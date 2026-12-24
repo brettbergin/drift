@@ -134,6 +134,18 @@ pub struct RuleEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RequirementEntry {
+    /// Explicit scope. Omitting the scope leaves the original layer and root intact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<crate::policy::Layer>,
+    /// Repository-relative root of a module or directory scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+    /// Review constraints, when the editor changes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authority: Option<crate::policy::Authority>,
+    /// Whether a through mark must be a defined helper for every write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secure: Option<bool>,
     /// Keep existing caller restrictions unless the choice explicitly adds one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frozen: Option<Vec<crate::legacy::Frozen>>,
@@ -234,6 +246,8 @@ impl Bound {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Edit {
+    /// Opt into version 1 scope and authority validation for the whole file.
+    VersionPolicy,
     /// Switches the rules of a name off, in every language: puts it in
     /// `disable`, after the last name there.
     Disable {
@@ -456,6 +470,14 @@ fn apply(document: &mut DocumentMut, change: &Edit) -> Result<(), String> {
         Edit::Enable { name } => {
             let names = disable(document)?;
             names.retain(|value| value.as_str() != Some(name));
+        }
+        Edit::VersionPolicy => {
+            if let Some(version) = document.get("policy_version")
+                && version.as_integer() != Some(1)
+            {
+                return Err("Cannot replace another policy version".into());
+            }
+            set(document.as_table_mut(), "policy_version", Value::from(1));
         }
         Edit::Tests { value: true } => set(document.as_table_mut(), "tests", Value::from(true)),
         Edit::Tests { value: false } => remove_key(document, "tests"),
@@ -812,6 +834,51 @@ fn put(
     Ok(())
 }
 
+// Only change fields the caller provided. Project::parse validates the
+// entire result including parent restrictions before anything is written.
+fn update_policy(table: &mut Table, entry: &RequirementEntry) -> Result<(), String> {
+    use crate::policy::{Layer, Mode};
+    if entry.root.is_some() && entry.scope.is_none() {
+        return Err("A root needs its scope".into());
+    }
+    if let Some(scope) = entry.scope {
+        let layer = match scope {
+            Layer::Organization => "organization",
+            Layer::Repository => "repository",
+            Layer::Module => "module",
+            Layer::Directory => "directory",
+        };
+        set(table, "scope", Value::from(layer));
+        set_or_remove(
+            table,
+            "root",
+            text(entry.root.as_ref().filter(|s| !s.is_empty())),
+        );
+    }
+    if let Some(authority) = &entry.authority {
+        let mode = match authority.mode {
+            Mode::Mandatory => "mandatory",
+            Mode::Overridable => "overridable",
+            Mode::Delegable => "delegable",
+        };
+        let mut fields = InlineTable::new();
+        fields.insert("mode", Value::from(mode));
+        fields.insert(
+            "approvals",
+            Value::from(i64::try_from(authority.approvals).map_err(|_| "Invalid approval count")?),
+        );
+        fields.insert("separate", Value::from(authority.separate));
+        if !authority.delegates.is_empty() {
+            fields.insert("delegates", words(&authority.delegates));
+        }
+        set(table, "authority", Value::InlineTable(fields));
+    }
+    if let Some(enabled) = entry.secure {
+        set_or_remove(table, "secure", enabled.then(|| Value::from(true)));
+    }
+    Ok(())
+}
+
 fn require(
     document: &mut DocumentMut,
     requirement: &RequirementEntry,
@@ -832,6 +899,7 @@ fn require(
         }
     };
     set(table, "name", Value::from(requirement.name.as_str()));
+    update_policy(table, requirement)?;
     if requirement.capability.is_some() {
         // About where a capability is done: not about paths, nor the
         // calls of a mark.

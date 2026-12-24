@@ -34,6 +34,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -118,6 +119,9 @@ const MOST_STARTS_AGAIN: usize = 3;
 
 /// Where in a project a server's program may be, before the search
 /// path: where npm puts programs, and a virtual environment.
+#[cfg(windows)]
+const PROJECT_BINS: &[&str] = &["node_modules/.bin", ".venv/Scripts", "venv/Scripts"];
+#[cfg(unix)]
 const PROJECT_BINS: &[&str] = &["node_modules/.bin", ".venv/bin", "venv/bin"];
 
 /// The protocol's number for "no such thing to ask".
@@ -632,6 +636,7 @@ pub(crate) struct Lsp {
     listed: Option<Listed>,
     /// What your settings file says of each server, by name.
     mine: BTreeMap<String, ServerSettings>,
+    supplied: BTreeMap<String, Vec<String>>,
     /// What has been said to be wrong with a settings file, so that it
     /// is said once.
     said_wrong: BTreeSet<String>,
@@ -665,6 +670,7 @@ impl Default for Lsp {
             events: VecDeque::new(),
             listed: None,
             mine: BTreeMap::new(),
+            supplied: BTreeMap::new(),
             said_wrong: BTreeSet::new(),
             kept: BTreeSet::new(),
             kept_answers: BTreeMap::new(),
@@ -697,14 +703,33 @@ fn spawn(
 
 /// Whether `path` is a program.
 fn is_program(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
+    #[cfg(windows)]
+    {
+        path.is_file()
+            && path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
+    }
+    #[cfg(unix)]
+    {
+        fs::metadata(path)
+            .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
+    }
 }
 
 /// The program a pack calls `named`, for a project in `root`: itself,
 /// if it is given with a folder, and otherwise the first of that name
 /// in `folders`.
 fn find_program(named: &str, root: &Path, folders: &[PathBuf]) -> Option<PathBuf> {
-    if named.contains('/') {
+    #[cfg(windows)]
+    let named = if named.to_ascii_lowercase().ends_with(".exe") {
+        named.to_string()
+    } else {
+        format!("{named}.exe")
+    };
+    #[cfg(windows)]
+    let named = named.as_str();
+    if Path::new(named).components().count() > 1 || named.contains('/') {
         let given = root.join(named);
         return is_program(&given).then_some(given);
     }
@@ -715,6 +740,11 @@ fn find_program(named: &str, root: &Path, folders: &[PathBuf]) -> Option<PathBuf
 }
 
 impl Lsp {
+    fn supplied_command(&self, name: &str, command: &[String]) -> Option<Vec<String>> {
+        let mut found = self.supplied.get(name)?.clone();
+        found.extend_from_slice(command.get(1..)?);
+        Some(found)
+    }
     /// Where a server's program is looked for, for a project in `root`.
     fn folders(&self, root: &Path) -> Vec<PathBuf> {
         let mut folders: Vec<PathBuf> = PROJECT_BINS
@@ -1254,6 +1284,18 @@ fn question_before(edit: &WorkspaceEdit) -> Option<(String, String)> {
 }
 
 impl Engine {
+    /// Supply a missing server for the duration of this editor process.
+    /// Only the embedding shell can register one. Explicit settings and
+    /// every installed alternative in the language pack take precedence.
+    pub fn supply_language_server(&mut self, name: &str, command: Vec<String>) {
+        if command
+            .first()
+            .is_some_and(|s| Path::new(s).is_absolute() && is_program(Path::new(s)))
+        {
+            self.lsp.supplied.insert(name.to_owned(), command);
+        }
+    }
+
     /// The folder a server for the file at `path` serves: the open
     /// folder the file is in, the innermost if several; or for a file
     /// of no open folder, the project it is part of (the nearest folder
@@ -1312,14 +1354,34 @@ impl Engine {
         }
         let workspace = self.lsp_root(&path);
         let folders = self.lsp.folders(&workspace);
-        for spec in &named.servers {
+        // A Windows server may need an interpreter and a script. Try
+        // the supplied command for the primary server only as a fallback.
+        let fallback = (!self.lsp.supplied.is_empty()).then(|| &named.servers[0]);
+        for (spec, managed) in named
+            .servers
+            .iter()
+            .map(|s| (s, false))
+            .chain(fallback.map(|s| (s, true)))
+        {
             // As your settings say to start it, if they say.
             let overridden = self
                 .lsp
                 .mine
                 .get(&spec.name)
                 .and_then(|mine| mine.command.clone());
-            let command = overridden.as_ref().unwrap_or(&spec.command);
+            let supplied;
+            let command = if managed {
+                if overridden.is_some() || spec.provide.is_none() {
+                    continue;
+                }
+                let Some(cmd) = self.lsp.supplied_command(&spec.name, &spec.command) else {
+                    continue;
+                };
+                supplied = cmd;
+                &supplied
+            } else {
+                overridden.as_ref().unwrap_or(&spec.command)
+            };
             let Some(program) = find_program(&command[0], &workspace, &folders) else {
                 continue;
             };
@@ -3144,13 +3206,22 @@ fn lsp_servers(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
                 .mine
                 .get(&server.name)
                 .and_then(|mine| mine.command.clone());
-            let command = yours.clone().unwrap_or_else(|| server.command.clone());
-            let found = if command[0].starts_with('/') {
+            let mut command = yours.clone().unwrap_or_else(|| server.command.clone());
+            let mut found = if Path::new(&command[0]).is_absolute() {
                 let given = PathBuf::from(&command[0]);
                 is_program(&given).then_some(given)
             } else {
                 find_program(&command[0], Path::new("/"), &folders)
             };
+            if found.is_none()
+                && yours.is_none()
+                && server.provide.is_some()
+                && let Some(supplied) = engine.lsp.supplied_command(&server.name, &server.command)
+                && is_program(Path::new(&supplied[0]))
+            {
+                found = Some(PathBuf::from(&supplied[0]));
+                command = supplied;
+            }
             listed.push(json!({
                 "language": pack.name,
                 "title": pack.title,

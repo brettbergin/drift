@@ -193,7 +193,10 @@ pub(super) fn review(
         permissions::execute(repo.root(), &profile, &op, permission.confirm(), || ())
             .map_err(|_| DENIED)?;
         let path = repo.root().join(op.path);
-        if fs::read(&path).map_err(|_| STALE)? != files[op.path].as_bytes() {
+        let disk = fs::read_to_string(&path).map_err(|_| STALE)?;
+        #[cfg(windows)]
+        let disk = drift_kernel::win_file::checkout_text(&disk);
+        if disk != files[op.path] {
             return Err(STALE.into());
         }
     }

@@ -561,6 +561,8 @@ type ProjectRule = (Option<String>, Rule);
 /// What a folder's own `.drift/flow.toml` says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Project {
+    /// Policy version explicitly selected in the project's rules.
+    pub policy_version: Option<u32>,
     /// Team ceiling for integrated agent actions.
     pub agent: crate::agent::Profile,
     /// The names of the rules, a pack's or its own, it switches off.
@@ -886,6 +888,7 @@ impl Project {
             dependencies: file.dependencies,
             agent: file.agent.bounded(),
             disable: file.disable,
+            policy_version: file.policy_version,
             tests: file.tests,
             look: file.look.checked()?,
             sources: rules("source", file.sources)?,

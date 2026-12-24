@@ -337,3 +337,93 @@ linux-update-check:
 clean:
 	$(CARGO) clean $(CARGO_FLAGS)
 	rm -rf .build build
+
+# Native Windows desktop. Cross-compile the same engine from macOS or Linux.
+WIN_TARGET := x86_64-pc-windows-gnu
+WIN_ENV := PATH="$(CURDIR)/windows/tools:$(PATH)" \
+	CC_x86_64_pc_windows_gnu="$(CURDIR)/windows/tools/zig-cc" \
+	AR_x86_64_pc_windows_gnu="$(CURDIR)/windows/tools/zig-ar" \
+	CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(CURDIR)/windows/tools/zig-cc"
+WIN_CARGO := $(WIN_ENV) $(CARGO)
+WIN_FLAGS := --manifest-path windows/Cargo.toml --target $(WIN_TARGET) --locked
+WIN_RELEASE = $(if $(filter release,$(CONFIG)),--release)
+
+.PHONY: windows windows-check windows-engine windows-grammars windows-dist \
+	windows-test windows-port-test windows-test-exe windows-fmt windows-lint windows-test-kit
+build/drift.res: windows/drift.rc windows/drift.ico windows/drift.manifest
+	mkdir -p build
+	cd windows && zig rc /fo ../build/drift.res drift.rc
+
+windows: build/drift.res
+	@$(WIN_CARGO) rustc $(WIN_FLAGS) $(WIN_RELEASE) --bin drift -- \
+		-C link-arg="$(CURDIR)/build/drift.res"
+
+windows-check:
+	@$(WIN_CARGO) check $(WIN_FLAGS) --all-targets --keep-going
+
+windows-engine:
+	@CARGO_PROFILE_RELEASE_STRIP=debuginfo $(WIN_CARGO) build $(CARGO_FLAGS) \
+		--locked --target $(WIN_TARGET) -p drift-gate --bin drift-check $(WIN_RELEASE)
+
+windows-grammars:
+	mkdir -p build
+	DRIFT_WINDOWS_CC="$(CURDIR)/windows/tools/zig-cc" $(CARGO) run $(CARGO_FLAGS) \
+		--locked --quiet -p drift-syntax --bin drift-grammars -- packs build/windows-grammars
+
+windows-dist:
+	$(MAKE) windows windows-engine windows-chat windows-grammars CONFIG=release
+	Scripts/packs.sh build/windows-packs
+	@$(CARGO) metadata --manifest-path windows/Cargo.toml --filter-platform $(WIN_TARGET) \
+		--locked --format-version=1 >build/windows-meta.json
+	@set -e; example=$$(mktemp -d build/windows-example.XXXXXX); \
+		trap 'rm -rf "$$example"' EXIT; \
+		Scripts/feature.sh todo "$$example" >/dev/null; \
+		python3 windows/package.py $(WIN_TARGET) "$$example/todo"
+
+# Exercise the model on the host and produce a separate suite for Windows.
+windows-test: grammars
+	python3 -B -m unittest discover -s windows
+	mkdir -p build/windows-host
+	ln -sfn ../grammars build/windows-host/grammars
+	ln -sfn ../../packs build/windows-host/packs
+	DRIFT_TEST_BUNDLE="$(CURDIR)/build/windows-host" $(CARGO) test --locked --manifest-path windows/Cargo.toml
+
+windows-port-test:
+	$(CARGO) test $(CARGO_FLAGS) -p drift-lsp --lib
+
+windows-test-exe:
+	mkdir -p build
+	@$(WIN_CARGO) test $(WIN_FLAGS) --release --no-run --message-format=json >build/windows-tests.json
+	python3 windows/package.py --test
+
+MAKENSIS ?= makensis
+.PHONY: windows-installer windows-setup
+windows-installer: windows-dist
+	$(MAKE) windows-setup
+
+# Build from the same portable ZIP, without installing anything on the host.
+windows-setup:
+	python3 -B -m unittest discover -s windows -p test_installer.py
+	@set -e; stage=$$(mktemp -d build/windows-installer.XXXXXX); \
+		trap 'rm -r "$$stage"' EXIT; \
+		python3 windows/package.py --stage "$$stage"; \
+		(cd "$$stage" && $(MAKENSIS) -V2 installer.nsi); \
+		python3 windows/package.py --installer "$$stage"
+
+windows-test-kit: windows-dist windows-test-exe
+	python3 windows/package.py --kit
+
+windows-fmt:
+	$(CARGO) fmt --manifest-path windows/Cargo.toml
+	$(CARGO) fmt $(CARGO_FLAGS) --all
+	$(CARGO) fmt $(LINUX_FLAGS) -p drift-shell
+
+windows-lint:
+	$(CARGO) fmt --manifest-path windows/Cargo.toml -- --check
+	@$(WIN_CARGO) clippy $(WIN_FLAGS) --all-targets -- -D warnings
+	shellcheck windows/tools/*
+
+.PHONY: windows-chat
+windows-chat:
+	@CARGO_PROFILE_RELEASE_STRIP=debuginfo $(WIN_CARGO) build $(CARGO_FLAGS) \
+		--locked --target $(WIN_TARGET) -p drift-chat --bin drift-chat $(WIN_RELEASE)

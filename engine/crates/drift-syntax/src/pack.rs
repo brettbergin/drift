@@ -890,7 +890,9 @@ impl Packs {
     /// Where the built grammar of `pack` is.
     #[must_use]
     pub fn grammar_file(&self, pack: &Pack) -> PathBuf {
-        let extension = if cfg!(target_os = "macos") {
+        let extension = if cfg!(windows) {
+            "dll"
+        } else if cfg!(target_os = "macos") {
             "dylib"
         } else {
             "so"

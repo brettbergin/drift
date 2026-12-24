@@ -268,7 +268,7 @@ fn controls() -> (Arc<AtomicBool>, std::sync::mpsc::Receiver<String>) {
     });
     (stop, rx)
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SaveCredential {
@@ -278,7 +278,7 @@ struct SaveCredential {
 
 fn session() -> Result<(), &'static str> {
     let first = line()?;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     if let Ok(save) = serde_json::from_str::<SaveCredential>(&first) {
         let service = match save.save_key.as_str() {
             "anthropic" => drift_chat::api::Service::Anthropic,
@@ -286,7 +286,7 @@ fn session() -> Result<(), &'static str> {
             _ => return Err(INVALID),
         };
         drift_chat::api::store(service, &save.key)
-            .map_err(|_| "Could not save the API key. Check the key and Keychain access.")?;
+            .map_err(|_| "Could not save the API key. Check the key and access to the system credential store.")?;
         emit(&json!({"action":"done","stored":true}));
         return Ok(());
     }
@@ -300,6 +300,13 @@ fn session() -> Result<(), &'static str> {
     };
     let root = repo.root();
     let folder = std::env::current_dir().map_err(|_| INVALID)?;
+    #[cfg(windows)]
+    let (folder, checkout) = (
+        folder.canonicalize().map_err(|_| INVALID)?,
+        root.canonicalize().map_err(|_| INVALID)?,
+    );
+    #[cfg(windows)]
+    let root = checkout.as_path();
     let paths = drift_kernel::WorkspacePaths::new(&folder, root).ok_or(INVALID)?;
     let open_log = || {
         let project = root.canonicalize().map_err(|_| LOG_ERROR)?;
@@ -528,6 +535,12 @@ fn session() -> Result<(), &'static str> {
         }
         let bytes = repo.committed_file(&revision, path, 65536).ok_or(NO_FILE)?;
         let source = String::from_utf8(bytes).map_err(|_| NO_FILE)?;
+        #[cfg(windows)]
+        let source = if editing {
+            drift_kernel::win_file::checkout_text(&source).into_owned()
+        } else {
+            source
+        };
         if source.contains('\0') {
             return Err(NO_FILE);
         }
@@ -689,7 +702,7 @@ fn session() -> Result<(), &'static str> {
             live.update(&response, &originals, true);
         }
         if input.save_chat {
-            saved["assistant"] = Value::String(response);
+            finish_saved_reply(&mut saved, response, result.is_ok());
             match log.as_mut().ok_or(LOG_ERROR)?.append(input.chat_id, &saved) {
                 Ok(id) if result.is_err() => {
                     emit(&json!({"event":"done","chat_id":id,"truncated":true}))
@@ -763,4 +776,21 @@ fn only_visible_budget_limited_ask_turns_can_be_saved_as_partial() {
     let note = label_partial(Err(Truncated), true, &mut reply).unwrap();
     assert!(note.contains("output limit"));
     assert_eq!(reply, format!("first half{note}"));
+}
+
+fn finish_saved_reply(saved: &mut Value, response: String, complete: bool) {
+    if !complete {
+        saved["plain"] = json!(false);
+    }
+    saved["assistant"] = Value::String(response);
+}
+
+#[test]
+fn reloading_a_partial_answer_does_not_make_it_plain_chat_context() {
+    for (before, complete) in [(false, true), (true, true), (true, false)] {
+        let mut turn = json!({"plain":before});
+        finish_saved_reply(&mut turn, "text".into(), complete);
+        assert_eq!(turn["plain"], before && complete);
+        assert_eq!(turn["assistant"], "text");
+    }
 }

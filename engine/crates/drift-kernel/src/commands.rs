@@ -942,6 +942,15 @@ fn identify(engine: &Engine, path: &Path) -> Result<(u64, Value), CommandError> 
             "A file is linked, too large or its path is not canonical.",
         ));
     }
+    #[cfg(windows)]
+    if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0
+        || drift_buffer::win_file::identity(path)
+            .map_err(|_| stale())?
+            .2
+            != 1
+    {
+        return Err(stale());
+    }
     #[cfg(unix)]
     if meta.nlink() != 1 {
         return Err(CommandError::new(
@@ -1028,6 +1037,9 @@ fn edit_reviewed(engine: &mut Engine, args: Value) -> Result<Value, CommandError
     let mut seen = std::collections::HashSet::new();
     for item in edits {
         let (id, binding) = identify(engine, &item.path)?;
+        let disk = fs::read_to_string(&item.path).map_err(|_| stale())?;
+        #[cfg(windows)]
+        let disk = drift_buffer::win_file::checkout_text(&disk);
         if !seen.insert(id)
             || !snapshot
                 .iter()
@@ -1036,7 +1048,7 @@ fn edit_reviewed(engine: &mut Engine, args: Value) -> Result<Value, CommandError
             || item.after.len() > 65536
             || item.after.contains(['\0', '\r'])
             || item.before == item.after
-            || fs::read(&item.path).map_err(|_| stale())? != item.before.as_bytes()
+            || disk != item.before
             || engine.documents[&id].buffer.text().to_string() != item.before
         {
             return Err(CommandError::new(

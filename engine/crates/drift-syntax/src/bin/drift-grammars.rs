@@ -143,15 +143,24 @@ fn stamp(grammar: &Grammar, target: Option<&str>) -> String {
 /// Builds `pack`'s grammar unless it is built already. Ok(true) if it
 /// built something.
 fn build(packs: &Packs, pack: &Pack, grammar: &Grammar, out: &Path) -> Result<bool, String> {
-    let library = packs.grammar_file(pack);
+    let windows = env::var_os("DRIFT_WINDOWS_CC").is_some();
+    let mut library = packs.grammar_file(pack);
+    if windows {
+        library.set_extension("dll");
+    }
     let stamp_file = out.join(format!("{}.built", pack.name));
-    let target = deployment_target();
+    let target = if windows { None } else { deployment_target() };
     let stamp = stamp(grammar, target.as_deref());
     if library.exists() && fs::read_to_string(&stamp_file).is_ok_and(|built| built == stamp) {
         return Ok(false);
     }
 
-    let source = checkout(grammar, out)?.join(&grammar.path).join("src");
+    let cache = if windows {
+        out.parent().unwrap_or(out).join("grammars")
+    } else {
+        out.to_owned()
+    };
+    let source = checkout(grammar, &cache)?.join(&grammar.path).join("src");
     let parser = source.join("parser.c");
     if !parser.exists() {
         return Err(format!("there is no {}", parser.display()));
@@ -161,10 +170,21 @@ fn build(packs: &Packs, pack: &Pack, grammar: &Grammar, out: &Path) -> Result<bo
     }
     let scanner = source.join("scanner.c");
 
-    let compiler = env::var("CC").unwrap_or_else(|_| "cc".to_string());
-    let unfinished = out.join(format!("{}.building", pack.name));
+    let compiler = env::var("DRIFT_WINDOWS_CC")
+        .or_else(|_| env::var("CC"))
+        .unwrap_or_else(|_| "cc".to_string());
+    let unfinished = out.join(format!(
+        "{}.building{}",
+        pack.name,
+        if windows { ".dll" } else { "" }
+    ));
     let mut compile = Command::new(compiler);
-    compile.args(["-shared", "-fPIC", "-O2", "-std=c11", "-w"]);
+    compile.args(["-shared", "-O2", "-std=c11", "-w"]);
+    if windows {
+        compile.arg("-Wl,--export-all-symbols");
+    } else {
+        compile.arg("-fPIC");
+    }
     if let Some(target) = &target {
         compile.arg(format!("-mmacosx-version-min={target}"));
     }

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Cargo's cc crate passes a four-part target that Zig spells with three.
+# Rust's MinGW defaults name GCC runtime archives. Use Zig's unwind
+# library and the Windows synchronization import library instead.
+set -euo pipefail
+args=()
+for arg; do
+    case "$arg" in
+        --target=x86_64-pc-windows-gnu|-Wl,--disable-auto-image-base|-nodefaultlibs|-Wl,-O1) ;;
+        -lsynchronization|-l:libpthread.a|-lmsvcrt|-lgcc|-lgcc_eh|-lmingw32|-lmingwex) ;;
+        *) args+=("$arg") ;;
+    esac
+done
+exec zig cc -target x86_64-windows-gnu "${args[@]}" -lc -lunwind -lapi-ms-win-core-synch-l1-2-0

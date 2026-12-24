@@ -1,0 +1,102 @@
+name: Windows editor
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/windows-native]
+  pull_request:
+    paths:
+      - 'engine/**'
+      - 'linux/crates/drift-shell/**'
+      - 'windows/**'
+      - 'packs/**'
+      - 'servers/npm/**'
+      - 'Scripts/packs.sh'
+      - 'Scripts/feature.sh'
+      - 'Scripts/feature/**'
+      - 'docs/windows.md'
+      - 'Makefile'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  cross-build:
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Prepare the cross compiler
+        run: |
+          brew install zig shellcheck
+          rustup target add x86_64-pc-windows-gnu
+      - run: make windows-lint windows-test windows-port-test
+      - run: make windows-dist windows-test-exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-preview-tests
+          retention-days: 5
+          if-no-files-found: error
+          path: |
+            dist/Drift-*-windows-x64.zip
+            build/drift-tests.exe
+            windows/smoke.ps1
+
+  native-test:
+    needs: cross-build
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-preview-tests
+      - name: Exercise the portable app, engine and language packs on Windows
+        shell: pwsh
+        run: |
+          $zip = Get-Item dist/Drift-*-windows-x64.zip
+          ./windows/smoke.ps1 -Bundle $zip.FullName -Tests build/drift-tests.exe
+
+  build-installer:
+    needs: cross-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-preview-tests
+      - run: sudo apt-get update && sudo apt-get install -y nsis
+      - run: make windows-setup
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-preview-installer
+          retention-days: 5
+          if-no-files-found: error
+          path: |
+            dist/Drift-*-windows-x64-setup.exe
+            dist/Drift-*-windows-x64-setup.exe.sha256
+            windows/installer-smoke.ps1
+
+  native-installer-test:
+    needs: [cross-build, build-installer]
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-preview-tests
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-preview-installer
+      - name: Check the installation against the portable ZIP and remove it
+        shell: pwsh
+        run: |
+          $zip = Get-Item dist/Drift-*-windows-x64.zip
+          $setup = Get-Item dist/Drift-*-windows-x64-setup.exe
+          ./windows/installer-smoke.ps1 -Bundle $zip.FullName -Setup $setup.FullName

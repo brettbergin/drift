@@ -152,7 +152,7 @@ impl RecentStore {
             let mut kept: Vec<String> = list
                 .iter()
                 .take(LIMIT)
-                .filter(|path| path.starts_with('/'))
+                .filter(|path| Path::new(path).is_absolute())
                 .cloned()
                 .collect();
             kept.reverse();
