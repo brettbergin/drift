@@ -18,10 +18,10 @@
 #   - drift is held by its own gate (docs/gate.md, drift's own repository), in the engine
 #     job, after the tests: the must-refuse suite and the end-to-end run against the gate
 #     built from this tree (Scripts/gate-refuse.sh, Scripts/gate-e2e.sh; same as `make
-#     gate-refuse` and `make gate-e2e`), then .drift, engine/.drift and linux/.drift checked at HEAD
-#     against origin/main (Scripts/drift-self-check.sh): by the release's drift-check that
-#     each folder's seal records, downloaded and held to its SHA-256, and by the one just
-#     built while a folder is not sealed with a pin.
+#     gate-refuse` and `make gate-e2e`). Scripts/drift-self-check.sh checks .drift,
+#     engine/.drift and linux/.drift at HEAD against the PR base or, on push, the first
+#     parent. It downloads each folder's sealed drift-check, verifies the SHA-256, and
+#     uses the build from this tree only for a folder without a pin.
 #   - The app (Swift, AppKit) builds only on macOS. `make check` on a Mac is its check.
 #   - `linux-app`: drift for Linux (linux/, docs/linux.md), the GTK 4 shell over the same
 #     engine, in the same image with Debian's GTK 4 and libadwaita: formatting, clippy with
@@ -70,7 +70,20 @@ jobs:
       - name: The gate, end to end
         run: DRIFT_PACKS="$PWD/packs" DRIFT_GRAMMARS="$PWD/build/grammars" Scripts/gate-e2e.sh "$CARGO_TARGET_DIR/release/drift-check"
       - name: drift, held by its own gate
-        run: DRIFT_SELF_CHECK_CACHE=/cache/drift-check Scripts/drift-self-check.sh "$CARGO_TARGET_DIR/release/drift-check"
+        run: |
+          # The agent mounts a shallow checkout owned by its host user. Trust
+          # just this workspace and fetch both histories without moving the
+          # base the agent checked out. On push the gate uses HEAD's parent.
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"
+          refs=("$(git rev-parse --verify HEAD)")
+          if [[ -n $GITHUB_BASE_REF ]]; then
+            export DRIFT_BASE="refs/remotes/origin/$GITHUB_BASE_REF"
+            refs+=("$(git rev-parse --verify "$DRIFT_BASE")")
+          fi
+          if [[ $(git rev-parse --is-shallow-repository) == true ]]; then
+            git fetch --no-tags --unshallow origin "${refs[@]}"
+          fi
+          DRIFT_SELF_CHECK_CACHE=/cache/drift-check Scripts/drift-self-check.sh "$CARGO_TARGET_DIR/release/drift-check"
 
   linux-app:
     name: drift for Linux (GTK 4 shell; fmt, clippy, tests, smoke run)
