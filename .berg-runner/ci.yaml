@@ -1,6 +1,6 @@
 # CI, run by berg-runner from this file. The engine's and the Linux app's tests run only
 # here. GitHub Actions has the releases' workflows, and .github/workflows/drift-check.yml,
-# which runs the engine job's last three steps too: the one a ruleset of main can require.
+# which checks the repository against its seals and can be required by a ruleset on main.
 #
 #   berg-runner ci validate .berg-runner/ci.yaml
 #   berg-runner ci run                # every job, here, in containers
@@ -15,8 +15,10 @@
 #     installed by Scripts/ci-lsp-servers.sh, pinned (Node by its SHA-256, the servers by
 #     engine/crates/drift-kernel/tests/lsp-servers/package-lock.json); without them those
 #     tests skip. clangd and sourcekit-lsp are not installed, so theirs skip here.
-#   - drift is held by its own gate (docs/gate.md, drift's own repository), in the engine
-#     job, after the tests: the must-refuse suite and the end-to-end run against the gate
+#   - `gate`: after the engine tests, build the release checker and run the gate in a
+#     separate job so the two builds fit the agents' one-hour limit per job. This holds
+#     drift by its own gate (docs/gate.md, drift's own repository): the must-refuse suite
+#     and the end-to-end run against the gate
 #     built from this tree (Scripts/gate-refuse.sh, Scripts/gate-e2e.sh; same as `make
 #     gate-refuse` and `make gate-e2e`). Scripts/drift-self-check.sh checks .drift,
 #     engine/.drift and linux/.drift at HEAD against the PR base or, on push, the first
@@ -35,6 +37,7 @@
 #     in cache directories between runs: a cold run compiles everything, a warm one only
 #     what changed. CARGO_INCREMENTAL=0 keeps the cached target directory from growing with
 #     every run. Omit debug symbols to keep linking and the cache small on the Pi.
+#     At most two Cargo build jobs at once limit memory use on the small agents.
 #     Tests keep their debug assertions and overflow checks.
 
 on:
@@ -48,6 +51,7 @@ jobs:
     env:
       CARGO_TARGET_DIR: /cache/target
       CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     cache: [/cache, /usr/local/cargo/registry, /root/.npm]
@@ -63,6 +67,26 @@ jobs:
           cargo run --manifest-path engine/Cargo.toml --quiet -p drift-syntax --bin drift-grammars -- packs build/grammars
       - {name: Language servers, run: Scripts/ci-lsp-servers.sh /cache/node}
       - {name: Test, run: cargo test --manifest-path engine/Cargo.toml --workspace}
+
+  gate:
+    name: Release checker, gate suites and repository seals
+    needs: [engine]
+    image: docker.io/library/rust:1.100.0@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254
+    env:
+      CARGO_TARGET_DIR: /cache/target
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    cache: [/cache, /usr/local/cargo/registry]
+    timeout: 60m
+    steps:
+      - {name: Toolchain, run: rustup component add clippy rustfmt}
+      - name: Grammars
+        run: |
+          mkdir -p /cache/grammars build
+          ln -sfn /cache/grammars build/grammars
+          cargo run --manifest-path engine/Cargo.toml --quiet -p drift-syntax --bin drift-grammars -- packs build/grammars
       - name: The gate, built
         run: cargo build --manifest-path engine/Cargo.toml --release -p drift-gate
       - name: The must-refuse suite
@@ -91,6 +115,7 @@ jobs:
     env:
       CARGO_TARGET_DIR: /cache/linux-target
       CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
       DEBIAN_FRONTEND: noninteractive
