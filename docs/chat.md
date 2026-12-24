@@ -159,8 +159,11 @@ Preview lets you check what will be sent.
 
 Select Plan and enter a goal and one to eight distinct tracked paths
 separated by commas. Choose Plan to build a local checklist in path
-order using the effective committed rules, available example paths and
-verification commands. Check the assumptions, add missing callers and
+order with verification commands. With committed source included, a goal
+that says "from A to B" gets the lines that hold A. Otherwise the step
+says that no lines were found. The effective committed rules and their
+example paths are listed apart, as constraints that apply only if the
+change touches what they name. Check the assumptions, add missing callers and
 edit the steps in the transcript. Stop rejects the plan. Approve carries
 the edited text into Ask with source sharing off. Review and Send still
 require separate decisions. New Chat removes the plan.

@@ -5,6 +5,77 @@ use drift_gate::{agent, git::Repo};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fmt::Write as _};
 
+/// The replacements a goal spells out as "from A to B", in its words.
+/// Quotes round either are left off. B ends with its quote, or else at
+/// " in ", a comma, or the end of a sentence.
+fn replacements(goal: &str) -> Vec<(&str, &str)> {
+    let unquoted = |s: &str| -> Option<(usize, usize)> {
+        let close = match s.chars().next()? {
+            c @ ('"' | '\'' | '`') => c,
+            '\u{201c}' => '\u{201d}',
+            _ => return None,
+        };
+        let open = s.chars().next()?.len_utf8();
+        Some((open, open + s[open..].find(close)?))
+    };
+    let mut found = Vec::new();
+    for (at, word) in goal.match_indices("from ") {
+        if at > 0 && !goal[..at].ends_with(char::is_whitespace) {
+            continue;
+        }
+        let rest = &goal[at + word.len()..];
+        let Some(to) = rest.find(" to ") else {
+            continue;
+        };
+        let old = &rest[..to];
+        let old = unquoted(old).map_or(old, |(a, b)| &old[a..b]);
+        let new = &rest[to + 4..];
+        let new = if let Some((a, b)) = unquoted(new) {
+            &new[a..b]
+        } else {
+            let end = [" in ", ", ", "; ", ". ", "\n"]
+                .iter()
+                .filter_map(|stop| new.find(stop))
+                .min()
+                .unwrap_or(new.len());
+            new[..end].trim_end().trim_end_matches('.')
+        };
+        if !old.trim().is_empty() && !new.is_empty() && !old.contains('\n') {
+            found.push((old, new));
+        }
+    }
+    found
+}
+
+/// What to do in `path`: each replacement the goal spells out, at the
+/// lines that hold it in `source`; or that no line was found, said.
+fn step(goal: &str, source: Option<&str>) -> String {
+    let mut said = Vec::new();
+    for (old, new) in replacements(goal) {
+        let lines: Vec<_> = source
+            .unwrap_or_default()
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.contains(old))
+            .map(|(i, _)| (i + 1).to_string())
+            .collect();
+        if lines.is_empty() {
+            continue;
+        }
+        let more = if lines.len() > 8 { " and more" } else { "" };
+        said.push(format!(
+            "{} {}{more}: change \"{old}\" to \"{new}\".",
+            if lines.len() == 1 { "line" } else { "lines" },
+            lines[..lines.len().min(8)].join(", ")
+        ));
+    }
+    if said.is_empty() {
+        "make the change in the goal. This plan did not find the lines: locate them first.".into()
+    } else {
+        said.join(" ")
+    }
+}
+
 pub(super) fn create(
     repo: &Repo,
     revision: &str,
@@ -14,6 +85,9 @@ pub(super) fn create(
         return Err("Enter a goal for the plan.");
     }
     let mut plan = format!("{}\n\n", draft.prompt.trim());
+    // The rules apart from the steps: a rule of the folder holds
+    // whatever is changed, and is not itself something to do.
+    let mut rules_said = String::new();
     let mut seen = BTreeSet::new();
     let mut policy = None;
     for (index, path) in draft.path.split(',').map(str::trim).enumerate() {
@@ -25,20 +99,27 @@ pub(super) fn create(
             return Err(STALE);
         }
         policy = Some(answer["policy"].clone());
+        let source = draft
+            .include_source
+            .then(|| repo.committed_file(revision, path, 256 * 1024))
+            .flatten()
+            .and_then(|bytes| String::from_utf8(bytes).ok());
         let _ = writeln!(
             plan,
-            "{}. {path} - review the affected calls and implement the goal.",
-            index + 1
+            "{}. {path} - {}",
+            index + 1,
+            step(&draft.prompt, source.as_deref())
         );
+        let _ = writeln!(rules_said, "{path}");
         let rules = answer["rules"].as_array().ok_or(INVALID)?;
         if rules.is_empty() {
-            plan.push_str("   Assumption: confirm the convention with the team.\n");
+            rules_said.push_str("   Assumption: confirm the convention with the team.\n");
         }
         for rule in rules {
-            let _ = writeln!(plan, "   Follow {}.", rule["name"]);
+            let _ = writeln!(rules_said, "   Follow {}.", rule["name"]);
             if let Some(places) = rule["only_in"].as_array().filter(|a| !a.is_empty()) {
                 let _ = writeln!(
-                    plan,
+                    rules_said,
                     "   Only implement {} in {}.",
                     rule["capability"]
                         .as_str()
@@ -57,7 +138,7 @@ pub(super) fn create(
                     .filter(|s| !s.is_empty())
                     .unwrap_or("all writes");
                 let _ = writeln!(
-                    plan,
+                    rules_said,
                     "   {from} to {to} · {}",
                     if rule["through"].is_null() {
                         "forbidden"
@@ -69,7 +150,7 @@ pub(super) fn create(
                 );
             }
             if !rule["through"].is_null() {
-                let _ = writeln!(plan, "   Validate through {}.", rule["through"]);
+                let _ = writeln!(rules_said, "   Validate through {}.", rule["through"]);
             }
             for example in rule["examples"]
                 .as_array()
@@ -77,17 +158,21 @@ pub(super) fn create(
                 .flatten()
                 .filter(|e| e["available"] == true)
             {
-                let _ = writeln!(plan, "   Example {}", example["path"]);
+                let _ = writeln!(rules_said, "   Example {}", example["path"]);
             }
         }
         if answer["analysis"] != "complete" {
-            plan.push_str("   Assumption: check unexamined paths manually.\n");
+            rules_said.push_str("   Assumption: check unexamined paths manually.\n");
         }
-        if plan.len() > 65536 {
+        if plan.len() + rules_said.len() > 65536 {
             return Err(INVALID);
         }
     }
-    plan.push_str("\nAssumption: confirm no additional callers need migration.\nVerify with drift check and drift check --staged. Review the diff before committing.");
+    let _ = write!(
+        plan,
+        "\nConstraints from the committed rules, not steps. Each applies only if this change touches what it names:\n{rules_said}"
+    );
+    plan.push_str("\nAssumption: nothing else depends on what changes. Look for callers if you change a name, parameters or a return value.\nVerify with drift check and drift check --staged. Review the diff before committing.");
     Ok((
         plan,
         policy
