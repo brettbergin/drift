@@ -17,6 +17,10 @@ const UNAVAILABLE: &str = "snapshot_unavailable";
 const LIMIT: &str = "limit_exceeded";
 
 fn canonical(name: &str) -> bool {
+    #[cfg(windows)]
+    if !drift_buffer::win_file::safe_relative(name) {
+        return false;
+    }
     policy::valid_path(name)
         && !name.chars().any(char::is_control)
         && !name
@@ -106,8 +110,12 @@ fn materialize_for(
         fs::create_dir_all(path.parent().ok_or(UNAVAILABLE)?).map_err(|_| UNAVAILABLE)?;
         fs::File::create_new(path)
             .and_then(|mut out| {
+                #[cfg(unix)]
                 use std::os::unix::fs::PermissionsExt as _;
                 out.write_all(bytes)?;
+                #[cfg(windows)]
+                let _ = executable;
+                #[cfg(unix)]
                 if executable {
                     out.set_permissions(fs::Permissions::from_mode(0o700))?;
                 }

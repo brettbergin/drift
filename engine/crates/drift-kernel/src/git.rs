@@ -1967,8 +1967,19 @@ fn git_track(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         // A document in no file, or in one that is not the
         // repository's, is in no index.
         let Some((path, inside)) = path.and_then(|path| {
-            let inside = path.strip_prefix(repo.root()).ok()?;
+            // Match the canonical path used by the document. Git for
+            // Windows returns a drive path with forward slashes.
+            #[cfg(windows)]
+            let canonical = repo.root().canonicalize().ok()?;
+            #[cfg(windows)]
+            let root = canonical.as_path();
+            #[cfg(not(windows))]
+            let root = repo.root();
+            let inside = path.strip_prefix(root).ok()?;
             let inside = inside.to_string_lossy().into_owned();
+            // A rev:path expression is interpreted by git, not the OS.
+            #[cfg(windows)]
+            let inside = inside.replace('\\', "/");
             Some((path, inside))
         }) else {
             return Ok(Answer::Base { doc, base: None });

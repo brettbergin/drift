@@ -1,11 +1,19 @@
 //! Direct, optional text streaming using an OS credential store and
 //! system curl. Secrets and the body are passed by pipe, never argv.
 use crate::{Capabilities, Event, Failure, Provider, Request, process};
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use drift_lsp::client::Account;
 use drift_lsp::client::EditorService;
+#[cfg(windows)]
+mod credential;
 #[cfg(target_os = "macos")]
 mod keychain;
+#[cfg(windows)]
+pub use credential::store;
+#[cfg(windows)]
+pub(crate) fn credential(service: Service) -> Result<String, Failure> {
+    credential::read(service)
+}
 #[cfg(target_os = "macos")]
 pub use keychain::store;
 use serde_json::{Value, json};
@@ -44,7 +52,7 @@ pub(crate) fn credential(service: Service) -> Result<String, Failure> {
     keychain::read(service)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn credential(service: Service) -> Result<String, Failure> {
     let account = match service {
         Service::Anthropic => Account::Anthropic,

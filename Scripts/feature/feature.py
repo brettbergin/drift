@@ -23,6 +23,7 @@ starts it, by what feature.toml says, whenever drift starts. It needs
 nothing but Python 3. docs/extending.md, in drift's repository, is the
 whole of what a feature can ask of drift.
 """
+import io
 import json
 import os
 import socket
@@ -52,9 +53,18 @@ class Drift:
     """
 
     def __init__(self, path=None):
-        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.socket.connect(path or socket_path())
-        self.lines = self.socket.makefile("rwb")
+        address = path or socket_path()
+        if sys.platform == "win32":
+            if not address.startswith(r"\\.\pipe\drift-"):
+                raise ConnectionError("Install this feature in the Drift features folder")
+            # Named pipes have no seek position. Keep separate read and
+            # write buffers so an interleaved event survives the next call.
+            pipe = open(address, "r+b", buffering=0)
+            self.lines = io.BufferedRWPair(pipe, pipe)
+        else:
+            self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.socket.connect(address)
+            self.lines = self.socket.makefile("rwb")
         self.asked = 0
         self.told = []
         # drift gives a feature it starts a token to be known by: what

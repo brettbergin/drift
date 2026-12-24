@@ -48,6 +48,8 @@ mod symbols;
 mod syntax;
 mod viewport;
 mod workspace;
+#[cfg(windows)]
+pub use drift_buffer::win_file;
 pub use file_reference::{RepositoryPath, WorkspacePaths};
 
 use std::cell::RefCell;
@@ -67,6 +69,9 @@ pub use commands::LOAD_BEHIND_BYTES;
 pub fn start_assistant(folder: &std::path::Path) -> std::io::Result<std::process::Child> {
     drift_lsp::client::EditorService::Assistant(folder).spawn()
 }
+
+#[cfg(windows)]
+pub use drift_lsp::client::{project_task, start_feature};
 
 use commands::Target;
 pub use describe::commands_document;

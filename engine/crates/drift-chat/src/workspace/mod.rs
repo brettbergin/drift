@@ -482,7 +482,7 @@ Task: {}
             self.stop.load(Ordering::Acquire)
         })
         .map_err(
-            |_| "The command stopped, timed out, or requires a root Makefile and /usr/bin/make.",
+            |_| if cfg!(windows) {"The command stopped, timed out, or requires a root Makefile and GNU make.exe or mingw32-make.exe on PATH."} else {"The command stopped, timed out, or requires a root Makefile and /usr/bin/make."},
         )?;
         if ok
             && output.lines().any(|line| {

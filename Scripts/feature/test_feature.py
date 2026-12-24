@@ -68,6 +68,8 @@ class FeatureTests(unittest.TestCase):
         self.drift = StandIn()
         self.addCleanup(self.drift.close)
         self.feature = feature.Feature(feature.Drift(self.drift.path))
+        self.addCleanup(self.feature.drift.socket.close)
+        self.addCleanup(self.feature.drift.lines.close)
         # A test that waits for what never comes fails, and does not
         # wait for ever.
         self.feature.drift.socket.settimeout(5)
@@ -86,6 +88,7 @@ class FeatureTests(unittest.TestCase):
         self.addCleanup(other.close)
         connection = feature.Drift(other.path)
         self.addCleanup(connection.socket.close)
+        self.addCleanup(connection.lines.close)
         self.assertEqual(other.asked[0]["cmd"], "connection.identify")
         self.assertEqual(other.asked[0]["args"], {"token": "a-token"})
 

@@ -19,6 +19,10 @@ approved reader. Use it from any editor, a coding agent or CI.
   paths and optional [chat](docs/chat.md).
 - [Browse the documentation](docs/README.md) or [build from source](CONTRIBUTING.md#build-from-source).
 
+A [native Windows x64 preview](docs/windows.md) uses the same Rust engine.
+Build a portable ZIP with `make windows-dist`, an optional per-user setup
+with `make windows-installer`, or a validation kit with `make windows-test-kit`.
+
 ## Try the checker
 
 [Watch the refusal and correction](docs/demo/config.cast) or

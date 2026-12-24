@@ -84,6 +84,12 @@ impl Review {
 /// # Errors
 /// Cannot identify an absolute configuration directory.
 pub fn personal() -> Result<PathBuf, &'static str> {
+    #[cfg(windows)]
+    let home = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or("permission profile unavailable")?;
+    #[cfg(unix)]
     let home = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)

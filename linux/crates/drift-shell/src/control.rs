@@ -9,6 +9,7 @@
 //! message. An event is a line with an `"event"` and no id.
 
 use std::collections::BTreeSet;
+#[cfg(unix)]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -168,6 +169,23 @@ pub fn token_path(socket: &Path) -> PathBuf {
 pub fn new_token() -> String {
     const LETTERS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     let mut bytes = [0u8; 48];
+    #[cfg(windows)]
+    let read = {
+        #[link(name = "bcrypt")]
+        unsafe extern "system" {
+            fn BCryptGenRandom(
+                algorithm: *mut std::ffi::c_void,
+                data: *mut u8,
+                size: u32,
+                flags: u32,
+            ) -> i32;
+        }
+        // SAFETY: system-preferred RNG takes no provider and fills this
+        // entire writable byte array for the duration of the call.
+        let status = unsafe { BCryptGenRandom(std::ptr::null_mut(), bytes.as_mut_ptr(), 48, 2) };
+        if status == 0 { Ok(()) } else { Err(status) }
+    };
+    #[cfg(not(windows))]
     let read = std::fs::File::open("/dev/urandom")
         .and_then(|mut random| std::io::Read::read_exact(&mut random, &mut bytes));
     if read.is_err() {
@@ -209,6 +227,7 @@ pub fn token(socket: &Path, env: impl Fn(&str) -> Option<String>) -> Option<Stri
 /// # Errors
 ///
 /// What the system said when the file could not be written.
+#[cfg(unix)]
 pub fn keep_token(token: &str, socket: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let path = token_path(socket);

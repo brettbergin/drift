@@ -762,10 +762,82 @@ pub fn local_chat_url(port: std::num::NonZeroU16) -> String {
     format!("http://127.0.0.1:{port}/v1/chat/completions")
 }
 
+/// Run a Windows project task explicitly selected and approved by the user.
+/// This entry point is only for the native shell. Agent checks always
+/// use the fixed target runner with its own environment and limits.
+///
+/// # Errors
+/// Fails if the command is empty or has more than one line, or when
+/// creation of a pipe, suspended process or kill-on-close job fails.
+#[cfg(windows)]
+pub fn project_task(
+    folder: &Path,
+    command: &str,
+) -> io::Result<(Child, std::os::windows::io::OwnedHandle, io::PipeReader)> {
+    use std::os::windows::process::CommandExt as _;
+    if command.trim().is_empty() || command.contains(['\0', '\r', '\n']) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Expected a single task command",
+        ));
+    }
+    let (read, write) = io::pipe()?;
+    let mut child = Command::new(system_dir()?.join("cmd.exe"))
+        .args(["/d", "/s", "/c"])
+        .raw_arg(format!("\"{command}\""))
+        .current_dir(folder)
+        .stdin(Stdio::piped())
+        .stdout(write.try_clone()?)
+        .stderr(write)
+        .creation_flags(0x0800_0004)
+        .spawn()?;
+    match win_job::assign(&child) {
+        Ok(job) => Ok((child, job, read)),
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(error)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn system_dir() -> io::Result<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
+    }
+    let mut buffer = vec![0u16; 32768];
+    // SAFETY: the writable buffer covers the exact length passed to Win32.
+    let len = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if len == 0 || len >= buffer.len() {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(std::ffi::OsString::from_wide(&buffer[..len]).into())
+}
+
+fn transport() -> io::Result<Command> {
+    #[cfg(windows)]
+    let mut cmd = Command::new(system_dir()?.join("curl.exe"));
+    #[cfg(unix)]
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.env_clear();
+    #[cfg(windows)]
+    if let Some(root) = system_dir()?.parent() {
+        cmd.env("SystemRoot", root);
+    }
+    Ok(cmd)
+}
+
 fn service_command(service: EditorService<'_>) -> io::Result<Command> {
     let mut command = match service {
         EditorService::Assistant(folder) => {
-            let mut cmd = Command::new(std::env::current_exe()?.with_file_name("drift-chat"));
+            let mut cmd = Command::new(std::env::current_exe()?.with_file_name(if cfg!(windows) {
+                "drift-chat.exe"
+            } else {
+                "drift-chat"
+            }));
             cmd.current_dir(folder);
             cmd
         }
@@ -774,21 +846,44 @@ fn service_command(service: EditorService<'_>) -> io::Result<Command> {
             adapter,
             home,
         } => {
+            #[cfg(unix)]
             let mut cmd = Command::new("node");
+            #[cfg(unix)]
             cmd.env_clear()
-                .env("HOME", home)
-                .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
-                .current_dir(scratch)
-                .args(["--input-type=module", "--eval", adapter]);
+                .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin");
+            #[cfg(windows)]
+            let mut cmd = {
+                let node = std::env::var_os("ProgramFiles")
+                    .map(std::path::PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                    .ok_or(io::ErrorKind::NotFound)?
+                    .join("nodejs");
+                let mut cmd = Command::new(node.join("node.exe"));
+                cmd.env_clear().env("USERPROFILE", home).env(
+                    "PATH",
+                    std::env::join_paths([node, system_dir()?]).map_err(io::Error::other)?,
+                );
+                for key in ["SystemRoot", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"] {
+                    if let Some(v) = std::env::var_os(key) {
+                        cmd.env(key, v);
+                    }
+                }
+                cmd
+            };
+            cmd.env("HOME", home).current_dir(scratch).args([
+                "--input-type=module",
+                "--eval",
+                adapter,
+            ]);
             #[cfg(target_os = "linux")]
             if let Some(address) = std::env::var_os("DBUS_SESSION_BUS_ADDRESS") {
                 cmd.env("DBUS_SESSION_BUS_ADDRESS", address);
             }
             cmd
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         EditorService::Credential(_) => return Err(io::ErrorKind::Unsupported.into()),
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         EditorService::Credential(account) => {
             let id = match account {
                 Account::OpenAi => "openai",
@@ -799,8 +894,8 @@ fn service_command(service: EditorService<'_>) -> io::Result<Command> {
             cmd
         }
         EditorService::LocalChat(port) | EditorService::LocalModels(port) => {
-            let mut cmd = Command::new("/usr/bin/curl");
-            cmd.env_clear().args([
+            let mut cmd = transport()?;
+            cmd.args([
                 "-q",
                 "--silent",
                 "--no-buffer",
@@ -831,8 +926,8 @@ fn service_command(service: EditorService<'_>) -> io::Result<Command> {
             cmd
         }
         EditorService::Stream => {
-            let mut cmd = Command::new("/usr/bin/curl");
-            cmd.env_clear().args([
+            let mut cmd = transport()?;
+            cmd.args([
                 "-q",
                 "--silent",
                 "--no-buffer",
@@ -854,6 +949,8 @@ fn service_command(service: EditorService<'_>) -> io::Result<Command> {
 // Both the LSP and line-oriented services require paired pipes. Keep
 // pipe setup, broken-pipe handling and failed-start cleanup in one place.
 fn start_piped(command: &mut Command) -> io::Result<Child> {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(command, 0x08000000);
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -877,6 +974,83 @@ impl EditorService<'_> {
     }
 }
 
+#[cfg(windows)]
+mod win_job;
+
+/// Run a trusted user-installed feature with a private control identity.
+/// The executable is resolved before starting, without an implicit search
+/// in the editor's current project. Dropping the job stops its descendants.
+///
+/// # Errors
+/// Returns an error for a missing program, invalid paths, or failed isolation.
+#[cfg(windows)]
+pub fn start_feature(
+    folder: &Path,
+    run: &[String],
+    pipe: &str,
+    token: &str,
+) -> io::Result<(Child, std::os::windows::io::OwnedHandle)> {
+    use std::os::windows::process::CommandExt as _;
+    let Some((exe, args)) = run.split_first() else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    let name = Path::new(exe);
+    if !folder.is_absolute()
+        || exe.is_empty()
+        || !pipe.starts_with(r"\\.\pipe\drift-")
+        || token.is_empty()
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let path = if name.is_absolute() {
+        name.to_owned()
+    } else if name.components().count() > 1 {
+        let root = folder.canonicalize()?;
+        let resolved = root.join(name).canonicalize()?;
+        if !resolved.starts_with(&root) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        resolved
+    } else {
+        let name = if name.extension().is_some() {
+            name.to_owned()
+        } else {
+            name.with_extension("exe")
+        };
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join(&name))
+            .find(|p| p.is_file())
+            .ok_or(io::ErrorKind::NotFound)?
+    };
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return Err(io::Error::other(
+            "Use an executable, or name a script interpreter explicitly.",
+        ));
+    }
+    let mut child = Command::new(path)
+        .args(args)
+        .current_dir(folder)
+        .env("DRIFT_SOCKET", pipe)
+        .env("DRIFT_TOKEN", token)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .creation_flags(0x0800_0004) // CREATE_NO_WINDOW | CREATE_SUSPENDED
+        .spawn()?;
+    match win_job::assign(&child) {
+        Ok(job) => Ok((child, job)),
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(error)
+        }
+    }
+}
+
 /// Run one user-selected verification target in the disposable candidate.
 /// Project recipes are executable code. The caller must obtain approval.
 ///
@@ -888,27 +1062,60 @@ pub fn verify_target(
     target: &str,
     stop: impl Fn() -> bool,
 ) -> io::Result<(bool, String)> {
-    use std::os::unix::process::CommandExt as _;
     if !matches!(target, "test" | "lint" | "build") || stop() || !folder.join("Makefile").is_file()
     {
         return Err(io::Error::other("unavailable task"));
     }
-    let mut child = Command::new("/usr/bin/make")
+    #[cfg(unix)]
+    let mut command = {
+        use std::os::unix::process::CommandExt as _;
+        let mut cmd = Command::new("/usr/bin/make");
+        cmd.env_clear()
+            .env(
+                "PATH",
+                "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin",
+            )
+            .process_group(0);
+        cmd
+    };
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt as _;
+        let (exe, paths) = win_job::programs(folder)?;
+        let system = system_dir()?;
+        let mut cmd = Command::new(exe);
+        cmd.env_clear()
+            .env("PATH", paths)
+            .env("TEMP", home)
+            .env("TMP", home)
+            .env("USERPROFILE", home)
+            .env(
+                "SystemRoot",
+                system.parent().ok_or(io::ErrorKind::NotFound)?,
+            )
+            .env("COMSPEC", system.join("cmd.exe"))
+            .creation_flags(0x0800_0004); // CREATE_NO_WINDOW | CREATE_SUSPENDED
+        cmd
+    };
+    let mut child = command
         .current_dir(folder)
         .args(["-f", "Makefile", target])
-        .env_clear()
         .env("HOME", home)
         .env("TMPDIR", home)
         .env("LC_ALL", "C")
-        .env(
-            "PATH",
-            "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin",
-        )
-        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    #[cfg(windows)]
+    let _job = match win_job::assign(&child) {
+        Ok(job) => job,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+    };
     fn drain(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
@@ -935,6 +1142,7 @@ pub fn verify_target(
             break status.success();
         }
         if stop() || start.elapsed() >= Duration::from_secs(120) {
+            #[cfg(unix)]
             let _ = Command::new("/bin/kill")
                 .args(["-KILL", "--", &format!("-{}", child.id())])
                 .stdout(Stdio::null())
@@ -965,6 +1173,19 @@ pub fn verify_target(
 mod service_policy {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_task_runs_only_fixed_targets_in_the_disposable_copy() {
+        let root = std::env::temp_dir().join(format!("drift-make-test-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("Makefile"), "test:\n\t@echo Verified\n").unwrap();
+        let result = verify_target(&root, &root, "test", || false);
+        assert!(verify_target(&root, &root, "test & x", || false).is_err());
+        assert!(verify_target(&root, &root, "test", || true).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(result.is_ok_and(|(ok, text)| ok && text.contains("Verified")));
+    }
+
     #[test]
     fn active_chat_is_timed_by_the_stream_reader() {
         let port = std::num::NonZeroU16::new(1234).unwrap();
@@ -980,24 +1201,31 @@ mod service_policy {
     #[test]
     fn local_services_use_fixed_programs_and_private_pipes() {
         let curl = service_command(EditorService::Stream).unwrap();
+        #[cfg(windows)]
+        assert_eq!(curl.get_program(), system_dir().unwrap().join("curl.exe"));
+        #[cfg(unix)]
         assert_eq!(curl.get_program(), "/usr/bin/curl");
         assert_eq!(curl.get_args().next().unwrap(), "-q");
         assert!(curl.get_args().any(|arg| arg == "=https"));
         assert!(!curl.get_args().any(|arg| arg == "--location"));
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         assert!(service_command(EditorService::Credential(Account::OpenAi)).is_err());
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let lookup = service_command(EditorService::Credential(Account::OpenAi)).unwrap();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         assert!(Path::new(lookup.get_program()).is_absolute());
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         assert!(lookup.get_args().any(|arg| arg == "openai"));
         let helper = service_command(EditorService::Assistant(Path::new("/tmp/sample"))).unwrap();
         assert_eq!(
             helper.get_program(),
             std::env::current_exe()
                 .unwrap()
-                .with_file_name("drift-chat")
+                .with_file_name(if cfg!(windows) {
+                    "drift-chat.exe"
+                } else {
+                    "drift-chat"
+                })
         );
         assert_eq!(helper.get_current_dir(), Some(Path::new("/tmp/sample")));
         assert_eq!(helper.get_args().count(), 0);

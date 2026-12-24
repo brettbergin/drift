@@ -945,7 +945,7 @@ impl Server {
                 let Some(path) = args
                     .get("path")
                     .and_then(Value::as_str)
-                    .filter(|path| path.starts_with('/'))
+                    .filter(|path| Path::new(path).is_absolute())
                 else {
                     return Err(Failure::wrong("what to open: \"path\", from the root"));
                 };
@@ -971,7 +971,7 @@ impl Server {
                 let Some(path) = args
                     .get("path")
                     .and_then(Value::as_str)
-                    .filter(|path| path.starts_with('/'))
+                    .filter(|path| Path::new(path).is_absolute())
                 else {
                     return Err(Failure::wrong(
                         "what to add: \"path\", a folder from the root",

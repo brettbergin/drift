@@ -158,6 +158,7 @@ pub struct ServerSupply {
     pub node: Node,
 }
 
+#[cfg(unix)]
 impl ServerSupply {
     /// The servers of this user, in `data` (drift's data folder), with the
     /// lockfile in drift's `servers` resources.
@@ -455,6 +456,7 @@ impl ServerSupply {
 }
 
 /// Whether `path` is a program.
+#[cfg(unix)]
 fn is_program(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
@@ -462,6 +464,7 @@ fn is_program(path: &Path) -> bool {
 }
 
 /// The first program called `name` in `path`.
+#[cfg(unix)]
 fn find(name: &str, path: &[PathBuf]) -> Option<PathBuf> {
     path.iter()
         .map(|folder| folder.join(name))
@@ -486,6 +489,7 @@ fn make(folder: &Path) -> Result<(), Failure> {
 }
 
 /// Puts `part` where `place` is, and what was there out of the way.
+#[cfg(unix)]
 fn replace(place: &Path, part: &Path) -> Result<(), Failure> {
     let _ = std::fs::remove_dir_all(place);
     std::fs::rename(part, place).map_err(|error| {
@@ -499,6 +503,7 @@ fn replace(place: &Path, part: &Path) -> Result<(), Failure> {
 }
 
 /// The SHA-256 of a file, in hex, by `sha256sum`.
+#[cfg(unix)]
 fn sha256(file: &Path) -> Result<String, Failure> {
     let said = run(
         Path::new("sha256sum"),
@@ -529,6 +534,24 @@ fn run(
     let joined = std::env::join_paths(path.iter().cloned().chain(std::env::split_paths(&searched)))
         .unwrap_or(searched);
     let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        command.creation_flags(0x0800_0000);
+        // Neither the project nor a user's npm configuration supplies a
+        // script or interpreter option for a managed installation.
+        for (key, _) in std::env::vars_os() {
+            let name = key.to_string_lossy().to_ascii_uppercase();
+            if name.starts_with("NPM_CONFIG_")
+                || matches!(
+                    name.as_str(),
+                    "NODE_OPTIONS" | "NODE_PATH" | "RUBYOPT" | "RUBYLIB" | "GOFLAGS" | "GOWORK"
+                )
+            {
+                command.env_remove(key);
+            }
+        }
+    }
     command
         .args(arguments)
         .current_dir(folder)
@@ -557,12 +580,12 @@ fn run(
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use serde_json::json;
 
-    fn temporary(name: &str) -> PathBuf {
+    pub(super) fn temporary(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!(
             "drift-supply-{name}-{}-{}",
             std::process::id(),
@@ -787,3 +810,7 @@ mod tests {
         );
     }
 }
+
+/// Language servers installed in the Windows user's data folder.
+#[cfg(any(windows, test))]
+pub mod windows;

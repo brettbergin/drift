@@ -20,7 +20,19 @@
 
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{FileExt, MetadataExt};
+
+#[cfg(windows)]
+trait ReadAt {
+    fn read_at(&self, bytes: &mut [u8], offset: u64) -> io::Result<usize>;
+}
+#[cfg(windows)]
+impl ReadAt for File {
+    fn read_at(&self, bytes: &mut [u8], offset: u64) -> io::Result<usize> {
+        std::os::windows::fs::FileExt::seek_read(self, bytes, offset)
+    }
+}
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -102,15 +114,22 @@ impl FileStamp {
         self
     }
 
-    fn of(metadata: &Metadata) -> Self {
-        Self {
+    fn of(_path: &Path, metadata: &Metadata) -> io::Result<Self> {
+        #[cfg(unix)]
+        let (device, inode) = (metadata.dev(), metadata.ino());
+        #[cfg(windows)]
+        let (device, inode, _, changed, written) = crate::win_file::review_identity(_path, true)?;
+        Ok(Self {
+            #[cfg(unix)]
             changed: (metadata.ctime(), metadata.ctime_nsec()),
+            #[cfg(windows)]
+            changed: (changed, written),
             contents: None,
-            device: metadata.dev(),
-            inode: metadata.ino(),
+            device,
+            inode,
             len: metadata.len(),
             modified: metadata.modified().ok(),
-        }
+        })
     }
 }
 
@@ -281,7 +300,7 @@ pub fn encode(text: &Rope, format: FileFormat) -> Option<Vec<u8>> {
 
 /// The file at `path` as it is now, to tell later whether it has changed.
 pub fn stamp(path: &Path) -> io::Result<FileStamp> {
-    Ok(FileStamp::of(&fs::metadata(path)?))
+    FileStamp::of(path, &fs::metadata(path)?)
 }
 
 /// Reads a file.
@@ -301,7 +320,7 @@ fn load_counted(path: &Path, read: &AtomicU64, cancelled: &AtomicBool) -> io::Re
             "is a directory",
         ));
     }
-    let stamp = FileStamp::of(&metadata);
+    let stamp = FileStamp::of(path, &metadata)?;
     let file = File::open(path)?;
     if let Some(loaded) = load_plain_utf8(&file, metadata.len(), stamp, read, cancelled)? {
         return Ok(loaded);
@@ -548,6 +567,9 @@ pub fn save(path: &Path, text: &Rope, format: FileFormat) -> io::Result<Saved> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
+    #[cfg(windows)]
+    replace_file(&target, &bytes, existing.as_ref())?;
+    #[cfg(unix)]
     match replace_file(&target, &bytes, existing.as_ref()) {
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied && existing.is_some() => {
             // A file we may write in a directory we may not: write in place.
@@ -557,7 +579,7 @@ pub fn save(path: &Path, text: &Rope, format: FileFormat) -> io::Result<Saved> {
     }
     Ok(Saved {
         format,
-        stamp: FileStamp::of(&fs::metadata(&target)?).with_bytes(&bytes),
+        stamp: stamp(&target)?.with_bytes(&bytes),
     })
 }
 
@@ -602,7 +624,12 @@ fn replace_file(target: &Path, bytes: &[u8], existing: Option<&Metadata>) -> io:
     static NEXT: AtomicU64 = AtomicU64::new(0);
     // Atomic replacement would split the names. The permission-denied
     // fallback would instead change all of them. Refuse both outcomes.
-    if existing.is_some_and(|meta| meta.is_file() && meta.nlink() > 1) {
+    #[cfg(unix)]
+    let linked = existing.is_some_and(|meta| meta.is_file() && meta.nlink() > 1);
+    #[cfg(windows)]
+    let linked =
+        existing.is_some_and(Metadata::is_file) && crate::win_file::identity(target)?.2 > 1;
+    if linked {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "This file has multiple hard links. Save As a new file or separate the links before replacing it.",
@@ -644,6 +671,11 @@ fn replace_file(target: &Path, bytes: &[u8], existing: Option<&Metadata>) -> io:
                 file.set_permissions(metadata.permissions())?;
             }
             file.sync_all()?;
+            drop(file);
+            #[cfg(windows)]
+            if existing.is_some() {
+                return crate::win_file::replace(target, &temporary);
+            }
             fs::rename(&temporary, target)
         })();
         if written.is_err() {
@@ -673,40 +705,41 @@ pub fn before_save(path: &Path, stamp: &FileStamp) -> DiskState {
 fn compare_disk(path: &Path, stamp: &FileStamp, writing: bool) -> DiskState {
     use std::hash::{DefaultHasher, Hasher};
     use std::io::Read as _;
-    match fs::metadata(path) {
-        Ok(metadata)
-            if FileStamp::of(&metadata)
-                == (FileStamp {
-                    contents: None,
-                    ..*stamp
-                })
-                && !writing =>
-        {
-            DiskState::Unchanged
+    let Ok(metadata) = fs::metadata(path) else {
+        return DiskState::Missing;
+    };
+    let Ok(current) = FileStamp::of(path, &metadata) else {
+        return DiskState::Changed;
+    };
+    if !writing
+        && current
+            == (FileStamp {
+                contents: None,
+                ..*stamp
+            })
+    {
+        return DiskState::Unchanged;
+    }
+    if current.inode != stamp.inode
+        || current.device != stamp.device
+        || current.len != stamp.len
+        || current.modified != stamp.modified
+    {
+        return DiskState::Changed;
+    }
+    let Some(expected) = stamp.contents else {
+        return DiskState::Changed;
+    };
+    let Ok(mut file) = File::open(path) else {
+        return DiskState::Changed;
+    };
+    let mut hash = DefaultHasher::new();
+    let mut buf = vec![0; 65536];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) if hash.finish() == expected => return DiskState::Unchanged,
+            Ok(0) | Err(_) => return DiskState::Changed,
+            Ok(n) => hash.write(&buf[..n]),
         }
-        Ok(metadata)
-            if metadata.ino() == stamp.inode
-                && metadata.dev() == stamp.device
-                && metadata.len() == stamp.len
-                && metadata.modified().ok() == stamp.modified =>
-        {
-            let Some(expected) = stamp.contents else {
-                return DiskState::Changed;
-            };
-            let Ok(mut file) = File::open(path) else {
-                return DiskState::Changed;
-            };
-            let mut hash = DefaultHasher::new();
-            let mut buf = vec![0; 65536];
-            loop {
-                match file.read(&mut buf) {
-                    Ok(0) if hash.finish() == expected => return DiskState::Unchanged,
-                    Ok(0) | Err(_) => return DiskState::Changed,
-                    Ok(n) => hash.write(&buf[..n]),
-                }
-            }
-        }
-        Ok(_) => DiskState::Changed,
-        Err(_) => DiskState::Missing,
     }
 }

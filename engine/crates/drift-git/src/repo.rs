@@ -791,8 +791,22 @@ impl Repo {
         if side == Side::Worktree
             && let Ok(m) = self.root().join(&diff.path).symlink_metadata()
         {
-            use std::os::unix::fs::MetadataExt as _;
-            (m.dev(), m.ino(), m.mode(), m.ctime(), m.ctime_nsec()).hash(&mut key);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt as _;
+                (m.dev(), m.ino(), m.mode(), m.ctime(), m.ctime_nsec()).hash(&mut key);
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt as _;
+                (
+                    m.creation_time(),
+                    m.last_write_time(),
+                    m.file_attributes(),
+                    m.file_size(),
+                )
+                    .hash(&mut key);
+            }
         }
         for hunk in &diff.hunks {
             hunk.old_start.hash(&mut key);

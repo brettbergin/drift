@@ -23,6 +23,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::hash::{DefaultHasher, Hasher};
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -183,8 +184,13 @@ fn stamp(root: &Path, path: &str, unsaved: &HashMap<String, String>) -> u64 {
         None => match fs::metadata(root.join(path)) {
             Ok(meta) => {
                 hasher.write_u8(2);
-                hasher.write_u64(meta.dev());
-                hasher.write_u64(meta.ino());
+                #[cfg(unix)]
+                let (device, inode) = (meta.dev(), meta.ino());
+                #[cfg(windows)]
+                let (device, inode, _) =
+                    drift_buffer::win_file::identity(&root.join(path)).unwrap_or_default();
+                hasher.write_u64(device);
+                hasher.write_u64(inode);
                 hasher.write_u64(meta.len());
                 if let Ok(when) = meta.modified()
                     && let Ok(since) = when.duration_since(std::time::UNIX_EPOCH)

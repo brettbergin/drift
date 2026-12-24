@@ -32,6 +32,10 @@ the models and [drift-gtk](../linux/crates/drift-gtk/) handles GTK,
 Pango and input methods. Its separate Cargo workspace calls the Rust
 kernel directly so the shared engine builds without GTK.
 
+The [Windows preview](windows.md) calls the same kernel and shares
+models with drift-shell. The native shell owns Win32 windows, input,
+Direct2D drawing and DirectWrite text layout.
+
 ## 3. Documents and views
 
 The engine owns the text. Each pane has a view of a document with its own
@@ -64,12 +68,15 @@ dependency outside this list.
 | Area | Allowed dependency and reason |
 | --- | --- |
 | Native UI | AppKit, CoreText and Metal on macOS. GTK 4, Pango and libadwaita via gtk4-rs on Linux. Use platform windows, shaping and input methods with drift's own editor view. |
+| Windows UI | Microsoft's `windows` and `windows-numerics` Rust bindings for typed handles and COM lifetimes in the native shell. |
+| Windows installer | NSIS 3 with an amd64 Unicode stub packages the portable ZIP as a per-user installation. It is a build tool only. |
+| Windows language servers | The existing `sha2` crate checks the pinned Node ZIP. System curl and tar fetch and unpack it. |
 | Parsing and search | Tree-sitter runtime and grammars for syntax, `regex` and `memchr` for matching, `ignore` for ignore files, `unicode-segmentation` for grapheme boundaries. |
 | Protocols | Serde for JSON and TOML, `toml_edit` to preserve comments and ordering in policy edits. `lsp-types` is allowed for definitions. |
 | Persistence | Bundled SQLite through `rusqlite` for concurrent Flow cache access, shared settings and separate private chat history. |
 | Git and seals | Installed Git for repository behavior and `ssh-keygen` for SSH signatures. Keys stay with the owner. |
 | Updates | URLSession and CryptoKit on macOS. Blocking `ureq` with rustls and system roots, `sha2` and the system's `gpgv` on Linux for download and verification. |
-| Optional chat | GitHub's Node Copilot SDK for subscription access, system curl for direct APIs, Keychain or Secret Service for credentials. Keep these out of the gate. |
+| Optional chat | GitHub's Node Copilot SDK for subscription access, system curl for direct APIs, Keychain, Secret Service or Windows Credential Manager for credentials. Keep these out of the gate. |
 | File icons | Material Icon Theme data for recognizable file types. See [credits](../icons/NOTICE.md). |
 
 Do not introduce an async runtime, Electron, Tauri, webviews, GPUI, egui,

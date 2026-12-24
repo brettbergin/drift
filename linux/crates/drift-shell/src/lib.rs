@@ -14,6 +14,7 @@ pub mod columns;
 pub mod commands;
 pub mod control;
 pub mod control_server;
+#[cfg(unix)]
 pub mod ctl;
 pub mod diff_colors;
 pub mod feature_list;
@@ -60,6 +61,7 @@ pub mod theme;
 pub mod toml;
 pub mod toml_edit;
 pub mod tree;
+#[cfg(unix)]
 pub mod tree_files;
 pub mod unclaimed;
 pub mod updates;

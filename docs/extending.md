@@ -2,8 +2,13 @@
 
 Use a feature to automate the editor, register commands or display
 panels, status text and margin marks. A feature runs as a separate
-process and exchanges JSON over a socket. For language support,
+process and exchanges JSON with the editor. For language support,
 [write a pack](packs.md).
+
+For the [Windows preview](windows.md#local-tools-and-features), use
+the same JSON lines protocol over authenticated local named pipes.
+Install features under `%LOCALAPPDATA%\Drift\features`. The socket
+paths and launch commands below apply to macOS and Linux.
 
 ## A feature in five minutes
 

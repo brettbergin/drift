@@ -362,7 +362,11 @@ fn set_one(
 #[must_use]
 pub fn usual_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
-    let data = if cfg!(target_os = "macos") {
+    let data = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    } else if cfg!(target_os = "macos") {
         home.map(|home| PathBuf::from(home).join("Library/Application Support"))
     } else {
         std::env::var_os("XDG_DATA_HOME")

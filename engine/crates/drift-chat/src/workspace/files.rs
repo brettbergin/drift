@@ -7,9 +7,33 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
+
+#[cfg(windows)]
+use drift_kernel::win_file;
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+
+fn new_options() -> OpenOptions {
+    let mut open = OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    open.mode(0o600);
+    open
+}
+
+#[cfg(windows)]
+fn regular(path: &Path, meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    meta.file_attributes() & 0x400 == 0
+        && !meta.permissions().readonly()
+        && win_file::identity(path).is_ok_and(|(_, _, links)| links == 1)
+}
+#[cfg(unix)]
+fn regular(_path: &Path, meta: &fs::Metadata) -> bool {
+    meta.nlink() == 1 && meta.mode() & 0o7000 == 0
+}
 
 const BAD: &str = "This change needs a permitted path, a file Agent has read, and one exact edit per file. No files changed.";
 const BUSY: &str =
@@ -19,6 +43,10 @@ const RECOVER: &str = "A file could not be restored. Review the working tree and
 pub type Sources = BTreeMap<String, String>;
 
 pub fn safe(path: &str) -> bool {
+    #[cfg(windows)]
+    if !win_file::safe_relative(path) {
+        return false;
+    }
     path.len() <= 512
         && drift_chat::allowed_path(path)
         && !path.contains(['\u{fffd}', '\u{202e}'])
@@ -134,6 +162,17 @@ fn match_endings(original: &str, new: String) -> String {
     }
 }
 
+fn same_text(left: &str, right: &str) -> bool {
+    #[cfg(windows)]
+    {
+        win_file::checkout_text(left) == win_file::checkout_text(right)
+    }
+    #[cfg(unix)]
+    {
+        left == right
+    }
+}
+
 fn disk(root: &Path, name: &str) -> Result<Option<Image>> {
     if !safe(name) {
         return Err(BAD);
@@ -142,6 +181,10 @@ fn disk(root: &Path, name: &str) -> Result<Option<Image>> {
     for part in name.split('/') {
         file.push(part);
         match fs::symlink_metadata(&file) {
+            #[cfg(windows)]
+            Ok(m) if std::os::windows::fs::MetadataExt::file_attributes(&m) & 0x400 != 0 => {
+                return Err(BUSY);
+            }
             Ok(m) if file != root.join(name) && m.is_dir() => {
                 for marker in [".git", ".drift"] {
                     if !matches!(file.join(marker).symlink_metadata(),Err(e) if e.kind()==ErrorKind::NotFound)
@@ -153,14 +196,16 @@ fn disk(root: &Path, name: &str) -> Result<Option<Image>> {
             Ok(m)
                 if file == root.join(name)
                     && m.is_file()
-                    && m.nlink() == 1
-                    && m.len() <= 65536
-                    && m.mode() & 0o7000 == 0 =>
+                    && regular(&file, &m)
+                    && m.len() <= 65536 =>
             {
                 let text = fs::read_to_string(&file).map_err(|_| BUSY)?;
                 return Ok(Some(Image {
                     text,
+                    #[cfg(unix)]
                     mode: m.mode() & 0o777,
+                    #[cfg(windows)]
+                    mode: 0o600,
                     #[cfg(target_os = "macos")]
                     attributes: attributes::read(&file)?,
                     #[cfg(not(target_os = "macos"))]
@@ -196,7 +241,7 @@ impl Batch {
         let prior = |path: &str| -> Result<Image> {
             let text = sources.get(path).ok_or(BAD)?;
             let image = disk(root, path)?.ok_or(BUSY)?;
-            if &image.text != text {
+            if !same_text(&image.text, text) {
                 return Err(BUSY);
             }
             Ok(image)
@@ -262,6 +307,13 @@ impl Batch {
                 )?,
                 Change::Edit { path, old, new } => {
                     let original = prior(&path)?;
+                    #[cfg(windows)]
+                    let (old, new) = if win_file::checkout_text(&original.text) != original.text {
+                        let crlf = |s: &str| win_file::checkout_text(s).replace('\n', "\r\n");
+                        (crlf(&old), crlf(&new))
+                    } else {
+                        (old, new)
+                    };
                     if old.is_empty()
                         || original.text.find(&old).is_none()
                         || original.text.find(&old) != original.text.rfind(&old)
@@ -328,6 +380,7 @@ impl Batch {
             if let Some(im) = &pair.after {
                 fs::create_dir_all(p.parent().ok_or(IO)?).map_err(|_| IO)?;
                 fs::write(&p, &im.text).map_err(|_| IO)?;
+                #[cfg(unix)]
                 fs::set_permissions(&p, fs::Permissions::from_mode(im.mode)).map_err(|_| IO)?;
             } else {
                 fs::remove_file(p).map_err(|_| IO)?;
@@ -346,24 +399,25 @@ fn install(root: &Path, name: &str, old: &Option<Image>, next: &Option<Image>) -
         return fs::remove_file(p).map_err(|_| IO);
     };
     let tmp = p.with_file_name(format!(".drift-write-{}", std::process::id()));
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|_| IO)?;
+    let mut f = new_options().open(&tmp).map_err(|_| IO)?;
     let result = (|| {
         f.write_all(im.text.as_bytes()).map_err(|_| IO)?;
         #[cfg(target_os = "macos")]
         attributes::install(&f, &im.attributes)?;
+        #[cfg(unix)]
         f.set_permissions(fs::Permissions::from_mode(im.mode))
-            .and_then(|()| f.sync_all())
             .map_err(|_| IO)?;
+        f.sync_all().map_err(|_| IO)?;
+        drop(f);
         if &disk(root, name)? != old {
             return Err(BUSY);
         }
         if old.is_some() {
-            fs::rename(&tmp, &p).map_err(|_| IO)
+            #[cfg(windows)]
+            let result = win_file::replace(&p, &tmp);
+            #[cfg(unix)]
+            let result = fs::rename(&tmp, &p);
+            result.map_err(|_| IO)
         } else {
             fs::hard_link(&tmp, &p).map_err(|_| BUSY)
         }
@@ -374,7 +428,10 @@ fn install(root: &Path, name: &str, old: &Option<Image>, next: &Option<Image>) -
 
 fn prune(root: &Path, dirs: &BTreeSet<String>) {
     for dir in dirs.iter().rev() {
-        if safe(dir) && root.join(dir).canonicalize().ok() == Some(root.join(dir)) {
+        if safe(dir)
+            && let Ok(root) = root.canonicalize()
+            && root.join(dir).canonicalize().ok() == Some(root.join(dir))
+        {
             let _ = fs::remove_dir(root.join(dir));
         }
     }
@@ -387,25 +444,52 @@ pub struct Journal {
 impl Journal {
     pub fn open(repo: &Repo) -> Result<Self> {
         let dir = permissions::personal()?.with_file_name("task-undo");
+        #[cfg(windows)]
+        win_file::private::directory(&dir, true).map_err(|_| IO)?;
+        #[cfg(unix)]
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&dir)
             .map_err(|_| IO)?;
         let meta = dir.symlink_metadata().map_err(|_| IO)?;
+        #[cfg(unix)]
+        if meta.mode() & 0o077 != 0 {
+            return Err(IO);
+        }
         if !meta.is_dir()
-            || meta.mode() & 0o077 != 0
-            || dir.canonicalize().map_err(|_| IO)?.starts_with(repo.root())
+            || dir
+                .canonicalize()
+                .map_err(|_| IO)?
+                .starts_with(repo.root().canonicalize().map_err(|_| IO)?)
         {
             return Err(IO);
         }
         let key = sha256::hex(repo.root().as_os_str().as_encoded_bytes());
         let path = dir.join(key);
-        let lock = OpenOptions::new()
+        #[cfg(windows)]
+        for file in [
+            &path,
+            &path.with_extension("lock"),
+            &path.with_extension("pending"),
+        ] {
+            match file.symlink_metadata() {
+                Ok(_) => win_file::private::file(file).map_err(|_| IO)?,
+                Err(e) if e.kind() == ErrorKind::NotFound => (),
+                _ => return Err(IO),
+            }
+        }
+        #[cfg(windows)]
+        if !path.with_extension("lock").try_exists().map_err(|_| IO)? {
+            win_file::private::create_file(&path.with_extension("lock")).map_err(|_| IO)?;
+        }
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        options.mode(0o600);
+        let lock = options
             .create(true)
             .truncate(false)
             .write(true)
-            .mode(0o600)
             .open(path.with_extension("lock"))
             .map_err(|_| IO)?;
         lock.try_lock()
@@ -446,8 +530,10 @@ impl Journal {
                 return Err(IO);
             }
             if let Some(old) = &pair.before
-                && repo.committed_file(revision, name, 65536).as_deref()
-                    != Some(old.text.as_bytes())
+                && !repo
+                    .committed_file(revision, name, 65536)
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                    .is_some_and(|text| same_text(&old.text, &text))
             {
                 return Err(STALE);
             }
@@ -474,16 +560,15 @@ impl Journal {
             let tmp = self
                 .path
                 .with_extension(format!("{}.tmp", std::process::id()));
-            let mut file = OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(&tmp)
-                .map_err(|_| IO)?;
+            #[cfg(windows)]
+            let mut file = win_file::private::create_file(&tmp).map_err(|_| IO)?;
+            #[cfg(unix)]
+            let mut file = new_options().open(&tmp).map_err(|_| IO)?;
             let bytes = serde_json::to_vec(batch).map_err(|_| IO)?;
             file.write_all(&bytes)
                 .and_then(|()| file.sync_all())
                 .map_err(|_| IO)?;
+            drop(file);
             fs::rename(&tmp, &pending).map_err(|_| IO)?;
         } else if !recovering {
             fs::rename(&self.path, &pending).map_err(|_| IO)?;

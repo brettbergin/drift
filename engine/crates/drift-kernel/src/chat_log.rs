@@ -3,7 +3,9 @@ use crate::config_store;
 use rusqlite::Error::InvalidQuery;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
 const WEEK: i64 = 7 * 24 * 3600;
@@ -30,6 +32,34 @@ impl ChatLog {
     /// Open a private database in the user's application data directory.
     /// # Errors
     /// Missing home, unsafe directory or unavailable storage.
+    #[cfg(windows)]
+    pub fn open(project: String) -> rusqlite::Result<Self> {
+        use drift_buffer::win_file::private;
+        let dir = config_store::usual_path()
+            .ok_or(InvalidQuery)?
+            .with_file_name("chats");
+        private::directory(&dir, true).map_err(|_| InvalidQuery)?;
+        let path = dir.join("history.sqlite");
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            let file = dir.join(format!("history.sqlite{suffix}"));
+            match file.symlink_metadata() {
+                Ok(_) => private::file(&file).map_err(|_| InvalidQuery)?,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
+                Err(_) => return Err(InvalidQuery),
+            }
+        }
+        if !path.try_exists().map_err(|_| InvalidQuery)? {
+            private::create_file(&path).map_err(|_| InvalidQuery)?;
+        }
+        let db = config_store::chat_database(&path)?;
+        private::file(&path).map_err(|_| InvalidQuery)?;
+        Self::init(db, project)
+    }
+
+    /// Open this project's private chat history.
+    /// # Errors
+    /// Reject unsafe paths and unavailable storage.
+    #[cfg(unix)]
     pub fn open(project: String) -> rusqlite::Result<Self> {
         let dir = config_store::usual_path()
             .filter(|p| p.is_absolute())

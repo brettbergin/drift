@@ -231,6 +231,7 @@ fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         "exists": text.is_some(),
         "version": version_of(text.as_deref()),
         "problem": problem,
+        "policy_version":project.policy_version,
         "disable": project.disable(),
         "tests": project.tests(),
         "ignore": project.ignore(),
@@ -247,6 +248,10 @@ fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         "rules": rules,
         "requirements": requirements,
         "capabilities": capabilities,
+        // The editable declarations, before inheriting defaults from packs.
+        "capability_entries": project.capabilities(),
+        "imports": project.imports().word(),
+        "unrecorded": project.unrecorded_blocks(),
         "reviews": reviews,
         "reviews_path": root.join(REVIEWS),
         "problems": problems,
