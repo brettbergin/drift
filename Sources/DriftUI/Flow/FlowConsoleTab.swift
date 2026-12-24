@@ -281,10 +281,26 @@ public final class FlowConsoleTab: PaneTab {
     /// Takes in what is being typed, so that drawing again loses none
     /// of it.
     private func captureForms() {
+        takeInField(but: "requirement.form.place")
         if var form = ruleForm, let queryView {
             form.query = queryView.string
             ruleForm = form
         }
+    }
+
+    /// Hands on what the field with the caret holds, as leaving it does.
+    /// Pressing a button does not take the caret out of a field, so what
+    /// was typed last would otherwise be missed, and lost as the page is
+    /// drawn again. `sender` is the control that was used: a field sends
+    /// its own. The filter follows typing by itself. `but` names one to
+    /// leave alone.
+    private func takeInField(from sender: Any? = nil, but name: String? = nil) {
+        guard let editor = view.window?.firstResponder as? NSTextView, editor.isFieldEditor,
+              let field = editor.delegate as? NSTextField, field !== sender as AnyObject?, field.isDescendant(of: view),
+              field !== control("rules.filter"), name.map({ field !== control($0) }) ?? true
+        else { return }
+        field.validateEditing()
+        _ = field.sendAction(field.action, to: field.target)
     }
 
     // MARK: Drawing
@@ -921,15 +937,21 @@ public final class FlowConsoleTab: PaneTab {
     }
 
     /// The width text in the section takes: what there is, up to 1000.
+    /// Before the console has a size, a usual one. A narrow console is
+    /// taken as it is: laid out wider, its rows are squeezed into it.
     var contentWidth: CGFloat {
-        let there = (view.detail.contentSize.width / 40).rounded(.down) * 40 - 44
-        return (there > 200 ? min(there, 920) : 640) - cardInset
+        let width = view.detail.contentSize.width
+        guard width > 0 else { return 640 - cardInset }
+        return min(max((width / 40).rounded(.down) * 40 - 44, 160), 920) - cardInset
     }
 
     // MARK: Making controls
 
     func keep(_ run: @escaping (Any?) -> Void) -> SettingsAction {
-        let action = SettingsAction(run)
+        let action = SettingsAction { [weak self] sender in
+            self?.takeInField(from: sender)
+            run(sender)
+        }
         handlers.append(action)
         return action
     }

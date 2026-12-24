@@ -1076,7 +1076,6 @@ extension FlowConsoleTab {
             if sealed.start { sealButtons.append(action("Start Signing Off", "seal.start") { [weak self] in self?.sealNow(starting: true) }) }
 
             var views: [NSView] = []
-            let width = contentWidth - 250
             // The gate.
             let gateOpen = detailsOpen["gate"] ?? (strip.tone == .attention)
             var gateUnder: [NSView] = []
@@ -1088,7 +1087,7 @@ extension FlowConsoleTab {
                     gateUnder.append(lines)
                 }
             }
-            views.append(stand(strip.tone, strip.title, strip.summary, "gate", width: width, gateButtons))
+            views.append(stand(strip.tone, strip.title, strip.summary, "gate", gateButtons))
             for (index, notice) in strip.notices.enumerated() {
                 let said = smallWrapping(notice, width: contentWidth - 30)
                 said.textColor = .systemOrange
@@ -1117,7 +1116,7 @@ extension FlowConsoleTab {
                     }
                 }
             }
-            views.append(stand(sealed.tone, sealed.title, sealed.summary, "seal", width: width, sealButtons))
+            views.append(stand(sealed.tone, sealed.title, sealed.summary, "seal", sealButtons))
             views += sealUnder
             views.append(separator())
             // The assertions.
@@ -1128,20 +1127,33 @@ extension FlowConsoleTab {
                 open.controlSize = .small
                 go.append(open)
             }
-            views.append(stand(all.tone, all.title, all.detail, "stand.assertions", width: width, go))
+            views.append(stand(all.tone, all.title, all.detail, "stand.assertions", go))
             // Nothing of the strip runs twice at once.
             for control in controls { control.isEnabled = !gateBusy }
             return views
         }
     }
 
+    /// The least room for the words of a row with buttons beside them.
+    private static let standTextWidth: CGFloat = 260
+
     /// One row of how things stand: its mark, what it is in bold with a
-    /// sentence under it, and what can be done at its end.
-    private func stand(_ tone: Assertions.Tone, _ title: String, _ summary: String?, _ name: String, width: CGFloat, _ buttons: [NSView]) -> NSView {
-        let titled = NSTextField(labelWithString: title)
+    /// sentence under it, and what can be done at its end; or, where
+    /// that would leave the words too little room, under them.
+    private func stand(_ tone: Assertions.Tone, _ title: String, _ summary: String?, _ name: String, _ buttons: [NSView]) -> NSView {
+        for case let button as NSButton in buttons where button.isBordered { button.controlSize = .small }
+        let gap: CGFloat = 8
+        let mark = icon(tone)
+        let room = contentWidth - mark.fittingSize.width - gap
+        let taken = buttons.reduce(0) { $0 + $1.fittingSize.width + gap }
+        // Beside the words there is a gap, and the space that gives way.
+        let beside = room - taken - gap
+        let stacks = !buttons.isEmpty && beside < Self.standTextWidth
+        let width = stacks || buttons.isEmpty ? room - gap : beside
+        let titled = NSTextField(wrappingLabelWithString: title)
+        titled.isSelectable = false
         titled.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-        titled.lineBreakMode = .byTruncatingTail
-        titled.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titled.preferredMaxLayoutWidth = width
         register(titled, "\(name).title")
         var lines: [NSView] = [titled]
         if let summary, !summary.isEmpty {
@@ -1149,8 +1161,17 @@ extension FlowConsoleTab {
             register(said, "\(name).summary")
             lines.append(said)
         }
-        for case let button as NSButton in buttons where button.isBordered { button.controlSize = .small }
-        return spread([icon(tone), column(lines)], buttons, alignment: .top)
+        guard stacks else { return spread([mark, column(lines)], buttons, alignment: .top) }
+        guard taken <= room else {
+            // Not even a row of them fits under the words: one under
+            // another, from the edge.
+            let whole = column([spread([mark, column(lines)], [], alignment: .top)] + buttons)
+            whole.spacing = 6
+            return whole
+        }
+        let words = column(lines + [row(buttons)])
+        words.setCustomSpacing(6, after: lines[lines.count - 1])
+        return spread([mark, words], [], alignment: .top)
     }
 
     /// Reads how the gate and the seal stand, and git's name, off the

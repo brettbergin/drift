@@ -435,6 +435,61 @@ struct AssertionsConsoleWindowTests {
         #expect(kept.told == [])
     }
 
+    @Test("A name being typed is kept when the kind of rule is chosen next")
+    func theNameOutlivesAChoice() throws {
+        let (controller, _) = try window()
+        let console = try console(controller)
+        try click(console, "requirements.add")
+        let field = try #require(console.control("requirement.form.name") as? NSTextField)
+        field.selectText(nil)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.insertText("One way", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        try choose({ $0 == Assertions.Kind.onlyHere.title }, in: "requirement.form.kind", of: console)
+        #expect(text(console, "requirement.form.name") == "One way")
+        #expect(text(console, "requirement.form.problems")?.contains("Give it a name") == false)
+    }
+
+    @Test("How things stand is readable in a narrow console: text over buttons, none cut or squeezed", arguments: [680.0, 760, 1000, 1400])
+    func theCardReflows(width: Double) throws {
+        let (controller, folder) = try window()
+        let root = folder.top.path
+        let home = root + "/.home"
+        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+        try Self.git(["init", "-q", "-b", "main"], in: root, home: home)
+        let program = Self.repository.appendingPathComponent("engine/target/debug/drift-check").path
+        let console = try console(controller)
+        console.helper = Assertions.GateHelper(program: program, environment: Self.environment(home))
+        console.gateProgram = { Assertions.GateProgram(path: program, said: nil) }
+        controller.window?.setContentSize(NSSize(width: width, height: 664))
+        controller.window?.layoutIfNeeded()
+        console.readStands()
+        console.finishGateWork()
+        try click(console, "gate.install")
+        console.finishGateWork()
+        console.rebuild(keepScroll: false)
+        controller.window?.layoutIfNeeded()
+        let title = try #require(console.control("gate.title") as? NSTextField)
+        var above: NSView? = title
+        while let view = above, !(view is ConsoleCard) { above = view.superview }
+        let card = try #require(above)
+        #expect(card.frame.width <= console.view.detail.contentSize.width)
+        for name in ["gate.title", "gate.summary", "seal.title", "seal.summary", "stand.assertions.title"] {
+            let field = try #require(console.control(name) as? NSTextField, "no \(name)")
+            let frame = field.convert(field.bounds, to: card)
+            #expect(card.bounds.contains(frame), "\(name) \(frame) in \(card.bounds)")
+            #expect(frame.width >= min(120, field.attributedStringValue.size().width), "\(name) is \(frame.width) wide")
+            // All of it is there: as tall as its words need at that width.
+            let needs = field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: frame.width, height: 10000)).height ?? 0
+            #expect(frame.height >= needs - 1, "\(name) \(frame.height) of \(needs)")
+        }
+        for name in ["gate.uninstall", "gate.details", "seal.start"] {
+            guard let button = console.control(name) as? NSButton else { continue }
+            let frame = button.convert(button.bounds, to: card)
+            #expect(card.bounds.contains(frame), "\(name) \(frame) in \(card.bounds)")
+            #expect(frame.width >= button.intrinsicContentSize.width - 1, "\(name) is cut")
+        }
+    }
+
     @Test("A form nobody typed in says what it still needs on one quiet line; once typed in, what is wrong is a warning")
     func aFormWarnsOnlyOnceTypedIn() throws {
         let (controller, _) = try window()

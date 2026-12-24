@@ -54,6 +54,53 @@ struct FlowConsoleWindowTests {
         _ = field.sendAction(field.action, to: field.target)
     }
 
+    /// Types over what `name` holds and leaves the caret there, as a
+    /// person does who goes straight to a button.
+    private func typeAndStay(_ text: String, in name: String, of console: FlowConsoleTab) throws {
+        let field = try #require(console.control(name) as? NSTextField, "no \(name)")
+        field.selectText(nil)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+    }
+
+    @Test("Try It and Add use what the field in hand shows, with the caret still in it")
+    func whatIsShownIsUsed() throws {
+        let (controller, _) = try window()
+        let console = try #require(controller.openFlowConsole(at: .rules))
+        try click(console, "rules.add.sink")
+        let language = try #require(console.control("form.language") as? NSPopUpButton)
+        language.selectItem(withTitle: "python")
+        _ = language.sendAction(language.action, to: language.target)
+        try type("Queue", into: "form.name", of: console)
+        try type("queue", into: "form.kind", of: console)
+        // From nothing, straight to Try It.
+        try typeAndStay("*.run_query", in: "form.symbols", of: console)
+        try click(console, "form.try")
+        #expect(console.tried?.problem == nil)
+        #expect(console.tried?.places.count == 1)
+        // Typed over, and again.
+        try typeAndStay("qa_no_such_call", in: "form.symbols", of: console)
+        try click(console, "form.try")
+        #expect(console.tried?.places.isEmpty == true)
+        #expect((console.control("form.symbols") as? NSTextField)?.stringValue == "qa_no_such_call")
+        // Another control than a button.
+        try typeAndStay("The queue", in: "form.name", of: console)
+        let builds = try #require(console.control("form.builds") as? NSButton)
+        builds.performClick(nil)
+        #expect(console.ruleForm?.name == "The queue")
+        #expect(console.ruleForm?.builds == true)
+        // And Add.
+        try typeAndStay("other_call", in: "form.symbols", of: console)
+        try click(console, "form.save")
+        #expect(try rule(console, "The queue", from: "folder").symbols == ["other_call"])
+        // What was typed goes with a form that is cancelled, not into the next.
+        try click(console, "rules.add.sink")
+        try typeAndStay("dropped", in: "form.name", of: console)
+        try click(console, "form.cancel")
+        try click(console, "rules.add.sink")
+        #expect(console.ruleForm?.name != "dropped")
+    }
+
     @Test("Flow Console opens a tab of the folder's, with the keyboard; choosing it again shows that one")
     func opens() throws {
         let (controller, folder) = try window()
