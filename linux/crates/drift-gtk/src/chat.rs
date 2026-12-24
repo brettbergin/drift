@@ -110,16 +110,29 @@ impl Panel {
                 .map(|s| s.string())
                 .unwrap_or_default()
         };
-        let summary = format!(
-            "⌄  {} · {} · {}",
+        let heading = format!(
+            "{} · {}",
             name(&self.mode),
             self.provider.label().unwrap_or_default(),
-            selected.unwrap_or_default()
         );
-        self.summary
-            .set_text(if expanded { "Done" } else { &summary });
+        let model = selected.unwrap_or_default();
+        if expanded {
+            self.summary.set_text("Done");
+        } else {
+            self.summary.set_markup(&format!(
+                "{}\n<span weight=\"normal\">{}</span>",
+                glib::markup_escape_text(&heading),
+                glib::markup_escape_text(&model)
+            ));
+        }
         self.setup
-            .set_tooltip_text(Some(&format!("{summary}\n{}", self.folder.display())));
+            .update_property(&[gtk::accessible::Property::Label(
+                self.summary.text().as_str(),
+            )]);
+        self.setup.set_tooltip_text(Some(&format!(
+            "{heading}\n{model}\n{}",
+            self.folder.display()
+        )));
     }
 
     // Rebuild only the current reply. Buffer offsets and Markdown runs are
@@ -1443,7 +1456,20 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     title.set_hexpand(true);
     title.set_xalign(0.0);
     heading.append(title);
-    panel.setup.set_child(Some(&panel.summary));
+    // Keep the disclosure mark outside the text so wrapped lines align with the mode.
+    let setup = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let arrow = gtk::Label::new(Some("⌄"));
+    arrow.set_valign(gtk::Align::Start);
+    panel
+        .settings
+        .bind_property("visible", &arrow, "visible")
+        .invert_boolean()
+        .sync_create()
+        .build();
+    setup.append(&arrow);
+    panel.summary.set_hexpand(true);
+    setup.append(&panel.summary);
+    panel.setup.set_child(Some(&setup));
     panel.setup.add_css_class("flat");
     heading.append(&panel.setup);
     let weak = Rc::downgrade(panel);
@@ -2115,6 +2141,7 @@ mod tests {
         assert!(!p.settings.get_visible());
         p.setup.emit_clicked();
         assert!(p.settings.get_visible());
+        assert_eq!(p.summary.text(), "Done");
         p.setup.emit_clicked();
         assert!(!p.settings.get_visible());
         let long = "local/".to_string() + &"a".repeat(100);
@@ -2199,25 +2226,26 @@ mod tests {
             settle();
             assert_eq!(sidebar.width(), width);
         };
-        resize(480);
-        assert!(
-            p.summary
-                .text()
-                .contains("Agent · GitHub Copilot · fixture")
-        );
-        assert!(
-            !p.summary.layout().is_ellipsized(),
-            "the full Agent header must fit"
-        );
-        assert_eq!(p.summary.layout().line_count(), 1);
-        resize(350);
+        let check_header = |model: &str| {
+            let heading = "Agent · GitHub Copilot\n";
+            assert_eq!(p.summary.text().as_str(), format!("{heading}{model}"));
+            let layout = p.summary.layout();
+            assert!(!layout.is_ellipsized());
+            let agent = layout.index_to_pos(0);
+            let name = layout.index_to_pos(heading.len() as i32);
+            assert_eq!(name.x(), agent.x());
+            assert!(name.y() > agent.y());
+            layout.line_count()
+        };
+        for width in [480, 350] {
+            resize(width);
+            assert_eq!(check_header("fixture"), 2);
+        }
         let long = "local/".to_owned() + &"a".repeat(100);
         p.set_models(std::slice::from_ref(&long));
         p.model.set_selected(1);
         settle();
-        assert!(p.summary.text().contains(&long));
-        assert!(!p.summary.layout().is_ellipsized());
-        assert!(p.summary.layout().line_count() > 1);
+        assert!(check_header(&long) > 2);
         assert_eq!(sidebar.width(), 350);
 
         // Keep the reading position through a raw delta and the final Markdown layout.
