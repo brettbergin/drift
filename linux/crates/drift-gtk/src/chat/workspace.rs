@@ -10,7 +10,7 @@ pub(super) struct Task {
     previous: RefCell<Option<gtk::TextBuffer>>,
     goal: RefCell<Option<String>>,
     clock: RefCell<Option<(std::time::Instant, String, u64)>>,
-    writing: gtk::TextView,
+    pub(super) writing: gtk::TextView,
     pane: gtk::ScrolledWindow,
     path: RefCell<String>,
     scrolled: Rc<Cell<bool>>,
@@ -248,13 +248,16 @@ impl Panel {
         let red = tag("remove", "rgba(235,85,85,0.14)");
         let focus = tag("writing", "rgba(52,190,110,0.28)");
         let target = frame["focus"].as_u64().unwrap_or(0) as usize;
+        let note = frame["note"].as_str().map(|n| format!("{n}\n"));
         b.insert(
             &mut b.end_iter(),
             &format!(
-                "{}   /   {path}\n\n",
-                frame["kind"].as_str().unwrap_or_default()
+                "{}   /   {path}\n{}\n",
+                frame["kind"].as_str().unwrap_or_default(),
+                note.as_deref().unwrap_or_default()
             ),
         );
+        let heading = 2 + usize::from(note.is_some());
         let mut source = String::new();
         let mut mapping = Vec::new();
         let mut offset = 0;
@@ -314,7 +317,7 @@ impl Panel {
         }
         if t.scrolled.get() {
             t.pane.vadjustment().set_value(prior);
-        } else if let Some(mut at) = b.iter_at_line((target + 2) as i32) {
+        } else if let Some(mut at) = b.iter_at_line((target + heading) as i32) {
             t.writing.scroll_to_iter(&mut at, 0.1, true, 0., 0.48);
         }
     }

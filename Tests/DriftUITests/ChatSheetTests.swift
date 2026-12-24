@@ -527,6 +527,21 @@ struct ChatSheetTests {
         }
         #expect(displayed(try #require(host.grid.superview)))
         #expect(!displayed(pane.view))
+        // A proposed file says it is not saved; a frame without a note shows none.
+        func says(_ v: NSView, _ text: String) -> Bool {
+            if let field = v as? NSTextField, !field.isHiddenOrHasHiddenAncestor, field.stringValue.contains(text) {
+                return field.frame.height > 0
+            }
+            return v.subviews.contains { says($0, text) }
+        }
+        let over = try #require(host.grid.superview)
+        pane.receive(["live": ["path":"pkg/new.py","kind":"1 · Creating","note":"Preview, not saved yet.","rows":[[1,"+","x=1"],[2,"+","x=2"]],"focus":1] as [String:Any]])
+        window.layoutIfNeeded()
+        #expect(says(over, "pkg/new.py"))
+        #expect(says(over, "not saved yet"))
+        pane.receive(["live": ["path":"one.py","kind":"Reading","rows":[[1," ","x=1"],[2," ","x=2"]],"focus":0] as [String:Any]])
+        window.layoutIfNeeded()
+        #expect(!says(over, "not saved yet"))
         host.showChat(nil)
         #expect(!displayed(try #require(host.grid.superview)))
         pane.receive(["live": ["path":"one.py","kind":"Editing","rows":[[1,"-","x=1"],[1,"+","x=2"]],"focus":1] as [String:Any]])
