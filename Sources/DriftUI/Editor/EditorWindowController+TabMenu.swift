@@ -60,7 +60,7 @@ extension EditorWindowController {
         case .addToSplitScreen: addToSplitScreen(tab, from: choice.pane)
         case .exitSplitScreen: exitSplitScreen(tab, from: choice.pane)
         case .moveToNewWindow: moveToNewWindow(item: tab)
-        case .close: close(item: tab)
+        case .close: close(item: tab, in: choice.pane)
         }
     }
 
@@ -77,7 +77,7 @@ extension EditorWindowController {
         }
         bar.onClose = { [weak self] index in
             guard let self, let tab = barTabs(pane)[safe: index] else { return }
-            close(item: tab)
+            close(item: tab, in: pane)
         }
         bar.onMove = { [weak self] index, gap in
             guard let self else { return }

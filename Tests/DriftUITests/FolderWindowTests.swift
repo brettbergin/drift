@@ -99,6 +99,37 @@ struct FolderWindowTests {
         #expect(saved.folder == a.path)
     }
 
+    @Test("A tab kept from the folder before says which folder it is of, on the tab and in the breadcrumbs")
+    func keptTabsSayWhereTheyAre() throws {
+        let a = try folder("alpha", ["README.md": "of alpha\n"])
+        let b = try folder("beta", ["README.md": "of beta\n"])
+        let controller = try window()
+        choose(a.path, in: controller)
+        controller.openFile("README.md")
+        let shown = { controller.tabBar.items.first(where: \.isCurrent)?.title }
+        #expect(shown() == "README.md")
+        #expect(controller.breadcrumbBar.outside == nil)
+
+        choose(b.path, in: controller)
+        let nameA = (a.path as NSString).lastPathComponent
+        let nameB = try #require(controller.workspace?.name)
+        #expect(shown() == "README.md - \(nameA)")
+        #expect(controller.breadcrumbBar.outside?.hasPrefix("Outside \(nameB), in ") == true)
+        #expect(controller.breadcrumbBar.outside?.hasSuffix(nameA) == true)
+        // Before the crumbs, which start past it.
+        controller.window?.layoutIfNeeded()
+        let crumb = try #require(controller.breadcrumbBar.crumbFrames().last)
+        #expect(controller.breadcrumbBar.outsideWidth > 0 && crumb.minX > controller.breadcrumbBar.outsideWidth)
+
+        // The new folder's own says nothing more than it must.
+        controller.openFile("beta.md")
+        #expect(shown() == "beta.md")
+        #expect(controller.breadcrumbBar.outside == nil)
+        // Back on its folder, neither does the first.
+        choose(a.path, in: controller)
+        #expect(controller.tabBar.items.contains { $0.title == "README.md" })
+    }
+
     @Test("Open Folder in a window on a folder lets go of that one and goes onto the new one, keeping the tabs")
     func switchFolder() throws {
         let a = try folder("alpha")

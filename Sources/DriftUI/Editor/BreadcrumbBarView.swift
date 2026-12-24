@@ -29,6 +29,16 @@ public final class BreadcrumbBarView: NSView {
         }
     }
 
+    /// What says the file is outside the window's folder, before the
+    /// crumbs; nil for one that is in it. It does not give way to them,
+    /// but takes no more than half the bar.
+    public var outside: String? {
+        didSet {
+            if outside != oldValue { needsDisplay = true }
+            toolTip = outside
+        }
+    }
+
     public var theme: EditorTheme {
         didSet { needsDisplay = true }
     }
@@ -80,11 +90,20 @@ public final class BreadcrumbBarView: NSView {
         width(of: Self.separator) + 2 * theme.scaled(Self.gap)
     }
 
+    /// How much of the bar what says the file is outside takes.
+    var outsideWidth: CGFloat {
+        outside.map { min(width(of: $0), bounds.width / 2) } ?? 0
+    }
+
+    /// Where the crumbs start.
+    private var start: CGFloat {
+        theme.scaled(Self.inset) + (outside == nil ? 0 : outsideWidth + step)
+    }
+
     /// The first crumb drawn: those before it gave way for want of
     /// room, and a mark stands for them.
     private var firstShown: Int {
-        let inset = theme.scaled(Self.inset)
-        let room = bounds.width - 2 * inset
+        let room = bounds.width - theme.scaled(Self.inset) - start
         let widths = crumbs.map { width(of: $0.title) }
         var first = 0
         // The crumbs from `first` on, with the marks between them and,
@@ -105,7 +124,7 @@ public final class BreadcrumbBarView: NSView {
     func crumbFrames() -> [CGRect] {
         guard !crumbs.isEmpty else { return [] }
         let first = firstShown
-        var x = theme.scaled(Self.inset)
+        var x = start
         if first > 0 { x += width(of: Self.cut) + step }
         let end = bounds.width - theme.scaled(Self.inset)
         return crumbs.indices.map { index in
@@ -174,9 +193,12 @@ public final class BreadcrumbBarView: NSView {
         let gap = theme.scaled(Self.gap)
         let separatorWidth = width(of: Self.separator)
         var drawnBefore = false
+        if let outside {
+            draw(outside, at: theme.scaled(Self.inset), width: outsideWidth, color: theme.text)
+            draw("|", at: start - gap - separatorWidth, width: separatorWidth, color: marks)
+        }
         if let first = frames.firstIndex(where: { $0 != .zero }), first > 0 {
-            let x = theme.scaled(Self.inset)
-            draw(Self.cut, at: x, width: width(of: Self.cut), color: marks)
+            draw(Self.cut, at: start, width: width(of: Self.cut), color: marks)
             drawnBefore = true
         }
         for (index, crumb) in crumbs.enumerated() {

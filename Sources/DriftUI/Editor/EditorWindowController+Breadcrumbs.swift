@@ -86,6 +86,8 @@ extension EditorWindowController {
         }
         let relative = workspace?.relativePath(of: path)
         breadcrumbBar.crumbs = Breadcrumbs.crumbs(file: path, relative: relative, symbols: crumbState.outline, caret: info.caret)
+        breadcrumbBar.outside = isOutsideFolders(path)
+            ? workspace.map { Breadcrumbs.outside(file: path, of: $0.name, home: NSHomeDirectory()) } : nil
         showBreadcrumbs(true)
     }
 

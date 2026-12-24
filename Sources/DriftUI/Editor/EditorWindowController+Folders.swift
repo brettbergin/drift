@@ -21,6 +21,11 @@ extension EditorWindowController {
         folders.first { $0.relativePath(of: path) != nil }
     }
 
+    /// Whether the window is on a folder, and `path` is in none of its.
+    func isOutsideFolders(_ path: String) -> Bool {
+        !folders.isEmpty && folder(of: path) == nil
+    }
+
     /// The path in the tree of what is at `path`, a whole path; nil if
     /// it is in none of the window's folders.
     func treePath(ofWhole path: String) -> String? {

@@ -236,7 +236,10 @@ for modifier keys. For workflows, see [editing and Git](editor.md),
 ## Tabs and context menus
 
 Right-click a tab to move it into or out of split screen. Moving the
-last tab out of a pane closes that pane. In the editor, right-click
+last tab out of a pane closes that pane. Closing a tab that another pane
+also shows closes it in that pane alone. The document stays open there.
+A tab for a file outside the window's folders names the folder it is in,
+and the breadcrumbs say it is outside. In the editor, right-click
 inside the selection to keep it, or elsewhere to move the caret.
 The menu shows applicable actions for the selection, symbol, language
 server and changed lines.

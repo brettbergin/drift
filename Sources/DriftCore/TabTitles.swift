@@ -4,8 +4,10 @@ public enum TabTitles {
     /// name, and where several files have one name, the name and as
     /// many of the folders each is in as tells them apart
     /// (`index.ts - src`, `index.ts - lib`). Documents with no file keep
-    /// their name, however many share it.
-    public static func unique(_ documents: [(name: String, path: String?)]) -> [String] {
+    /// their name, however many share it. A file that `isOutside` the
+    /// window's folders says the folder it is in, whether or not
+    /// another has its name.
+    public static func unique(_ documents: [(name: String, path: String?)], isOutside: (String) -> Bool = { _ in false }) -> [String] {
         var titles = documents.map(\.name)
         // For each name, the files that have it: which document each
         // is, and the folders it is in, outermost first.
@@ -14,6 +16,10 @@ public enum TabTitles {
             guard let path = document.path else { continue }
             let folders = path.split(separator: "/").dropLast().map(String.init)
             named[document.name, default: []].append((index, folders))
+        }
+        for (index, document) in documents.enumerated() {
+            guard let path = document.path, isOutside(path) else { continue }
+            titles[index] = "\(document.name) - \(path.split(separator: "/").dropLast().last.map(String.init) ?? "/")"
         }
         for (name, files) in named {
             let different = Set(files.map(\.folders)).count

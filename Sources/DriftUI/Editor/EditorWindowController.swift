@@ -1239,7 +1239,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private func reloadTabBar() {
         settlePaneTabs()
         let split = isSplit
-        tabBar.items = Self.barItems(strip, current: shownID(in: keyPane))
+        tabBar.items = barItems(strip, current: shownID(in: keyPane))
         let shows = !split && TabBarRule.shows(
             tabCount: strip.count, onlyTabHasFile: strip.first?.path != nil, isTransient: isTransient || isQuickEdit
         )
@@ -1256,15 +1256,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             let bar = paneBars[pane] ?? makePaneBar(for: pane)
             paneBars[pane] = bar
             grid.setHeader(bar, for: pane)
-            bar.items = Self.barItems(items(in: pane), current: shownID(in: pane))
+            bar.items = barItems(items(in: pane), current: shownID(in: pane))
         }
         paneBars = split ? paneBars.filter { grid.arrangement.contains($0.key) } : [:]
     }
 
     /// What a bar shows of `tabs`, `current` being the one its pane
-    /// shows.
-    private static func barItems(_ tabs: [any PaneTab], current: DocumentID?) -> [TabBarView.Item] {
-        let titles = TabTitles.unique(tabs.map { (name: $0.title, path: $0.path) })
+    /// shows. A file that is in none of the window's folders says which
+    /// folder it is in, as one kept from a folder before is.
+    private func barItems(_ tabs: [any PaneTab], current: DocumentID?) -> [TabBarView.Item] {
+        let titles = TabTitles.unique(tabs.map { (name: $0.title, path: $0.path) }, isOutside: isOutsideFolders)
         return zip(tabs, titles).map { tab, title in
             TabBarView.Item(title: title, isDirty: tab.isDirty, isCurrent: tab.id == current, isPreview: tab.isPreview)
         }
@@ -1561,6 +1562,34 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         guard let tab = tab as? WindowTab else { return false }
         return close(tab)
+    }
+
+    /// Closes `tab` as `pane`'s bar shows it: where another pane holds
+    /// the same document, only this pane's view of it goes, and a pane
+    /// left with nothing closes. The document stays open, so there is
+    /// nothing to ask. The last view closes the document (see
+    /// `close(item:)`).
+    @discardableResult
+    func close(item tab: any PaneTab, in pane: PaneLayout.Pane) -> Bool {
+        settlePaneTabs()
+        guard isSplit, tab is WindowTab, paneTabs.holds(pane, tab.id), paneTabs.panes(holding: tab.id).count > 1 else {
+            return close(item: tab)
+        }
+        let mine = paneTabs.tabs(in: pane, order: strip.map(\.id))
+        let shownThere = shownID(in: pane) == tab.id
+        paneTabs.remove(tab.id, from: pane)
+        if shownThere, mine.count == 1 {
+            close(pane: pane)
+            onStateChange?()
+            return true
+        }
+        if shownThere, let next = PaneTabs.neighbor(of: tab.id, in: mine).flatMap(item) { show(next, in: pane) }
+        if let view = paneViews[pane]?.removeValue(forKey: tab.id) { discard(view) }
+        settleEditor()
+        updateFading()
+        refresh()
+        onStateChange?()
+        return true
     }
 
     /// Closes `preview`: the tab beside it shows wherever it was
