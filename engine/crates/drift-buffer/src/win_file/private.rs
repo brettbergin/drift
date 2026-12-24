@@ -115,12 +115,18 @@ fn protected<T>(f: impl FnOnce(&Attributes) -> io::Result<T>) -> io::Result<T> {
     unsafe {
         checked(ConvertSidToStringSidW(token[0] as Ptr, &mut text))?;
         let sid = Local(text);
-        let mut sddl: Vec<u16> = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;".encode_utf16().collect();
+        // An elevated token's default owner can be a group. Set the
+        // same user SID we require on reopen, even on the first create.
+        let mut sddl: Vec<u16> = "O:".encode_utf16().collect();
+        let start = sddl.len();
         let mut p = sid.0.cast::<u16>();
         while *p != 0 {
             sddl.push(*p);
             p = p.add(1);
         }
+        let owner = start..sddl.len();
+        sddl.extend("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;".encode_utf16());
+        sddl.extend_from_within(owner);
         sddl.extend([b')' as u16, 0]);
         checked(ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl.as_ptr(),
@@ -171,7 +177,13 @@ fn check(path: &Path, dir: bool) -> io::Result<()> {
             return Err(io::Error::from_raw_os_error(status as i32));
         }
         let _descriptor = Local(sd);
-        if owner.is_null() || EqualSid(owner, user) == 0 || acl.is_null() {
+        if owner.is_null() || EqualSid(owner, user) == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Private state must belong to the current user.",
+            ));
+        }
+        if acl.is_null() {
             return Err(denied());
         }
         let count = read_unaligned(acl.byte_add(4).cast::<u16>());

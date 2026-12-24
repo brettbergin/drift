@@ -748,6 +748,32 @@ fn explorer_creation_and_rename_never_replace_another_file() {
 
 #[cfg(windows)]
 #[test]
+fn private_state_reopens_for_the_user_and_rejects_duplicate_files_and_links() {
+    use drift_kernel::win_file::private;
+    use std::io::ErrorKind;
+    let d = Scratch::new();
+    let dir = d.0.join("private state");
+    private::directory(&dir, false).expect("create user-owned directory");
+    private::directory(&dir, true).expect("verify existing directory");
+    let path = dir.join("draft");
+    drop(private::create_file(&path).expect("create user-owned file"));
+    private::file(&path).expect("verify existing file");
+    assert_eq!(
+        private::create_file(&path).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    let alias = dir.join("alias");
+    fs::hard_link(&path, &alias).unwrap();
+    assert_eq!(
+        private::file(&path).unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+    fs::remove_file(alias).unwrap();
+    private::file(&path).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
 fn assistant_is_packaged_and_plans_without_a_provider() {
     use std::{
         io::Write,
@@ -796,7 +822,12 @@ fn assistant_is_packaged_and_plans_without_a_provider() {
             writeln!(proc.stdin.as_mut().unwrap(), "{line}").unwrap();
         }
         let output = proc.wait_with_output().unwrap();
-        assert!(output.status.success());
+        assert!(
+            output.status.success(),
+            "drift-chat exited with {} for {:?}",
+            output.status,
+            lines[0].as_object().unwrap().keys().collect::<Vec<_>>()
+        );
         String::from_utf8(output.stdout)
             .unwrap()
             .lines()
