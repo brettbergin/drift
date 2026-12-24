@@ -4,11 +4,7 @@ use std::cell::{Cell, RefCell};
 
 #[derive(Default)]
 pub(super) struct Task {
-    pub(super) controls: gtk::Box,
-    scope: gtk::Entry,
-    access: gtk::DropDown,
-    recipe: gtk::DropDown,
-    repair: gtk::CheckButton,
+    pub(super) options: super::options::Options,
     action: RefCell<Option<String>>,
     paths: RefCell<Value>,
     previous: RefCell<Option<gtk::TextBuffer>>,
@@ -21,64 +17,13 @@ pub(super) struct Task {
 }
 
 impl Panel {
-    pub(super) fn reset_task(&self) {
-        self.task.scope.set_text("");
-        self.task.access.set_selected(1);
-        self.task.recipe.set_selected(0);
-        self.task.repair.set_active(true);
-    }
     pub(super) fn workspace(&self) -> bool {
         self.mode.selected() == 3 && self.file.text().is_empty() && self.handoff.borrow().is_null()
     }
     pub(super) fn tasks(self: &Rc<Self>, body: &gtk::Box) {
         let t = &self.task;
-        t.controls.set_orientation(gtk::Orientation::Vertical);
-        t.controls.set_spacing(4);
-        t.scope
-            .set_placeholder_text(Some("Open folder by default. / for entire checkout"));
-        t.access.set_model(Some(&gtk::StringList::new(&[
-            "Read only",
-            "Create and edit",
-            "Manage files",
-        ])));
-        t.access.set_selected(1);
-        t.access.set_tooltip_text(Some(
-            "Manage files also permits reviewed moves and deletions.",
-        ));
-        t.recipe.set_model(Some(&gtk::StringList::new(&[
-            "Drift check",
-            "+ make build",
-            "+ make test",
-            "+ make lint",
-        ])));
-        t.recipe.set_selected(0);
-        let recipe = t.recipe.clone();
-        let repair = t.repair.clone();
-        t.access.connect_selected_notify(move |access| {
-            recipe.set_sensitive(access.selected() != 0);
-            repair.set_sensitive(access.selected() != 0);
-        });
-        t.repair.set_label(Some("Repair failures"));
-        t.repair.set_active(true);
-        t.repair
-            .set_tooltip_text(Some("Allow up to two repairs after a failed check."));
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        row.append(&t.access);
-        row.append(&t.recipe);
-        let second = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let undo = gtk::Button::with_label("Undo Task");
-        let weak = Rc::downgrade(self);
-        undo.connect_clicked(move |_| {
-            if let Some(panel) = weak.upgrade() {
-                panel.start_task(true);
-            }
-        });
-        second.append(&t.repair);
-        second.append(&undo);
-        t.controls.append(&t.scope);
-        t.controls.append(&row);
-        t.controls.append(&second);
-        body.append(&t.controls);
+        t.options.build(self);
+        body.append(&t.options.controls);
         t.writing.set_monospace(true);
         t.writing.set_editable(false);
         t.writing.set_cursor_visible(false);
@@ -103,18 +48,12 @@ impl Panel {
             return;
         }
         let t = &self.task;
-        let access = match t.access.selected() {
-            1 => "edit",
-            2 => "manage",
-            _ => "read",
-        };
-        let recipe = match t.recipe.selected() {
-            1 => "build",
-            2 => "test",
-            3 => "lint",
-            _ => "",
-        };
-        let mut task = json!({"scope":t.scope.text().trim(),"goal":self.draft().as_str(),"access":access,"task":if access=="read"{""}else{recipe},"repair":t.repair.is_active(),"rollback":rollback,"provider":self.service.get(),"model":self.selected_model().unwrap_or_default().as_str()});
+        let (access, task, repair) = t.options.selection().settings();
+        let mut task = json!({
+            "scope":t.options.scope.text().trim(), "goal":self.draft().as_str(),
+            "access":access, "task":task, "repair":repair, "rollback":rollback,
+            "provider":self.service.get(), "model":self.selected_model().unwrap_or_default().as_str()
+        });
         if self.service.get() == "local" {
             task["port"] = json!(self.port.get().to_string());
         }
@@ -266,13 +205,8 @@ impl Panel {
             0.,
             0.,
         );
-        self.send.set_label(match action {
-            "apply" => "Apply to Disk",
-            "restore" => "Restore",
-            "run" => "Run",
-            "check" => "Check",
-            _ => "Send",
-        });
+        self.send
+            .set_label(drift_shell::agent_options::decision_title(action, v));
         self.send.set_sensitive(true);
         true
     }

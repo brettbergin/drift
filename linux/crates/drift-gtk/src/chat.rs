@@ -14,6 +14,7 @@ use std::{
 };
 
 mod history;
+mod options;
 mod rules;
 mod workspace;
 
@@ -287,12 +288,21 @@ impl Panel {
         );
         self.primary.set_sensitive(!self.log.read_only.get());
         self.preview_button.set_sensitive(!self.log.read_only.get());
-        self.task.controls.set_visible(self.workspace());
         self.task
-            .controls
-            .set_sensitive(idle && !self.log.read_only.get());
+            .options
+            .configure(self.workspace(), idle && !self.log.read_only.get());
+        let keyboard_help = if self.workspace() {
+            "Agent task. Return to review the request, Shift Return for a new line."
+        } else {
+            "Message Drift. Return to send, Shift Return for a new line."
+        };
+        if self.question.tooltip_text().as_deref() != Some(keyboard_help) {
+            self.question.set_tooltip_text(Some(keyboard_help));
+            self.question
+                .update_property(&[gtk::accessible::Property::Label(keyboard_help)]);
+        }
         self.primary.set_label(if self.workspace() {
-            "Start"
+            "Review request"
         } else if self.can_send_directly() {
             "Send"
         } else if self.mode.selected() == 1 {
@@ -603,7 +613,7 @@ impl Panel {
     }
 
     fn clear(&self) {
-        self.reset_task();
+        self.task.options.reset();
         self.rules.clear();
         self.log.current.set(None);
         self.log.read_only.set(false);
@@ -1213,7 +1223,7 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
         attached:gtk::Box::new(gtk::Orientation::Vertical,3),
         excerpts: RefCell::default(),
         replacing_models: Cell::default(),
-        question: gtk::TextView::builder().wrap_mode(gtk::WrapMode::WordChar).top_margin(8).left_margin(8).right_margin(8).accepts_tab(false).tooltip_text("Message Drift. Return to send, Shift Return for a new line.").build(),
+        question: gtk::TextView::builder().wrap_mode(gtk::WrapMode::WordChar).top_margin(8).left_margin(8).right_margin(8).accepts_tab(false).build(),
         primary:gtk::Button::with_label("Send"),
         stop_button:gtk::Button::with_label("Stop"),
         preview_button:gtk::Button::with_label("Preview"),
@@ -1464,7 +1474,9 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
             .build(),
     ));
     panel.welcome.add_css_class("dim-label");
+    panel.welcome.set_valign(gtk::Align::Center);
     overlay.add_overlay(&panel.welcome);
+    overlay.set_clip_overlay(&panel.welcome, true);
     body.append(&overlay);
     let tools = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     for btn in [&panel.files, &panel.add_code, &panel.copy, &panel.inspect] {
@@ -1616,7 +1628,10 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
             p.show_setup(p.settings.get_visible());
             if mode.selected() != 0 {
                 p.context.set_visible(!p.workspace());
-                if p.workspace(){p.status.set_label("Describe a task. Agent finds files in the latest commit. Review before writing.");}
+                if p.workspace() {
+                    p.status
+                        .set_label("Agent finds files in the latest commit.");
+                }
             }
             p.actions();
         }
@@ -1704,6 +1719,14 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
         .build();
     hint.add_css_class("caption");
     hint.add_css_class("dim-label");
+    panel
+        .task
+        .options
+        .controls
+        .bind_property("visible", &hint, "visible")
+        .invert_boolean()
+        .sync_create()
+        .build();
     panel.latest.set_visible(false);
     panel
         .latest
@@ -1748,7 +1771,11 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
             .connect_clicked(move |_| adj.set_value(adj.upper() - adj.page_size()));
     }
     buttons.append(&panel.latest);
-    buttons.append(&hint);
+    let guidance = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    guidance.set_hexpand(true);
+    guidance.append(&hint);
+    guidance.append(&panel.task.options.approval);
+    buttons.append(&guidance);
     for button in [
         &panel.stop_button,
         &panel.retry,
@@ -1765,7 +1792,9 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
         if key == gtk::gdk::Key::Escape
             && let Some(panel) = weak.upgrade()
         {
-            show(&panel.host);
+            if !panel.task.options.collapse(true) {
+                show(&panel.host);
+            }
             return glib::Propagation::Stop;
         }
         glib::Propagation::Proceed
@@ -1832,6 +1861,24 @@ mod tests {
         }
         assert!(has_rules(&view));
         p.mode.set_selected(3);
+        assert_eq!(p.primary.label().as_deref(), Some("Review request"));
+        assert!(
+            p.question
+                .tooltip_text()
+                .unwrap()
+                .contains("Return to review")
+        );
+        p.check_workspace_options();
+        assert!(p.receive(&json!({"action":"send","workspace":"Check failed","repair_attempt":1})));
+        assert_eq!(p.send.label().as_deref(), Some("Send for revision"));
+        assert!(p.receive(&json!({"action":"run","workspace":"Review command","target":"test"})));
+        assert_eq!(p.send.label().as_deref(), Some("Run make test"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        p.input.replace(Some(tx));
+        p.send();
+        assert_eq!(rx.try_recv().unwrap(), "run");
+        assert!(rx.try_recv().is_err());
+        p.stop();
         assert!(p.receive(&json!({"live":{"path":"one.py","kind":"Editing","rows":[[1,"-","x=1"],[1,"+","x=2"]],"focus":1}})));
         fn projected(widget: &gtk::Widget) -> bool {
             if let Some(text) = widget.downcast_ref::<gtk::TextView>() {

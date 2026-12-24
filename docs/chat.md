@@ -267,7 +267,8 @@ Those bytes measure received text. They cannot predict time remaining.
 Drag the divider to resize the pane. You can keep editing while a
 reply streams. **Hide** or Escape in the question field collapses the
 pane and returns focus to the editor. Reopen it to resume the same
-draft, reply or pending review. **New Chat** stops the exchange, cancels
+draft, reply or pending review. If a workspace option is expanded, Escape
+closes that section first. **New Chat** stops the exchange, cancels
 pending approvals and creates a new entry in **History** before the first
 question. Once the new session exists, Drift clears the conversation,
 draft and attachments but keeps the provider and model. If creation
@@ -412,20 +413,34 @@ without cancelling the task. Stop discards a pending proposal.
 
 ## Agent in a workspace
 
-Choose Agent with no files attached, describe the task and choose
-**Start**. For example, limit the scope to `src` and ask Drift to
-extract a helper into a new file. When you open a subfolder of a Git
-checkout, blank scope limits discovery and file operations to that folder.
+Choose **Agent** without attachments or a Plan handoff. Describe the
+task and choose **Review request**. For example, limit **Scope** to
+`src` and ask Drift to extract a helper into a new file. Review prepares
+the request locally. You decide what to send, run and apply separately.
+[Attached files and approved plans](#agent-with-explicit-file-attachments)
+use a different workflow that edits open buffers.
+
+Expand **File changes** or **Checks** to see the choices and their
+effects. Only one section opens at a time. Press Escape to close it.
+The rows summarize your choices when closed. They lock during the task.
+New Chat resets the scope and options to the defaults below.
+
+A blank scope limits discovery and file operations to the open folder.
 Enter a file or directory relative to the open folder to narrow it, or
 enter `/` to include the entire checkout. The review shows checkout-relative
 paths. Current File and Matches use the open folder as their starting point.
 Undo Task and History belong to the checkout, even in a subfolder. The project
 rule summary, verification and diagnostic references can span the project.
 
-* **Read only** lets the model request files and explain a plan.
-* **Create and edit** also permits proposals for new files, new folders
-  and exact replacements in existing files.
-* **Manage files** also permits moves, renames and deletions.
+### File changes
+
+* **Read only** lets the model request committed files and explain a
+  plan. There are no changes to check, so project commands and revisions
+  are unavailable. Switching back to editing restores those choices.
+* **Create & edit** (default) also permits proposals for new files, the
+  folders they need and exact text replacements in existing files.
+* **Create, edit, move & delete** also permits moves, renames and
+  deletions within scope. Review shows both paths of each proposed move.
 
 Review the file list, rule sharing and any requested contents before
 each **Send**. **Details** shows the full request. Drift uses regular
@@ -434,22 +449,43 @@ ignored files and common credential names. Other files or command
 output can still contain sensitive data. Team and personal restrictions
 apply even when the task allows more.
 
-Drift checks the proposed files together against the commit before
-offering **Apply to Disk**. Check may require confirmation under your
-policy. Existing targets must match what Drift read. Save or set aside
-local edits first. The changes stay unstaged. Check your full working
-tree separately, including unrelated local changes.
+### Checks
 
-Optionally choose a root Makefile target from build, test or lint.
-**Run** executes the selected target from a temporary copy of the
-commit with the proposed files. This runs project code with your
+The **Drift rules** check must pass before you can apply changes.
+Drift checks the proposed files together against project rules on
+the latest commit.
+Your policy may ask you to approve **Check** first. Other local changes
+and unsaved buffers are outside this check.
+
+**After Drift passes** defaults to **No command**. You can add one
+target from the root Makefile. Choose `make build` to build the project,
+`make test` to run tests or `make lint` to check style and quality. The
+project defines what each target actually does. Choosing one adds a
+separate approval after the Drift check passes. For example, **Run make
+test** runs `make -f Makefile test` in a temporary copy of the commit
+with the proposed files. This runs project code with your
 user permissions, including access to your computer and network.
 Only run trusted projects and review changes to scripts and Makefiles.
 The copy excludes links and submodules. Recipes have a clean environment
 and a two-minute limit. Drift retains up to 8 KiB each of stdout and
-stderr for review. **Repair failures** allows up to two revised proposals.
-Inspect any output and previous proposal before sharing them with the
-model. Drift checks each replacement again.
+stderr for review.
+
+**Offer revisions if checks fail** is on by default. If Drift or the
+selected command reports a failure, review the findings, previous
+proposal and any command output in **Details**. **Send for revision**
+shares that request with the model. Each replacement must pass the
+checks again, including a fresh approval for any project command.
+Drift allows up to two revised proposals within the six-request task
+limit. Turn the option off to stop on the first failure. Permission
+denials, stale files and command timeouts stop the task.
+
+### Applying and undoing a workspace task
+
+After all selected checks pass, review the results and complete diff.
+Choose **Apply to Disk** to write the proposal or **Stop** to discard it.
+Existing targets must match what Drift read. Save or set aside local
+edits first. The changes stay unstaged. Check your full working tree
+separately, including unrelated local changes.
 
 **Undo Task** shows the last workspace change for this checkout.
 Confirm **Restore** to reverse it. Drift refuses if the commit or
@@ -554,6 +590,16 @@ dbus-run-session -- xvfb-run -a cargo test --manifest-path linux/Cargo.toml -p d
 
 Both UI matrices exercise the actual controls and scripted messages
 for provider changes across four modes. They do not authenticate.
+The workspace tests cover the option summaries, read-only behavior,
+reset and approval labels. The helper tests use a local fixture to
+check the revision limit, repeated approvals, apply and undo.
+
+To check keyboard and screen reader access, open Agent with no files
+attached at the narrowest pane width. Tab to each row and check that
+its name, value and expanded state are announced. Open it with Space.
+Choose a command, then select **Read only**. Check that the disabled
+**Checks** row explains why. Switch back to editing and confirm the
+command is still selected. Escape should return focus to the row.
 
 ### Optional live verification
 

@@ -228,15 +228,39 @@ fn discover_check_repair_apply_and_restore() {
     );
     for val in ["wrong", "correct"] {
         d.model(&mut s, &edit(val));
-        assert!(s.expect("check").contains("added/moved.py"));
+        let check = s.expect("check");
+        assert!(check.contains("added/moved.py"));
+        assert!(check.contains("Move  old.py -> added/moved.py"), "{check}");
         s.send("check");
-        assert!(s.expect("run").contains("make test"));
+        let run = s.next();
+        assert_eq!(run["action"], "run");
+        assert_eq!(run["target"], "test");
+        let warning = run["workspace"].as_str().unwrap();
+        assert!(warning.starts_with("make -f Makefile test"));
+        assert!(warning.contains("your user permissions") && warning.contains("network"));
+        assert!(warning.contains("Drift check passed"));
         s.send("run");
         if val == "wrong" {
-            assert!(s.expect("send").contains("missing_value"));
+            let retry = s.next();
+            assert_eq!(retry["action"], "send");
+            assert_eq!(retry["repair_attempt"], 1);
+            let review = retry["workspace"].as_str().unwrap();
+            assert!(review.contains("missing_value"));
+            assert!(review.contains("No changes applied"));
+            assert!(review.contains("previous proposal, findings and any command output"));
+            assert!(!review.contains("return a complete proposal"));
+            assert!(
+                retry["details"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Previous proposal")
+            );
+            assert!(!d.root.join("added").exists());
         }
     }
     let preview = s.expect("apply");
+    assert!(preview.contains("Move  old.py -> added/moved.py"));
+    assert!(preview.contains("Delete  obsolete.py"));
     assert!(preview.contains("obsolete.py") && preview.contains("correct"));
     assert!(!d.root.join("added").exists());
     s.send("apply");
@@ -263,6 +287,36 @@ fn discover_check_repair_apply_and_restore() {
     assert!(!d.root.join("added").exists());
     assert_eq!(get("untracked.txt"), "NO_SHARE");
 }
+#[test]
+fn revisions_need_fresh_approval_and_stop_after_two() {
+    let d = Demo::new();
+    let mut s = d.start(json!({"access":"edit","task":"test"}));
+    s.expect("send");
+    for attempt in 1..=3 {
+        d.model(
+            &mut s,
+            &json!({"plan":"Add file","changes":[
+                {"op":"create","path":"added/test.py","text":"wrong"}
+            ]}),
+        );
+        assert!(s.expect("run").contains("make -f Makefile test"));
+        s.send("run");
+        if attempt < 3 {
+            let retry = s.next();
+            assert_eq!(retry["action"], "send");
+            assert_eq!(retry["repair_attempt"], attempt);
+            assert!(
+                retry["title"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("Revision {attempt} of 2"))
+            );
+        }
+    }
+    assert!(s.expect("done").contains("failed"));
+    assert!(!d.root.join("added").exists());
+}
+
 #[test]
 fn refuse_unsafe_or_unapproved_work() {
     let d = Demo::new();

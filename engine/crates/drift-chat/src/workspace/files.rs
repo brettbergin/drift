@@ -115,6 +115,9 @@ pub struct Pair {
 pub struct Batch {
     pub revision: String,
     pub files: BTreeMap<String, Pair>,
+    // Presentation only. Permissions and undo still use exact before/after images.
+    #[serde(skip)]
+    pub moves: BTreeMap<String, String>,
     dirs: BTreeSet<String>,
 }
 
@@ -170,6 +173,7 @@ impl Batch {
         let mut batch = Self {
             revision: revision.to_owned(),
             files: BTreeMap::new(),
+            moves: BTreeMap::new(),
             dirs: BTreeSet::new(),
         };
         let prior = |path: &str| -> Result<Image> {
@@ -253,10 +257,15 @@ impl Batch {
                 }
                 Change::Move { path, to } if manage => {
                     let image = prior(&path)?;
+                    batch.moves.insert(path.clone(), to.clone());
                     add(path, Some(image.clone()), None)?;
                     add(to, None, Some(image))?;
                 }
-                _ => return Err("Moving and deleting require Manage files access."),
+                _ => {
+                    return Err(
+                        "To propose a move or deletion, choose Create, edit, move & delete under File changes.",
+                    );
+                }
             }
         }
         Ok(batch)
