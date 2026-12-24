@@ -64,6 +64,7 @@ impl Session {
         if mixed {
             fs::write(root.join("sample.py"), "private working version").unwrap();
             fs::remove_file(root.join("other-link")).unwrap();
+            fs::write(root.join("new.py"), "private untracked text").unwrap();
         }
         fs::write(root.join(".curlrc"), "header = \"X-Unwanted: secret\"\n").unwrap();
         let mut child = command(env!("CARGO_BIN_EXE_drift-chat"))
@@ -388,6 +389,36 @@ fn selected_code_is_exact_and_only_available_in_reviewed_ask() {
     draft["selections"][0]["path"] = json!("sample.py");
     draft["selections"][0]["last"] = json!(9);
     assert!(Session::request(draft, false).read()["error"].is_string());
+}
+
+#[test]
+fn ask_identifies_the_missing_attachment_without_reading_the_working_copy() {
+    let mut draft = json!({"provider":"local","model":"qwen","mode":"ask",
+        "path":"sample.py, new.py","include_source":true,"prompt":"now?"});
+    let response = Session::fixture(draft.clone(), false, true).read();
+    assert_eq!(response["missing_file"], "new.py", "{response}");
+    let message = response["error"].as_str().unwrap();
+    assert!(message.contains("new.py") && message.contains("last commit"));
+    assert!(response.get("preview").is_none() && !response.to_string().contains("private"));
+
+    for path in [".env", "../new.py", "other-link", "large", "bin"] {
+        draft["path"] = json!(path);
+        let rejected = Session::fixture(draft.clone(), false, true).read();
+        assert!(
+            rejected["error"].is_string() && rejected.get("missing_file").is_none(),
+            "{path}"
+        );
+    }
+    draft["path"] = json!("sample.py");
+    draft["selections"] = json!([{"path":"new.py","first":1,"last":2,"text":"one\ntwo\n"}]);
+    let preview = Session::fixture(draft, false, true).read();
+    // The local preview header includes the checkout path, under /private on macOS.
+    let (_, text) = preview["preview"]
+        .as_str()
+        .unwrap()
+        .split_once("\n\n")
+        .unwrap();
+    assert!(text.contains("new.py:1-2") && text.contains("value = 1") && !text.contains("private"));
 }
 
 #[test]
