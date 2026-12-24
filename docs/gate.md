@@ -427,6 +427,9 @@ and the ledger in place.
   for `drift-check` on PATH and otherwise refuse unless installed with
   `--if-missing allow`. A present launcher whose app is missing still
   fails. See [upgrading a standalone install](standalone.md#hooks-upgrades-and-removal).
+  The Flow Console asks the program whether it runs the gate: it passes
+  over a `drift` command from before the gate when it installs the hooks,
+  and says so when they already name one.
 - `--packs DIR` and `--grammars DIR` persist absolute resource paths in
   `.git/drift/gate.json`. Reinstalling without the flags preserves
   them. Uninstalling clears them.

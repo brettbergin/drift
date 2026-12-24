@@ -1250,10 +1250,10 @@ extension FlowConsoleTab {
     /// program, said.
     static func installProgram(app appPath: String) -> Assertions.GateProgram {
         let path = (ProcessInfo.processInfo.environment["PATH"] ?? "") + ":/opt/homebrew/bin:/usr/local/bin"
-        return Assertions.gateProgram(app: appPath, home: NSHomeDirectory(), searchPath: path) { file in
+        return Assertions.gateProgram(app: appPath, home: NSHomeDirectory(), searchPath: path, resolve: { file in
             guard FileManager.default.fileExists(atPath: file) else { return nil }
             return URL(fileURLWithPath: file).resolvingSymlinksInPath().path
-        }
+        }, runsGate: { Assertions.runsGate($0) })
     }
 
     func installGate() {

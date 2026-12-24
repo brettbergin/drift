@@ -334,6 +334,32 @@ struct AssertionsConsoleWindowTests {
         #expect(text(console, "gate.title")?.hasSuffix("The commit check is off") == true)
     }
 
+    @Test("Hooks that name a drift command from before the commit check say so, and are put right by a click")
+    func hooksOfAnOldLauncher() throws {
+        let (controller, folder) = try window(["app/auth.py": "x = 1\n"])
+        let root = folder.top.path
+        let home = root + "/.home"
+        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+        try Self.git(["init", "-q", "-b", "main"], in: root, home: home)
+        let old = home + "/drift"
+        try Data("#!/bin/sh\necho \"drift: $1 does not exist\" >&2\nexit 66\n".utf8).write(to: URL(fileURLWithPath: old))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: old)
+        let program = Self.repository.appendingPathComponent("engine/target/debug/drift-check").path
+        let helper = Assertions.GateHelper(program: program, environment: Self.environment(home))
+        #expect(helper.run(["gate", "install", "--program", old], in: root).exit == 0)
+
+        let console = try console(controller)
+        console.helper = helper
+        console.gateProgram = { Assertions.GateProgram(path: program, said: nil) }
+        console.readStands()
+        console.finishGateWork()
+        #expect(text(console, "gate.title")?.hasSuffix("The commit check is NOT in place") == true)
+        #expect(text(console, "gate.lines")?.contains("pre-commit: its program \(old) cannot run the commit check") == true)
+        try click(console, "gate.install")
+        console.finishGateWork()
+        #expect(text(console, "gate.title")?.hasSuffix("The commit check is on") == true)
+    }
+
     @Test("Outside a repository the strip says so, and offers nothing to install")
     func noRepository() throws {
         let (controller, folder) = try window(["app/auth.py": "x = 1\n"])
