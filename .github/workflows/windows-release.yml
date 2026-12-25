@@ -50,4 +50,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
           COMMIT: ${{ needs.windows.outputs.commit }}
-        run: python3 windows/release.py "$TAG" "$COMMIT"
+        shell: bash
+        run: |
+          check_packages() {
+            local current
+            current=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" |
+              python3 windows/release.py "$TAG" "$COMMIT" "$current" "$@"
+          }
+
+          check_packages > "$RUNNER_TEMP/windows-assets"
+          mapfile -t assets < "$RUNNER_TEMP/windows-assets"
+          gh release upload "$TAG" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          check_packages --verify

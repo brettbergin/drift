@@ -1,25 +1,17 @@
-"""Attach the two tested Windows packages to an existing GitHub release."""
+"""List and verify the tested Windows packages for a GitHub release."""
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 
 
-def gh(*args):
-    return subprocess.check_output(["gh", *args], text=True)
-
-
-def publish(repo, tag, commit, dist):
+def packages(tag, commit, current, release, dist):
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
         raise ValueError(f"Invalid release tag {tag!r}")
-    root = f"repos/{repo}"
-    if json.loads(gh("api", f"{root}/commits/refs/tags/{tag}"))["sha"] != commit:
+    if current != commit:
         raise ValueError(f"The tag {tag} no longer points to the tested commit {commit}")
-    release = f"{root}/releases/tags/{tag}"
-    if json.loads(gh("api", release))["draft"]:
+    if release["draft"]:
         raise ValueError(f"Cannot publish to draft release {tag}")
 
     # Never glob the artifacts. The native test runner and scripts travel
@@ -33,9 +25,10 @@ def publish(repo, tag, commit, dist):
             raise ValueError(f"Wrong checksum for {package.name}")
         expected[package] = digest
         expected[checksum] = hashlib.sha256(checksum.read_bytes()).hexdigest()
+    return expected
 
-    gh("release", "upload", tag, *map(str, expected), "--clobber", "--repo", repo)
-    assets = json.loads(gh("api", release))["assets"]
+
+def verify(expected, assets):
     uploaded = {a["name"]: a.get("digest") for a in assets}
     for path, digest in expected.items():
         if uploaded.get(path.name) != "sha256:" + digest:
@@ -44,4 +37,9 @@ def publish(repo, tag, commit, dist):
 
 
 if __name__ == "__main__":
-    publish(os.environ["GITHUB_REPOSITORY"], sys.argv[1], sys.argv[2], Path("artifacts/dist"))
+    metadata = json.load(sys.stdin)
+    files = packages(sys.argv[1], sys.argv[2], sys.argv[3], metadata, Path("artifacts/dist"))
+    if sys.argv[4:] == ["--verify"]:
+        verify(files, metadata["assets"])
+    else:
+        print(*files, sep="\n")
