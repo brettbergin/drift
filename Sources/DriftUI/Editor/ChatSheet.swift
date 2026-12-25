@@ -685,7 +685,21 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         ]
         if user && !heading { attributes[ChatTranscript.question] = true }
         let position = pending != nil && !user ? readingPosition : nil
-        transcript.textStorage?.append(NSAttributedString(string: text, attributes: attributes))
+        let message = NSMutableAttributedString(string: text, attributes: attributes)
+        if user && !heading {
+            // Room for the bubble's padding, inside its first and last lines.
+            let string = text as NSString
+            let first = string.paragraphRange(for: NSRange(location: 0, length: 0))
+            let last = string.paragraphRange(for: NSRange(location: max(0, string.length - 1), length: 0))
+            for paragraph in [first, last] {
+                let spaced = NSMutableParagraphStyle()
+                spaced.setParagraphStyle(style)
+                if paragraph.location == first.location { spaced.paragraphSpacingBefore = 6 }
+                if paragraph.location == last.location { spaced.paragraphSpacing = 6 }
+                message.addAttribute(.paragraphStyle, value: spaced, range: paragraph)
+            }
+        }
+        transcript.textStorage?.append(message)
         restorePosition(position)
     }
 
@@ -1575,10 +1589,16 @@ private final class ChatTranscript: NSTextView {
         storage.enumerateAttribute(Self.question, in: range) { value, part, _ in
             guard value != nil else { return }
             var full = NSRange()
-            _ = storage.attribute(Self.question, at: part.location, effectiveRange: &full)
+            _ = storage.attribute(Self.question, at: part.location, longestEffectiveRange: &full,
+                                  in: NSRange(location: 0, length: storage.length))
+            // The closing newline of the last message also measures the empty
+            // line after it, where the reply's heading is about to go.
+            if full.length > 1, (storage.string as NSString).character(at: NSMaxRange(full) - 1) == 10 { full.length -= 1 }
             let glyphs = layout.glyphRange(forCharacterRange: full, actualCharacterRange: nil)
-            let bounds = layout.boundingRect(forGlyphRange: glyphs, in: container)
-                .offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -8, dy: -4)
+            let text = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            let margin = container.lineFragmentPadding - 8
+            let bounds = NSRect(x: origin.x + margin, y: origin.y + text.minY - 4,
+                                width: container.containerSize.width - 2 * margin, height: text.height + 8)
             NSColor.controlAccentColor.withAlphaComponent(0.16).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
         }
