@@ -259,6 +259,74 @@ struct ChatSheetTests {
         try checkMessage()
     }
 
+    @Test("The question's bubble holds its own lines only, and stays put when the reply starts",
+          arguments: ["hola", "Dashboard\n\n- Add a chart\n    draw(data)"])
+    func questionBubble(question: String) throws {
+        _ = NSApplication.shared
+        let pane = ChatSheet(root: "/tmp", file: "")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 560),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = try #require(window.contentView)
+        host.addSubview(pane.view)
+        NSLayoutConstraint.activate([
+            pane.view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            pane.view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            pane.view.topAnchor.constraint(equalTo: host.topAnchor),
+            pane.view.bottomAnchor.constraint(equalTo: host.bottomAnchor)
+        ])
+        pane.setModels(["fixture"])
+        pane.model.selectItem(at: 1)
+        let text = pane.transcript
+        let layout = try #require(text.layoutManager)
+        let container = try #require(text.textContainer)
+        // The rows painted in a column right of these short lines: only the bubble.
+        func painted(in rect: NSRect) throws -> ClosedRange<CGFloat>? {
+            let image = try #require(text.bitmapImageRepForCachingDisplay(in: rect))
+            text.cacheDisplay(in: rect, to: image)
+            let scale = CGFloat(image.pixelsHigh) / rect.height
+            let rows = (0..<image.pixelsHigh).filter {
+                (image.colorAt(x: image.pixelsWide / 2, y: $0)?.alphaComponent ?? 0) > 0.05
+            }
+            guard let first = rows.first, let last = rows.last else { return nil }
+            return (rect.minY + CGFloat(first) / scale)...(rect.minY + CGFloat(last + 1) / scale)
+        }
+        func bubble() throws -> ClosedRange<CGFloat> {
+            window.layoutIfNeeded()
+            layout.ensureLayout(for: container)
+            let column = NSRect(x: text.bounds.maxX - 60, y: 0, width: 20, height: text.bounds.height)
+            return try #require(try painted(in: column))
+        }
+        func line(_ word: String) throws -> NSRect {
+            let at = (text.string as NSString).range(of: word)
+            try #require(at.location != NSNotFound)
+            let glyphs = layout.glyphRange(forCharacterRange: at, actualCharacterRange: nil)
+            let baseline = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
+                + layout.location(forGlyphAt: glyphs.location).y + text.textContainerOrigin.y
+            let font = try #require(text.textStorage?.attribute(.font, at: at.location, effectiveRange: nil) as? NSFont)
+            return NSRect(x: 0, y: baseline - font.ascender, width: 1, height: font.ascender - font.descender)
+        }
+        pane.prompt.string = question
+        pane.receive(["preview": "internal", "path": ""])
+        pane.send()
+        let sent = try bubble()
+        pane.receive(["event": ["text": "Hello"]])
+        let replied = try bubble()
+        #expect(abs(sent.lowerBound - replied.lowerBound) < 1 && abs(sent.upperBound - replied.upperBound) < 1,
+                "\(sent) then \(replied)")
+        let lines = question.split(separator: "\n").map(String.init)
+        let first = try line(#require(lines.first)), last = try line(#require(lines.last))
+        #expect(replied.lowerBound <= first.minY && replied.upperBound >= last.maxY)
+        #expect(try replied.lowerBound >= line("You").maxY)
+        #expect(try replied.upperBound <= line("Drift").minY)
+        // AppKit repaints strips: the padding alone must paint as it did.
+        for y in [replied.lowerBound + 0.5, replied.upperBound - 2.5] {
+            let strip = NSRect(x: text.bounds.maxX - 60, y: y, width: 20, height: 2)
+            #expect(try painted(in: strip) != nil, "padding at \(y)")
+        }
+    }
+
     @Test("Opening a session restores visible replies and only ordinary matching context")
     func sessions() {
         let sheet = ChatSheet(root: "/tmp", file: "")
