@@ -8,6 +8,7 @@
   <a href="https://github.com/brettbergin/drift/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/brettbergin/drift?label=release"></a>
   <img alt="macOS 14 or later" src="https://img.shields.io/badge/macOS-14%2B-informational">
   <img alt="Linux GTK4" src="https://img.shields.io/badge/Linux-GTK4-informational">
+  <img alt="Windows x64 preview" src="https://img.shields.io/badge/Windows-x64_preview-informational">
 </p>
 
 drift checks architecture rules in Git. If a change reads configuration
@@ -18,10 +19,6 @@ approved reader. Use it from any editor, a coding agent or CI.
 - [Install the native editor](#install) for code navigation, Git, call
   paths and optional [chat](docs/chat.md).
 - [Browse the documentation](docs/README.md) or [build from source](CONTRIBUTING.md#build-from-source).
-
-A [native Windows x64 preview](docs/windows.md) uses the same Rust engine.
-Build a portable ZIP with `make windows-dist`, an optional per-user setup
-with `make windows-installer`, or a validation kit with `make windows-test-kit`.
 
 ## Try the checker
 
@@ -101,7 +98,7 @@ it out. The [language matrix](docs/conformance.md) shows tested coverage.
 
 **macOS 14+ (Apple silicon).** Download `drift-<version>.dmg` from the
 [latest release](https://github.com/brettbergin/drift/releases/latest)
-and drag drift into Applications. Releases are signed and notarized,
+and drag drift into Applications. Mac releases are signed and notarized,
 and drift updates itself (drift > Check for Updates). For Homebrew,
 run the following commands.
 
@@ -118,6 +115,13 @@ curl -fsSL https://brettbergin.github.io/drift/drift.gpg | sudo tee /usr/share/k
 echo "deb [signed-by=/usr/share/keyrings/drift.gpg] https://brettbergin.github.io/drift stable main" | sudo tee /etc/apt/sources.list.d/drift.list
 sudo apt update && sudo apt install drift
 ```
+
+**Windows (x64 preview).** From the
+[latest release](https://github.com/brettbergin/drift/releases/latest),
+download `Drift-<version>-windows-x64-setup.exe` for a per-user install
+or extract `Drift-<version>-windows-x64.zip` and run `Drift\drift.exe`.
+Both downloads are unsigned. See [Drift for Windows](docs/windows.md)
+for checksum verification, upgrades and build instructions.
 
 ## Check pull requests
 

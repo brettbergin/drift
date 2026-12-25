@@ -24,6 +24,7 @@ checkout. For a particular version, see the [release notes](releases/).
 | Set up a provider or delegate a task | [Ask, Plan, Edit and Agent](chat.md) |
 | Customize the editor | [Settings](config.md), [key bindings](keys.md), [syntax colors](theme.md) and [file icons](icons.md) |
 | Run the GTK app | [Linux](linux.md) |
+| Install or run the x64 preview | [Windows](windows.md) |
 
 ## Build and extend drift
 

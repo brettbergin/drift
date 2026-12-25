@@ -1,7 +1,18 @@
 # Drift for Windows
 
 This unsigned x64 preview runs the shared Rust engine in a native
-Win32 editor. Choose one of the following ways to open it.
+Win32 editor. Download either package and its matching `.sha256` file
+from the [latest release](https://github.com/brettbergin/drift/releases/latest).
+Windows packages are available starting with v0.1.112.
+
+To verify a download, open PowerShell in the download folder and run
+the following with the actual filename. Check that it returns `True`
+before opening the file.
+
+```powershell
+$file = 'Drift-<version>-windows-x64-setup.exe'
+(Get-FileHash -Algorithm SHA256 $file).Hash -eq (Get-Content "$file.sha256" -Raw).Split(' ')[0]
+```
 
 * Run the optional setup EXE to install Drift Preview for your account.
   It adds a Start menu shortcut and an Installed apps entry. Close Drift
@@ -11,9 +22,8 @@ Win32 editor. Choose one of the following ways to open it.
 * Extract the whole portable ZIP to a trusted folder. Run
   `Drift\drift.exe`. Keep the helpers, packs and grammars next to it.
 
-Neither option changes file associations or PATH. Check the download
-against its accompanying SHA-256 before running it. The preview does not
-install automatic updates.
+Neither option changes file associations or PATH. The preview does not
+install automatic updates. Download each new version from the releases page.
 
 ## Chat and agents
 
@@ -304,7 +314,7 @@ sandbox. Leaving out permissions allows every supported request.
 | Language tools and tasks | Managed and installed servers, navigation, changes, diagnostics and interactive task input | Verify live installation and task interruption on Windows |
 | Git and Flow | Repository operations, reviewed line actions, interactive graphs, versioned rule editing, adoption, exceptions, reports, hooks and seal approval | Verify installed hooks and signing prompts with Windows Git and OpenSSH |
 | Preferences and integration | Live settings, shortcuts, multi-window control, supervised features, panels and forms | Verify named pipe permissions and third-party integrations on a Windows desktop |
-| Distribution | Portable ZIP, per-user x64 setup, SHA-256, notices and native tests | Real Windows installer check, release signing and automatic updates |
+| Distribution | Portable ZIP, per-user x64 setup, SHA-256, notices and native tests | Release signing and automatic updates |
 
 ## Building from a checkout
 

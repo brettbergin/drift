@@ -97,7 +97,26 @@ still gets a disk image, unsigned.
    [pack parity](gate.md#the-pin-which-drift-checks).
 4. After reviewing the artifacts, the owner runs `make publish` and
    confirms. [The publish script](../Scripts/publish.sh) uses `gh` to
-   create `v<version>` on GitHub. Monitor the Linux and Homebrew jobs.
+   create `v<version>` on GitHub. Monitor the Windows, Linux and Homebrew jobs.
+
+## Windows
+
+Publishing a release starts [Windows release](../.github/workflows/windows-release.yml).
+It runs the [Windows editor workflow](../.github/workflows/windows.yml)
+on the tag. The tag must match the version in `engine/Cargo.toml`.
+Windows runners test the portable app, compare the installed files with
+the ZIP, and check removal before the workflow uploads anything.
+
+The release gets `Drift-<version>-windows-x64-setup.exe`,
+`Drift-<version>-windows-x64.zip` and their two `.sha256` files. The
+publisher verifies the tag still points to the tested commit and
+checks GitHub's digests after upload. The [Windows preview](windows.md)
+is unsigned and updates manually.
+
+To rebuild an existing release, run **Windows release** from `main`
+with the published tag, for example `v0.1.112`. This replaces only the
+four Windows assets. Running **Windows editor** directly tests the build
+without publishing it.
 
 ## Linux
 
