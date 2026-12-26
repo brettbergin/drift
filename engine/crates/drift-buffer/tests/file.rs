@@ -4,6 +4,7 @@
 //! file changed underneath it.
 
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -278,6 +279,7 @@ fn save_writes_a_new_file() {
     assert_eq!(scratch.names(), ["new.txt"], "nothing else left behind");
 }
 
+#[cfg(unix)]
 #[test]
 fn save_replaces_an_existing_file_and_keeps_its_permissions() {
     let scratch = Scratch::new();
@@ -297,6 +299,7 @@ fn save_replaces_an_existing_file_and_keeps_its_permissions() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn save_writes_through_a_symlink_and_leaves_the_link() {
     let scratch = Scratch::new();
@@ -557,7 +560,10 @@ fn save_rechecks_bytes_even_when_the_file_identity_size_and_mtime_match() {
     assert_eq!(before_save(&path, &stamp), DiskState::Unchanged);
     bytes[200_000] = b'x';
     fs::write(&path, &bytes).unwrap();
-    fs::File::open(&path)
+    // Windows changes a time only through a file opened to write.
+    fs::File::options()
+        .write(true)
+        .open(&path)
         .unwrap()
         .set_modified(modified)
         .unwrap();

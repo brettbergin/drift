@@ -365,16 +365,11 @@ fn compare(
         .as_ref()
         .ok_or_else(|| said(&"git was not found"))?;
     // Git names its folder as it really is, links followed.
-    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let root = drift_buffer::file::real_path(root).unwrap_or_else(|_| root.to_path_buf());
     let repo = Repo::discover(git, &root).map_err(|why| said(&why))?;
     let commit = repo.base_of(&since.name).map_err(|why| said(&why))?;
     // The folder's place in the repository, which git's paths are from.
-    let prefix = root
-        .strip_prefix(repo.root())
-        .ok()
-        .map(|inside| inside.to_string_lossy().into_owned())
-        .filter(|inside| !inside.is_empty())
-        .map_or_else(String::new, |inside| format!("{inside}/"));
+    let prefix = repo.prefix_of(&root);
     let changed: HashMap<String, LinesChanged> = repo
         .changed_since(&commit)
         .map_err(|why| said(&why))?
@@ -534,11 +529,7 @@ fn asked_of(
     root: &Path,
     text_of: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Value, String> {
-    let path = Path::new(&asked.file)
-        .strip_prefix(root)
-        .map_or(asked.file.clone(), |from| {
-            from.to_string_lossy().into_owned()
-        });
+    let path = crate::flow_summary::from_root(root, &asked.file);
     let file = files
         .iter()
         .position(|file| file.path == path)
@@ -850,11 +841,7 @@ struct CallArgs {
 impl SpotArgs {
     /// As flow takes it, with its path from `root`.
     fn spot(self, root: &Path) -> Spot {
-        let path = Path::new(&self.path)
-            .strip_prefix(root)
-            .map_or(self.path.clone(), |from| {
-                from.to_string_lossy().into_owned()
-            });
+        let path = crate::flow_summary::from_root(root, &self.path);
         Spot {
             file: path,
             line: self.line,
@@ -1240,7 +1227,7 @@ fn flow_mark(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             ));
         }
     }
-    let path = engine.workspace(workspace)?.root().join(PROJECT);
+    let path = crate::flow_summary::whole(engine.workspace(workspace)?.root(), PROJECT);
     let before = fs::read_to_string(&path).unwrap_or_default();
     let mut text = before.clone();
     match sink {
@@ -1320,7 +1307,7 @@ fn flow_review(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         note: note.trim().to_string(),
     });
     let changed = reviews.set(&fingerprint, title.trim(), review);
-    let path = root.join(REVIEWS);
+    let path = crate::flow_summary::whole(&root, REVIEWS);
     if changed {
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(|error| io_error(&error))?;

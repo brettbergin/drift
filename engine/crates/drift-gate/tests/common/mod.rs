@@ -20,6 +20,8 @@ pub fn environment(home: &Path) -> Vec<(String, String)> {
     [
         ("HOME", home.as_str()),
         ("XDG_CONFIG_HOME", home.as_str()),
+        // Where a person's own things are on Windows.
+        ("LOCALAPPDATA", home.as_str()),
         ("GIT_CONFIG_NOSYSTEM", "1"),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ("GIT_AUTHOR_NAME", "Ada"),
@@ -89,7 +91,7 @@ impl Repo {
         fs::create_dir_all(made.join("repo")).unwrap();
         fs::create_dir_all(made.join("home")).unwrap();
         Self {
-            top: fs::canonicalize(&made).unwrap(),
+            top: drift_buffer::file::real_path(&made).unwrap(),
         }
     }
 
@@ -116,10 +118,14 @@ impl Repo {
         let mut command = Command::new("git");
         command
             .current_dir(dir)
-            .args(args)
+            // Nor does git.
+            .args(args.iter().map(|arg| arg.trim_start_matches(r"\\?\")))
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("TMPDIR", std::env::temp_dir())
+            // The same of Windows, and what its programs do not start without.
+            .env("TEMP", std::env::temp_dir())
+            .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
             .envs(self.env())
             .env("DRIFT_PACKS", checkout().join("packs"))
             .env("DRIFT_GRAMMARS", checkout().join("build/grammars"))
@@ -171,7 +177,8 @@ impl Repo {
     pub fn beside(&self, name: &str) -> PathBuf {
         let folder = self.top.join(name);
         fs::create_dir_all(&folder).unwrap();
-        folder
+        // Git's ssh-keygen takes no path written `\\?\C:\...`.
+        PathBuf::from(folder.to_string_lossy().trim_start_matches(r"\\?\"))
     }
 
     pub fn read(&self, path: &str) -> String {
@@ -194,10 +201,14 @@ impl Repo {
     pub fn check_in(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Ran {
         let output = Command::new(env!("CARGO_BIN_EXE_drift-check"))
             .current_dir(dir)
-            .args(args)
+            // Nor does git.
+            .args(args.iter().map(|arg| arg.trim_start_matches(r"\\?\")))
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("TMPDIR", std::env::temp_dir())
+            // The same of Windows, and what its programs do not start without.
+            .env("TEMP", std::env::temp_dir())
+            .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
             .envs(self.env())
             // Where this checkout has them, wherever the build is.
             .env("DRIFT_PACKS", checkout().join("packs"))

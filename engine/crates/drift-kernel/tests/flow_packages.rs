@@ -62,7 +62,7 @@ impl Tree {
         ));
         let _ = fs::remove_dir_all(&root);
         copy(&fixture(), &root);
-        Self(fs::canonicalize(&root).unwrap())
+        Self(drift_buffer::file::real_path(&root).unwrap())
     }
 
     fn app(&self) -> PathBuf {

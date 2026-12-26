@@ -234,7 +234,7 @@ pub(crate) fn folder_of(options: &Options) -> Result<PathBuf, Unreadable> {
     let here = std::env::current_dir()
         .map_err(|why| format!("the current folder cannot be read: {why}"))?;
     if let Some(path) = &options.path {
-        let whole = fs::canonicalize(here.join(path))
+        let whole = drift_buffer::file::real_path(here.join(path))
             .map_err(|why| format!("{}: {why}", path.display()))?;
         if !whole.is_dir() {
             return Err(format!("{} is not a folder", path.display()).into());
@@ -242,7 +242,7 @@ pub(crate) fn folder_of(options: &Options) -> Result<PathBuf, Unreadable> {
         return Ok(whole);
     }
     Ok(Repo::discover(&here)
-        .and_then(|repo| fs::canonicalize(repo.root()).ok())
+        .and_then(|repo| drift_buffer::file::real_path(repo.root()).ok())
         .unwrap_or(here))
 }
 
@@ -253,11 +253,11 @@ fn from_folder(file: &str, folder: &Path) -> String {
     let whole = here.join(file);
     let whole = whole
         .parent()
-        .and_then(|parent| fs::canonicalize(parent).ok())
+        .and_then(|parent| drift_buffer::file::real_path(parent).ok())
         .and_then(|parent| whole.file_name().map(|name| parent.join(name)))
         .unwrap_or(whole);
-    whole.strip_prefix(folder).map_or_else(
-        |_| file.trim_start_matches("./").to_string(),
+    crate::git::within(folder, &whole).map_or_else(
+        || file.trim_start_matches("./").to_string(),
         |inside| inside.to_string_lossy().into_owned(),
     )
 }
@@ -768,8 +768,8 @@ fn run_inner(
     let sub: PathBuf = repo
         .as_ref()
         .and_then(|repo| {
-            let top = fs::canonicalize(repo.root()).ok()?;
-            folder.strip_prefix(top).ok().map(Path::to_path_buf)
+            let top = drift_buffer::file::real_path(repo.root()).ok()?;
+            crate::git::within(&top, &folder)
         })
         .unwrap_or_default();
     let mut notes = Vec::new();

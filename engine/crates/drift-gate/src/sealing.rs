@@ -126,7 +126,7 @@ fn place(path: Option<&Path>) -> Result<(PathBuf, Option<History>, PathBuf), Str
         .map_err(|why| format!("the current folder cannot be read: {why}"))?;
     let folder = match path {
         Some(path) => {
-            let whole = fs::canonicalize(here.join(path))
+            let whole = drift_buffer::file::real_path(here.join(path))
                 .map_err(|why| format!("{}: {why}", path.display()))?;
             if !whole.is_dir() {
                 return Err(format!("{} is not a folder", path.display()));
@@ -134,14 +134,14 @@ fn place(path: Option<&Path>) -> Result<(PathBuf, Option<History>, PathBuf), Str
             whole
         }
         None => History::discover(&here)
-            .and_then(|history| fs::canonicalize(history.top()).ok())
+            .and_then(|history| drift_buffer::file::real_path(history.top()).ok())
             .unwrap_or(here),
     };
     let history = History::discover(&folder);
     let sub = history
         .as_ref()
-        .and_then(|history| fs::canonicalize(history.top()).ok())
-        .and_then(|top| folder.strip_prefix(top).ok().map(Path::to_path_buf))
+        .and_then(|history| drift_buffer::file::real_path(history.top()).ok())
+        .and_then(|top| crate::git::within(&top, &folder))
         .unwrap_or_default();
     Ok((folder, history, sub))
 }

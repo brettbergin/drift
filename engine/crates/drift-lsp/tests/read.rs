@@ -24,22 +24,34 @@ fn span(line: u64, column: u64, end_line: u64, end_column: u64) -> Span {
     }
 }
 
+/// The file `name` of the folder the addresses here are in, as this
+/// system writes it: one address names a file on Windows and elsewhere.
+fn here(name: &str) -> String {
+    if cfg!(windows) {
+        format!(r"C:\p\{name}")
+    } else {
+        format!("/C:/p/{name}")
+    }
+}
+
 // MARK: Places
 
 #[test]
 fn a_place_may_be_one_several_or_none() {
-    let one = json!({"uri": "file:///p/a.py", "range": range(3, 4, 3, 10)});
+    let one = json!({"uri": "file:///C:/p/a.py", "range": range(3, 4, 3, 10)});
     let expected = Location {
-        path: "/p/a.py".to_owned(),
+        path: here("a.py"),
         span: span(3, 4, 3, 10),
     };
     assert_eq!(read::locations(&one), vec![expected.clone()]);
     assert_eq!(
-        read::locations(&json!([one, {"uri": "file:///p/b%20c.py", "range": range(0, 0, 0, 1)}])),
+        read::locations(
+            &json!([one, {"uri": "file:///C:/p/b%20c.py", "range": range(0, 0, 0, 1)}])
+        ),
         vec![
             expected,
             Location {
-                path: "/p/b c.py".to_owned(),
+                path: here("b c.py"),
                 span: span(0, 0, 0, 1)
             }
         ]
@@ -52,14 +64,14 @@ fn a_place_may_be_one_several_or_none() {
 fn a_link_is_a_place_at_the_name_it_points_to() {
     let link = json!([{
         "originSelectionRange": range(9, 0, 9, 3),
-        "targetUri": "file:///p/a.py",
+        "targetUri": "file:///C:/p/a.py",
         "targetRange": range(3, 0, 8, 0),
         "targetSelectionRange": range(3, 4, 3, 10),
     }]);
     assert_eq!(
         read::locations(&link),
         vec![Location {
-            path: "/p/a.py".to_owned(),
+            path: here("a.py"),
             span: span(3, 4, 3, 10)
         }]
     );
@@ -69,23 +81,23 @@ fn a_link_is_a_place_at_the_name_it_points_to() {
 fn a_place_that_is_not_a_file_here_is_left_out() {
     let places = json!([
         {"uri": "untitled:Untitled-1", "range": range(0, 0, 0, 1)},
-        {"uri": "file:///p/a.py", "range": range(1, 0, 1, 1)},
+        {"uri": "file:///C:/p/a.py", "range": range(1, 0, 1, 1)},
         {"uri": "jdt://contents/x.class", "range": range(0, 0, 0, 1)},
     ]);
     let found = read::locations(&places);
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].path, "/p/a.py");
+    assert_eq!(found[0].path, here("a.py"));
 }
 
 #[test]
 fn a_place_is_written_flat() {
     let place = Location {
-        path: "/p/a.py".to_owned(),
+        path: here("a.py"),
         span: span(3, 4, 3, 10),
     };
     assert_eq!(
         serde_json::to_value(&place).unwrap(),
-        json!({"path": "/p/a.py", "line": 3, "column": 4, "end_line": 3, "end_column": 10})
+        json!({"path": here("a.py"), "line": 3, "column": 4, "end_line": 3, "end_column": 10})
     );
 }
 
@@ -142,7 +154,7 @@ fn a_hover_with_nothing_to_say_is_no_hover() {
 #[test]
 fn what_is_wrong_with_a_file_is_read_with_how_bad_it_is() {
     let params = json!({
-        "uri": "file:///p/a.py",
+        "uri": "file:///C:/p/a.py",
         "version": 4,
         "diagnostics": [
             {"range": range(2, 4, 2, 9), "severity": 1, "message": "undefined name", "source": "pyright", "code": "reportUndefinedVariable"},
@@ -153,7 +165,7 @@ fn what_is_wrong_with_a_file_is_read_with_how_bad_it_is() {
         ],
     });
     let published = read::published(&params).expect("a file's diagnostics");
-    assert_eq!(published.path, "/p/a.py");
+    assert_eq!(published.path, here("a.py"));
     assert_eq!(published.version, Some(4));
     assert_eq!(
         published.diagnostics[0],
@@ -198,7 +210,7 @@ fn diagnostics_for_what_is_not_a_file_are_nobodys() {
         Some((span(2, 4, 2, 9), Severity::Warning))
     );
     assert_eq!(read::diagnostic(&json!({"message": "no place"})), None);
-    let none = read::published(&json!({"uri": "file:///p/a.py", "diagnostics": []})).unwrap();
+    let none = read::published(&json!({"uri": "file:///C:/p/a.py", "diagnostics": []})).unwrap();
     assert!(none.diagnostics.is_empty());
     assert_eq!(none.version, None);
 }
@@ -232,8 +244,8 @@ fn an_edit_across_files_names_each_file_and_what_changes_in_it() {
     // The older shape: a table by address. Read in the order of the
     // files' paths, whatever order the table came in.
     let by_address = json!({"changes": {
-        "file:///p/b.py": [{"range": range(1, 0, 1, 3), "newText": "new"}],
-        "file:///p/a.py": [{"range": range(0, 4, 0, 7), "newText": "new"}],
+        "file:///C:/p/b.py": [{"range": range(1, 0, 1, 3), "newText": "new"}],
+        "file:///C:/p/a.py": [{"range": range(0, 4, 0, 7), "newText": "new"}],
     }});
     let edit = read::workspace_edit(&by_address);
     assert_eq!(
@@ -241,7 +253,7 @@ fn an_edit_across_files_names_each_file_and_what_changes_in_it() {
         vec![
             FileEdit {
                 version: None,
-                path: "/p/a.py".to_owned(),
+                path: here("a.py"),
                 edits: vec![TextEdit {
                     span: span(0, 4, 0, 7),
                     text: "new".to_owned()
@@ -249,7 +261,7 @@ fn an_edit_across_files_names_each_file_and_what_changes_in_it() {
             },
             FileEdit {
                 version: None,
-                path: "/p/b.py".to_owned(),
+                path: here("b.py"),
                 edits: vec![TextEdit {
                     span: span(1, 0, 1, 3),
                     text: "new".to_owned()
@@ -260,23 +272,23 @@ fn an_edit_across_files_names_each_file_and_what_changes_in_it() {
     assert!(edit.unsupported.is_empty());
     // The newer shape, which wins if both are sent.
     let by_document = json!({
-        "changes": {"file:///p/ignored.py": []},
+        "changes": {"file:///C:/p/ignored.py": []},
         "documentChanges": [
-            {"textDocument": {"uri": "file:///p/a.py", "version": 3},
+            {"textDocument": {"uri": "file:///C:/p/a.py", "version": 3},
              "edits": [{"range": range(0, 4, 0, 7), "newText": "new"}]},
         ],
     });
     let edit = read::workspace_edit(&by_document);
     assert_eq!(edit.files[0].version, Some(3));
     assert_eq!(edit.files.len(), 1);
-    assert_eq!(edit.files[0].path, "/p/a.py");
+    assert_eq!(edit.files[0].path, here("a.py"));
 }
 
 #[test]
 fn two_lots_of_edits_to_one_file_are_one_lot() {
     let edit = read::workspace_edit(&json!({"documentChanges": [
-        {"textDocument": {"uri": "file:///p/a.py"}, "edits": [{"range": range(0, 0, 0, 1), "newText": "x"}]},
-        {"textDocument": {"uri": "file:///p/a.py"}, "edits": [{"range": range(4, 0, 4, 1), "newText": "y"}]},
+        {"textDocument": {"uri": "file:///C:/p/a.py"}, "edits": [{"range": range(0, 0, 0, 1), "newText": "x"}]},
+        {"textDocument": {"uri": "file:///C:/p/a.py"}, "edits": [{"range": range(4, 0, 4, 1), "newText": "y"}]},
     ]}));
     assert_eq!(edit.files.len(), 1);
     assert_eq!(edit.files[0].edits.len(), 2);
@@ -289,18 +301,19 @@ fn what_an_edit_asks_that_drift_does_not_do_is_said_and_not_done() {
     let edit = read::workspace_edit(&json!({"documentChanges": [
         {"textDocument": {"uri": "untitled:x"}, "edits": []},
         {"kind": "create", "uri": "untitled:y"},
-        {"kind": "rename", "oldUri": "file:///p/a.py", "newUri": "untitled:z"},
+        {"kind": "rename", "oldUri": "file:///C:/p/a.py", "newUri": "untitled:z"},
         {"kind": "delete", "uri": "https://example.com/old.py"},
-        {"textDocument": {"uri": "file:///p/a.py"}, "edits": [{"range": range(0, 0, 0, 1), "newText": "x"}]},
+        {"textDocument": {"uri": "file:///C:/p/a.py"}, "edits": [{"range": range(0, 0, 0, 1), "newText": "x"}]},
     ]}));
     assert_eq!(edit.files.len(), 1);
     assert!(edit.operations.is_empty());
+    let rename = format!("rename {} to untitled:z", here("a.py"));
     assert_eq!(
         edit.unsupported,
         vec![
             "edit untitled:x",
             "create untitled:y",
-            "rename /p/a.py to untitled:z",
+            rename.as_str(),
             "delete https://example.com/old.py",
         ]
     );
@@ -310,18 +323,18 @@ fn what_an_edit_asks_that_drift_does_not_do_is_said_and_not_done() {
 #[test]
 fn an_edit_may_make_rename_and_delete_files() {
     let edit = read::workspace_edit(&json!({"documentChanges": [
-        {"kind": "create", "uri": "file:///p/new.py"},
-        {"kind": "create", "uri": "file:///p/over.py", "options": {"overwrite": true, "ignoreIfExists": true}},
-        {"kind": "rename", "oldUri": "file:///p/a.py", "newUri": "file:///p/b.py",
+        {"kind": "create", "uri": "file:///C:/p/new.py"},
+        {"kind": "create", "uri": "file:///C:/p/over.py", "options": {"overwrite": true, "ignoreIfExists": true}},
+        {"kind": "rename", "oldUri": "file:///C:/p/a.py", "newUri": "file:///C:/p/b.py",
          "options": {"ignoreIfExists": true}},
-        {"kind": "delete", "uri": "file:///p/old", "options": {"recursive": true, "ignoreIfNotExists": true}},
-        {"kind": "delete", "uri": "file:///p/old.py"},
+        {"kind": "delete", "uri": "file:///C:/p/old", "options": {"recursive": true, "ignoreIfNotExists": true}},
+        {"kind": "delete", "uri": "file:///C:/p/old.py"},
     ]}));
     assert!(edit.unsupported.is_empty());
     assert!(edit.files.is_empty());
     let plain = FileOperation {
         kind: OperationKind::Create,
-        path: "/p/new.py".to_owned(),
+        path: here("new.py"),
         to: None,
         overwrite: false,
         ignore_if_exists: false,
@@ -334,28 +347,28 @@ fn an_edit_may_make_rename_and_delete_files() {
         vec![
             plain.clone(),
             FileOperation {
-                path: "/p/over.py".to_owned(),
+                path: here("over.py"),
                 overwrite: true,
                 ignore_if_exists: true,
                 ..plain.clone()
             },
             FileOperation {
                 kind: OperationKind::Rename,
-                path: "/p/a.py".to_owned(),
-                to: Some("/p/b.py".to_owned()),
+                path: here("a.py"),
+                to: Some(here("b.py")),
                 ignore_if_exists: true,
                 ..plain.clone()
             },
             FileOperation {
                 kind: OperationKind::Delete,
-                path: "/p/old".to_owned(),
+                path: here("old"),
                 recursive: true,
                 ignore_if_not_exists: true,
                 ..plain.clone()
             },
             FileOperation {
                 kind: OperationKind::Delete,
-                path: "/p/old.py".to_owned(),
+                path: here("old.py"),
                 ..plain
             },
         ]
@@ -369,21 +382,21 @@ fn what_is_done_to_files_keeps_its_place_among_the_changes_to_text() {
     // is to the file that has the name when its turn comes.
     let change = |uri: &str, text: &str| json!({"textDocument": {"uri": uri}, "edits": [{"range": range(0, 0, 0, 0), "newText": text}]});
     let edit = read::workspace_edit(&json!({"documentChanges": [
-        change("file:///p/a.py", "one"),
-        change("file:///p/c.py", "two"),
-        {"kind": "rename", "oldUri": "file:///p/a.py", "newUri": "file:///p/b.py"},
-        change("file:///p/b.py", "three"),
-        change("file:///p/c.py", "four"),
-        {"kind": "create", "uri": "file:///p/a.py"},
-        change("file:///p/a.py", "five"),
-        change("file:///p/b.py", "six"),
+        change("file:///C:/p/a.py", "one"),
+        change("file:///C:/p/c.py", "two"),
+        {"kind": "rename", "oldUri": "file:///C:/p/a.py", "newUri": "file:///C:/p/b.py"},
+        change("file:///C:/p/b.py", "three"),
+        change("file:///C:/p/c.py", "four"),
+        {"kind": "create", "uri": "file:///C:/p/a.py"},
+        change("file:///C:/p/a.py", "five"),
+        change("file:///C:/p/b.py", "six"),
     ]}));
-    let files: Vec<(&str, Vec<&str>)> = edit
+    let files: Vec<(String, Vec<&str>)> = edit
         .files
         .iter()
         .map(|file| {
             (
-                file.path.as_str(),
+                file.path.clone(),
                 file.edits.iter().map(|edit| edit.text.as_str()).collect(),
             )
         })
@@ -391,10 +404,10 @@ fn what_is_done_to_files_keeps_its_place_among_the_changes_to_text() {
     assert_eq!(
         files,
         vec![
-            ("/p/a.py", vec!["one"]),
-            ("/p/c.py", vec!["two", "four"]),
-            ("/p/b.py", vec!["three", "six"]),
-            ("/p/a.py", vec!["five"]),
+            (here("a.py"), vec!["one"]),
+            (here("c.py"), vec!["two", "four"]),
+            (here("b.py"), vec!["three", "six"]),
+            (here("a.py"), vec!["five"]),
         ]
     );
     let places: Vec<(OperationKind, usize)> = edit
@@ -412,9 +425,9 @@ fn what_is_done_to_files_keeps_its_place_among_the_changes_to_text() {
 #[test]
 fn an_edit_goes_back_to_the_engine_as_it_came() {
     let edit = read::workspace_edit(&json!({"documentChanges": [
-        {"kind": "rename", "oldUri": "file:///p/a.py", "newUri": "file:///p/b.py", "options": {"overwrite": true}},
-        {"textDocument": {"uri": "file:///p/b.py"}, "edits": [{"range": range(0, 0, 0, 1), "newText": "x"}]},
-        {"kind": "delete", "uri": "file:///p/old.py"},
+        {"kind": "rename", "oldUri": "file:///C:/p/a.py", "newUri": "file:///C:/p/b.py", "options": {"overwrite": true}},
+        {"textDocument": {"uri": "file:///C:/p/b.py"}, "edits": [{"range": range(0, 0, 0, 1), "newText": "x"}]},
+        {"kind": "delete", "uri": "file:///C:/p/old.py"},
     ]}));
     let written = serde_json::to_value(&edit).unwrap();
     assert_eq!(written["operations"][0]["kind"], "rename");
@@ -638,8 +651,8 @@ fn a_signature_may_say_for_itself_which_parameter_is_being_typed() {
 fn an_action_is_an_edit_a_command_or_both() {
     let actions = read::code_actions(&json!([
         {"title": "Import os", "kind": "quickfix", "isPreferred": true,
-         "edit": {"changes": {"file:///p/a.py": [{"range": range(0, 0, 0, 0), "newText": "import os\n"}]}}},
-        {"title": "Organize", "command": "x.organize", "arguments": ["file:///p/a.py"]},
+         "edit": {"changes": {"file:///C:/p/a.py": [{"range": range(0, 0, 0, 0), "newText": "import os\n"}]}}},
+        {"title": "Organize", "command": "x.organize", "arguments": ["file:///C:/p/a.py"]},
         {"title": "Extract", "kind": "refactor.extract",
          "command": {"title": "Extract", "command": "x.extract", "arguments": [1]}},
         {"title": "Not now", "disabled": {"reason": "nothing selected"}},
@@ -662,7 +675,7 @@ fn an_action_is_an_edit_a_command_or_both() {
     // A bare command.
     assert_eq!(
         actions[1].command,
-        Some(json!({"command": "x.organize", "arguments": ["file:///p/a.py"]}))
+        Some(json!({"command": "x.organize", "arguments": ["file:///C:/p/a.py"]}))
     );
     assert!(actions[1].edit.is_none());
     // An action that carries one.
@@ -680,7 +693,7 @@ fn an_action_is_an_edit_a_command_or_both() {
 fn a_call_hierarchy_item_is_a_named_place_kept_whole_to_ask_about_again() {
     let raw = json!({
         "name": "helper", "kind": 12, "detail": "app",
-        "uri": "file:///p/a.py",
+        "uri": "file:///C:/p/a.py",
         "range": range(5, 0, 7, 0),
         "selectionRange": range(5, 4, 5, 10),
         "data": {"opaque": 1},
@@ -692,7 +705,7 @@ fn a_call_hierarchy_item_is_a_named_place_kept_whole_to_ask_about_again() {
             name: "helper".to_owned(),
             kind: "function".to_owned(),
             detail: Some("app".to_owned()),
-            path: "/p/a.py".to_owned(),
+            path: here("a.py"),
             span: span(5, 4, 5, 10),
             raw: raw.clone(),
         }]
@@ -703,7 +716,7 @@ fn a_call_hierarchy_item_is_a_named_place_kept_whole_to_ask_about_again() {
 #[test]
 fn calls_in_and_out_say_who_and_from_where() {
     let caller = json!({
-        "name": "run", "kind": 6, "uri": "file:///p/a.py",
+        "name": "run", "kind": 6, "uri": "file:///C:/p/a.py",
         "range": range(1, 4, 3, 0), "selectionRange": range(1, 8, 1, 11),
     });
     let incoming =

@@ -112,6 +112,7 @@ pub fn run() {
     }
 }
 fn application() -> WinResult<()> {
+    let mut warm = Some(paint::warm());
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -270,6 +271,9 @@ fn application() -> WinResult<()> {
                     }
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
+                    if msg.message == WM_PAINT {
+                        drop(warm.take());
+                    }
                 }
             }
         }
@@ -432,8 +436,8 @@ impl Window {
                             SWP_NOZORDER | SWP_NOACTIVATE,
                         );
                     }
+                    self.canvas = None;
                 }
-                self.canvas = None;
             }
             WM_SETTINGCHANGE | WM_THEMECHANGED => {
                 self.e.choose_theme(system::light_mode());

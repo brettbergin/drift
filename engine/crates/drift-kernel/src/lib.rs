@@ -50,6 +50,8 @@ mod viewport;
 mod workspace;
 #[cfg(windows)]
 pub use drift_buffer::win_file;
+// Every shell resolves a path as the engine does, or the two differ.
+pub use drift_buffer::file::real_path;
 pub use file_reference::{RepositoryPath, WorkspacePaths};
 
 use std::cell::RefCell;

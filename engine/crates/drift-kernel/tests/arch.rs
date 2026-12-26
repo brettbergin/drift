@@ -40,7 +40,7 @@ impl Tree {
         ));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
-        let tree = Self(fs::canonicalize(&root).unwrap());
+        let tree = Self(drift_buffer::file::real_path(&root).unwrap());
         for (path, text) in files {
             tree.write(path, text);
         }
@@ -58,7 +58,10 @@ impl Tree {
     }
 
     fn path(&self, path: &str) -> String {
-        self.0.join(path).to_string_lossy().into_owned()
+        self.0
+            .join(path.replace('/', std::path::MAIN_SEPARATOR_STR))
+            .to_string_lossy()
+            .into_owned()
     }
 
     /// Opens the folder in an engine that knows the packs, and waits

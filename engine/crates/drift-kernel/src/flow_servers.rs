@@ -18,7 +18,6 @@
 //! closed after; one that is open is asked about as it is.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
@@ -263,7 +262,7 @@ fn ask(engine: &mut Engine, args: Value, root: &Path, sites: &[(String, u32, u32
         by_file.entry(file).or_default().push((*line, *column));
     }
     for (file, places) in by_file {
-        let Ok(path) = fs::canonicalize(root.join(file)) else {
+        let Ok(path) = drift_buffer::file::real_path(root.join(file)) else {
             continue;
         };
         let open = engine
@@ -308,7 +307,7 @@ fn ask(engine: &mut Engine, args: Value, root: &Path, sites: &[(String, u32, u32
     }
     Pass::Asking {
         args,
-        root: fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
+        root: drift_buffer::file::real_path(root).unwrap_or_else(|_| root.to_path_buf()),
         count: asked.len(),
         asked,
         opened,

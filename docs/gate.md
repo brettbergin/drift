@@ -195,7 +195,8 @@ and workflow against deletion separately.
 ### The pin: which drift checks
 
 Version 2 seals record the checker release and a digest of the language
-packs. `drift check --packs-digest` shows the local digest. A mismatch
+packs. `drift check --packs-digest` shows the local digest. Seals and the
+digest read line ends as LF, so a CRLF checkout changes neither. A mismatch
 with a valid pin stops the check before analysis, even for a locally
 built checker. Matching packs can work across releases. The digest does
 not authenticate the binary or compiled grammars.

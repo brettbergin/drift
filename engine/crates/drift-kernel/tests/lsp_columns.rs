@@ -505,7 +505,7 @@ fn callers_are_placed_in_their_own_files_and_a_function_is_handed_back_as_it_was
     let sent = project.sent_of(&mut engine, "callHierarchy/incomingCalls", 1);
     assert_eq!(
         sent[0]["params"]["item"],
-        callee(&format!("file://{}", project.root().display())),
+        callee(project.uri("").trim_end_matches('/')),
         "the function, as the server gave it"
     );
 

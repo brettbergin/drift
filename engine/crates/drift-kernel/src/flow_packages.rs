@@ -253,20 +253,19 @@ pub(crate) fn package_sites(
     site_json: impl Fn(&drift_flow::EffectSite) -> Value,
 ) -> Option<Vec<Value>> {
     engine.packages.values().rev().find_map(|packaged| {
-        let file = path.strip_prefix(&packaged.root).ok()?;
-        let file = file.to_string_lossy();
+        let file = drift_workspace::from_root(&packaged.root, path)?;
         let taken = packaged
             .taken
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()?;
-        if taken.texts.get(file.as_ref()) != Some(&text_number(text)) {
+        if taken.texts.get(&file) != Some(&text_number(text)) {
             return None;
         }
         Some(
             taken
                 .sites
-                .get(file.as_ref())
+                .get(&file)
                 .into_iter()
                 .flatten()
                 .map(|site| {

@@ -123,7 +123,8 @@ impl From {
 }
 
 fn same(one: &Path, other: &Path) -> bool {
-    let whole = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let whole =
+        |path: &Path| drift_buffer::file::real_path(path).unwrap_or_else(|_| path.to_path_buf());
     whole(one) == whole(other)
 }
 
@@ -217,9 +218,10 @@ fn files_under(folder: &Path, lead: &str, into: &mut Vec<(String, PathBuf)>) {
 /// digits, over every file there that a check can read (each pack's
 /// tables and queries, the capabilities: the `.toml` and `.scm` files;
 /// not a pack's `tests`, and not the notice), by its
-/// path from `packs` and its bytes, in the order of the paths. The same
-/// on every machine for the same packs, and another for any change to
-/// an effects table. None where the packs cannot be read.
+/// path from `packs` and its bytes, line ends as LF whatever a checkout
+/// made them, in the order of the paths. The same on every machine for
+/// the same packs, and another for any change to an effects table. None
+/// where the packs cannot be read.
 ///
 /// A line of the ledger carries its first 16 digits
 /// ([`crate::ledger`]), and `drift gate status` says it whole.
@@ -233,7 +235,7 @@ pub fn packs_digest(packs: &Path) -> Option<String> {
     files.sort();
     let mut all = Vec::new();
     for (name, path) in files {
-        let bytes = std::fs::read(&path).ok()?;
+        let bytes = crate::seal::plain(&std::fs::read(&path).ok()?);
         all.extend_from_slice(name.as_bytes());
         all.push(0);
         all.extend_from_slice(bytes.len().to_string().as_bytes());
@@ -471,6 +473,27 @@ mod tests {
         assert_ne!(packs_digest(&packs).unwrap(), emptied);
         assert_eq!(packs_digest(&root.join("none")), None);
         assert_eq!(packs_mark(&root.join("none")), "-");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_digest_of_the_packs_is_the_same_however_a_checkout_ends_lines() {
+        let root = scratch("digest-lines");
+        let digest = |name: &str, end: &str| {
+            let packs = root.join(name);
+            std::fs::create_dir_all(packs.join("python/queries")).unwrap();
+            for file in ["python/effects.toml", "python/queries/tags.scm"] {
+                std::fs::write(packs.join(file), format!("a{end}b{end}")).unwrap();
+            }
+            packs_digest(&packs).unwrap()
+        };
+        let lf = digest("lf", "\n");
+        assert_eq!(digest("crlf", "\r\n"), lf);
+        assert_ne!(digest("cr", "\r"), lf);
+        // The digest of LF packs is the one seals already hold: over
+        // each path, its length, and its bytes.
+        let before = b"python/effects.toml\x004\0a\nb\npython/queries/tags.scm\x004\0a\nb\n";
+        assert_eq!(lf, crate::sha256::hex(before));
         let _ = std::fs::remove_dir_all(root);
     }
 

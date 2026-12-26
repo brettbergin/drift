@@ -77,7 +77,7 @@ fn rule_json(rule: &Rule, what: &str, language: Option<&str>, from: &str) -> Map
 fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let ConfigArgs { workspace } = parse(args)?;
     let root = engine.workspace(workspace)?.root().to_path_buf();
-    let path = root.join(PROJECT);
+    let path = crate::flow_summary::whole(&root, PROJECT);
     let text = fs::read_to_string(&path).ok();
     let (project, problem) = match text.as_deref().map(Project::parse) {
         None => (Project::default(), None),
@@ -284,7 +284,7 @@ fn flow_config_edit(engine: &mut Engine, args: Value) -> Result<Value, CommandEr
             format!("edits: at most {MOST_EDITS} at once"),
         ));
     }
-    let path = engine.workspace(workspace)?.root().join(PROJECT);
+    let path = crate::flow_summary::whole(engine.workspace(workspace)?.root(), PROJECT);
     let before = fs::read_to_string(&path).ok();
     if let Some(version) = version
         && version != version_of(before.as_deref())

@@ -302,14 +302,14 @@ fn session() -> Result<(), &'static str> {
     let folder = std::env::current_dir().map_err(|_| INVALID)?;
     #[cfg(windows)]
     let (folder, checkout) = (
-        folder.canonicalize().map_err(|_| INVALID)?,
-        root.canonicalize().map_err(|_| INVALID)?,
+        drift_kernel::real_path(folder).map_err(|_| INVALID)?,
+        drift_kernel::real_path(root).map_err(|_| INVALID)?,
     );
     #[cfg(windows)]
     let root = checkout.as_path();
     let paths = drift_kernel::WorkspacePaths::new(&folder, root).ok_or(INVALID)?;
     let open_log = || {
-        let project = root.canonicalize().map_err(|_| LOG_ERROR)?;
+        let project = drift_kernel::real_path(root).map_err(|_| LOG_ERROR)?;
         drift_kernel::ChatLog::open(sha256::hex(project.as_os_str().as_encoded_bytes()))
             .map_err(|_| LOG_ERROR)
     };

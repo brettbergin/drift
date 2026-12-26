@@ -1,5 +1,7 @@
 //! Running git: finding the program and a repository, and what comes
 //! back when git says no.
+// What only its Unix tests use.
+#![cfg_attr(windows, allow(unused_imports))]
 
 mod common;
 
@@ -20,6 +22,7 @@ fn git_is_found_and_says_which_it_is() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_git_in_a_folder_that_is_named_is_found_before_any_other() {
     let fixture = Fixture::folder();

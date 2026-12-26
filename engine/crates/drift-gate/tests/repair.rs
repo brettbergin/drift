@@ -25,6 +25,9 @@ fn start(repo: &Repo, limit: &str) -> Child {
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("TMPDIR", std::env::temp_dir())
+        // The same of Windows, and what its programs do not start without.
+        .env("TEMP", std::env::temp_dir())
+        .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
         .envs(environment(&repo.top().join("home")))
         .env("DRIFT_PACKS", checkout().join("packs"))
         .env("DRIFT_GRAMMARS", checkout().join("build/grammars"))

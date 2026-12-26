@@ -156,8 +156,14 @@ mod tests {
     #[test]
     fn child_is_stopped_and_no_completion_is_invented() {
         let cancel = AtomicBool::new(false);
+        #[cfg(unix)]
         let mut program = Command::new("/bin/sh");
+        #[cfg(unix)]
         program.args(["-c", "printf 'one\\ntwo\\n'; exec sleep 20"]);
+        #[cfg(windows)]
+        let mut program = Command::new("cmd.exe");
+        #[cfg(windows)]
+        program.args(["/D", "/C", "echo one&echo two&ping -n 20 127.0.0.1 >nul"]);
         let start = Instant::now();
         let answer = lines(
             || {

@@ -199,12 +199,8 @@ impl Engine {
             .documents
             .values()
             .filter_map(|document| {
-                let rest = document.path()?.strip_prefix(&root).ok()?;
-                let parts: Vec<String> = rest
-                    .components()
-                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                    .collect();
-                Some((parts.join("/"), document))
+                let inside = drift_workspace::from_root(&root, document.path()?)?;
+                Some((inside, document))
             })
             .collect())
     }

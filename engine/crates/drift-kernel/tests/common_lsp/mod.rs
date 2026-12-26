@@ -47,7 +47,7 @@ impl Project {
         ));
         let _ = fs::remove_dir_all(&made);
         fs::create_dir_all(made.join("proj")).unwrap();
-        let top = fs::canonicalize(&made).unwrap();
+        let top = drift_buffer::file::real_path(&made).unwrap();
         for (path, text) in files {
             let whole = top.join("proj").join(path);
             fs::create_dir_all(whole.parent().unwrap()).unwrap();
@@ -82,11 +82,18 @@ impl Project {
     }
 
     pub fn path(&self, file: &str) -> String {
-        self.root().join(file).to_string_lossy().into_owned()
+        self.root()
+            .join(file.replace('/', std::path::MAIN_SEPARATOR_STR))
+            .to_string_lossy()
+            .into_owned()
     }
 
     pub fn uri(&self, file: &str) -> String {
-        format!("file://{}", self.path(file))
+        format!(
+            "file://{}{}",
+            if cfg!(windows) { "/" } else { "" },
+            self.path(file).replace(std::path::MAIN_SEPARATOR, "/")
+        )
     }
 
     /// An engine that knows the pack, with the project's folder open.

@@ -397,7 +397,11 @@ fn flow_store(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         let path = path.or_else(usual_path).ok_or_else(|| {
             CommandError::new(
                 "no_store",
-                "there is no place to keep a store: HOME is not set",
+                if cfg!(windows) {
+                    "there is no place to keep a store: LOCALAPPDATA is not set"
+                } else {
+                    "there is no place to keep a store: HOME is not set"
+                },
             )
         })?;
         let same = engine

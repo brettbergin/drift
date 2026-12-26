@@ -1970,7 +1970,7 @@ fn git_track(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             // Match the canonical path used by the document. Git for
             // Windows returns a drive path with forward slashes.
             #[cfg(windows)]
-            let canonical = repo.root().canonicalize().ok()?;
+            let canonical = drift_buffer::file::real_path(repo.root()).ok()?;
             #[cfg(windows)]
             let root = canonical.as_path();
             #[cfg(not(windows))]
@@ -2397,13 +2397,15 @@ mod tests {
     #[test]
     fn the_index_of_a_worktree_whose_git_is_a_file_is_where_that_file_says() {
         let root = std::env::temp_dir().join(format!("drift-index-file-{}", std::process::id()));
+        let elsewhere = if cfg!(windows) {
+            "C:/elsewhere/.git/worktrees/w"
+        } else {
+            "/elsewhere/.git/worktrees/w"
+        };
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
-        fs::write(root.join(".git"), "gitdir: /elsewhere/.git/worktrees/w\n").unwrap();
-        assert_eq!(
-            index_file(&root),
-            Some(PathBuf::from("/elsewhere/.git/worktrees/w/index"))
-        );
+        fs::write(root.join(".git"), format!("gitdir: {elsewhere}\n")).unwrap();
+        assert_eq!(index_file(&root), Some(Path::new(elsewhere).join("index")));
         fs::remove_file(root.join(".git")).unwrap();
         fs::create_dir(root.join(".git")).unwrap();
         assert_eq!(index_file(&root), Some(root.join(".git/index")));

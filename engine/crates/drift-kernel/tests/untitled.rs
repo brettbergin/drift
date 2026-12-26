@@ -20,11 +20,14 @@ impl Scratch {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(&dir).expect("create scratch directory");
-        Self(fs::canonicalize(&dir).expect("canonical scratch path"))
+        Self(drift_buffer::file::real_path(&dir).expect("canonical scratch path"))
     }
 
     fn path(&self, name: &str) -> String {
-        self.0.join(name).to_string_lossy().into_owned()
+        self.0
+            .join(name.replace('/', std::path::MAIN_SEPARATOR_STR))
+            .to_string_lossy()
+            .into_owned()
     }
 }
 

@@ -90,7 +90,8 @@ mod tests {
     use super::*;
     #[test]
     fn workspace_integrity_nested_paths() {
-        let p = WorkspacePaths::new(Path::new("/repo/pkg"), Path::new("/repo")).unwrap();
+        let repo = Path::new(if cfg!(windows) { "C:/repo" } else { "/repo" });
+        let p = WorkspacePaths::new(&repo.join("pkg"), repo).unwrap();
         assert_eq!(p.scope("").as_deref(), Some("pkg"));
         assert_eq!(p.scope("/").as_deref(), Some(""));
         assert_eq!(p.relative("pkg/main.rs"), Some("main.rs"));

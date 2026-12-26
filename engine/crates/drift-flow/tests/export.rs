@@ -382,6 +382,27 @@ fn sarif_writes_a_path_as_a_uri() {
 }
 
 #[test]
+fn sarif_writes_a_windows_folder_as_a_file_address() {
+    for (folder, address) in [
+        (r"C:\work\the app", "file:///C:/work/the%20app/"),
+        // As the system names a folder it has resolved.
+        (r"\\?\C:\work\the app", "file:///C:/work/the%20app/"),
+        (r"C:\", "file:///C:/"),
+        (r"\\host\share\app", "file://host/share/app/"),
+        (r"\\?\UNC\host\share\app", "file://host/share/app/"),
+        // Elsewhere a backslash is a letter of a name like any other.
+        (r"/work/a\b", "file:///work/a%5Cb/"),
+        ("/", "file:///"),
+    ] {
+        let log = sarif(&shown(&[]), Some(folder), "0.0.1");
+        assert_eq!(
+            log["runs"][0]["originalUriBaseIds"]["SRCROOT"]["uri"], address,
+            "{folder}"
+        );
+    }
+}
+
+#[test]
 fn sarif_with_nothing_found_is_still_a_run() {
     let log = sarif(&Found::default(), None, "0.0.1");
     assert_eq!(log["runs"][0]["results"], json!([]));

@@ -684,7 +684,7 @@ fn found(
                 }
             } else {
                 marked
-                    .entry(root.join(&place.file))
+                    .entry(crate::flow_summary::whole(root, &place.file))
                     .or_default()
                     .push(Diagnostic {
                         span: Span {

@@ -57,7 +57,7 @@ impl Tree {
             &checkout().join("engine/crates/drift-flow/tests/apps/lookalike"),
             &root,
         );
-        Self(fs::canonicalize(&root).unwrap())
+        Self(drift_buffer::file::real_path(&root).unwrap())
     }
 
     fn write(&self, path: &str, text: &str) {

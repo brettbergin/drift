@@ -16,6 +16,7 @@ fn rules_are_read_only_and_tied_to_observed_choices() {
         cmd.current_dir(root)
             .env_clear()
             .env("HOME", root)
+            .env("LOCALAPPDATA", root.join(".config"))
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("GIT_CONFIG_NOSYSTEM", "1");
         cmd
@@ -111,6 +112,9 @@ only_in=["lib.py"]
         }
         let mut process = command(env!("CARGO_BIN_EXE_drift-chat"))
             .env("TMPDIR", std::env::temp_dir())
+            // The same of Windows, and what its programs do not start without.
+            .env("TEMP", std::env::temp_dir())
+            .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
             .env("DRIFT_PACKS", checkout.join("packs"))
             .env("DRIFT_GRAMMARS", checkout.join("build/grammars"))
             .stdin(Stdio::piped())

@@ -64,7 +64,13 @@ impl Fixture {
         fs::create_dir_all(made.join("repo")).unwrap();
         fs::create_dir_all(made.join("home")).unwrap();
         Self {
-            top: fs::canonicalize(&made).unwrap(),
+            // Named as a person would, without the `\\?\` of Windows.
+            top: PathBuf::from(
+                fs::canonicalize(&made)
+                    .unwrap()
+                    .to_string_lossy()
+                    .trim_start_matches(r"\\?\"),
+            ),
         }
     }
 
@@ -83,7 +89,9 @@ impl Fixture {
     pub fn try_git_in(&self, dir: &Path, args: &[&str]) -> Result<String, String> {
         let output = Command::new("git")
             .current_dir(dir)
-            .args(args)
+            // Git for Windows takes no path written `\\?\C:\...`, which
+            // is how the system names the fixture's folder.
+            .args(args.iter().map(|arg| arg.trim_start_matches(r"\\?\")))
             .envs(environment(&self.top.join("home")))
             .output()
             .expect("git runs");
@@ -192,7 +200,8 @@ impl Fixture {
         for (path, text) in files {
             state.push_str(&format!("{path}:\n{text}\n"));
         }
-        state.replace(self.top.to_string_lossy().as_ref(), "TOP")
+        // Git writes a path with `/` everywhere.
+        state.replace(&self.top.to_string_lossy().replace('\\', "/"), "TOP")
     }
 }
 
@@ -210,7 +219,7 @@ fn gather(root: &Path, folder: &Path, files: &mut Vec<(String, String)>) {
                 .strip_prefix(root)
                 .unwrap()
                 .to_string_lossy()
-                .into_owned();
+                .replace('\\', "/");
             files.push((
                 name,
                 String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned(),

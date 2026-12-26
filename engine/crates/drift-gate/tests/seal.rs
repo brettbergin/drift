@@ -762,6 +762,33 @@ fn an_earlier_seal_put_back_with_its_files_is_stale() {
     assert_eq!(state(&staged(&repo, &["--json"])), "stale");
 }
 
+/// Writes the policy files again with CRLF, as a checkout by Git for
+/// Windows has them.
+fn as_crlf(repo: &Repo) {
+    for name in ["flow.toml", "accepted.toml", "owners", "seal"] {
+        let path = format!(".drift/{name}");
+        if repo.root().join(&path).exists() {
+            let text = repo.read(&path).replace("\r\n", "\n");
+            repo.write(&path, &text.replace('\n', "\r\n"));
+        }
+    }
+}
+
+#[test]
+fn a_sealed_checkout_with_crlf_lines_is_still_sealed() {
+    let (repo, _) = sealed(APP_CHECKED);
+    as_crlf(&repo);
+    let ran = repo.check(&["--strict", "--format", "json"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert_eq!(state(&ran), "sealed", "{ran:?}");
+    // One approval is short of the threshold a change needs, and lines
+    // that end another way are no change.
+    let (repo, ..) = authority_team();
+    as_crlf(&repo);
+    let ran = repo.check(&["--strict", "--format", "json"]);
+    assert_eq!(state(&ran), "sealed", "{ran:?}");
+}
+
 #[test]
 fn a_folder_with_no_owners_behaves_as_before_and_is_told_how_to_start() {
     let repo = committed(APP);
@@ -1083,6 +1110,33 @@ fn a_folder_inside_a_repository_is_sealed_where_it_is() {
             .contains("since the last seal by an owner (ada@example.com"),
         "{ran:?}"
     );
+    assert!(ran.out.contains("taken out (weaker)"), "{ran:?}");
+}
+
+#[test]
+fn a_folder_two_deep_in_a_repository_is_sealed_where_it_is() {
+    let repo = Repo::new();
+    repo.write("services/web/app.py", APP_CHECKED);
+    repo.write("services/web/db.py", common::DB);
+    repo.write("services/web/auth.py", common::AUTH);
+    repo.write("services/web/.drift/flow.toml", RULES);
+    repo.commit("first");
+    let ada = key(&repo, "ada");
+    let ran = seal(&repo, &ada, &["services/web", "--init", "--identity", ADA]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    repo.commit("sealed");
+    for of in [&["--strict"][..], &["--staged"], &["--commit", "HEAD"]] {
+        let mut args = vec!["services/web", "--json"];
+        args.extend(of);
+        let ran = repo.check(&args);
+        assert_eq!(ran.code, 0, "{ran:?}");
+        assert_eq!(state(&ran), "sealed", "{of:?}");
+    }
+
+    repo.write("services/web/.drift/flow.toml", &without_requirement());
+    repo.git(&["add", "-A"]);
+    let ran = repo.check(&["services/web", "--staged"]);
+    assert_eq!(ran.code, 1, "{ran:?}");
     assert!(ran.out.contains("taken out (weaker)"), "{ran:?}");
 }
 

@@ -261,7 +261,7 @@ struct OpenArgs {
 /// does not say which way it wants.
 pub(crate) fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let OpenArgs { path, behind_from } = parse(args)?;
-    let path = fs::canonicalize(&path).map_err(|error| io_error(&error))?;
+    let path = drift_buffer::file::real_path(&path).map_err(|error| io_error(&error))?;
     if let Some(open) = engine
         .documents
         .values()
@@ -406,7 +406,7 @@ fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         .map_err(|error| io_error(&error))?;
     // Canonical now that the file exists, so opening it again finds this
     // document.
-    let path = fs::canonicalize(&file).unwrap_or(file);
+    let path = drift_buffer::file::real_path(&file).unwrap_or(file);
     document.file = Some(FileState {
         path,
         stamp: saved.stamp,
@@ -428,10 +428,10 @@ fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
 /// itself canonical when it is there, else its folder canonical and its
 /// name after it, else the path as it is.
 fn real_path(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| {
+    drift_buffer::file::real_path(path).unwrap_or_else(|_| {
         match (
             path.parent()
-                .and_then(|folder| fs::canonicalize(folder).ok()),
+                .and_then(|folder| drift_buffer::file::real_path(folder).ok()),
             path.file_name(),
         ) {
             (Some(folder), Some(name)) => folder.join(name),
@@ -961,7 +961,9 @@ fn identify(engine: &Engine, path: &Path) -> Result<(u64, Value), CommandError> 
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt as _;
     let meta = fs::symlink_metadata(path).map_err(|_| stale())?;
-    if !meta.is_file() || meta.len() > 65536 || fs::canonicalize(path).map_err(|_| stale())? != path
+    if !meta.is_file()
+        || meta.len() > 65536
+        || drift_buffer::file::real_path(path).map_err(|_| stale())? != path
     {
         return Err(CommandError::new(
             "stale_edit",
@@ -1022,9 +1024,9 @@ fn edit_snapshot(engine: &mut Engine, args: Value) -> Result<Value, CommandError
             if let Some(path) = doc.path()
                 && paths.iter().any(|p| {
                     p == path
-                        || p.canonicalize()
+                        || drift_buffer::file::real_path(p)
                             .ok()
-                            .is_some_and(|c| Some(c) == path.canonicalize().ok())
+                            .is_some_and(|c| Some(c) == drift_buffer::file::real_path(path).ok())
                 })
             {
                 // Undo can recreate a path removed by Agent. The helper

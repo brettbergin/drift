@@ -1189,7 +1189,7 @@ fn settled(path: &Path) -> PathBuf {
     // The nearest folder above that exists; what is under it is as
     // it was written.
     let real = loop {
-        if let Ok(real) = fs::canonicalize(&above) {
+        if let Ok(real) = drift_buffer::file::real_path(&above) {
             break real;
         }
         match (above.file_name(), above.parent()) {
@@ -1701,7 +1701,8 @@ impl Engine {
             let Some(version) = file.version else {
                 continue;
             };
-            let real = fs::canonicalize(&file.path).unwrap_or_else(|_| PathBuf::from(&file.path));
+            let real = drift_buffer::file::real_path(&file.path)
+                .unwrap_or_else(|_| PathBuf::from(&file.path));
             let current = self
                 .lsp
                 .servers
@@ -1769,7 +1770,7 @@ impl Engine {
                     continue;
                 }
                 let path = Path::new(&file.path);
-                let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+                let real = drift_buffer::file::real_path(path).unwrap_or_else(|_| path.to_owned());
                 let source = if let Some(doc) = self
                     .documents
                     .values()
@@ -1825,7 +1826,7 @@ impl Engine {
                 continue;
             }
             let path = Path::new(&file.path);
-            let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            let real = drift_buffer::file::real_path(path).unwrap_or_else(|_| path.to_path_buf());
             if let Some(document) = self
                 .documents
                 .values_mut()
@@ -1885,7 +1886,7 @@ impl Engine {
                 }
                 // A link is written through: what is open is of the
                 // file it leads to.
-                let real = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                let real = drift_buffer::file::real_path(&path).unwrap_or_else(|_| path.clone());
                 let open = self.lsp_open_of(&real, false);
                 if let Some(why) = self.lsp_held(&open) {
                     return Err(why);
@@ -1922,7 +1923,7 @@ impl Engine {
                 let before = if link {
                     path.clone()
                 } else {
-                    fs::canonicalize(&path).unwrap_or_else(|_| path.clone())
+                    drift_buffer::file::real_path(&path).unwrap_or_else(|_| path.clone())
                 };
                 // What is open where it is going is of a file it takes
                 // the place of: one document to a file, and nothing
@@ -1954,7 +1955,7 @@ impl Engine {
                 let after = if link {
                     to
                 } else {
-                    fs::canonicalize(&to).unwrap_or(to)
+                    drift_buffer::file::real_path(&to).unwrap_or(to)
                 };
                 self.lsp_read_again(&replaced, applied);
                 let moved = self.lsp_follow(&before, &after);

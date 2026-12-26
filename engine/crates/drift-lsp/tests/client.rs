@@ -420,7 +420,11 @@ fn a_program_that_is_not_there_cannot_be_started() {
 fn a_program_that_exits_without_a_word_is_a_server_that_failed() {
     // `false` is a program; it is not a language server.
     let mut client = Client::spawn(
-        Path::new("/usr/bin/false"),
+        Path::new(if cfg!(windows) {
+            "where.exe"
+        } else {
+            "/usr/bin/false"
+        }),
         &[],
         Path::new("/"),
         None,
@@ -446,11 +450,13 @@ fn a_program_that_exits_without_a_word_is_a_server_that_failed() {
 fn what_a_program_complains_of_is_kept_for_whoever_asks_why_it_failed() {
     // A shell that says why and goes.
     let mut client = Client::spawn(
-        Path::new("/bin/sh"),
-        &[
-            "-c".to_owned(),
-            "echo 'no config found' >&2; exit 4".to_owned(),
-        ],
+        Path::new(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }),
+        &if cfg!(windows) {
+            ["/C", "echo no config found>&2&exit 4"]
+        } else {
+            ["-c", "echo 'no config found' >&2; exit 4"]
+        }
+        .map(str::to_owned),
         Path::new("/"),
         None,
         initialize_params(Path::new("/p"), "drift", "0.0.1"),

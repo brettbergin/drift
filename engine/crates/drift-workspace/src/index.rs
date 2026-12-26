@@ -75,7 +75,8 @@ pub struct Workspace {
 }
 
 /// The path of `whole` from `root`, with `/` between its parts.
-fn from_root(root: &Path, whole: &Path) -> Option<String> {
+#[must_use]
+pub fn from_root(root: &Path, whole: &Path) -> Option<String> {
     let rest = whole.strip_prefix(root).ok()?;
     let parts: Vec<String> = rest
         .components()
@@ -157,7 +158,7 @@ impl Workspace {
     }
 
     fn open_as(root: &Path, whole: bool) -> io::Result<Self> {
-        let root = fs::canonicalize(root)?;
+        let root = drift_buffer::file::real_path(root)?;
         if !fs::metadata(&root)?.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::NotADirectory,

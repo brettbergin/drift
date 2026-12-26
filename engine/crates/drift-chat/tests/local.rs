@@ -35,12 +35,17 @@ impl Session {
             cmd.current_dir(root)
                 .env_clear()
                 .env("HOME", root)
+                .env("LOCALAPPDATA", root.join(".config"))
                 .env("PATH", std::env::var_os("PATH").unwrap())
                 .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("TMPDIR", std::env::temp_dir());
+                .env("TMPDIR", std::env::temp_dir())
+                // The same of Windows, and what its programs do not start without.
+                .env("TEMP", std::env::temp_dir())
+                .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)));
             cmd
         };
         if mixed {
+            #[cfg(unix)]
             std::os::unix::fs::symlink("sample.py", root.join("other-link")).unwrap();
             fs::write(root.join("read me.txt"), "unrelated contents").unwrap();
             fs::write(root.join("large"), vec![b'x'; 65537]).unwrap();
@@ -63,6 +68,7 @@ impl Session {
         }
         if mixed {
             fs::write(root.join("sample.py"), "private working version").unwrap();
+            #[cfg(unix)]
             fs::remove_file(root.join("other-link")).unwrap();
             fs::write(root.join("new.py"), "private untracked text").unwrap();
         }
@@ -404,6 +410,10 @@ fn ask_identifies_the_missing_attachment_without_reading_the_working_copy() {
     for path in [".env", "../new.py", "other-link", "large", "bin"] {
         draft["path"] = json!(path);
         let rejected = Session::fixture(draft.clone(), false, true).read();
+        // The fixture makes no link on Windows: there it is only missing.
+        if cfg!(windows) && path == "other-link" {
+            continue;
+        }
         assert!(
             rejected["error"].is_string() && rejected.get("missing_file").is_none(),
             "{path}"

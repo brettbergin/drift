@@ -429,8 +429,8 @@ fn install(root: &Path, name: &str, old: &Option<Image>, next: &Option<Image>) -
 fn prune(root: &Path, dirs: &BTreeSet<String>) {
     for dir in dirs.iter().rev() {
         if safe(dir)
-            && let Ok(root) = root.canonicalize()
-            && root.join(dir).canonicalize().ok() == Some(root.join(dir))
+            && let Ok(root) = drift_kernel::real_path(root)
+            && drift_kernel::real_path(root.join(dir)).ok() == Some(root.join(dir))
         {
             let _ = fs::remove_dir(root.join(dir));
         }
@@ -458,10 +458,9 @@ impl Journal {
             return Err(IO);
         }
         if !meta.is_dir()
-            || dir
-                .canonicalize()
+            || drift_kernel::real_path(&dir)
                 .map_err(|_| IO)?
-                .starts_with(repo.root().canonicalize().map_err(|_| IO)?)
+                .starts_with(drift_kernel::real_path(repo.root()).map_err(|_| IO)?)
         {
             return Err(IO);
         }

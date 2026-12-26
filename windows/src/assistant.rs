@@ -277,7 +277,7 @@ impl Review {
                 e.run("edit.snapshot", json!({"paths":self.paths,"disk":true}))?;
                 for path in items(&self.paths) {
                     let path = PathBuf::from(word(path));
-                    let canonical = path.canonicalize().unwrap_or(path);
+                    let canonical = drift_kernel::real_path(&path).unwrap_or(path);
                     for t in &e.tabs {
                         if t.path.as_ref() == Some(&canonical) {
                             self.writing.push((t.view, canonical.clone()));
@@ -310,8 +310,7 @@ impl Review {
             return Err("This edit was not approved.".into());
         }
         for edit in edits.as_array_mut().ok_or("Missing edit list.")? {
-            let path = Path::new(word(&edit["path"]))
-                .canonicalize()
+            let path = drift_kernel::real_path(word(&edit["path"]))
                 .map_err(|_| "File changed. Preview again.")?;
             edit["path"] = json!(path);
         }

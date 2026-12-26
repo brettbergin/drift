@@ -33,7 +33,7 @@ impl ReadAt for File {
         std::os::windows::fs::FileExt::seek_read(self, bytes, offset)
     }
 }
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
@@ -561,7 +561,7 @@ pub fn save(path: &Path, text: &Rope, format: FileFormat) -> io::Result<Saved> {
         None => (encode(text, utf8).unwrap_or_default(), utf8),
     };
     // Save through a symbolic link to the file it names, keeping the link.
-    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let target = real_path(path).unwrap_or_else(|_| path.to_path_buf());
     let existing = match fs::metadata(&target) {
         Ok(metadata) => Some(metadata),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -581,6 +581,54 @@ pub fn save(path: &Path, text: &Rope, format: FileFormat) -> io::Result<Saved> {
         format,
         stamp: stamp(&target)?.with_bytes(&bytes),
     })
+}
+
+/// Where `path` really is, links followed, written the way git, a
+/// language server and a person write it. Windows answers with its long
+/// form (`\\?\C:\work`), which is equal to no path any of them gives:
+/// two names for one file that would not be found to be the same.
+///
+/// # Errors
+/// If there is nothing at `path`, or it cannot be looked at.
+pub fn real_path(path: impl AsRef<Path>) -> io::Result<PathBuf> {
+    let real = fs::canonicalize(path)?;
+    #[cfg(windows)]
+    if let Some(short) = real.to_str().and_then(short_form) {
+        return Ok(short.into());
+    }
+    Ok(real)
+}
+
+/// `long` without its `\\?\`, or none where only the long form names the
+/// file: a volume with no letter, and a name Windows reads as something
+/// else (a device, or one ending in a dot or space). A path past the 260
+/// characters the short form once held is shortened as well, so that it is
+/// still found under its folder: `std::fs` lengthens it again itself.
+#[cfg(any(windows, test))]
+fn short_form(long: &str) -> Option<String> {
+    let rest = long.strip_prefix(r"\\?\")?;
+    let (short, names) = if let Some(share) = rest.strip_prefix(r"UNC\") {
+        (format!(r"\\{share}"), share)
+    } else {
+        let (drive, names) = rest.split_at_checked(3)?;
+        if !drive.as_bytes()[0].is_ascii_alphabetic() || !drive.ends_with(r":\") {
+            return None;
+        }
+        (rest.to_owned(), names)
+    };
+    let device = |name: &str| {
+        let stem = name.split('.').next().unwrap_or(name).trim_end();
+        let stem = stem.to_ascii_uppercase();
+        matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || ["COM", "LPT"].iter().any(|port| {
+                stem.strip_prefix(port)
+                    .is_some_and(|number| number.chars().count() == 1)
+            })
+    };
+    let odd = names
+        .split('\\')
+        .any(|name| name.ends_with(['.', ' ']) || device(name));
+    (!odd).then_some(short)
 }
 
 /// Atomically updates an existing file at its resolved path.
@@ -741,5 +789,40 @@ fn compare_disk(path: &Path, stamp: &FileStamp, writing: bool) -> DiskState {
             Ok(0) | Err(_) => return DiskState::Changed,
             Ok(n) => hash.write(&buf[..n]),
         }
+    }
+}
+
+#[cfg(test)]
+mod short_forms {
+    use super::short_form;
+
+    #[test]
+    fn a_path_is_shortened_only_where_the_short_one_names_the_same_file() {
+        assert_eq!(
+            short_form(r"\\?\C:\work\a.rs").as_deref(),
+            Some(r"C:\work\a.rs")
+        );
+        assert_eq!(short_form(r"\\?\C:\").as_deref(), Some(r"C:\"));
+        assert_eq!(
+            short_form(r"\\?\C:\work\console.rs").as_deref(),
+            Some(r"C:\work\console.rs")
+        );
+        for only_long in [
+            r"\\?\Volume{0}\a.rs",
+            r"\\?\C:\work\nul.txt",
+            r"\\?\C:\work\COM1",
+            r"\\?\C:\work\dot.",
+            r"\\?\C:\work \a.rs",
+            r"C:\work\a.rs",
+            "/work/a.rs",
+        ] {
+            assert_eq!(short_form(only_long), None, "{only_long}");
+        }
+        let long = format!(r"\\?\C:\{}", "a".repeat(300));
+        assert_eq!(short_form(&long).as_deref(), long.strip_prefix(r"\\?\"));
+        assert_eq!(
+            short_form(r"\\?\UNC\host\share\a.rs").as_deref(),
+            Some(r"\\host\share\a.rs")
+        );
     }
 }

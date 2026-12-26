@@ -27,6 +27,7 @@ fn review_selected_hunks_and_check_the_combined_result() {
         cmd.current_dir(root)
             .env_clear()
             .env("HOME", root)
+            .env("LOCALAPPDATA", root.join(".config"))
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("GIT_CONFIG_NOSYSTEM", "1");
         cmd
@@ -106,6 +107,9 @@ fn review_selected_hunks_and_check_the_combined_result() {
         let agent = action.starts_with("agent-");
         let mut process = command(env!("CARGO_BIN_EXE_drift-chat"))
             .env("TMPDIR", std::env::temp_dir())
+            // The same of Windows, and what its programs do not start without.
+            .env("TEMP", std::env::temp_dir())
+            .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
             .env("DRIFT_PACKS", checkout.join("packs"))
             .env("DRIFT_GRAMMARS", checkout.join("build/grammars"))
             .stdin(Stdio::piped())

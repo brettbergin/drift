@@ -5,6 +5,8 @@
 
 mod common;
 
+use std::path::Path;
+
 use std::fs;
 
 use common::{Fixture, twins};
@@ -20,7 +22,7 @@ fn two_commits(fixture: &Fixture) {
 fn named<'a>(worktrees: &'a [Worktree], folder: &str) -> &'a Worktree {
     worktrees
         .iter()
-        .find(|worktree| worktree.path.ends_with(folder))
+        .find(|worktree| Path::new(&worktree.path).ends_with(folder.trim_start_matches('/')))
         .unwrap_or_else(|| panic!("no worktree at {folder} in {worktrees:?}"))
 }
 

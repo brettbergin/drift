@@ -123,7 +123,7 @@ pub use effects::{
     Door, EFFECTS, EffectHow, EffectSite, Effects, Loaded, Loader, Marked, Mention, MentionKind,
     Origin, Use, UseAs,
 };
-pub use export::{markdown, sarif};
+pub use export::{folder_uri, markdown, sarif};
 pub use facts::{
     Call, Derived, Facts, Function, Import, Place, Reader, Scanned, Site, indent, shown,
 };

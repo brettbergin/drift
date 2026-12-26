@@ -85,6 +85,34 @@ fn show_debt_and_hold_every_sink_even_when_only_an_unrelated_line_changes() {
 }
 
 #[test]
+fn a_file_changed_in_a_folder_two_deep_is_held_as_at_the_top() {
+    let repo = Repo::new();
+    repo.write(
+        "services/web/guards.py",
+        "def validate_record(row):\n    return row.strip()\n",
+    );
+    repo.write("services/web/app.py", RAW);
+    repo.write("services/web/.drift/flow.toml", POLICY);
+    repo.commit("adopt");
+    let check = |of: &[&str]| {
+        let mut args = vec!["check", "services/web", "--base"];
+        args.extend(of);
+        repo.check(&args)
+    };
+    // What was there before is not held while its file is not touched.
+    assert_eq!(check(&["HEAD"]).code, 0);
+    repo.write("services/web/app.py", &format!("{RAW}{OTHER}"));
+    let ran = check(&["HEAD"]);
+    assert_eq!(ran.code, 1, "the working tree: {ran:?}");
+    repo.git(&["add", "-A"]);
+    let ran = check(&["HEAD", "--staged"]);
+    assert_eq!(ran.code, 1, "what is staged: {ran:?}");
+    repo.commit("an unrelated line");
+    let ran = check(&["HEAD^", "--commit", "HEAD"]);
+    assert_eq!(ran.code, 1, "a commit: {ran:?}");
+}
+
+#[test]
 fn compare_the_committed_file_and_ignore_ordinary_fingerprint_acceptance() {
     let repo = service(RAW);
     let old = staged(&repo, 0);

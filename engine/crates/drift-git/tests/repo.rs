@@ -508,7 +508,13 @@ fn each_stash_is_listed_with_the_files_it_holds_known_to_git_or_not() {
     // A file git does not know, alone, and with one a name could be
     // confused by.
     ours.write("only new.txt", "new\n");
-    ours.write("line\nbreak.txt", "odd\n");
+    // Windows has no file of such a name.
+    let odd = if cfg!(windows) {
+        "line break.txt"
+    } else {
+        "line\nbreak.txt"
+    };
+    ours.write(odd, "odd\n");
     assert!(ours.repo().stash(Some("untracked"), true).unwrap());
     // Both kinds at once.
     ours.write("a.txt", "one, again\n");
@@ -524,7 +530,7 @@ fn each_stash_is_listed_with_the_files_it_holds_known_to_git_or_not() {
         files,
         vec![
             vec!["a.txt", "fresh.txt"],
-            vec!["line\nbreak.txt", "only new.txt"],
+            vec![odd, "only new.txt"],
             vec!["a.txt", "b.txt", "dir/c.txt"],
         ]
     );

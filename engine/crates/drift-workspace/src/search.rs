@@ -171,12 +171,12 @@ fn stamp(root: &Path, path: &str, unsaved: &HashMap<String, String>) -> u64 {
     let mut hasher = DefaultHasher::new();
     let target;
     let key = if unsaved.is_empty() {
-        path
+        Cow::Borrowed(path)
     } else {
         target = target_of(&root.join(path));
         buffer_path(root, path, &target, unsaved)
     };
-    match unsaved.get(key) {
+    match unsaved.get(key.as_ref()) {
         Some(text) => {
             hasher.write_u8(1);
             hasher.write(text.as_bytes());
@@ -778,7 +778,7 @@ impl Plan {
     /// With them, a digest of the text they were found in.
     fn search(&self, root: &Path, path: &str, most: usize) -> Option<(FileHits, Snapshot)> {
         let target = target_of(&root.join(path));
-        let text = self.read(&target, buffer_path(root, path, &target, &self.unsaved))?;
+        let text = self.read(&target, &buffer_path(root, path, &target, &self.unsaved))?;
         let hits = self.hits(&searchable(&text)?.0, most);
         (!hits.is_empty()).then(|| {
             let file = FileHits {
@@ -845,17 +845,13 @@ fn encoded(bytes: Vec<u8>, format: Option<FileFormat>) -> Option<Vec<u8>> {
 fn buffer_path<'a>(
     root: &Path,
     path: &'a str,
-    target: &'a Path,
+    target: &Path,
     unsaved: &HashMap<String, String>,
-) -> &'a str {
+) -> Cow<'a, str> {
     if unsaved.is_empty() || unsaved.contains_key(path) {
-        return path;
+        return Cow::Borrowed(path);
     }
-    target
-        .strip_prefix(root)
-        .ok()
-        .and_then(Path::to_str)
-        .unwrap_or(path)
+    crate::index::from_root(root, target).map_or(Cow::Borrowed(path), Cow::Owned)
 }
 
 #[derive(Clone)]
@@ -1056,7 +1052,7 @@ impl Search {
                     return true;
                 }
                 let key = buffer_path(&self.shared.root, path, &target, unsaved);
-                let now = match unsaved.get(key) {
+                let now = match unsaved.get(key.as_ref()) {
                     Some(text) => Some(digest(text.as_bytes())),
                     None => fs::read(&target).ok().map(|bytes| digest(&bytes)),
                 };
@@ -1188,7 +1184,7 @@ pub(crate) fn restore(root: &Path, written: &[Written], leave: &HashSet<String>)
             continue;
         }
         let whole = root.join(&file.path);
-        if fs::canonicalize(&whole).as_ref().ok() != Some(&file.target)
+        if drift_buffer::file::real_path(&whole).as_ref().ok() != Some(&file.target)
             || fs::read(&file.target).ok().map(|bytes| digest(&bytes)) != Some(file.after)
         {
             done.changed.push(file.path.clone());
@@ -1205,7 +1201,7 @@ pub(crate) fn restore(root: &Path, written: &[Written], leave: &HashSet<String>)
 /// The file `path` names: through any symbolic links, as `save` in
 /// drift-buffer writes it.
 fn target_of(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    drift_buffer::file::real_path(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Replaces every match of `query` in `files`, paths from `root`, with
@@ -1242,7 +1238,7 @@ pub(crate) fn replace(
                 "file changed since the preview; search again".to_string(),
             )
         };
-        let Ok(target) = fs::canonicalize(root.join(path)) else {
+        let Ok(target) = drift_buffer::file::real_path(root.join(path)) else {
             if preview.is_some() {
                 done.failed.push(conflict());
             }

@@ -72,7 +72,7 @@ pub(crate) fn indexed(engine: &mut Engine, folder: &Path) -> Result<Option<Index
     let Some(repo) = Repo::discover(folder) else {
         return Ok(None);
     };
-    let top = fs::canonicalize(repo.root()).map_err(|why| why.to_string())?;
+    let top = drift_buffer::file::real_path(repo.root()).map_err(|why| why.to_string())?;
     let sub = folder.strip_prefix(top).map_err(|why| why.to_string())?;
     let scratch = Scratch::new()?;
     repo.write_staged(&scratch)?;

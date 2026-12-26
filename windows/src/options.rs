@@ -94,7 +94,7 @@ impl Editor {
         }
         let dest = self.root.join(path);
         let parent = dest.parent().ok_or("Missing parent folder.")?;
-        if parent.canonicalize().as_deref().ok() != Some(parent) {
+        if drift_kernel::real_path(parent).as_deref().ok() != Some(parent) {
             return Err("Use an existing folder without links.".into());
         }
         if dest.symlink_metadata().is_ok() {
@@ -117,7 +117,9 @@ impl Editor {
     }
     pub fn rename_item(&mut self, name: &str) -> Answer {
         let before = self.tab().path.clone().ok_or("Save the file first.")?;
-        if !before.starts_with(&self.root) || before.canonicalize().as_ref().ok() != Some(&before) {
+        if !before.starts_with(&self.root)
+            || drift_kernel::real_path(&before).as_ref().ok() != Some(&before)
+        {
             return Err("Open a regular file in this project.".into());
         }
         self.move_path(before, name)
@@ -162,7 +164,7 @@ impl Editor {
             || self.tab().dirty
             || self.tab().loading
             || !file.starts_with(&self.root)
-            || file.canonicalize().as_ref().ok() != Some(file)
+            || drift_kernel::real_path(file).as_ref().ok() != Some(file)
             || !file.symlink_metadata().is_ok_and(|m| m.is_file())
         {
             return Err("Select a saved, unchanged file inside this project.".into());
@@ -287,7 +289,7 @@ impl Editor {
             .ok_or("Choose an item inside an open project.")?;
         if relative.as_os_str().is_empty()
             || relative.iter().any(|s| s.eq_ignore_ascii_case(".git"))
-            || p.canonicalize().as_deref().ok() != Some(p)
+            || drift_kernel::real_path(p).as_deref().ok() != Some(p)
             || !p
                 .symlink_metadata()
                 .is_ok_and(|m| m.is_file() || m.is_dir())

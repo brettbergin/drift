@@ -301,7 +301,8 @@ pub fn under(folder: &std::path::Path) -> Vec<(String, String)> {
             } else {
                 let inside = entry.strip_prefix(top).expect("it is under the folder");
                 let text = std::fs::read_to_string(&entry).expect("a fixture is text");
-                found.push((inside.to_string_lossy().into_owned(), text));
+                let inside = inside.to_string_lossy().replace('\\', "/");
+                found.push((inside, text));
             }
         }
     }

@@ -1,6 +1,8 @@
 //! The files of an open folder: every file under it that git would not
 //! leave out, found on a thread of its own, in an order that does not
 //! change from one look to the next.
+// What only its Unix tests use.
+#![cfg_attr(windows, allow(unused_imports))]
 
 mod common;
 
@@ -136,6 +138,7 @@ fn what_is_not_a_folder_does_not_open() {
     assert!(Workspace::open(&tree.path().join("missing")).is_err());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_to_a_file_is_a_file_and_a_link_to_a_folder_is_not_followed() {
     let tree = Tree::new(&[("real/a.txt", ""), ("b.txt", "")]);

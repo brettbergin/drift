@@ -110,6 +110,7 @@ fn a_rule_in_a_folder_above_reaches_down() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_is_what_it_points_at() {
     let tree = Tree::new(&[("real/a.txt", ""), ("b.txt", "")]);
