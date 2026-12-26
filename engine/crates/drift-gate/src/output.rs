@@ -1203,7 +1203,7 @@ impl Report {
                 },
             }));
         }
-        let folder = format!("file://{}/", as_uri(self.folder.trim_end_matches('/')));
+        let folder = drift_flow::folder_uri(&self.folder);
         json!({
             "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
             "version": "2.1.0",

@@ -23,7 +23,6 @@
 //! What a file holds at a commit is read once each look, by its text: a
 //! file no commit in between changed is not read through again.
 
-use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
@@ -147,14 +146,9 @@ fn there_at(
 fn trace(asked: &Asked, shared: &Shared) -> Result<(), String> {
     let git = asked.git.as_ref().ok_or("git was not found")?;
     // Git names its folder as it really is, links followed.
-    let root = fs::canonicalize(&asked.root).unwrap_or_else(|_| asked.root.clone());
+    let root = drift_buffer::file::real_path(&asked.root).unwrap_or_else(|_| asked.root.clone());
     let repo = Repo::discover(git, &root).map_err(|why| why.to_string())?;
-    let prefix = root
-        .strip_prefix(repo.root())
-        .ok()
-        .map(|inside| inside.to_string_lossy().into_owned())
-        .filter(|inside| !inside.is_empty())
-        .map_or_else(String::new, |inside| format!("{inside}/"));
+    let prefix = repo.prefix_of(&root);
     let commits = repo
         .first_parents(MOST_COMMITS)
         .map_err(|why| why.to_string())?;

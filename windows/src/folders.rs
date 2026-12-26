@@ -57,7 +57,7 @@ impl Editor {
             return self.folder(path);
         }
         self.check_folder_change()?;
-        let canonical = path.canonicalize().map_err(|e| e.to_string())?;
+        let canonical = drift_kernel::real_path(path).map_err(|e| e.to_string())?;
         let roots = self.folders.iter().map(|f| f.1.clone()).collect::<Vec<_>>();
         match window_folders::placement(&canonical, &roots) {
             Placement::Already(i) | Placement::Inside(i, _) => {
@@ -155,7 +155,7 @@ impl Editor {
         let path = self.tab().path.as_ref().ok_or("Save the document first.")?;
         if self.tab().dirty
             || !path.starts_with(&self.root)
-            || path.canonicalize().as_ref().ok() != Some(path)
+            || drift_kernel::real_path(path).as_ref().ok() != Some(path)
         {
             return Err("Choose a saved file in this project.".into());
         }

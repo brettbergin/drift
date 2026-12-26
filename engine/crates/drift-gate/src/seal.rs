@@ -53,7 +53,9 @@ pub const HOW: &str = "drift gate seal";
 /// the last one an owner made.
 const LOOK_BACK: &str = "40";
 
-/// The four files as some tree has them; None where it has none.
+/// The files as some tree has them, line ends as LF whatever a checkout
+/// made them ([`plain`]), so that a tree on disk can be compared with a
+/// commit; None where it has none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Files {
     /// `.drift/flow.toml`.
@@ -72,7 +74,7 @@ pub struct Files {
 
 fn read(root: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
     match fs::read(root.join(name)) {
-        Ok(bytes) => Ok(Some(bytes)),
+        Ok(bytes) => Ok(Some(plain(&bytes))),
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(why) => Err(format!("{name}: {why}")),
     }
@@ -105,7 +107,7 @@ impl Files {
     ///
     /// When git says a file is there and cannot show it.
     pub fn at_commit(history: &History, commit: &str, sub: &Path) -> Result<Self, String> {
-        let of = |name: &str| history.show(commit, &in_repo(sub, name));
+        let of = |name: &str| history.plain_at(commit, &in_repo(sub, name));
         Ok(Self {
             flow: of(FLOW)?,
             accepted: of(ACCEPTED)?,
@@ -136,23 +138,26 @@ fn in_repo(sub: &Path, name: &str) -> String {
     }
 }
 
+/// `bytes` with each line's end as LF: git may write a checkout's lines
+/// with CRLF (Git for Windows does unless told not to), which is no
+/// change to the file.
+pub(crate) fn plain(bytes: &[u8]) -> Vec<u8> {
+    let mut plain = Vec::with_capacity(bytes.len());
+    for (at, byte) in bytes.iter().enumerate() {
+        if *byte != b'\r' || bytes.get(at + 1) != Some(&b'\n') {
+            plain.push(*byte);
+        }
+    }
+    plain
+}
+
 /// What a seal says of a file: `sha256:` and the SHA-256 of it, line
 /// ends as LF whatever a checkout made them. A file that is not there
 /// is said as the hash of nothing, the same as an empty one: neither
 /// says anything.
 #[must_use]
 pub fn hash(bytes: Option<&[u8]>) -> String {
-    let bytes = bytes.unwrap_or_default();
-    let mut plain = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == b'\r' && bytes.get(at + 1) == Some(&b'\n') {
-            at += 1;
-        }
-        plain.push(bytes[at]);
-        at += 1;
-    }
-    format!("sha256:{}", sha256::hex(&plain))
+    format!("sha256:{}", sha256::hex(&plain(bytes.unwrap_or_default())))
 }
 
 /// The pin: the drift a seal was made with (docs/gate.md, The pin).
@@ -766,6 +771,11 @@ impl History {
             .map_err(|why| format!("{path} at {commit}: {why}"))
     }
 
+    /// [`History::show`], line ends as LF ([`plain`]).
+    fn plain_at(&self, commit: &str, path: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.show(commit, path)?.as_deref().map(plain))
+    }
+
     /// The commits that changed the file at `path`, the last first,
     /// from `from` back.
     fn changed(&self, from: &str, path: &str) -> Vec<String> {
@@ -1096,7 +1106,7 @@ pub fn ground(
         // merged into) has seals the tree never saw.
         let tip = history.commit(tip.unwrap_or("HEAD"));
         before = match tip.and_then(|tip| history.common(base, &tip)) {
-            Some(common) if common != *base => history.show(&common, &in_repo(sub, SEAL))?,
+            Some(common) if common != *base => history.plain_at(&common, &in_repo(sub, SEAL))?,
             Some(_) => files.seal,
             None => None,
         };
@@ -1720,6 +1730,25 @@ mod tests {
         let said = judge(&garbled, &Trust::FirstUse, None).unwrap();
         assert_eq!(said.state, State::Unsealed);
         assert!(said.why.contains("cannot be read"), "{}", said.why);
+    }
+
+    #[test]
+    fn a_checkout_that_ends_lines_with_crlf_has_the_same_files() {
+        // Git for Windows writes a checkout's lines with CRLF unless told
+        // not to, and a seal is over the text, not over that.
+        let scratch = Private::new().unwrap();
+        let written = |name: &str, end: &str| {
+            let root = scratch.root().join(name);
+            fs::create_dir_all(root.join(".drift")).unwrap();
+            for file in [FLOW, ACCEPTED, OWNERS, SEAL, LOCK] {
+                fs::write(root.join(file), format!("# {file}{end}a = 1{end}")).unwrap();
+            }
+            Files::in_folder(&root).unwrap()
+        };
+        let (lf, crlf) = (written("lf", "\n"), written("crlf", "\r\n"));
+        assert_eq!(crlf, lf);
+        // A CR that ends no line is a change like any other.
+        assert_ne!(written("cr", "\r"), lf);
     }
 
     #[test]

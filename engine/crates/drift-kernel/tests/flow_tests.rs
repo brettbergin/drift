@@ -33,7 +33,7 @@ impl Tree {
         ));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
-        let tree = Self(fs::canonicalize(&root).unwrap());
+        let tree = Self(drift_buffer::file::real_path(&root).unwrap());
         for (path, text) in files {
             tree.write(path, text);
         }

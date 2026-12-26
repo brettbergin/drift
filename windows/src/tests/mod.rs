@@ -514,7 +514,7 @@ fn review_requires_a_decision_at_each_step_and_protects_later_edits() {
     review.receive(&mut e, json!({"checked":"OK"})).unwrap();
     assert_eq!(review.reply(&mut e, "").unwrap(), "apply");
     e.insert("mine").unwrap();
-    assert!(review.receive(&mut e,json!({"edits":[{"path":path.canonicalize().unwrap(),"before":"old","after":"new"}]})).is_err());
+    assert!(review.receive(&mut e,json!({"edits":[{"path":drift_kernel::real_path(&path).unwrap(),"before":"old","after":"new"}]})).is_err());
     assert!(e.tab().dirty);
     assert_eq!(fs::read_to_string(path).unwrap(), "old");
 }
@@ -613,7 +613,7 @@ fn reviewed_changes_preserve_git_crlf_checkouts_and_are_undoable() {
     let dir = Scratch::new();
     let path = dir.0.join("review.txt");
     fs::write(&path, "one\r\ntwo\r\n").unwrap();
-    let path = path.canonicalize().unwrap();
+    let path = drift_kernel::real_path(&path).unwrap();
     let mut e = Editor::new();
     e.open(&path).unwrap();
     let snapshot = e.run("edit.snapshot", json!({"paths":[path]})).unwrap();
@@ -1576,7 +1576,7 @@ fn graph_hit_testing_opens_the_definition_and_callsite() {
 fn gate_setup_and_removal_restore_the_previous_hook_in_a_disposable_repo() {
     use std::process::Command;
     let scratch = Scratch::new();
-    let dir = scratch.0.canonicalize().unwrap();
+    let dir = drift_kernel::real_path(&scratch.0).unwrap();
     let setup = Command::new("git")
         .current_dir(&dir)
         .env_remove("GIT_DIR")

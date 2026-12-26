@@ -45,7 +45,11 @@ fn read(name: &str) -> Vec<File> {
         .filter_map(|path| {
             let text = fs::read_to_string(path).expect("a fixture is text");
             let inside = path.strip_prefix(&folder).expect("it is under the folder");
-            readers.read(&mut languages, &inside.to_string_lossy(), &text)
+            readers.read(
+                &mut languages,
+                &inside.to_string_lossy().replace('\\', "/"),
+                &text,
+            )
         })
         .collect();
     assert_eq!(readers.take_problems(), Vec::<String>::new());

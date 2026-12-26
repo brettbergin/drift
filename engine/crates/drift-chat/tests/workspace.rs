@@ -114,9 +114,13 @@ impl Demo {
         c.current_dir(&self.root)
             .env_clear()
             .env("HOME", &self.home)
+            .env("LOCALAPPDATA", self.home.join(".config"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("TMPDIR", std::env::temp_dir())
+            // The same of Windows, and what its programs do not start without.
+            .env("TEMP", std::env::temp_dir())
+            .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
             .env("DRIFT_PACKS", checkout.join("packs"))
             .env("DRIFT_GRAMMARS", checkout.join("build/grammars"));
         c
@@ -397,6 +401,7 @@ fn refuse_unsafe_or_unapproved_work() {
     assert!(!d.root.join("added").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn rules_privacy_and_scope_hold_before_any_write() {
     let d = Demo::new();

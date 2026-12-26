@@ -355,13 +355,19 @@ fn changed_files(printed: &[u8]) -> Vec<ChangedFile> {
     files
 }
 
+/// A whole path git printed, as this system writes one: git for Windows
+/// says `C:/work`, which as text is not the `C:\work` a person gives.
+fn native(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
+}
+
 impl Repo {
     /// The repository `inside` is in.
     pub fn discover(git: &Git, inside: &Path) -> Done<Self> {
         match git.run(inside, &["rev-parse", "--show-toplevel"]) {
             Ok(printed) => Ok(Self {
                 git: git.clone(),
-                root: PathBuf::from(text(&printed).trim_end_matches('\n')),
+                root: PathBuf::from(native(text(&printed).trim_end_matches('\n'))),
             }),
             // Not in one, or in one with no checkout: either way there
             // is nothing here to show.
@@ -374,6 +380,24 @@ impl Repo {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Where `folder`, a whole path with its links followed, is in the
+    /// repository, as git's paths begin: `services/web/`, or nothing
+    /// for the top or a folder that is not in it.
+    #[must_use]
+    pub fn prefix_of(&self, folder: &Path) -> String {
+        // Git for Windows names the top another way (`C:/work`) than
+        // the system names a folder it has resolved (`\\?\C:\work`).
+        // Both are resolved by the same means, so that they compare.
+        let whole = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
+        let folder = whole(folder);
+        let Ok(inside) = folder.strip_prefix(whole(&self.root)) else {
+            return String::new();
+        };
+        inside.components().fold(String::new(), |prefix, part| {
+            prefix + &part.as_os_str().to_string_lossy() + "/"
+        })
     }
 
     pub(crate) fn run(&self, args: &[&str]) -> Done<Vec<u8>> {
@@ -1507,7 +1531,7 @@ impl Repo {
             if key == "worktree" {
                 worktrees.extend(current.take());
                 current = Some(Worktree {
-                    path: value.to_string(),
+                    path: native(value),
                     ..Worktree::default()
                 });
                 continue;

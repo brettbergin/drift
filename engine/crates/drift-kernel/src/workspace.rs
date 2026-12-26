@@ -2,7 +2,6 @@
 //! and its files, found by typing.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 
 use drift_syntax::{Pack, Packs, read_start};
@@ -113,7 +112,7 @@ fn workspace_open(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
     let OpenArgs { path, whole, lease } = parse(args)?;
     // By its real path, so that one folder is one workspace however it
     // was named.
-    let root = fs::canonicalize(Path::new(&path)).map_err(|error| io_error(&error))?;
+    let root = drift_buffer::file::real_path(Path::new(&path)).map_err(|error| io_error(&error))?;
     if let Some((id, open)) = engine
         .workspaces
         .iter()

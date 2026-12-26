@@ -218,7 +218,8 @@ pub fn hooks_dir(repo: &Repo) -> Result<PathBuf, String> {
 
 /// Whether `one` and `other` are the same folder, however written.
 pub(crate) fn same_folder(one: &Path, other: &Path) -> bool {
-    let whole = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let whole =
+        |path: &Path| drift_buffer::file::real_path(path).unwrap_or_else(|_| path.to_path_buf());
     whole(one) == whole(other)
 }
 
@@ -482,7 +483,7 @@ fn named(asked: &crate::resources::Asked) -> Result<crate::resources::Asked, Str
     let whole = |path: &Option<PathBuf>, what: &str| -> Result<Option<PathBuf>, String> {
         path.as_ref()
             .map(|path| {
-                fs::canonicalize(path)
+                drift_buffer::file::real_path(path)
                     .ok()
                     .filter(|whole| whole.is_dir())
                     .ok_or_else(|| format!("{what} {} is not a folder", path.display()))
@@ -607,7 +608,9 @@ fn uninstall_in(asked: &Asked) -> Result<String, String> {
     let mut dirs = vec![dir.clone()];
     if let Some(installed) = installed(&git_dir) {
         let was = PathBuf::from(installed.hooks);
-        if was.is_dir() && fs::canonicalize(&was).ok() != fs::canonicalize(&dir).ok() {
+        if was.is_dir()
+            && drift_buffer::file::real_path(&was).ok() != drift_buffer::file::real_path(&dir).ok()
+        {
             dirs.push(was);
         }
     }

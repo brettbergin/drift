@@ -69,6 +69,21 @@ fn text(printed: &[u8]) -> String {
     String::from_utf8_lossy(printed).trim().to_string()
 }
 
+/// Where `folder` is in the repository whose top is `top`, both whole
+/// and with their links followed: written with `/` on every system, as
+/// git writes its paths, so that it can be asked of git and compared
+/// with what git says. Empty for the top; None for one not in it.
+pub(crate) fn within(top: &Path, folder: &Path) -> Option<PathBuf> {
+    let mut inside = std::ffi::OsString::new();
+    for part in folder.strip_prefix(top).ok()?.components() {
+        if !inside.is_empty() {
+            inside.push("/");
+        }
+        inside.push(part);
+    }
+    Some(inside.into())
+}
+
 /// `folder` as git is given it in `--prefix`: whole, ending in `/`.
 fn prefix(folder: &Path) -> String {
     let mut prefix = folder.to_string_lossy().into_owned();

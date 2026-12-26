@@ -74,8 +74,7 @@ impl ChatLog {
         if !info.is_dir() || info.permissions().mode() & 0o077 != 0 {
             return Err(InvalidQuery);
         }
-        let path = dir
-            .canonicalize()
+        let path = drift_buffer::file::real_path(dir)
             .map_err(|_| InvalidQuery)?
             .join("history.sqlite");
         if !path.exists() {

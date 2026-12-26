@@ -479,6 +479,10 @@ fn selected_paths_are_literal_even_when_a_sibling_matches_as_a_pattern() {
         (":!other", "other"),
         ("nested/[id].ts", "nested/i.ts"),
     ] {
+        // Windows has no file of such a name.
+        if cfg!(windows) && selected.contains(['?', '*', ':']) {
+            continue;
+        }
         let f = Fixture::new();
         for name in [selected, other] {
             f.write(name, "old\n");

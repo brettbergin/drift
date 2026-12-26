@@ -31,6 +31,7 @@ fn cmd(home: &Path, folder: &str, exe: &str) -> Command {
     c.current_dir(home.join(folder))
         .env_clear()
         .env("HOME", home)
+        .env("LOCALAPPDATA", home.join(".config"))
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("GIT_CONFIG_NOSYSTEM", "1");
     c

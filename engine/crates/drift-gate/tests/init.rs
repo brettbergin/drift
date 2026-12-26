@@ -50,6 +50,18 @@ const SWITCH: &str =
     "[packages]\nunrecorded = \"block\"\nimports = \"recorded\"\n\n[check]\nunread = \"block\"\n";
 
 #[test]
+fn a_folder_two_deep_leaves_out_what_it_keeps_for_others() {
+    let repo = Repo::new();
+    repo.write("services/web/app.py", "print('hello')\n");
+    repo.write("services/web/vendor/kept.py", "print('theirs')\n");
+    repo.commit("first");
+    let ran = repo.check(&["gate", "init", "services/web"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let rules = repo.read("services/web/.drift/flow.toml");
+    assert!(rules.contains("\"vendor/**\""), "{rules}");
+}
+
+#[test]
 fn the_census_is_printed_and_only_new_packages_are_held_without_a_choice() {
     let repo = app();
     let ran = repo.check(&["gate", "init"]);

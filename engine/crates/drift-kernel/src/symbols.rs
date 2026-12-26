@@ -392,8 +392,7 @@ impl Engine {
         for document in self.documents.values_mut() {
             let Some(inside) = document
                 .path()
-                .and_then(|path| path.strip_prefix(&root).ok())
-                .map(|inside| inside.to_string_lossy().into_owned())
+                .and_then(|path| drift_workspace::from_root(&root, path))
             else {
                 continue;
             };

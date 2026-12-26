@@ -39,7 +39,7 @@ impl Tree {
             fs::create_dir_all(whole.parent().unwrap()).unwrap();
             fs::write(whole, text).unwrap();
         }
-        Self(fs::canonicalize(&root).unwrap())
+        Self(drift_buffer::file::real_path(&root).unwrap())
     }
 
     /// Opens the folder in `engine` and waits for its files.
@@ -1698,6 +1698,7 @@ fn a_capture_with_normalized_line_breaks_keeps_the_next_match() {
     assert_eq!(answer["index"], 1);
 }
 
+#[cfg(unix)]
 #[test]
 fn replace_through_alias_reloads_the_clean_target_and_skips_dirty_undo() {
     for dirty in [false, true] {
@@ -1754,6 +1755,7 @@ fn replace_through_alias_reloads_the_clean_target_and_skips_dirty_undo() {
 }
 
 #[cfg(target_os = "macos")]
+#[cfg(unix)]
 #[test]
 fn existing_extended_attributes_survive_save_replace_and_undo() {
     use std::os::unix::fs::PermissionsExt;
@@ -1974,6 +1976,7 @@ fn word_neighbours_distinguish_punctuation_letters_and_combining_marks() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn hard_links_survive_refused_save_replace_and_undo() {
     use std::os::unix::fs::MetadataExt as _;
@@ -2015,6 +2018,7 @@ fn hard_links_survive_refused_save_replace_and_undo() {
     check("new");
 }
 
+#[cfg(unix)]
 #[test]
 fn daily_edit_without_servers_navigates_edits_undoes_saves_and_reloads() {
     use std::os::unix::fs::symlink;

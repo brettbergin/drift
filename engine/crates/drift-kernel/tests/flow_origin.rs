@@ -6,7 +6,7 @@
 //! Each test makes a repository of its own, with none of this machine's
 //! git settings. These need the packs' grammars built: `make grammars`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use drift_kernel::Engine;
 use serde_json::{Value, json};
@@ -48,7 +48,11 @@ fn repository() -> Fixture {
 }
 
 fn open(fixture: &Fixture) -> (Engine, u64) {
-    let (mut engine, workspace) = fixture.engine_on(&fixture.root());
+    open_at(fixture, &fixture.root())
+}
+
+fn open_at(fixture: &Fixture, folder: &Path) -> (Engine, u64) {
+    let (mut engine, workspace) = fixture.engine_on(folder);
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
     run(
         &mut engine,
@@ -120,6 +124,28 @@ fn a_path_came_in_with_the_commit_before_which_it_was_not_there() {
     assert_eq!(found["searched"], 7);
     let checked = found["checked"].as_u64().unwrap();
     assert!(checked < 7, "halving looks at fewer than all: {checked}");
+}
+
+#[test]
+fn a_path_in_a_folder_inside_a_repository_came_in_with_its_own_commit() {
+    let fixture = repository();
+    fixture.write("services/web/app.py", SAFE);
+    fixture.write("services/web/store/db.py", DB);
+    // The same path in another folder from the start: not this one's.
+    fixture.write("services/old/app.py", RISKY);
+    fixture.write("services/old/store/db.py", DB);
+    fixture.commit("first");
+    fixture.write("services/web/app.py", RISKY);
+    let risky = fixture.commit("search the store");
+    fixture.write("README", "one\n");
+    fixture.commit("a readme");
+
+    let (mut engine, workspace) = open_at(&fixture, &fixture.root().join("services/web"));
+    let (flow, fingerprint) = one_path(&mut engine, workspace);
+    let found = origin(&mut engine, flow, &fingerprint);
+    assert_eq!(found["problems"], json!([]));
+    assert_eq!(found["uncommitted"], false, "{found}");
+    assert_eq!(found["commit"]["id"], risky.as_str(), "{found}");
 }
 
 #[test]

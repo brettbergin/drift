@@ -1257,7 +1257,7 @@ fn from_folder(file: &str, folder: &std::path::Path) -> String {
             .map(|here| here.join(path))
             .unwrap_or_else(|_| path.to_path_buf())
     };
-    let whole = std::fs::canonicalize(&whole).unwrap_or(whole);
+    let whole = drift_buffer::file::real_path(&whole).unwrap_or(whole);
     match whole.strip_prefix(folder) {
         Ok(inside) => inside.to_string_lossy().replace('\\', "/"),
         Err(_) => file.trim_start_matches("./").to_string(),

@@ -176,7 +176,13 @@ fn run(flag: &str) -> Result<Value, String> {
         .to_str()
         .filter(|p| !p.chars().any(char::is_control))
         .ok_or("Use a checker path that can be displayed safely.")?;
-    let checker = crate::install::quoted(path);
+    // What is said is pasted into a shell: on Windows that is PowerShell,
+    // which runs a quoted path only after `&`.
+    let checker = if cfg!(windows) {
+        format!("& '{}'", path.replace('\'', "''"))
+    } else {
+        crate::install::quoted(path)
+    };
     if flag == "--demo" {
         return trial(&checker);
     }

@@ -1,0 +1,4 @@
+# Text is LF in every checkout, Git for Windows's too: the language packs
+# are shipped and pinned by their bytes, and tests compare files with what
+# drift writes. Git tells text from the rest by itself.
+* text=auto eol=lf

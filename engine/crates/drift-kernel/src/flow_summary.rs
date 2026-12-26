@@ -225,13 +225,17 @@ struct CallArgs {
     to: Option<SpotArgs>,
 }
 
+/// The whole path of `inside`, which has `/` between its parts, in the
+/// folder `root`, written as this system writes one: the same file told
+/// of by a language server or git is then the same text.
+pub(crate) fn whole(root: &Path, inside: &str) -> std::path::PathBuf {
+    root.join(inside.replace('/', std::path::MAIN_SEPARATOR_STR))
+}
+
 /// `path`, by its whole path or its path from `root`, as it is from
-/// `root`.
+/// `root`: with `/` between its parts, as every file read is named.
 pub(crate) fn from_root(root: &Path, path: &str) -> String {
-    Path::new(path).strip_prefix(root).map_or_else(
-        |_| path.to_string(),
-        |from| from.to_string_lossy().into_owned(),
-    )
+    drift_workspace::from_root(root, Path::new(path)).unwrap_or_else(|| path.to_string())
 }
 
 impl SpotArgs {
@@ -824,5 +828,15 @@ mod tests {
         assert!(names("net.http", "net.http"));
         assert!(!names("net", "native"));
         assert!(!names("net.http", "net"));
+    }
+    #[test]
+    fn a_whole_path_is_named_from_the_root_as_the_files_read_are() {
+        let root = std::env::temp_dir().join("app");
+        let whole = root.join("src").join("db.py");
+        assert_eq!(
+            super::from_root(&root, whole.to_str().unwrap()),
+            "src/db.py"
+        );
+        assert_eq!(super::from_root(&root, "src/db.py"), "src/db.py");
     }
 }

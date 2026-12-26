@@ -4,6 +4,8 @@
 //! has. The script says what happened at each step and exits 0 only
 //! if every one went as it says (docs/assertions-proof.md). It is run
 //! here with the `drift-check` this crate builds.
+// It runs the scripts that package drift for the Mac and Linux.
+#![cfg(unix)]
 
 mod common;
 

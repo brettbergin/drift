@@ -64,7 +64,7 @@ impl Fixture {
         fs::create_dir_all(made.join("repo")).unwrap();
         fs::create_dir_all(made.join("home")).unwrap();
         Self {
-            top: fs::canonicalize(&made).unwrap(),
+            top: drift_buffer::file::real_path(&made).unwrap(),
         }
     }
 
@@ -75,7 +75,9 @@ impl Fixture {
     pub fn try_git_in(&self, dir: &Path, args: &[&str]) -> Result<String, String> {
         let output = Command::new("git")
             .current_dir(dir)
-            .args(args)
+            // Git for Windows takes no path written `\\?\C:\...`, which
+            // is how the system names the fixture's folder.
+            .args(args.iter().map(|arg| arg.trim_start_matches(r"\\?\")))
             .envs(environment(&self.top.join("home")))
             .output()
             .expect("git runs");

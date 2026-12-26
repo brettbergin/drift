@@ -781,10 +781,8 @@ fn kept_for_others(folder: &Path) -> Vec<String> {
         found.insert(format!("{}/**", parts[..=at].join("/")));
     };
     let tracked = crate::git::Repo::discover(folder).and_then(|repo| {
-        let top = fs::canonicalize(repo.root()).ok()?;
-        let sub = folder
-            .strip_prefix(&top)
-            .ok()?
+        let top = drift_buffer::file::real_path(repo.root()).ok()?;
+        let sub = crate::git::within(&top, folder)?
             .to_string_lossy()
             .into_owned();
         let printed = repo

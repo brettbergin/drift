@@ -199,7 +199,7 @@ dependencies = [
 
 [[package]]
 name = "drift-buffer"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "drift-rope",
  "memchr",
@@ -208,7 +208,7 @@ dependencies = [
 
 [[package]]
 name = "drift-flow"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "drift-rope",
  "drift-syntax",
@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "drift-gate"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "drift-buffer",
  "drift-flow",
@@ -233,14 +233,14 @@ dependencies = [
 
 [[package]]
 name = "drift-git"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "drift-kernel"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "drift-buffer",
  "drift-flow",
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "drift-lsp"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "drift-rope",
  "serde",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "drift-rope"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "memchr",
 ]
@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "drift-syntax"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "drift-buffer",
  "drift-rope",
@@ -309,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "drift-workspace"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "drift-buffer",
  "ignore",

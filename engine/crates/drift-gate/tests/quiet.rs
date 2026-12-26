@@ -326,8 +326,8 @@ fn packs_for_the_hooks_are_recorded_at_install_and_status_says_so() {
     assert_eq!(json["resources"]["from"], "install", "{ran:?}");
     assert_eq!(json["resources"]["usual"], false);
     assert_eq!(
-        fs::canonicalize(json["resources"]["packs"].as_str().unwrap()).unwrap(),
-        fs::canonicalize(&packs).unwrap()
+        drift_buffer::file::real_path(json["resources"]["packs"].as_str().unwrap()).unwrap(),
+        drift_buffer::file::real_path(&packs).unwrap()
     );
     assert_ne!(json["resources"]["digest"].as_str().unwrap(), usual);
     let ran = repo.check(&["gate", "status"]);

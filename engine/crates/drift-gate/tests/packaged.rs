@@ -9,6 +9,8 @@
 //! `Scripts/bundle.sh` runs, and `make pack-check` holds the built app
 //! to); Linux's are what `Scripts/linux-install.sh` installs, run here
 //! as it is. These need the packs' grammars built: `make grammars`.
+// It runs the scripts that package drift for the Mac and Linux.
+#![cfg(unix)]
 
 mod common;
 

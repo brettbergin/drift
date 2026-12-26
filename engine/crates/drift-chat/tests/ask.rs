@@ -18,6 +18,7 @@ fn preview_is_scoped_and_a_changed_revision_cannot_be_sent() {
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("HOME", root)
+            .env("LOCALAPPDATA", root.join(".config"))
             .current_dir(root)
             .status()
             .unwrap();
@@ -44,9 +45,13 @@ fn preview_is_scoped_and_a_changed_revision_cannot_be_sent() {
         .current_dir(root)
         .env_clear()
         .env("HOME", root)
+        .env("LOCALAPPDATA", root.join(".config"))
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("TMPDIR", std::env::temp_dir())
+        // The same of Windows, and what its programs do not start without.
+        .env("TEMP", std::env::temp_dir())
+        .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
         .env("DRIFT_PACKS", checkout.join("packs"))
         .env("DRIFT_GRAMMARS", checkout.join("build/grammars"))
         .stdin(Stdio::piped())
@@ -97,6 +102,7 @@ fn workspace_integrity_nested_attachment() {
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("HOME", root)
+            .env("LOCALAPPDATA", root.join(".config"))
             .current_dir(root)
             .status()
             .unwrap();
@@ -125,9 +131,13 @@ fn workspace_integrity_nested_attachment() {
         .current_dir(root.join("pkg"))
         .env_clear()
         .env("HOME", root)
+        .env("LOCALAPPDATA", root.join(".config"))
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("TMPDIR", std::env::temp_dir())
+        // The same of Windows, and what its programs do not start without.
+        .env("TEMP", std::env::temp_dir())
+        .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
         .env("DRIFT_PACKS", checkout.join("packs"))
         .env("DRIFT_GRAMMARS", checkout.join("build/grammars"))
         .stdin(Stdio::piped())

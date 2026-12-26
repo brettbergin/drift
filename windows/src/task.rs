@@ -43,12 +43,9 @@ impl Editor {
         if self.consoles.len() >= 16 && self.consoles.iter().all(|c| c.running.is_some()) {
             return Err("All 16 consoles are busy. Stop a task first.".into());
         }
-        let folder = self
-            .root
-            .join(&task.folder)
-            .canonicalize()
-            .map_err(|e| e.to_string())?;
-        if !folder.starts_with(self.root.canonicalize().map_err(|e| e.to_string())?) {
+        let folder =
+            drift_kernel::real_path(self.root.join(&task.folder)).map_err(|e| e.to_string())?;
+        if !folder.starts_with(drift_kernel::real_path(&self.root).map_err(|e| e.to_string())?) {
             return Err("Task folder outside the project.".into());
         }
         let (mut child, job, mut pipe) =

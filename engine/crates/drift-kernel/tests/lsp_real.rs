@@ -82,7 +82,7 @@ impl Real {
         ));
         let _ = fs::remove_dir_all(&made);
         fs::create_dir_all(&made).unwrap();
-        let top = fs::canonicalize(&made).unwrap();
+        let top = drift_buffer::file::real_path(&made).unwrap();
         for (path, text) in files {
             let whole = top.join(path);
             fs::create_dir_all(whole.parent().unwrap()).unwrap();
@@ -226,7 +226,7 @@ impl Real {
             .iter()
             .map(|place| {
                 let path = PathBuf::from(place["path"].as_str().unwrap());
-                let path = fs::canonicalize(&path).unwrap_or(path);
+                let path = drift_buffer::file::real_path(&path).unwrap_or(path);
                 (
                     path.strip_prefix(&self.top)
                         .map_or_else(|_| path.clone(), PathBuf::from)

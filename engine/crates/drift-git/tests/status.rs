@@ -177,7 +177,13 @@ fn names_with_spaces_and_letters_outside_ascii_come_as_they_are() {
     fixture.commit("first");
     fixture.write("two words.txt", "x\n");
     fixture.write("na\u{ef}ve \u{2603}.txt", "y\n");
-    fixture.write("tab\there.txt", "z\n");
+    // Windows has no file of such a name.
+    let odd = if cfg!(windows) {
+        "tab here.txt"
+    } else {
+        "tab\there.txt"
+    };
+    fixture.write(odd, "z\n");
     let status = fixture.repo().status().unwrap();
     let mut paths: Vec<&str> = status
         .entries
@@ -185,10 +191,7 @@ fn names_with_spaces_and_letters_outside_ascii_come_as_they_are() {
         .map(|entry| entry.path.as_str())
         .collect();
     paths.sort_unstable();
-    assert_eq!(
-        paths,
-        vec!["na\u{ef}ve \u{2603}.txt", "tab\there.txt", "two words.txt"]
-    );
+    assert_eq!(paths, vec!["na\u{ef}ve \u{2603}.txt", odd, "two words.txt"]);
 }
 
 #[test]

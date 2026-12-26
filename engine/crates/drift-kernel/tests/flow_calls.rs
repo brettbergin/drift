@@ -55,7 +55,7 @@ impl Project {
         ));
         let _ = fs::remove_dir_all(&made);
         fs::create_dir_all(made.join("proj")).unwrap();
-        let top = fs::canonicalize(&made).unwrap();
+        let top = drift_buffer::file::real_path(&made).unwrap();
         for (path, text) in [("app.py", APP)].into_iter().chain(RUNS) {
             fs::write(top.join("proj").join(path), text).unwrap();
         }
@@ -87,7 +87,7 @@ impl Project {
     fn path(&self, file: &str) -> String {
         self.top
             .join("proj")
-            .join(file)
+            .join(file.replace('/', std::path::MAIN_SEPARATOR_STR))
             .to_string_lossy()
             .into_owned()
     }
@@ -294,7 +294,7 @@ fn a_look_puts_its_calls_to_the_servers_and_goes_by_what_they_say() {
 #[test]
 fn a_folder_that_says_so_has_its_calls_put_to_the_servers() {
     let project =
-        defining(&json!({"uri": "file:///usr/lib/python3/run.py", "range": range(0, 4, 0, 7)}));
+        defining(&json!({"uri": "file:///C:/usr/lib/python3/run.py", "range": range(0, 4, 0, 7)}));
     fs::create_dir_all(project.top.join("proj/.drift")).unwrap();
     fs::write(
         project.top.join("proj/.drift/flow.toml"),

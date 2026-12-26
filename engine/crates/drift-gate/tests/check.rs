@@ -852,9 +852,41 @@ fn sarif_is_sarif_as_the_schema_has_it() {
             .as_array()
             .is_some_and(|steps| steps.len() == 3)
     }));
+    // Where the files are, as an address on any system.
+    let root = log["runs"][0]["originalUriBaseIds"]["SRCROOT"]["uri"]
+        .as_str()
+        .unwrap();
+    assert!(
+        root.starts_with("file:///") && root.ends_with("/repo/") && !root.contains("%5C"),
+        "{root}"
+    );
     // --sarif and --json are the same as --format.
     assert_eq!(repo.check(&["--sarif", "--base", "HEAD"]).json(), log);
     repo.check(&["--json"]).json();
+}
+
+#[test]
+fn files_name_what_is_in_a_folder_of_the_folder() {
+    let repo = Repo::new();
+    repo.write("app/web/app.py", APP);
+    repo.write("app/web/db.py", common::DB);
+    repo.write("app/web/auth.py", common::AUTH);
+    repo.write("other.py", "x = 1\n");
+    repo.write(
+        ".drift/flow.toml",
+        &RULES.replace("auth.py", "app/web/auth.py"),
+    );
+    repo.commit("first");
+    let whole = repo.root().join("app").join("web").join("app.py");
+    for file in [
+        "app/web/app.py",
+        "./app/web/app.py",
+        whole.to_str().unwrap(),
+    ] {
+        let ran = repo.check(&["--files", file]);
+        assert_eq!(ran.code, 1, "{file}: {ran:?}");
+    }
+    assert_eq!(repo.check(&["--files", "other.py"]).code, 0);
 }
 
 #[test]

@@ -7,6 +7,7 @@
 //! answer is an event, later.
 
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -56,7 +57,7 @@ impl Project {
         ));
         let _ = fs::remove_dir_all(&made);
         fs::create_dir_all(made.join("proj")).unwrap();
-        let top = fs::canonicalize(&made).unwrap();
+        let top = drift_buffer::file::real_path(&made).unwrap();
         for (path, text) in files {
             let whole = top.join("proj").join(path);
             fs::create_dir_all(whole.parent().unwrap()).unwrap();
@@ -95,11 +96,18 @@ impl Project {
     }
 
     fn path(&self, file: &str) -> String {
-        self.root().join(file).to_string_lossy().into_owned()
+        self.root()
+            .join(file.replace('/', std::path::MAIN_SEPARATOR_STR))
+            .to_string_lossy()
+            .into_owned()
     }
 
     fn uri(&self, file: &str) -> String {
-        format!("file://{}", self.path(file))
+        format!(
+            "file://{}{}",
+            if cfg!(windows) { "/" } else { "" },
+            self.path(file).replace(std::path::MAIN_SEPARATOR, "/")
+        )
     }
 
     /// An engine that knows the pack, with the project's folder open.
@@ -505,6 +513,7 @@ fn a_server_your_settings_start_some_other_way_is_not_one_drift_gets() {
     assert!(opened["missing"].get("provide").is_none(), "{opened}");
 }
 
+#[cfg(unix)]
 #[test]
 fn every_server_the_packs_name_is_listed_with_where_it_is() {
     let project = Project::bare(&[("a.demo", A)]);
@@ -559,6 +568,7 @@ fn every_server_the_packs_name_is_listed_with_where_it_is() {
 
 /// A program called `name` in `folder` that is the scripted server
 /// following `project`'s script.
+#[cfg(unix)]
 fn install(project: &Project, folder: &Path, name: &str) {
     fs::create_dir_all(folder).unwrap();
     let program = folder.join(name);
@@ -574,6 +584,7 @@ fn install(project: &Project, folder: &Path, name: &str) {
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn a_server_is_looked_for_in_the_project_and_then_where_the_shell_says() {
     // In the project: where npm and a virtual environment put programs.
@@ -2572,6 +2583,7 @@ fn renaming_onto_a_file_open_with_unsaved_changes_is_refused() {
     assert_eq!(info["dirty"], true);
 }
 
+#[cfg(unix)]
 #[test]
 fn moving_a_link_leaves_the_document_of_what_it_led_to_where_it_is() {
     let project = Project::new(
@@ -3443,7 +3455,9 @@ fn nested_module_roots_stop_at_the_open_folder_and_close_with_it() {
         let shown = run(&mut engine, "lsp.open", json!({"doc": doc}));
         assert_eq!(
             shown["server"]["root"],
-            project.path(root).trim_end_matches('/')
+            project
+                .path(root)
+                .trim_end_matches(std::path::MAIN_SEPARATOR)
         );
         if root != module {
             events_until(&mut engine, |event| {

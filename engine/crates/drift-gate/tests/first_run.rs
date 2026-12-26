@@ -1,4 +1,7 @@
 //! First contact with an installed checker, without changing a checkout.
+// What only its Unix tests use.
+#![cfg_attr(windows, allow(unused_imports))]
+
 mod common;
 use common::Repo;
 use std::fs;
@@ -9,7 +12,12 @@ fn identity_distinguishes_projects_without_claiming_verification() {
     let identity = || r.check(&["check", "--identity", "--json"]).json();
     let id = identity();
     assert_eq!(id["repository"], "brettbergin/drift");
-    assert!(id["executable"].as_str().unwrap().ends_with("drift-check"));
+    assert!(
+        id["executable"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("drift-check{}", std::env::consts::EXE_SUFFIX))
+    );
     assert_eq!(id["drift"], env!("CARGO_PKG_VERSION"));
     assert_eq!(id["project"], "absent");
     assert_eq!(
@@ -24,7 +32,11 @@ fn identity_distinguishes_projects_without_claiming_verification() {
     assert!(!r.root().join(".drift/flow.toml").exists());
     r.write(".drift/flow.toml", "[check]\nunread = 'block'\n");
     assert_eq!(identity()["project"], "flow.toml present");
-    assert!(r.check(&["--start"]).out.contains("drift-check' check"));
+    let start = r.check(&["--start"]).out;
+    let checker = format!("drift-check{}' check", std::env::consts::EXE_SUFFIX);
+    assert!(start.contains(&checker), "{start}");
+    // PowerShell takes a quoted path for text unless it is told to run it.
+    assert_eq!(start.contains(" & '"), cfg!(windows), "{start}");
     assert_eq!(r.check(&["--demo", "--staged"]).code, 2);
     #[cfg(unix)]
     {
@@ -93,7 +105,12 @@ fn discovery_recommends_a_real_preview_only() {
     );
     assert_eq!(
         v["preview"],
-        format!("'{}' {}", path.replace('\'', "'\\''"), args.join(" "))
+        if cfg!(windows) {
+            // As PowerShell runs a quoted path.
+            format!("& '{}' {}", path.replace('\'', "''"), args.join(" "))
+        } else {
+            format!("'{}' {}", path.replace('\'', "'\\''"), args.join(" "))
+        }
     );
     let preview = r.check(&args);
     assert_eq!(preview.code, 0, "{preview:?}");

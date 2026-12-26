@@ -446,6 +446,8 @@ fn lines_as_alike_as_each_other_are_paired_in_order() {
     );
 }
 
+// Windows has no file of such a name.
+#[cfg(unix)]
 #[test]
 fn a_name_git_quotes_in_a_diff_is_read_as_the_name_it_is() {
     for name in ["say \"hi\".txt", "back\\slash.txt", "tab\there.txt"] {
@@ -466,6 +468,7 @@ fn a_name_git_quotes_in_a_diff_is_read_as_the_name_it_is() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_renamed_name_git_quotes_is_read_on_both_sides() {
     let fixture = Fixture::new();

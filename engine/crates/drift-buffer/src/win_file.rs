@@ -110,7 +110,12 @@ fn handle_identity(file: &File) -> io::Result<(u64, u64, u32)> {
 /// Returns the operating system error if replacement fails.
 pub fn replace(target: &Path, temporary: &Path) -> io::Result<()> {
     let wide = |path: &Path| {
-        path.as_os_str()
+        // Asked of Windows itself, a path past 260 characters is refused
+        // unless it is written in the long form.
+        let long = std::fs::canonicalize(path);
+        long.as_deref()
+            .unwrap_or(path)
+            .as_os_str()
             .encode_wide()
             .chain([0])
             .collect::<Vec<_>>()

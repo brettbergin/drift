@@ -6,6 +6,8 @@
 //! How git is run and read is `drift-git`'s, and tested there against
 //! git itself. These are about the commands: that each reaches git,
 //! what comes back, and what is asked first.
+// What only its Unix tests use.
+#![cfg_attr(windows, allow(dead_code))]
 
 use std::fs;
 use std::path::{Path, PathBuf};

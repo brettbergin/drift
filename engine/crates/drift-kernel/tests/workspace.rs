@@ -40,7 +40,7 @@ impl Tree {
             fs::create_dir_all(whole.parent().unwrap()).unwrap();
             fs::write(whole, text).unwrap();
         }
-        Self(fs::canonicalize(&root).unwrap())
+        Self(drift_buffer::file::real_path(&root).unwrap())
     }
 
     /// Opens the folder in `engine` and waits for its files.

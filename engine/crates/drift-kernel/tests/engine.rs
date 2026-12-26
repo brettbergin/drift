@@ -22,7 +22,7 @@ impl Scratch {
         ));
         fs::create_dir_all(&dir).expect("create scratch directory");
         // The engine reports canonical paths; compare against the same.
-        Self(fs::canonicalize(&dir).expect("canonical scratch path"))
+        Self(drift_buffer::file::real_path(&dir).expect("canonical scratch path"))
     }
 
     fn file(&self, name: &str, contents: &[u8]) -> String {

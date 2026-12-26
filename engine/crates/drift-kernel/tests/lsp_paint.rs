@@ -43,7 +43,7 @@ impl Project {
         ));
         let _ = fs::remove_dir_all(&made);
         fs::create_dir_all(made.join("proj")).unwrap();
-        let top = fs::canonicalize(&made).unwrap();
+        let top = drift_buffer::file::real_path(&made).unwrap();
         fs::write(top.join("proj/a.py"), text).unwrap();
         fs::write(top.join("script.json"), script.to_string()).unwrap();
         // The repository's Python, with another server.

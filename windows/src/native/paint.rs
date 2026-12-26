@@ -3,9 +3,11 @@
 use super::*;
 use drift_kernel::{self as kernel, ViewLine, Viewport};
 use theme::{Rgb, ThemeColors};
+use windows::Win32::Foundation::D2DERR_RECREATE_TARGET;
 use windows::Win32::Graphics::{
     Direct2D::{Common::*, *},
     DirectWrite::*,
+    Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
 };
 use windows::core::{BOOL, PCWSTR};
 use windows_numerics::Vector2;
@@ -86,7 +88,11 @@ impl Window {
         if r.right <= 0 || r.bottom <= 0 {
             return Ok(());
         }
-        if self.canvas.as_ref().is_none_or(|c| c.size != self.e.size) {
+        if self
+            .canvas
+            .as_mut()
+            .is_none_or(|c| c.size != self.e.size || !c.fits(r))
+        {
             self.canvas = Some(Canvas::new(self.hwnd, &self.e, r)?);
         }
         let c = self.canvas.as_mut().unwrap();
@@ -139,10 +145,62 @@ impl Window {
         let result = c.paint(e, &view, &self.prompt, self.side_top);
         self.pending = c.pending;
         let end = unsafe { c.target.EndDraw(None, None) };
+        // The graphics device was reset, as when its driver is updated:
+        // nothing is wrong, and the next frame is drawn on a new target.
+        if end
+            .as_ref()
+            .is_err_and(|why| why.code() == D2DERR_RECREATE_TARGET)
+        {
+            self.canvas = None;
+            self.pending = true;
+            return Ok(());
+        }
         result.and(end)
     }
 }
+/// Loads the graphics driver, most of what the first frame waits for,
+/// while the editor is being made ready. It stays loaded for as long as
+/// something uses it: until what is given back is dropped.
+pub(super) fn warm() -> std::sync::mpsc::Sender<()> {
+    let (until, drawn) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // SAFETY: the factory and its target never leave this thread.
+        // Failing costs only the time that would have been saved.
+        let _held = unsafe {
+            D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).and_then(
+                |factory| {
+                    factory.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+                        r#type: D2D1_RENDER_TARGET_TYPE_HARDWARE,
+                        pixelFormat: D2D1_PIXEL_FORMAT {
+                            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                            alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                        },
+                        ..Default::default()
+                    })
+                },
+            )
+        };
+        let _ = drawn.recv();
+    });
+    until
+}
+
 impl Canvas {
+    /// Whether it can draw a window of `r`, made that size if it is not.
+    /// A new target for each step of a window being resized is slow.
+    fn fits(&mut self, r: RECT) -> bool {
+        let (w, h) = (r.right as f32 / self.scale, r.bottom as f32 / self.scale);
+        if (w, h) == (self.w, self.h) {
+            return true;
+        }
+        let pixels = D2D_SIZE_U {
+            width: r.right as u32,
+            height: r.bottom as u32,
+        };
+        (self.w, self.h) = (w, h);
+        // SAFETY: the target is used on this thread only.
+        unsafe { self.target.Resize(&pixels) }.is_ok()
+    }
     fn new(hwnd: HWND, editor: &Editor, r: RECT) -> WinResult<Self> {
         let size = editor.size;
         unsafe {

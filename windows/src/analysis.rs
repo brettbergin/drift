@@ -483,17 +483,15 @@ impl Editor {
     pub fn gate_folder(&self) -> Answer<PathBuf> {
         self.workspace.ok_or("Open a Git project first.")?;
         let repo = drift_gate::install::repo_at(Some(&self.root))?;
-        let root = repo.root().canonicalize().map_err(|e| e.to_string())?;
+        let root = drift_kernel::real_path(repo.root()).map_err(|e| e.to_string())?;
         if !self.root.starts_with(&root) {
             return Err("The repository is outside this project.".into());
         }
-        let git = repo
-            .common_dir()?
-            .canonicalize()
-            .map_err(|e| e.to_string())?;
+        let git = drift_kernel::real_path(repo.common_dir()?).map_err(|e| e.to_string())?;
         let hooks = drift_gate::install::hooks_dir(&repo)?;
         let normal = git.join("hooks");
-        if hooks.canonicalize().unwrap_or_else(|_| hooks.clone()) != normal && hooks != normal
+        if drift_kernel::real_path(&hooks).unwrap_or_else(|_| hooks.clone()) != normal
+            && hooks != normal
             || hooks.symlink_metadata().is_ok_and(|m| !m.is_dir())
         {
             return Err(

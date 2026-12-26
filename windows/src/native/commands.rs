@@ -1430,7 +1430,7 @@ impl Window {
             Markdown|Sarif|ExportPrefs=>{
                 let report=if c==ExportPrefs{self.e.preferences()?}else{self.e.flow_export(if c==Sarif{"sarif"}else{"markdown"})?};
                 if let Some(path)=file_dialog(self.hwnd,SaveAs)?{
-                    if self.e.tabs.iter().filter_map(|t|t.path.as_ref()).any(|p|p==&path||path.canonicalize().is_ok_and(|target|p.canonicalize().ok()==Some(target))){
+                    if self.e.tabs.iter().filter_map(|t|t.path.as_ref()).any(|p|p==&path||drift_kernel::real_path(&path).is_ok_and(|target|drift_kernel::real_path(p).ok()==Some(target))){
                         return Err("Choose a different file from the open documents.".into());
                     }
                     std::fs::write(&path,report).map_err(|e|e.to_string())?;

@@ -33,7 +33,7 @@ impl Tree {
 
     /// Where it is, as the system would name it (no links on the way).
     pub fn path(&self) -> PathBuf {
-        fs::canonicalize(&self.0).unwrap()
+        drift_buffer::file::real_path(&self.0).unwrap()
     }
 
     /// Writes `text` to `path` under the folder, making the folders on

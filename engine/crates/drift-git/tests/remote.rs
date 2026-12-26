@@ -2,6 +2,8 @@
 //! beside the repository. Each is done by drift in one repository and
 //! by git itself in its twin, which must end up the same; and a push
 //! never overwrites what it has not seen.
+// What only its Unix tests use.
+#![cfg_attr(windows, allow(dead_code, unused_imports))]
 
 mod common;
 

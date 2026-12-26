@@ -233,7 +233,7 @@ pub fn enter_checked(report: &crate::output::Report) {
     let Some(repo) = Repo::discover(folder) else {
         return;
     };
-    if fs::canonicalize(repo.root()).is_ok_and(|top| top == folder) {
+    if drift_buffer::file::real_path(repo.root()).is_ok_and(|top| top == folder) {
         let base = report.base.as_ref().and_then(|base| base.commit.as_deref());
         let judged = Judged {
             packs: report.packs.mark(),

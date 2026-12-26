@@ -174,11 +174,8 @@ pub(crate) fn assess(repo: &Repo, event: &Event) -> Answer<Value> {
 fn claude(repo: &Repo, msg: &Value) -> Answer<Event> {
     let input = &msg["tool_input"];
     let target = Path::new(input["file_path"].as_str().ok_or(UNKNOWN)?);
-    let path = target
-        .strip_prefix(repo.root())
-        .ok()
-        .and_then(Path::to_str)
-        .ok_or(DENIED)?;
+    let inside = crate::git::within(repo.root(), target).ok_or(DENIED)?;
+    let path = inside.to_str().ok_or(DENIED)?;
     let mut evt = Event {
         schema: 1,
         path: path.to_owned(),

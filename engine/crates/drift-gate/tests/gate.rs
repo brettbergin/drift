@@ -384,9 +384,9 @@ fn a_push_checks_what_was_never_checked_and_enters_it() {
 }
 
 fn executable(path: &Path, text: &str) {
-    use std::os::unix::fs::PermissionsExt;
     fs::write(path, text).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    #[cfg(unix)]
+    fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
 }
 
 #[test]
@@ -448,10 +448,14 @@ fn a_hook_already_there_is_kept_and_still_runs_and_uninstall_puts_it_back() {
     let ran = repo.check(&["gate", "uninstall"]);
     assert_eq!(ran.code, 0, "{ran:?}");
     for name in ["pre-commit", "reference-transaction", "pre-push"] {
-        use std::os::unix::fs::PermissionsExt;
         let path = hooks(&repo).join(name);
         assert_eq!(fs::read_to_string(&path).unwrap(), theirs(name));
-        assert_ne!(fs::metadata(&path).unwrap().permissions().mode() & 0o111, 0);
+        #[cfg(unix)]
+        assert_ne!(
+            std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&path).unwrap().permissions())
+                & 0o111,
+            0
+        );
         assert!(!hooks(&repo).join(format!("{name}.drift-chained")).exists());
     }
 }
@@ -588,8 +592,8 @@ fn a_record_an_earlier_drift_wrote_as_toml_is_read_and_written_again_as_json() {
     fs::write(
         &toml,
         format!(
-            "# drift's gate was installed in this repository (`drift gate install`).\nat = \"2026-12-01T10:00:00Z\"\ndrift = \"0.1.50\"\ncommit = \"{commit}\"\nhooks = \"{}\"\nheads = [\n  \"{commit}\",\n]\n",
-            hooks(&repo).display()
+            "# drift's gate was installed in this repository (`drift gate install`).\nat = \"2026-12-01T10:00:00Z\"\ndrift = \"0.1.50\"\ncommit = \"{commit}\"\nhooks = {:?}\nheads = [\n  \"{commit}\",\n]\n",
+            hooks(&repo).to_string_lossy()
         ),
     )
     .unwrap();
@@ -843,6 +847,21 @@ fn installing_again_where_git_now_runs_hooks_puts_the_gate_back_in_place() {
     refused(&repo.try_git(&["commit", "-q", "-m", "skip the login"]));
 }
 
+/// Windows lets only some make a link: there the folder is copied.
+#[cfg(windows)]
+fn copied(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copied(&entry.path(), &to);
+        } else {
+            fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
 #[test]
 fn a_gate_whose_program_is_gone_blocks_and_says_how_to_mend_it() {
     let repo = committed(APP_CHECKED);
@@ -877,22 +896,30 @@ fn a_gate_whose_program_is_gone_blocks_and_says_how_to_mend_it() {
     // from the environment.
     let bin = repo.top().join("prefix/bin");
     fs::create_dir_all(&bin).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_drift-check"), bin.join("drift-check")).unwrap();
+    fs::copy(
+        env!("CARGO_BIN_EXE_drift-check"),
+        bin.join(format!("drift-check{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .unwrap();
     let share = repo.top().join("prefix/share/drift");
     fs::create_dir_all(&share).unwrap();
     #[cfg(unix)]
     for (from, to) in [("packs", "packs"), ("build/grammars", "grammars")] {
         std::os::unix::fs::symlink(
-            fs::canonicalize(common::checkout().join(from)).unwrap(),
+            drift_buffer::file::real_path(common::checkout().join(from)).unwrap(),
             share.join(to),
         )
         .unwrap();
     }
-    let path = format!(
-        "{}:{}",
-        bin.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
+    #[cfg(windows)]
+    for (from, to) in [("packs", "packs"), ("build/grammars", "grammars")] {
+        copied(&common::checkout().join(from), &share.join(to));
+    }
+    let before = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&before)))
+        .unwrap()
+        .into_string()
+        .unwrap();
     let ran = repo.try_git_in(
         &repo.root(),
         &["commit", "-q", "-m", "notes"],
@@ -1014,6 +1041,7 @@ fn the_program_named_in_a_hook_is_run_from_anywhere() {
         .args(["commit", "-q", "--no-verify", "-am", "skip the login"])
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("TEMP", std::env::temp_dir())
         .envs(common::environment(&repo.top().join("home")))
         .env("DRIFT_PACKS", common::checkout().join("packs"))
         .env("DRIFT_GRAMMARS", common::checkout().join("build/grammars"))
@@ -1085,7 +1113,7 @@ fn what_pre_commit_checked_is_not_checked_again_for_the_commit_made_of_it() {
             fs::copy(entry.path(), grammars.join(entry.file_name())).unwrap();
         }
     }
-    let grammars = fs::canonicalize(&grammars).unwrap();
+    let grammars = drift_buffer::file::real_path(&grammars).unwrap();
     let away = grammars.with_file_name("away");
     let recorded = grammars.to_string_lossy().into_owned();
     let ran = repo.check(&["gate", "install", "--grammars", &recorded]);

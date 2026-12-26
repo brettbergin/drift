@@ -170,6 +170,33 @@ fn as_uri(path: &str) -> String {
     uri
 }
 
+/// The `file://` address of `folder`, a whole path, ending in `/`.
+///
+/// A path that does not begin with `/` is Windows's: with a drive
+/// (`C:\work`) or on a share (`\\host\share`), either of them also as the
+/// system names what it has resolved (`\\?\C:\work`,
+/// `\\?\UNC\host\share`).
+#[must_use]
+pub fn folder_uri(folder: &str) -> String {
+    if !folder.starts_with('/') {
+        let path = folder.strip_prefix(r"\\?\").unwrap_or(folder);
+        let path = path.replace('\\', "/");
+        let path = path.trim_end_matches('/');
+        if let Some(share) = path
+            .strip_prefix("UNC/")
+            .or_else(|| path.strip_prefix("//"))
+        {
+            return format!("file://{}/", as_uri(share));
+        }
+        if let Some((drive, rest)) = path.split_once(':')
+            && drive.len() == 1
+        {
+            return format!("file:///{drive}:{}/", as_uri(rest));
+        }
+    }
+    format!("file://{}/", as_uri(folder.trim_end_matches('/')))
+}
+
 /// A place in a file, as SARIF says one. Its lines and columns count
 /// from 1, and its end is one past the last character.
 fn location(file: &str, at: Place, text: &str, rooted: bool) -> Value {
@@ -308,8 +335,7 @@ pub fn sarif(found: &Found, root: Option<&str>, version: &str) -> Value {
         "properties": {"truncated": found.truncated},
     });
     if let Some(root) = root {
-        let folder = format!("file://{}/", as_uri(root.trim_end_matches('/')));
-        run["originalUriBaseIds"] = json!({"SRCROOT": {"uri": folder}});
+        run["originalUriBaseIds"] = json!({"SRCROOT": {"uri": folder_uri(root)}});
     }
     json!({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",

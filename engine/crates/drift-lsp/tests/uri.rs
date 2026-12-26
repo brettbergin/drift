@@ -1,6 +1,8 @@
 //! A file's name as a language server writes it: a `file://` address.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 
 use drift_lsp::uri::{file_uri, uri_path};
 
@@ -18,6 +20,8 @@ fn what_an_address_cannot_hold_is_written_as_its_bytes() {
     assert_eq!(file_uri(Path::new("/p/100%.txt")), "file:///p/100%25.txt");
 }
 
+// `uri.rs` holds the same for a Windows path.
+#[cfg(unix)]
 #[test]
 fn an_address_is_read_back_as_its_path() {
     for path in [
@@ -34,6 +38,8 @@ fn an_address_is_read_back_as_its_path() {
     }
 }
 
+// `uri.rs` holds the same for a Windows path.
+#[cfg(unix)]
 #[test]
 fn an_address_written_by_someone_else_is_read_too() {
     // Some servers escape more than they need to, and some name the
@@ -57,6 +63,8 @@ fn an_address_written_by_someone_else_is_read_too() {
 fn what_is_not_a_file_on_this_machine_has_no_path() {
     assert_eq!(uri_path("untitled:Untitled-1"), None);
     assert_eq!(uri_path("https://example.com/a.py"), None);
+    // On Windows a machine is named so: a share of `elsewhere`.
+    #[cfg(unix)]
     assert_eq!(uri_path("file://elsewhere/p/app.py"), None);
     assert_eq!(uri_path("file:///p/bad%zz.py"), None);
     assert_eq!(uri_path("file:///p/cut%4"), None);

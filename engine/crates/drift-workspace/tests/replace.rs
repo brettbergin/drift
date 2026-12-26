@@ -3,11 +3,14 @@
 //! a file with no match is not written; and a file the caller says to
 //! leave alone (it has unsaved changes in the editor) is left alone and
 //! named.
+// What only its Unix tests use.
+#![cfg_attr(windows, allow(unused_variables))]
 
 mod common;
 
 use std::collections::HashSet;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
 use common::Tree;
@@ -122,6 +125,7 @@ fn nothing_but_the_matches_changes() {
         ("run.sh", "#!/bin/sh\necho old\n"),
     ]);
     let script = tree.path().join("run.sh");
+    #[cfg(unix)]
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
     let workspace = tree.open();
     workspace.wait_indexed();
@@ -134,6 +138,7 @@ fn nothing_but_the_matches_changes() {
         "line endings as they were"
     );
     assert_eq!(read(&tree, "run.sh"), "#!/bin/sh\necho new\n");
+    #[cfg(unix)]
     assert_eq!(
         fs::metadata(&script).unwrap().permissions().mode() & 0o777,
         0o755,
@@ -334,6 +339,7 @@ fn a_replace_can_be_put_back_where_its_files_have_not_changed_since() {
     assert_eq!(read(&tree, "c.txt"), "new again\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_to_a_file_is_replaced_through_and_kept_and_the_file_once() {
     // "b.txt" and the link to it, "link.txt", are both listed: the file
@@ -363,6 +369,7 @@ fn a_link_to_a_file_is_replaced_through_and_kept_and_the_file_once() {
     assert_eq!(read(&tree, "b.txt"), "old\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_to_a_file_outside_what_is_listed_writes_the_file_it_names() {
     // Only the link is listed (its file is ignored): the file changes,
@@ -386,6 +393,7 @@ fn a_link_to_a_file_outside_what_is_listed_writes_the_file_it_names() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_to_a_file_left_alone_is_left_alone_too() {
     // The editor has unsaved changes in "b.txt": the same file reached
@@ -595,6 +603,7 @@ fn a_match_left_out_is_found_where_a_search_said_it_was() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn replace_and_undo_leave_preexisting_temporary_names_alone() {
     let tree = Tree::new(&[("notes", "old"), ("other", "unrelated")]);
@@ -615,6 +624,7 @@ fn replace_and_undo_leave_preexisting_temporary_names_alone() {
     assert!(sibling.is_symlink());
 }
 
+#[cfg(unix)]
 #[test]
 fn undo_checks_the_actual_target_even_when_bytes_match() {
     let tree = Tree::new(&[("one", "old"), ("two", "new")]);
@@ -701,6 +711,7 @@ fn utf16_matches_characters_only_and_keeps_the_byte_order() {
     assert_eq!(bytes("le"), b"\xff\xfeaabb");
 }
 
+#[cfg(unix)]
 #[test]
 fn aliases_share_one_preview_and_one_set_of_exclusions_in_either_order() {
     for (name, alias) in [("z", "a"), ("a", "z")] {
@@ -732,6 +743,7 @@ fn aliases_share_one_preview_and_one_set_of_exclusions_in_either_order() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn direct_replace_combines_exclusions_for_all_names_of_one_file() {
     let tree = Tree::new(&[("z", "old old")]);
@@ -755,6 +767,7 @@ fn direct_replace_combines_exclusions_for_all_names_of_one_file() {
     assert_eq!(read(&tree, "z"), "old old");
 }
 
+#[cfg(unix)]
 #[test]
 fn alias_preview_uses_the_open_text_and_detects_same_bytes_at_another_target() {
     let tree = Tree::new(&[("z", "old"), ("other", "old")]);
@@ -786,6 +799,7 @@ fn alias_preview_uses_the_open_text_and_detects_same_bytes_at_another_target() {
     assert_eq!(read(&tree, "other"), "old");
 }
 
+#[cfg(unix)]
 #[cfg(unix)]
 #[test]
 fn workspace_integrity_external_alias_is_skipped() {
