@@ -108,6 +108,12 @@ struct Catalog {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CopilotSetup {
+    copilot_setup: bool,
+}
+
+#[derive(Deserialize)]
 #[serde(untagged)]
 enum Input {
     Status { repository_status: bool },
@@ -156,12 +162,7 @@ fn catalog(root: &Path, revision: &str, request: Catalog) -> Result<(), &'static
     if permission.decision() != permissions::Decision::Ask {
         return Err(ACCESS);
     }
-    let cancel = Arc::new(AtomicBool::new(false));
-    let flag = cancel.clone();
-    thread::spawn(move || {
-        let _ = line();
-        flag.store(true, Ordering::Release);
-    });
+    let cancel = cancel_on_input();
     let models = permissions::execute(root, &profile, &operation, permission.confirm(), || {
         drift_chat::catalog::models(provider, port, &cancel)
     })
@@ -172,6 +173,16 @@ fn catalog(root: &Path, revision: &str, request: Catalog) -> Result<(), &'static
     })?;
     emit(&json!({"models":models}));
     Ok(())
+}
+
+fn cancel_on_input() -> Arc<AtomicBool> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    thread::spawn(move || {
+        let _ = line();
+        flag.store(true, Ordering::Release);
+    });
+    cancel
 }
 
 // Only filenames are ranked. Reading a blob still requires explicit selection.
@@ -278,6 +289,16 @@ struct SaveCredential {
 
 fn session() -> Result<(), &'static str> {
     let first = line()?;
+    // A standalone Settings action. No project, model lookup or prompt.
+    if let Ok(setup) = serde_json::from_str::<CopilotSetup>(&first) {
+        if !setup.copilot_setup {
+            return Err(INVALID);
+        }
+        drift_chat::copilot::check_sign_in(&cancel_on_input())
+            .map_err(|error| error.provider_message("copilot"))?;
+        emit(&json!({"action":"done","signed_in":true}));
+        return Ok(());
+    }
     #[cfg(any(windows, target_os = "macos"))]
     if let Ok(save) = serde_json::from_str::<SaveCredential>(&first) {
         let service = match save.save_key.as_str() {

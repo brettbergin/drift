@@ -6,16 +6,24 @@ import { pathToFileURL } from "node:url";
 const emit = event => process.stdout.write(JSON.stringify(event) + "\n");
 const base = join(process.env.HOME, ".local", "share", "drift", "copilot", "node_modules", "@github", "copilot-sdk");
 let client;
+let setupFailure = "sdk_missing";
 try {
-    const manifest = JSON.parse(readFileSync(join(base, "package.json"), "utf8"));
-    if (manifest.version !== "1.0.34") throw new Error("unsupported sdk");
+    const contents = readFileSync(join(base, "package.json"), "utf8");
+    setupFailure = "sdk_load";
+    if (JSON.parse(contents).version !== "1.0.34") {
+        setupFailure = "sdk_version";
+        throw new Error("unsupported sdk");
+    }
     const { CopilotClient } = await import(pathToFileURL(join(base, "dist", "index.js")).href);
     const input = JSON.parse(readFileSync(0, "utf8"));
     client = new CopilotClient({ useLoggedInUser: true, logLevel: "error" });
+    setupFailure = undefined;
     await client.start();
     const auth = await client.getAuthStatus();
     if (!auth.isAuthenticated || (auth.authType && auth.authType !== "user")) {
         emit({ failure: "auth" });
+    } else if (input.check_auth === true) {
+        emit({ signed_in: true });
     } else if (input.list_models === true) {
         const models = await client.listModels();
         emit({ models: models.filter(m => m.policy?.state !== "disabled").map(m => m.id) });
@@ -50,8 +58,9 @@ try {
     const message = String(error?.message ?? "");
     const failure = /401|403|authenticat|sign in/i.test(message) ? "auth" :
         /429|rate limit|quota/i.test(message) ? "rate" :
-        /ENOENT|unsupported sdk|network|connect/i.test(message) ? "offline" : "interrupted";
-    emit({ failure });
+        /ENOENT|@github\/copilot-sdk-|platform package/i.test(message) ? "sdk_load" :
+        /network|connect|ECONN|ENOTFOUND|ETIMEDOUT|proxy|certificate/i.test(message) ? "offline" : "interrupted";
+    emit({ failure: setupFailure ?? failure });
 } finally {
     if (client) await client.stop().catch(() => {});
 }

@@ -71,6 +71,69 @@ struct SettingsWindowTests {
 
     // MARK: The window
 
+    @Test("Copilot setup explains sign-in and the separate SDK without changing settings")
+    func copilotSetup() throws {
+        let fixture = try Fixture()
+        let controller = fixture.controller!
+        controller.select(.ai)
+        let window = try #require(controller.window)
+        let setup = try #require(controller.control("ai.copilot"))
+        let clip = controller.paneScroll.contentView
+        for width in [880, 720] {
+            window.setContentSize(NSSize(width: width, height: 620))
+            window.layoutIfNeeded()
+            func checkLayout(_ view: NSView) throws {
+                let bounds = view.convert(view.bounds, to: clip)
+                #expect(bounds.minX >= 0 && bounds.maxX <= clip.bounds.width)
+                if let field = view as? NSTextField {
+                    let size = try #require(field.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: field.frame.width, height: 1000))
+                    #expect(field.frame.height + 0.5 >= size.height, "\(field.stringValue) is cut off")
+                }
+                try view.subviews.forEach(checkLayout)
+            }
+            try checkLayout(setup)
+        }
+        let copy = try #require(controller.control("ai.copilot.sdk") as? NSButton)
+        #expect(copy.toolTip == #"npm install --prefix "$HOME/.local/share/drift/copilot" --save-exact @github/copilot-sdk@1.0.34"#)
+        #expect(controller.control("ai.copilot.node") is NSButton)
+        #expect(controller.control("ai.copilot.cli") is NSButton)
+        #expect((controller.control("ai.copilot.login") as? NSButton)?.toolTip?.contains("copilot login") == true)
+        #expect((controller.control("ai.copilot.check") as? NSButton)?.isEnabled == true)
+        #expect((controller.control("ai.copilot.status") as? NSTextField)?.stringValue.contains("GitHub") == true)
+        #expect(!controller.hasChanges && fixture.text(.config).isEmpty)
+    }
+
+    @Test("Check Setup runs only on request outside a project and supports retry")
+    func copilotCheck() async throws {
+        let fixture = try Fixture()
+        let controller = fixture.controller!
+        let script = fixture.root.appendingPathComponent("check")
+        controller.copilotHelper = script
+        controller.select(.ai)
+        let check = try #require(controller.control("ai.copilot.check") as? NSButton)
+        let status = try #require(controller.control("ai.copilot.status") as? NSTextField)
+        let stub = #"""
+        #!/bin/sh
+        read -r request || exit 1
+        [ "$PWD" = / ] && [ "$request" = '{"copilot_setup":true}' ] || exit 2
+        """#
+        for success in [false, true] {
+            let reply = success ? #"{"action":"done","signed_in":true}"# : #"{"error":"Copilot SDK is missing."}"#
+            try Data((stub + "\necho '\(reply)'\n").utf8).write(to: script)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+            check.performClick(nil)
+            #expect(check.title == "Cancel")
+            try await waitOnMain(seconds: 3) { check.title == "Check Setup" }
+            #expect(status.stringValue.contains(success ? "Load Models" : "SDK is missing"))
+            #expect(!controller.hasChanges)
+        }
+        check.performClick(nil)
+        check.performClick(nil)
+        #expect(status.stringValue.contains("cancelled"))
+        controller.select(.general)
+        #expect(controller.control("ai.copilot.check") == nil)
+    }
+
     @Test("AI settings keep provider and local port together until Apply")
     func aiConfiguration() throws {
         let fixture = try Fixture()

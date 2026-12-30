@@ -15,6 +15,9 @@ fn accept(line: &str, send: &mut dyn FnMut(Event) -> Result<(), Failure>) -> Res
     let val: Value = serde_json::from_str(line).map_err(|_| Failure::Interrupted)?;
     if let Some(kind) = val["failure"].as_str() {
         return Err(match kind {
+            "sdk_missing" => Failure::CopilotSdkMissing,
+            "sdk_version" => Failure::CopilotSdkVersion,
+            "sdk_load" => Failure::CopilotSdkLoad,
             "auth" => Failure::Auth,
             "rate" => Failure::Rate,
             "model" => Failure::Model,
@@ -74,11 +77,31 @@ fn call(
         adapter: include_str!("copilot.mjs"),
     };
     process::lines(
-        || service.spawn(),
+        || service.spawn().map_err(|_| Failure::CopilotNode),
         input.to_string().into_bytes(),
         cancel,
         receive,
     )
+}
+
+/// Check the adapter and signed-in user only, without a model list or a session.
+///
+/// # Errors
+/// Returns a sanitized setup, account or transport failure.
+pub fn check_sign_in(cancel: &AtomicBool) -> Result<(), Failure> {
+    let mut signed_in = false;
+    call(json!({"check_auth":true}), cancel, |line| {
+        let reply: Value = serde_json::from_str(line).map_err(|_| Failure::Interrupted)?;
+        if reply.get("failure").is_some() {
+            return accept(line, &mut |_| Err(Failure::Invalid));
+        }
+        if signed_in || reply != json!({"signed_in":true}) {
+            return Err(Failure::Invalid);
+        }
+        signed_in = true;
+        Ok(())
+    })?;
+    signed_in.then_some(()).ok_or(Failure::Interrupted)
 }
 
 pub(crate) fn models(cancel: &AtomicBool) -> Result<Vec<String>, Failure> {
