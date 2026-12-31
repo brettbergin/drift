@@ -181,8 +181,27 @@ pub(super) fn create(
     ))
 }
 
-pub(super) fn run(repo: &Repo, revision: &str, draft: &Draft) -> Result<(), &'static str> {
-    let (plan, policy) = create(repo, revision, draft)?;
+pub(super) fn run(
+    repo: &Repo,
+    revision: &str,
+    mut draft: Draft,
+    project: &[drift_chat::Context],
+) -> Result<(), &'static str> {
+    // Local discovery can propose starting points. Approval never
+    // promotes them to explicitly selected files in a later edit.
+    let explicit = draft.path.clone();
+    if explicit.trim().is_empty() && !project.is_empty() {
+        draft.path = project
+            .iter()
+            .map(|f| f.path.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        draft.include_source = true;
+    }
+    let (mut plan, policy) = create(repo, revision, &draft)?;
+    if let Some(label) = super::project::label(project) {
+        let _ = write!(plan, "\n\n{label}");
+    }
     emit(&json!({"plan":plan,"revision":revision,"policy":policy}));
     let decision: Value = serde_json::from_str(&line()?).map_err(|_| "Plan not approved.")?;
     let approved = decision["approve"]
@@ -190,10 +209,10 @@ pub(super) fn run(repo: &Repo, revision: &str, draft: &Draft) -> Result<(), &'st
         .filter(|s| !s.trim().is_empty() && s.len() <= 65536)
         .ok_or(INVALID)?;
     if repo.commit_of("HEAD").as_deref() != Ok(revision)
-        || create(repo, revision, draft)?.1 != policy
+        || create(repo, revision, &draft)?.1 != policy
     {
         return Err(STALE);
     }
-    emit(&json!({"revision":revision,"policy":policy,"handoff":approved,"scope":draft.path}));
+    emit(&json!({"revision":revision,"policy":policy,"handoff":approved,"scope":explicit}));
     Ok(())
 }

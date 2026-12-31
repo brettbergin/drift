@@ -61,6 +61,7 @@ pub(crate) enum Id {
     AddMatch,
     Latest,
     Login,
+    ProjectContext,
 }
 use Id::*;
 const MODES: &[&str] = &[
@@ -442,6 +443,7 @@ impl Assistant {
             (AddMatch, button, "Add file", 0),
             (Latest, button, "Latest", 0),
             (Login, button, "Sign in with GitHub", 0),
+            (ProjectContext, button, "Project context", BS_AUTOCHECKBOX),
         ] {
             let mut flags = WS_CHILD | WINDOW_STYLE(style as u32);
             if class != label {
@@ -473,6 +475,7 @@ impl Assistant {
             panel.controls.push(h);
         }
         panel.fonts();
+        panel.check(ProjectContext, true);
         panel.fill(Mode, MODES);
         panel.fill(Provider, PROVIDERS);
         panel.fill(Access, &["Read only", "Edit & create", "Manage files"]);
@@ -495,7 +498,7 @@ impl Assistant {
         }
         panel.show_service();
         panel.review.title = "Choose a provider and load models, or enter a model name.".into();
-        panel.review.page="Ask Drift\n\nStart with a question or attach a file for project context. Review the exact request before sharing it.\n\nPlan works offline. Edit and Agent · Tabs prepare changes for your open files. Agent · Project can write reviewed changes to disk.".into();
+        panel.review.page="Ask Drift\n\nProject context includes relevant excerpts from the last commit. Preview shows the exact request.\n\nPlan works offline. Edit and Agent · Tabs prepare changes for your open files. Agent · Project can write reviewed changes to disk.".into();
         panel.render();
         Ok(panel)
     }
@@ -674,7 +677,12 @@ impl Assistant {
             place(AddMatch, right - 94, top - 2, 94, 29);
             top += 36;
         }
-        place(Status, 16, top, right - 16, 40);
+        if mode <= 4 {
+            place(ProjectContext, right - 152, top, 152, 25);
+            place(Status, 16, top, right - 176, 40);
+        } else {
+            place(Status, 16, top, right - 16, 40);
+        }
         let bottom = height - 50;
         let prompt = if mode == 6 {
             bottom - 42

@@ -50,7 +50,7 @@ impl Panel {
         let t = &self.task;
         let (access, task, repair) = t.options.selection().settings();
         let mut task = json!({
-            "scope":t.options.scope.text().trim(), "goal":self.draft().as_str(),
+            "scope":t.options.scope.text().trim(), "goal":self.draft().as_str(), "project_context":self.project.is_active(),
             "access":access, "task":task, "repair":repair, "rollback":rollback,
             "provider":self.service.get(), "model":self.selected_model().unwrap_or_default().as_str()
         });

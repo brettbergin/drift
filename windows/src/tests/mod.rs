@@ -1451,6 +1451,29 @@ fn pending_chat_includes_previous_turns_but_only_the_new_text_enters_history() {
 }
 
 #[test]
+fn project_excerpts_are_credited_in_chat_history() {
+    let d = Scratch::new();
+    let mut e = Editor::new();
+    e.folder(&d.0).unwrap();
+    let mut r = crate::assistant::Review::default();
+    r.begin(&mut e, &json!({"mode":"ask","prompt":"Overview","path":"","model":"fixture","project_context":true})).unwrap();
+    r.receive(&mut e, json!({"preview":"exact request","path":"","project_reference":"Project · README.md","project_id":"a"})).unwrap();
+    assert!(r.title.contains("project"));
+    let frame = json!({"project_id":"a"});
+    assert!(r.needs_project_review(&frame));
+    assert_eq!(r.reply(&mut e, "").unwrap(), "send");
+    assert!(!r.needs_project_review(&frame));
+    assert!(r.needs_project_review(&json!({"project_id":"b"})));
+    r.receive(&mut e, json!({"event":{"text":"Answer"}}))
+        .unwrap();
+    r.receive(&mut e, json!({"event":"done"})).unwrap();
+    assert_eq!(r.turns[0]["references"], "Project · README.md");
+    r.forget_project();
+    assert!(r.needs_project_review(&frame));
+    assert_eq!(r.turns[0]["plain"], false);
+}
+
+#[test]
 fn approved_plan_stays_bound_to_its_original_scope_in_tab_workflows() {
     let mut chat = crate::assistant::Review::default();
     chat.handoff = json!({"scope":"src/main.rs","handoff":"reviewed plan"});

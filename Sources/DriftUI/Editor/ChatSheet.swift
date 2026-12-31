@@ -142,6 +142,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private var readOnlyChat = false
     private var matchCount = 0
     private var ruleReference: String?
+    private static let projectHelp = "Include relevant committed excerpts from this folder as read-only context. Preview shows exactly what will be shared."
+    private let project = NSButton(checkboxWithTitle: "Project context", target: nil, action: nil)
+    private var projectReference: String?
+    private var projectID: String?
+    private var reviewedProjectID: String?
     private var direct = false
     private var pending: String?
     private var answer = ""
@@ -191,7 +196,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private let retry = NSButton(title: "Retry", target: nil, action: nil)
     private let previewButton = NSButton(title: "Preview", target: nil, action: nil)
     private let copyReply = NSButton(title: "Copy reply", target: nil, action: nil)
-    let welcome = NSTextField(wrappingLabelWithString: "What can I help with?\n\nAsk a coding question, explore an idea or add files to discuss your project.")
+    let welcome = NSTextField(wrappingLabelWithString: "What can I help with?\n\nAsk about this project or a coding idea. Preview shows which excerpts will be shared.")
     let transcript: NSTextView = ChatTranscript()
     let status = NSTextField(labelWithString: "Load models to start chatting. Plan works offline.")
     let root: String
@@ -421,7 +426,12 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         agentOptions.undo.target = self
         agentOptions.undo.action = #selector(restoreTask)
         agentOptions.scope.delegate = self
-        let paths = NSStackView(views: [files, addCode, NSView(), copyReply, inspect])
+        project.state = .on
+        project.controlSize = .small
+        project.target = self
+        project.action = #selector(toggleProject)
+        project.toolTip = Self.projectHelp
+        let paths = NSStackView(views: [project, files, addCode, NSView(), copyReply, inspect])
         fileActions.addArrangedSubview(source)
         fileActions.addArrangedSubview(NSView())
         fileActions.addArrangedSubview(referenceButton)
@@ -560,7 +570,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         refreshGit.isEnabled = !running
         ruleButton.isEnabled = !running
         logView.busy(running)
-        for field: NSControl in [file, provider, mode, reload, source, files] { field.isEnabled = !running }
+        for field: NSControl in [file, provider, mode, reload, source, files, project] { field.isEnabled = !running }
         fileChoices.isHidden = running || file.isHidden
         mode.isEnabled = !running && excerpts.isEmpty
         prompt.isEditable = !running
@@ -711,6 +721,16 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
         transcript.textStorage?.append(message)
         restorePosition(position)
+    }
+
+    @objc private func toggleProject() {
+        history = ChatHistory()
+        reviewedProjectID = nil
+        project.toolTip = Self.projectHelp
+        status.stringValue = project.state == .on
+            ? "Preview shows the committed excerpts selected for your request."
+            : "Automatic excerpts off. Explicit attachments still apply."
+        updateAction()
     }
 
     private func showFiles(_ visible: Bool) {
@@ -934,6 +954,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         var task = agentOptions.selection.fields
         task["scope"] = agentOptions.scope.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         task["goal"] = prompt.string
+        task["project_context"] = project.state == .on
         task["rollback"] = undo
         task["provider"] = destination.rawValue
         task["model"] = selectedModel ?? ""
@@ -1038,6 +1059,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         var draft: [String: Any] = [
             "provider": service,
             "mode": mode.titleOfSelectedItem?.lowercased() ?? "ask", "model": selectedModel ?? "", "path": file.stringValue,
+            "project_context": project.state == .on,
             "include_source": source.state == .on, "prompt": prompt.string, "live": true
         ]
         if service == "local" { draft["port"] = String(localPort) }
@@ -1131,6 +1153,9 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             selection.isHidden = true
             sendButton.title = "Send"
             ruleReference = value["rule_reference"] as? String
+            projectReference = value["project_reference"] as? String
+            projectID = value["project_id"] as? String
+            project.toolTip = projectReference.map { "Last preview • " + $0 } ?? Self.projectHelp
             matchCount = value["matches"] as? Int ?? 0
             payload = preview
             details.string = preview
@@ -1143,12 +1168,15 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             let sendNow = direct
             direct = false
             let paths = file.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if sendNow && canSendDirectly && value["confirm_rules"] as? Bool != true && value["path"] as? String == paths {
+            let needsReview = projectID != nil && projectID != reviewedProjectID
+            if sendNow && canSendDirectly && !needsReview && value["confirm_rules"] as? Bool != true && value["path"] as? String == paths {
                 send()
             } else {
                 details.enclosingScrollView?.isHidden = false
                 let recipient = providerLabel
-                if ruleReference != nil {
+                if projectReference != nil {
+                    status.stringValue = "Review project excerpts for \(recipient). Send shares this request. Stop to change context."
+                } else if ruleReference != nil {
                     status.stringValue = "Send shares the committed rule summary and selected context with \(recipient)."
                 } else if mode.indexOfSelectedItem == 0 && !file.stringValue.isEmpty {
                     status.stringValue = source.state == .on
@@ -1363,6 +1391,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 let kind = source.state == .on ? "Committed" : "Rules only"
                 labels.insert("\(kind) · \(file.stringValue)", at: 0)
             }
+            if let projectReference {
+                labels.append(projectReference)
+                reviewedProjectID = projectID
+            }
             if let ruleReference { labels.insert(ruleReference, at: 0) }
             if logView.recall.state == .on { labels.append("History · \(matchCount) matches") }
             showQuestion(prompt.string, references: labels.joined(separator: ", "))
@@ -1491,11 +1523,15 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         displayExcerpts()
         forget()
         showFiles(false)
-        status.stringValue = "New chat • No files attached."
+        status.stringValue = project.state == .on ? "New chat • Project context on." : "New chat • No files attached."
         focus()
     }
 
     private func forget() {
+        reviewedProjectID = nil
+        projectID = nil
+        projectReference = nil
+        project.toolTip = Self.projectHelp
         logView.recall.state = .off
         referenceButton.isEnabled = false
         reference = ""

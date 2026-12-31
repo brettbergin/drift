@@ -140,6 +140,7 @@ fn recommend(
         mode: Mode::Ask,
         revision: revision.to_owned(),
         prompt,
+        project: vec![],
         files: vec![],
     };
     let preview =

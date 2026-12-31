@@ -33,6 +33,8 @@ enum Access {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Query {
+    #[serde(default)]
+    project_context: bool,
     goal: String,
     scope: String,
     access: Access,
@@ -212,6 +214,7 @@ impl Session<'_> {
         catalog: &[String],
         coverage: &str,
         sources: &Sources,
+        project: &[Context],
         feedback: &Feedback,
         turn: usize,
     ) -> Result<(Reply, String)> {
@@ -243,13 +246,18 @@ Task: {}
             feedback.prompt
         );
         let mut provider = for_model(&q.provider, &q.model)?;
-        let request = Request {
+        let mut request = Request {
             mode: Mode::Workspace,
             provider: q.provider.clone(),
             model: q.model.clone(),
             local_port: port_for(&q.provider, q.port.as_deref())?,
             revision: self.rev.to_owned(),
             prompt,
+            project: project
+                .iter()
+                .filter(|f| !sources.contains_key(&f.path))
+                .cloned()
+                .collect(),
             files: sources
                 .iter()
                 .map(|(path, text)| Context {
@@ -258,6 +266,7 @@ Task: {}
                 })
                 .collect(),
         };
+        super::project::fit(&mut request);
         let preview =
             drift_chat::review(&provider.capabilities(), &request).map_err(|e| e.message())?;
         let bytes = serde_json::to_vec(&request).map_err(|_| INVALID)?;
@@ -268,6 +277,15 @@ Task: {}
             revision: self.rev,
             proposed: &bytes,
         };
+        for context in &request.project {
+            let item = Operation {
+                path: &context.path,
+                ..op
+            };
+            if permissions::review(self.repo.root(), &profile, &item)?.decision() != Decision::Ask {
+                return Err(DENIED);
+            }
+        }
         let approval = permissions::review(self.repo.root(), &profile, &op)?;
         if approval.decision() != Decision::Ask {
             return Err(DENIED);
@@ -284,6 +302,13 @@ Task: {}
         }
         if !feedback.review.is_empty() {
             let _ = writeln!(brief, "\n{}", feedback.review);
+        }
+        for file in &request.project {
+            let _ = writeln!(
+                brief,
+                "\nRead-only project excerpt · {}\n{}",
+                file.path, file.text
+            );
         }
         for (name, source) in sources {
             let _ = writeln!(brief, "\n{name}  ·  {} bytes\n{source}", source.len());
@@ -686,9 +711,18 @@ Task: {}
             .into_iter()
             .filter(|name| files::inside(name, &q.scope))
             .collect::<Vec<_>>();
+        let project = if q.project_context {
+            super::project::collect(self.repo, self.rev, &q.scope, &q.goal, "", &catalog)
+        } else {
+            Vec::new()
+        };
         let names = catalog.join("\0");
         let preferred = super::suggestions(&names, &q.goal);
-        catalog.sort_by_key(|p| !preferred.contains(&p.as_str()));
+        // Keep the background files discoverable even when the list
+        // has to be shortened. The model can then request a full read.
+        catalog.sort_by_key(|p| {
+            !preferred.contains(&p.as_str()) && !project.iter().any(|c| &c.path == p)
+        });
         let mut bytes = 0;
         let total = catalog.len();
         catalog.truncate(1000);
@@ -709,7 +743,8 @@ Task: {}
         let mut failed: Vec<(Batch, String)> = Vec::new();
         let mut searches = Vec::new();
         for turn in 1..=6 {
-            let (reply, raw) = self.model(&catalog, &coverage, &sources, &feedback, turn)?;
+            let (reply, raw) =
+                self.model(&catalog, &coverage, &sources, &project, &feedback, turn)?;
             if let Some(literal) = reply.search {
                 if searches.contains(&literal) {
                     return Err(

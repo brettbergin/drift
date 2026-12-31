@@ -54,6 +54,7 @@ fn request() -> Request {
         mode: Mode::Ask,
         revision: "abc".into(),
         prompt: "what is this?".into(),
+        project: vec![],
         files: vec![Context {
             path: "lib.py".into(),
             text: "example".into(),
@@ -93,6 +94,39 @@ fn cancellation_missing_consent_changed_payload_and_unavailable_model_never_send
     req.model = "other".into();
     assert!(matches!(review(&caps, &req), Err(Failure::Model)));
     assert_eq!(p.calls, 0);
+}
+
+#[test]
+fn approval_covers_read_only_project_excerpts_too() {
+    let mut provider = Fake {
+        calls: 0,
+        name: "scripted",
+        online: true,
+        tools: false,
+    };
+    let mut req = request();
+    req.project.push(Context {
+        path: "README.md".into(),
+        text: "Introduction".into(),
+    });
+    let approval = review(&provider.capabilities(), &req).unwrap().confirm();
+    req.project[0].text.push('!');
+    assert_eq!(
+        run(
+            &mut provider,
+            &req,
+            Some(approval),
+            &AtomicBool::new(false),
+            |_| {}
+        ),
+        Err(Failure::Consent)
+    );
+    req.project[0].path = ".env".into();
+    assert!(matches!(
+        review(&provider.capabilities(), &req),
+        Err(Failure::Invalid)
+    ));
+    assert_eq!(provider.calls, 0);
 }
 
 #[test]

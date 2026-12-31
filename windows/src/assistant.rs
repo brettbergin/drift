@@ -159,8 +159,21 @@ pub struct Review {
     pub suggestions: Vec<String>,
     count: usize,
     approved: bool,
+    project_id: Option<String>,
+    reviewed_project: Option<String>,
 }
 impl Review {
+    pub fn needs_project_review(&self, frame: &Value) -> bool {
+        let id = frame["project_id"].as_str();
+        id.is_some() && id != self.reviewed_project.as_deref()
+    }
+    pub fn forget_project(&mut self) {
+        self.reviewed_project = None;
+        self.project_id = None;
+        for turn in &mut self.turns {
+            turn["plain"] = json!(false);
+        }
+    }
     pub fn begin(&mut self, e: &mut Editor, draft: &Value) -> Answer {
         if self.step != Step::Idle {
             return Err("Finish or stop the current request first.".into());
@@ -209,6 +222,7 @@ impl Review {
             .or_else(|| e.tabs.get(e.current).map(|t| t.language.clone()));
         self.step = Step::Busy;
         self.sent = false;
+        self.project_id = None;
         self.completed = false;
         self.opened = false;
         self.approved = false;
@@ -264,6 +278,9 @@ impl Review {
             }
             Step::Send => {
                 self.sent = true;
+                if self.turn.is_object() && self.project_id.is_some() {
+                    self.reviewed_project = self.project_id.take();
+                }
                 "send".into()
             }
             Step::Check => "check".into(),
@@ -353,6 +370,9 @@ impl Review {
     }
 
     fn log(&mut self, log: &Value) {
+        if log["action"] == "new" || log["turns"].is_array() {
+            self.reviewed_project = None;
+        }
         if log["action"] == "new" {
             self.chat_id = log["id"].clone();
             self.turns.clear();
@@ -432,13 +452,26 @@ impl Review {
         self.step = Step::Idle;
         if let Some(text) = v["preview"].as_str() {
             self.step = Step::Send;
-            self.title = "Review what will be shared".into();
+            self.project_id = v["project_id"].as_str().map(str::to_owned);
+            self.title = if v["project_reference"].is_string() {
+                "Review project excerpts before sharing"
+            } else {
+                "Review what will be shared"
+            }
+            .into();
             self.page = text.into();
             if let Some(reference) = v["reference"].as_str().filter(|s| !s.is_empty()) {
                 self.details = format!("Local copy · {}\n\n{reference}", word(&v["path"]));
             }
             if self.turn.is_object() {
-                self.turn["references"] = v["path"].clone();
+                let labels = [word(&v["path"]), word(&v["project_reference"])];
+                self.turn["references"] = json!(
+                    labels
+                        .into_iter()
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
             }
             if !v["rule_reference"].is_null() && self.turn.is_object() {
                 self.turn["plain"] = json!(false);
