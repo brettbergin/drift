@@ -301,6 +301,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         let viewport = transcriptScroll.contentView
         viewport.postsBoundsChangedNotifications = true
         transcript.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(copilotSignedIn), name: .copilotSignedIn, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateLatest), name: NSView.boundsDidChangeNotification, object: viewport)
         NotificationCenter.default.addObserver(self, selector: #selector(updateLatest), name: NSView.frameDidChangeNotification, object: transcript)
         let composer = withHint(textArea(prompt, editable: true), placeholder)
@@ -389,7 +390,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         copilotSetup.action = #selector(openAISettings)
         copilotSetup.controlSize = .small
         copilotSetup.isHidden = true
-        copilotSetup.toolTip = "Open Settings → AI for installation and sign-in"
+        copilotSetup.toolTip = "Open Settings → AI to sign in with GitHub"
         status.isSelectable = true
         status.lineBreakMode = .byWordWrapping
         status.maximumNumberOfLines = 5
@@ -878,6 +879,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     func controlTextDidChange(_ notification: Notification) {
         if notification.object as? NSTextField === file { fileChanged(); return }
         updateAction()
+    }
+
+    @objc private func copilotSignedIn() {
+        guard destination == .copilot, !copilotSetup.isHidden, view.window?.isVisible == true else { return }
+        loadModels()
     }
 
     @objc func loadModels() {

@@ -247,16 +247,15 @@ fn an_empty_ask_never_reports_success_or_creates_a_turn() {
 #[test]
 fn provider_errors_point_to_the_right_settings() {
     assert!(!Failure::Offline.provider_message("copilot").contains("SDK"));
-    #[cfg(target_os = "macos")]
     assert!(
-        Failure::CopilotNode
+        Failure::CopilotSdkMissing
             .provider_message("copilot")
-            .contains("/opt/homebrew/bin")
+            .contains("Reinstall Drift")
     );
     assert!(
         Failure::Auth
             .provider_message("copilot")
-            .contains("copilot login")
+            .contains("Sign in with GitHub")
     );
     for api in ["anthropic", "openai"] {
         let message = Failure::Auth.provider_message(api);

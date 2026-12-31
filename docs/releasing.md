@@ -42,12 +42,21 @@ on nothing older. That is the only place it is written:
 both Info.plists as `LSMinimumSystemVersion`. A grammar built for
 another macOS is built again.
 
+The Copilot SDK ships as a separate process and its adjacent library.
+`Scripts/copilot-sdk.sh` verifies the platform package against its
+pinned SHA-512 digest before extracting just this pair and notices.
+The first build needs network access. On Mac, bundling verifies GitHub's
+original signatures and leaves them intact so that the SDK's library
+validation and Keychain identity stay consistent.
+
 Every build of the app (`make app`, `make check`, `make release`) ends
-with `Scripts/minos-check.sh`, which fails when any Mach-O file in the
+with `Scripts/minos-check.sh`, which fails when any Drift-built Mach-O file in the
 bundle (the executable, the helpers, the grammars, the Quick Look
 extension) says another minimum than the executable, when the
 executable says another than `Package.swift`, or when `libdrift.a`
-holds an object for a newer macOS. `xcrun vtool -show-build` shows what
+holds an object for a newer macOS. Only the two Copilot SDK files can
+target macOS 13, and neither can require a newer system than the app.
+`xcrun vtool -show-build` shows what
 one file says. To move the floor, change `Package.swift` alone.
 
 ## Once: notary credentials

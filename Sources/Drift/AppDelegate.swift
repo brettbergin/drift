@@ -908,7 +908,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 return
             }
             do {
-                noticesWindow = NoticesWindowController(text: try String(contentsOf: file, encoding: .utf8))
+                var text = try String(contentsOf: file, encoding: .utf8)
+                if let sdk = Bundle.main.url(forResource: "COPILOT_NOTICES", withExtension: "txt") {
+                    text += "\n" + (try String(contentsOf: sdk, encoding: .utf8))
+                }
+                noticesWindow = NoticesWindowController(text: text)
             } catch {
                 report(error, doing: "read the third-party notices")
                 return

@@ -92,6 +92,8 @@ def package(target, example):
     files = {"drift.exe": app, "drift-chat.exe": assistant, "drift-check.exe": checker, "LICENSE": Path("LICENSE"),
              "THIRD_PARTY_NOTICES.txt": Path("THIRD_PARTY_NOTICES.txt"),
              "README.md": Path("docs/windows.md")}
+    for name in ("copilot-runtime.exe", "runtime.node", "COPILOT_NOTICES.txt"):
+        files[name] = BUILD / "windows-copilot" / name
     for path in sorted(packs.rglob("*")):
         if path.is_file() and not path.name.startswith("."):
             files["packs/" + path.relative_to(packs).as_posix()] = path

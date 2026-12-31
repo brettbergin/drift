@@ -99,7 +99,7 @@ cp LICENSE THIRD_PARTY_NOTICES.txt "$APP/Contents/Resources/"
 # link. A script, so it goes with the resources, which the app's own
 # signature seals, and not in Helpers, where code is signed on its own.
 install -m 0755 Scripts/drift "$APP/Contents/Resources/drift"
-install -m 0755 Scripts/copilot-login.sh "$APP/Contents/Resources/copilot-login.command"
+Scripts/copilot-sdk.sh "darwin-$(uname -m)" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 mkdir -p "$APP/Contents/Frameworks/grammars"
 cp build/grammars/*.dylib "$APP/Contents/Frameworks/grammars/"
 
@@ -155,6 +155,11 @@ done
 "${SIGN[@]}" "$APP/Contents/Helpers/drift-updater" >/dev/null
 "${SIGN[@]}" "$APP/Contents/Helpers/drift-wait" >/dev/null
 "${SIGN[@]}" "$APP/Contents/Helpers/drift-ctl" >/dev/null
+# Keep GitHub's timestamped signatures and stable Keychain identity. The
+# SDK loads its own matching library, never into the editor's process.
+for sdk in "$APP/Contents/Helpers/"{copilot-runtime,runtime.node}; do
+  codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.OU] = "VEKTX9H2N7"' "$sdk"
+done
 "${SIGN[@]}" "$APP/Contents/Helpers/drift-chat" >/dev/null
 "${SIGN[@]}" "$APP/Contents/Helpers/drift-check" >/dev/null
 "${SIGN[@]}" "$APP" >/dev/null

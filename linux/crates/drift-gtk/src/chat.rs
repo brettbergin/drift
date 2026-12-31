@@ -34,6 +34,7 @@ struct Panel {
     mode: gtk::DropDown,
     model: gtk::DropDown,
     reload: gtk::Button,
+    login: gtk::Button,
     service: Cell<&'static str>,
     port: Cell<u16>,
     file: gtk::Entry,
@@ -593,6 +594,7 @@ impl Panel {
         self.model
             .set_sensitive(!busy && self.model.model().is_some_and(|m| m.n_items() > 1));
         self.reload.set_sensitive(!busy);
+        self.login.set_sensitive(!busy);
         self.file.set_sensitive(!busy);
         self.source.set_sensitive(!busy);
         self.question.set_editable(!busy);
@@ -1013,6 +1015,7 @@ impl Panel {
 
     fn configure(&self, provider: (&'static str, &'static str), port: u16) {
         let (id, title) = provider;
+        self.login.set_visible(id == "copilot");
         let changed = self.service.replace(id) != id;
         let port_changed = self.port.replace(port) != port;
         if !changed && !(id == "local" && port_changed) {
@@ -1117,6 +1120,7 @@ impl Panel {
 
     fn start(self: &Rc<Self>, draft: Value, catalog: bool) {
         let rules = draft["rules"].is_object();
+        let login = draft["copilot_login"] == true;
         let folder = self.folder.clone();
         let (tx, rx) = mpsc::sync_channel::<Value>(32);
         let (control, commands) = mpsc::channel();
@@ -1182,6 +1186,33 @@ impl Panel {
                         panel.input.take();
                         return glib::ControlFlow::Break;
                     }
+                    Ok(msg) if login && msg["copilot_url"].is_string() => {
+                        let url = msg["copilot_url"].as_str().unwrap_or_default();
+                        if !url.starts_with("https://github.com/login/oauth/authorize?") {
+                            panel.stop();
+                            panel.status.set_label("Invalid GitHub sign-in address.");
+                            return glib::ControlFlow::Break;
+                        }
+                        let window = panel.login.root().and_downcast::<gtk::Window>();
+                        let weak = Rc::downgrade(&panel);
+                        panel
+                            .status
+                            .set_label("Finish signing in through your browser.");
+                        gtk::UriLauncher::new(url).launch(window.as_ref(), None::<&gtk::gio::Cancellable>, move |result| {
+                            if result.is_err() && let Some(panel) = weak.upgrade()
+                                && generation == panel.generation.get() && panel.input.borrow().is_some() {
+                                panel.stop();
+                                panel.status.set_label("Could not open GitHub. Check your default browser and try again.");
+                            }
+                        });
+                        continue;
+                    }
+                    Ok(msg) if login && msg["signed_in"] == true => {
+                        panel.input.take();
+                        panel.busy(false);
+                        panel.load_models();
+                        return glib::ControlFlow::Break;
+                    }
                     Ok(msg) if catalog => panel.catalog_result(&msg),
                     Ok(msg) if panel.receive(&msg) => continue,
                     Ok(_) => (),
@@ -1218,6 +1249,7 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
         service: Cell::new(settings.ai_provider.0),
         model: gtk::DropDown::from_strings(&["Select model"]),
         reload: gtk::Button::with_label("Load Models"),
+        login: gtk::Button::with_label("Sign in with GitHub"),
         file: gtk::Entry::builder()
             .placeholder_text("Tracked paths, separated by commas")
             .hexpand(true)
@@ -1312,6 +1344,18 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
     panel.model.set_factory(Some(&factory));
     panel.model.set_hexpand(true);
     panel.model.set_enable_search(true);
+    panel.login.set_visible(panel.service.get() == "copilot");
+    let weak = Rc::downgrade(&panel);
+    panel.login.connect_clicked(move |_| {
+        if let Some(panel) = weak.upgrade()
+            && panel.service.get() == "copilot"
+            && panel.input.borrow().is_none()
+        {
+            panel.busy(true);
+            panel.status.set_label("Opening GitHub...");
+            panel.start(json!({"copilot_login":true}), true);
+        }
+    });
     panel.reload.set_tooltip_text(Some(
         "Contact the selected provider to list models without sending the question or files",
     ));
@@ -1502,6 +1546,7 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     panel.settings.append(&row);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.append(&panel.model);
+    row.append(&panel.login);
     panel.settings.append(&row);
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(

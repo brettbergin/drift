@@ -109,8 +109,11 @@ struct Catalog {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CopilotSetup {
-    copilot_setup: bool,
+enum CopilotSetup {
+    #[serde(rename = "copilot_setup")]
+    Check(bool),
+    #[serde(rename = "copilot_login")]
+    Login(bool),
 }
 
 #[derive(Deserialize)]
@@ -291,12 +294,16 @@ fn session() -> Result<(), &'static str> {
     let first = line()?;
     // A standalone Settings action. No project, model lookup or prompt.
     if let Ok(setup) = serde_json::from_str::<CopilotSetup>(&first) {
-        if !setup.copilot_setup {
-            return Err(INVALID);
-        }
-        drift_chat::copilot::check_sign_in(&cancel_on_input())
-            .map_err(|error| error.provider_message("copilot"))?;
-        emit(&json!({"action":"done","signed_in":true}));
+        let login = match setup {
+            CopilotSetup::Check(true) => false,
+            CopilotSetup::Login(true) => true,
+            _ => return Err(INVALID),
+        };
+        let name = drift_chat::copilot::setup(login, &cancel_on_input(), |url| {
+            emit(&json!({"copilot_url":url}));
+        })
+        .map_err(|error| error.provider_message("copilot"))?;
+        emit(&json!({"action":"done","signed_in":true,"login": name}));
         return Ok(());
     }
     #[cfg(any(windows, target_os = "macos"))]

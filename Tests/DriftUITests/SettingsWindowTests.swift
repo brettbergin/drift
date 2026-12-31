@@ -71,7 +71,7 @@ struct SettingsWindowTests {
 
     // MARK: The window
 
-    @Test("Copilot setup explains sign-in and the separate SDK without changing settings")
+    @Test("Copilot offers browser sign-in without separate software or settings changes")
     func copilotSetup() throws {
         let fixture = try Fixture()
         let controller = fixture.controller!
@@ -93,11 +93,10 @@ struct SettingsWindowTests {
             }
             try checkLayout(setup)
         }
-        let copy = try #require(controller.control("ai.copilot.sdk") as? NSButton)
-        #expect(copy.toolTip == #"npm install --prefix "$HOME/.local/share/drift/copilot" --save-exact @github/copilot-sdk@1.0.34"#)
-        #expect(controller.control("ai.copilot.node") is NSButton)
-        #expect(controller.control("ai.copilot.cli") is NSButton)
-        #expect((controller.control("ai.copilot.login") as? NSButton)?.toolTip?.contains("copilot login") == true)
+        for key in ["sdk", "node", "cli"] {
+            #expect(controller.control("ai.copilot." + key) == nil)
+        }
+        #expect((controller.control("ai.copilot.login") as? NSButton)?.title == "Sign in with GitHub")
         #expect((controller.control("ai.copilot.check") as? NSButton)?.isEnabled == true)
         #expect((controller.control("ai.copilot.status") as? NSTextField)?.stringValue.contains("GitHub") == true)
         #expect(!controller.hasChanges && fixture.text(.config).isEmpty)
@@ -132,6 +131,45 @@ struct SettingsWindowTests {
         #expect(status.stringValue.contains("cancelled"))
         controller.select(.general)
         #expect(controller.control("ai.copilot.check") == nil)
+    }
+
+    @Test("Only an explicit sign-in opens GitHub, keeps the helper alive and allows cancellation")
+    func copilotBrowser() async throws {
+        let fixture = try Fixture()
+        let controller = fixture.controller!
+        let script = fixture.root.appendingPathComponent("login")
+        controller.copilotHelper = script
+        var opened: [String] = []
+        controller.openCopilotURL = { opened.append($0.host ?? ""); return true }
+        controller.select(.ai)
+        let login = try #require(controller.control("ai.copilot.login") as? NSButton)
+        let check = try #require(controller.control("ai.copilot.check") as? NSButton)
+        let status = try #require(controller.control("ai.copilot.status") as? NSTextField)
+        #expect(opened.isEmpty)
+        for host in ["github.com.invalid", "github.com"] {
+            let stub = #"""
+            #!/bin/sh
+            read -r request || exit 1
+            [ "$PWD" = / ] && [ "$request" = '{"copilot_login":true}' ] || exit 2
+            echo '{"copilot_url":"https://\#(host)/login/oauth/authorize?state=private"}'
+            read -r stop || exit 3
+            """#
+            try Data((stub + "\n").utf8).write(to: script)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+            login.performClick(nil)
+            #expect(!login.isEnabled)
+            try await waitOnMain(seconds: 3) { !opened.isEmpty || login.isEnabled }
+            #expect(!status.stringValue.contains("private"))
+            if host == "github.com" {
+                #expect(opened == ["github.com"])
+                #expect(check.title == "Cancel")
+                check.performClick(nil)
+                #expect(status.stringValue.contains("cancelled"))
+            } else {
+                #expect(opened.isEmpty && login.isEnabled)
+            }
+        }
+        #expect(!controller.hasChanges)
     }
 
     @Test("AI settings keep provider and local port together until Apply")

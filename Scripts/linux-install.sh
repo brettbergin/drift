@@ -62,6 +62,7 @@ find "$here/build/grammars/" -maxdepth 1 -name '*.so' -exec install -m644 {} "$s
 # Notices shows.
 put 644 "$here/LICENSE" "$share/drift/LICENSE"
 put 644 "$here/THIRD_PARTY_NOTICES.txt" "$share/drift/THIRD_PARTY_NOTICES.txt"
+"$here/Scripts/copilot-sdk.sh" "linux-$(uname -m)" "$prefix/libexec/drift" "$share/drift"
 put 644 "$here/linux/data/$app_id.desktop" "$share/applications/$app_id.desktop"
 put 644 "$here/linux/data/$app_id.metainfo.xml" "$share/metainfo/$app_id.metainfo.xml"
 put 644 "$here/linux/data/icons/$app_id.svg" "$share/icons/hicolor/scalable/apps/$app_id.svg"

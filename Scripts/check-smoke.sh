@@ -26,21 +26,8 @@ said="$("$CHECK" --version)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# The Settings button opens this resource in Terminal. Use a disposable
-# home and a stand-in CLI, never the developer's account or installation.
-login="$APP/Contents/Resources/copilot-login.command"
-[[ -x "$login" ]] || fail "Missing Copilot sign-in command"
-mkdir -p "$WORK/home/.local/bin"
-cat >"$WORK/home/.local/bin/copilot" <<'SH'
-#!/bin/bash
-set -eu
-[[ $PWD == "$HOME" && $# == 1 && $1 == login ]]
-[[ -z ${GH_TOKEN-}${GITHUB_TOKEN-}${COPILOT_GITHUB_TOKEN-} ]]
-touch "$HOME/started"
-SH
-chmod +x "$WORK/home/.local/bin/copilot"
-env -i HOME="$WORK/home" GH_TOKEN=fixture GITHUB_TOKEN=fixture COPILOT_GITHUB_TOKEN=fixture "$login" >/dev/null
-[[ -f $WORK/home/started ]] || fail "Copilot sign-in did not reach the CLI"
+# No installed SDK, shell or signed-in account is needed.
+Scripts/copilot-smoke.sh "$APP/Contents/Helpers/drift-chat"
 
 folder() { # folder <name> <whether the handler checks the login>
   local dir="$WORK/$1"

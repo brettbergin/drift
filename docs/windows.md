@@ -40,10 +40,9 @@ project. Use the Assistant menu to switch workflows.
   Windows Credential Manager. The generic credential names start with
   `io.github.brettbergin.drift.chat/`. Remove a saved credential in
   Credential Manager.
-* The optional GitHub Copilot adapter expects a signed-in account,
-  `%ProgramFiles%\nodejs\node.exe` and `@github/copilot-sdk` 1.0.34 in
-  `%USERPROFILE%\.local\share\drift\copilot\node_modules`. The ZIP
-  contains neither those tools nor a model.
+* Choose GitHub Copilot and **Sign in with GitHub**. The packaged SDK
+  opens your browser and loads available models after authorization.
+  No separate CLI or SDK installation is required.
 
 In Ask, Enter sends, Shift+Enter adds a line, and Ctrl+Enter previews.
 Use Preview to inspect the outgoing request before sharing code.

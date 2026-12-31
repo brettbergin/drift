@@ -391,51 +391,40 @@ requested JSON format. Partial responses cannot produce applicable edits.
 
 ## GitHub Copilot
 
-On macOS open **Settings > AI > GitHub Copilot**. If Load Models
-failed, **Set Up Copilot** opens the same pane and keeps your draft.
+Drift includes the [native Copilot SDK runtime](https://github.com/microsoft/copilot-sdk/blob/main/docs/setup/bundled-cli.md).
+No separate Node.js, SDK or CLI installation is needed.
 
-1. Choose **Check Setup** to check Node.js, the SDK and your sign-in.
-   The check may contact GitHub. It runs outside your project and sends
-   no prompts or files. It does not request models or verify model access.
-2. If needed, use **Get Node.js** and **Get CLI** for installation
-   instructions. Drift looks for Node in `/opt/homebrew/bin`,
-   `/usr/local/bin`, `/usr/bin` and `/bin`. A version manager available
-   only in your interactive shell will not work.
-3. For a missing or incompatible SDK, choose **Copy SDK Command**.
-   Paste it in Terminal, review it and press Return. Copilot CLI alone
-   does not install the SDK in Drift's folder. npm may warn that the
-   package is deprecated. This adapter requires exactly version 1.0.34.
-4. Choose **Sign In via Terminal**. The CLI handles GitHub sign-in and
-   Keychain storage. If the CLI is installed outside the system paths
-   and `~/.local/bin`, run `copilot login` in your usual terminal.
-5. Choose **Check Setup** again. Select GitHub Copilot as the provider,
-   apply any changes, then choose **Load Models** in Ask Drift.
+1. On macOS, open **Settings > AI > GitHub Copilot**. On Linux or
+   Windows, choose GitHub Copilot in the assistant and open its model
+   controls. If you are already signed in, try **Load Models** first.
+2. Choose **Sign in with GitHub**. Approve access in your default
+   browser using a GitHub.com account with Copilot access. Return to
+   Drift and leave the pane open until it finishes. To stop, use
+   **Cancel** on macOS or **Stop** in the assistant.
+3. Select GitHub Copilot as your provider and apply any settings changes.
+   Choose **Load Models** if needed, then pick an available model.
 
-The optional adapter uses the [official Node SDK](https://www.npmjs.com/package/@github/copilot-sdk/v/1.0.34)
-and [signed-in user authentication](https://docs.github.com/en/copilot/how-tos/copilot-sdk/auth/authenticate).
-Check the [Copilot CLI prerequisites](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli)
-for macOS or Linux. The CLI needs an eligible Copilot account with
-access enabled. Organization restrictions and model availability apply.
-Drift doesn't exchange or extract a GitHub token.
+On macOS, **Check Setup** checks the saved identity. **Set Up Copilot**
+after a failed model lookup keeps the draft and retries loading models
+after sign-in. If GitHub denies access, check your organization's Copilot
+policy. If the browser cannot return to Drift, allow the local callback
+on 127.0.0.1. If credential storage is locked, unlock your system keychain
+or keyring and try again.
 
-Install Node 22.12+ in a system executable directory. Install this
-specific SDK outside the checkout. Set up Copilot CLI using its own
-sign-in flow and an OS credential store. Decline any plaintext fallback.
+The [SDK](https://github.com/microsoft/copilot-sdk/blob/main/docs/auth/authenticate.md)
+opens a temporary loopback listener and handles the authorization code
+and credential storage. Drift refuses plaintext fallback. The only account
+selection Drift saves is the SDK's opaque account ID in
+`~/.local/share/drift/copilot-account`. Signing in again switches the
+selection for future requests. Existing Copilot credentials can still
+work before you select a different account. You can revoke access in
+[GitHub settings](https://github.com/settings/applications).
 
-```sh
-npm install --prefix "$HOME/.local/share/drift/copilot" --save-exact @github/copilot-sdk@1.0.34
-copilot login
-```
-
-After confirmation the adapter checks the login and compares the
-selected model ID with the account's model list before sending. It
-requests [streamed text](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/streaming-events)
-and optional usage. A private working directory, disabled configuration
-discovery, an empty tool list and a rejecting permission handler keep
-the SDK out of the checkout. No MCP tools or automatic edits are
-offered. Stop terminates the local adapter. This cannot retract a
-prompt already delivered. Use `/logout` in Copilot CLI to revoke local
-access. Provider-side retention and billing follow GitHub's terms.
+The helper runs the bundled SDK over private pipes in a fresh directory
+outside the project. It disables configuration discovery, repository
+hooks, extensions and tools. Model lookup uses the selected account and
+skips disabled models. Only a separately approved request sends a prompt.
+Stopping a stream cannot retract text already delivered.
 
 ## Personal API credentials
 
@@ -494,15 +483,13 @@ response or a tool request. A failed stream does not retry automatically.
 Run from the checkout after building the grammars. The shared matrix
 uses scripted providers to test consent for each mode and service.
 The transport tests replay synthetic SDK and HTTP stream events.
-The two-file helper test uses a temporary fake SDK and requires Node
-in a system executable directory. Without Node this case returns early.
+On Unix, the two-file helper test uses a temporary Python SDK fixture.
 It exercises rejection, a gate refusal, repair, cancellation, a
 permission failure, interruption and a file conflict.
 
 ```sh
 make grammars
 cargo test --manifest-path engine/Cargo.toml -p drift-chat
-node engine/crates/drift-chat/tests/copilot.mjs
 cargo test --manifest-path engine/Cargo.toml -p drift-kernel --test engine reviewed_batch
 ```
 

@@ -1,5 +1,6 @@
-//! Settings checks sign-in outside any project. No real accounts or models.
+//! Run the shipped protocol with a fake package in a disposable installation.
 #![cfg(unix)]
+mod fixtures;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -8,92 +9,76 @@ use std::{
 };
 
 #[test]
-fn check_only_sign_in_and_explain_setup_failures() {
-    if ![
-        "/opt/homebrew/bin/node",
-        "/usr/local/bin/node",
-        "/usr/bin/node",
-        "/bin/node",
-    ]
-    .iter()
-    .any(|p| std::path::Path::new(p).is_file())
-    {
-        return;
-    }
+fn browser_login_is_explicit_cancellable_and_selects_the_saved_account() {
     let temp = drift_gate::seal::Private::new().unwrap();
-    let marker = temp.file("local", b"").unwrap();
-    let root = marker.parent().unwrap();
-    let run = |request: Value| {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_drift-chat"))
+    let root = temp.root();
+    let (helper, runtime) = fixtures::install(root);
+    let run = |request: Value, cancel: bool| {
+        let mut child = Command::new(&helper)
             .current_dir(root)
             .env_clear()
             .env("HOME", root)
+            .env("PATH", "/nonexistent")
+            .env("GH_TOKEN", "must-not-reach-sdk")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        writeln!(child.stdin.as_mut().unwrap(), "{request}").unwrap();
-        let mut reply = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut reply)
-            .unwrap();
-        child.wait().unwrap();
-        serde_json::from_str::<Value>(&reply).unwrap()
-    };
-    let check = || run(json!({"copilot_setup":true}));
-    assert!(
-        check()["error"]
-            .as_str()
-            .unwrap()
-            .contains("SDK is missing")
-    );
-    let sdk = root.join(".local/share/drift/copilot/node_modules/@github/copilot-sdk");
-    fs::create_dir_all(sdk.join("dist")).unwrap();
-    let manifest = sdk.join("package.json");
-    fs::write(&manifest, r#"{"version":"1.0.35","type":"module"}"#).unwrap();
-    assert!(
-        check()["error"]
-            .as_str()
-            .unwrap()
-            .contains("requires SDK 1.0.34")
-    );
-    fs::write(&manifest, r#"{"version":"1.0.34","type":"module"}"#).unwrap();
-    assert!(
-        check()["error"]
-            .as_str()
-            .unwrap()
-            .contains("load the Copilot SDK")
-    );
-    for (auth, signed_in) in [
-        ("false", false),
-        ("true, authType:'gh-cli'", false),
-        ("true, authType:'user'", true),
-    ] {
-        fs::write(
-            sdk.join("dist/index.js"),
-            format!(
-                r#"
-            export class CopilotClient {{
-                async start() {{ if (process.cwd() === process.env.HOME) throw Error("project"); }}
-                async getAuthStatus() {{ return {{ login:"private", isAuthenticated:{auth} }}; }}
-                async listModels() {{ throw Error("network"); }}
-                async stop() {{}}
-            }}"#
-            ),
-        )
-        .unwrap();
-        let reply = check();
-        if signed_in {
-            assert_eq!(reply, json!({"action":"done","signed_in":true}));
-        } else {
-            assert!(reply["error"].as_str().unwrap().contains("copilot login"));
-            assert!(!reply.to_string().contains("private"));
+        let input = child.stdin.as_mut().unwrap();
+        writeln!(input, "{request}").unwrap();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let mut output = Vec::<Value>::new();
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap() != 0 {
+            assert!(!line.contains("secret"));
+            output.push(serde_json::from_str(&line).unwrap());
+            if cancel && output.len() == 1 {
+                writeln!(input, "stop").unwrap();
+            }
+            line.clear();
         }
-    }
-    for invalid in [
-        json!({"copilot_setup":true,"prompt":"secret"}),
-        json!({"copilot_setup":false}),
+        child.wait().unwrap();
+        output
+    };
+    let check = || run(json!({"copilot_setup":true}), false);
+    let login = || run(json!({"copilot_login":true}), false);
+    assert!(
+        check()[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("Reinstall Drift")
+    );
+    fixtures::install_runtime(&runtime);
+    assert!(
+        check()[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("Sign in with GitHub")
+    );
+    for bad in [
+        json!({"copilot_login":true,"prompt":"data"}),
+        json!({"copilot_login":false}),
+        json!({"copilot_setup":true,"copilot_login":true}),
     ] {
-        assert!(run(invalid)["error"].is_string());
+        assert!(run(bad, false)[0]["error"].is_string());
     }
+    let mode = |value: &str| fs::write(root.join("mode"), value).unwrap();
+    mode("bad_url");
+    assert!(login()[0]["error"].is_string());
+    mode("plaintext");
+    assert!(login()[1]["error"].as_str().unwrap().contains("secure"));
+    mode("cancel");
+    let cancelled = run(json!({"copilot_login":true}), true);
+    assert!(cancelled[0]["copilot_url"].is_string());
+    assert!(cancelled[1]["error"].is_string());
+    mode("ok");
+    let replies = login();
+    assert!(
+        replies[0]["copilot_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://github.com/login/oauth/authorize?")
+    );
+    assert_eq!(replies[1]["signed_in"], true);
+    assert_eq!(check()[0]["login"], "octo");
 }
