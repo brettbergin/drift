@@ -46,7 +46,7 @@ public final class TabBarView: NSView {
     public var items: [Item] = [] {
         didSet {
             if items != oldValue {
-                revealCurrent = true
+                hovered = nil
                 needsDisplay = true
                 if !accessibleTabs.isEmpty { NSAccessibility.post(element: self, notification: .layoutChanged) }
             }
@@ -91,7 +91,10 @@ public final class TabBarView: NSView {
     /// The tab the pointer is over, whose close mark is emphasized.
     private var hovered: Int? {
         didSet {
-            if hovered != oldValue { needsDisplay = true }
+            if hovered != oldValue {
+                toolTip = hovered.map { items[$0].title }
+                needsDisplay = true
+            }
         }
     }
 
@@ -100,6 +103,7 @@ public final class TabBarView: NSView {
     public init(theme: EditorTheme) {
         self.theme = theme
         super.init(frame: .zero)
+        clipsToBounds = true
     }
 
     @available(*, unavailable)
@@ -153,44 +157,22 @@ public final class TabBarView: NSView {
         return accessibleTabs
     }
 
-    private var scrollOffset: CGFloat = 0
-    private var revealCurrent = true
-    private var previousRoom: CGFloat = 0
-
-    override public func scrollWheel(with event: NSEvent) {
-        let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
-        scrollOffset -= delta * (event.hasPreciseScrollingDeltas ? 1 : 24)
-        needsDisplay = true
-    }
-
-    /// Where each tab is, in this view.
+    /// Drawing, accessibility and mouse tracking all use the live bounds.
     func tabFrames() -> [CGRect] {
-        guard !items.isEmpty else { return [] }
-        let inset = theme.scaled(Self.inset)
-        let room = max(0, bounds.width - 2 * inset)
-        let width = min(theme.scaled(Self.widestTab), max(theme.scaled(116), room / CGFloat(items.count)))
-        if revealCurrent || previousRoom != room {
-            if let index = items.firstIndex(where: { $0.isCurrent }) {
-                let left = CGFloat(index) * width
-                scrollOffset = min(left, max(scrollOffset, left + width - room))
-            }
-            revealCurrent = false
-            previousRoom = room
-        }
-        scrollOffset = max(0, min(scrollOffset, CGFloat(items.count) * width - room))
-        return items.indices.map { index in
-            CGRect(x: inset + CGFloat(index) * width - scrollOffset, y: 0, width: width, height: bounds.height)
-        }
+        TabBarRule.frames(in: bounds, count: items.count, inset: theme.scaled(Self.inset),
+                          widest: theme.scaled(Self.widestTab))
     }
 
     /// Where the close mark of tab number `index` is.
     func closeFrame(_ index: Int) -> CGRect {
-        let frames = tabFrames()
-        guard frames.indices.contains(index) else { return .zero }
-        let tab = frames[index]
+        guard let frame = tabFrames()[safe: index] else { return .zero }
+        return closeFrame(in: frame)
+    }
+
+    private func closeFrame(in tab: CGRect) -> CGRect {
         let size = theme.scaled(Self.closeSize)
         // On a tab too narrow for a name and a mark, the mark gives way.
-        guard tab.width >= size * 3 else { return .zero }
+        guard tab.width >= size * 5 else { return .zero }
         return CGRect(x: tab.maxX - size - 6 * theme.scale, y: tab.midY - size / 2, width: size, height: size)
     }
 
@@ -212,7 +194,7 @@ public final class TabBarView: NSView {
 
     override public func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        // Capture the hit before selection scrolls the bar or Close removes a tab.
+        // Capture the hit before Close removes a tab.
         defer { click(at: point) }
         if let index = tab(at: point), !closeFrame(index).contains(point), items.indices.contains(index) {
             drag = Drag(index: index, start: point)
@@ -245,10 +227,6 @@ public final class TabBarView: NSView {
         if !drag.dragging {
             guard hypot(point.x - drag.start.x, point.y - drag.start.y) >= Self.dragDistance else { return }
             drag.dragging = true
-        }
-        if bounds.contains(point) {
-            if point.x < 20 { scrollOffset -= 14 }
-            if point.x > bounds.maxX - 20 { scrollOffset += 14 }
         }
         drag.gap = gap(at: point)
         self.drag = drag
@@ -297,6 +275,10 @@ public final class TabBarView: NSView {
         tracking = area
     }
 
+    override public func mouseEntered(with event: NSEvent) {
+        hovered = tab(at: convert(event.locationInWindow, from: nil))
+    }
+
     override public func mouseMoved(with event: NSEvent) {
         hovered = tab(at: convert(event.locationInWindow, from: nil))
     }
@@ -314,41 +296,56 @@ public final class TabBarView: NSView {
         for (index, item) in items.enumerated() {
             let frame = frames[index]
             guard frame.intersects(dirtyRect) else { continue }
-            if item.isCurrent {
-                // The shown tab sits on the editor's own current-line tint.
+            let color = item.isCurrent ? theme.text : theme.statusText
+            // Below one character, keep a distinct mark for each document.
+            if frame.width < 14 * scale {
+                let width = min(frame.width * 0.6, 4 * scale)
+                let height: CGFloat = (item.isCurrent ? 16 : hovered == index ? 12 : 8) * scale
+                let mark = CGRect(x: frame.midX - width / 2, y: frame.midY - height / 2, width: width, height: height)
+                (item.isDirty ? theme.caret : color).setFill()
+                NSBezierPath(roundedRect: mark, xRadius: width / 2, yRadius: width / 2).fill()
+                continue
+            }
+            let closes = closeFrame(in: frame)
+            let compact = closes.isEmpty
+            if item.isCurrent || (compact && hovered == index) {
+                // Also highlight a hovered tab when there is no close mark to emphasize.
                 let pill = NSBezierPath(
                     roundedRect: frame.insetBy(dx: 2 * scale, dy: 4 * scale), xRadius: 6 * scale, yRadius: 6 * scale
                 )
-                theme.text.withAlphaComponent(0.10).setFill()
+                theme.text.withAlphaComponent(item.isCurrent ? 0.10 : 0.05).setFill()
                 pill.fill()
             }
-            let color = item.isCurrent ? theme.text : theme.statusText
-            let closes = closeFrame(index)
-            let showsClose = closes != .zero
+            let padding = compact ? 3 * scale : 12 * scale
+            var textStart = frame.minX + padding
 
-            // A dot before the name while there is something unsaved.
-            var textStart = frame.minX + 12 * scale
+            // Put the unsaved dot below a compact title to leave room for the name.
             if item.isDirty {
-                let dot = CGRect(x: textStart, y: frame.midY - 3 * scale, width: 6 * scale, height: 6 * scale)
+                let dot = compact
+                    ? CGRect(x: frame.midX - 2 * scale, y: frame.maxY - 5 * scale, width: 4 * scale, height: 4 * scale)
+                    : CGRect(x: textStart, y: frame.midY - 3 * scale, width: 6 * scale, height: 6 * scale)
                 color.withAlphaComponent(0.8).setFill()
                 NSBezierPath(ovalIn: dot).fill()
-                textStart += 12 * scale
+                if !compact { textStart += 12 * scale }
             }
 
             let style = NSMutableParagraphStyle()
-            style.lineBreakMode = .byTruncatingMiddle
+            style.alignment = compact ? .center : .left
+            // Keep more of the filename visible when many tabs share an extension.
+            style.lineBreakMode = frame.width < 100 * scale ? .byTruncatingTail : .byTruncatingMiddle
             // A file only being looked at: its name slants.
             let font = titleFont(for: item)
-            let title = NSAttributedString(string: item.title, attributes: [
+            let name = frame.width < 28 * scale ? String(item.title.prefix(1)) : item.title
+            let title = NSAttributedString(string: name, attributes: [
                 .font: font, .foregroundColor: color, .paragraphStyle: style,
                 // For a font with no slanted face of its own.
                 .obliqueness: item.isPreview && !font.fontDescriptor.symbolicTraits.contains(.italic) ? 0.18 : 0,
             ])
-            let textEnd = (closes == .zero ? frame.maxX : closes.minX) - 6 * scale
+            let textEnd = compact ? frame.maxX - padding : closes.minX - 6 * scale
             let height = title.size().height
             title.draw(in: CGRect(x: textStart, y: frame.midY - height / 2, width: max(0, textEnd - textStart), height: height))
 
-            if showsClose {
+            if !compact {
                 let mark = closes.insetBy(dx: 5 * scale, dy: 5 * scale)
                 let cross = NSBezierPath()
                 cross.move(to: CGPoint(x: mark.minX, y: mark.minY))

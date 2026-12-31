@@ -40,7 +40,7 @@ struct TabBarTests {
         #expect(first.accessibilityValue() as? String == "one\npart two")
     }
 
-    @Test func accessibleTreeAndOverflow() throws {
+    @Test func accessibleTreeAndCrowdedTabs() throws {
         _ = NSApplication.shared
         let tree = FileTreeView(theme: .standard)
         tree.tree = FileTree { path in
@@ -61,19 +61,26 @@ struct TabBarTests {
         bar.frame = CGRect(x: 0, y: 0, width: 380, height: 28)
         bar.items = (0..<40).map { .init(title: "doc\($0)", isDirty: $0 == 0, isCurrent: $0 == 39) }
         let frames = bar.tabFrames()
-        #expect(frames.allSatisfy { $0.width >= 110 })
-        #expect(bar.bounds.contains(frames[39]))
+        #expect(frames.count == 40)
+        #expect(frames.allSatisfy { $0.width > 0 && bar.bounds.contains($0) })
+        #expect(bar.closeFrame(1) == .zero)
         let tab = try #require(bar.accessibilityTabs()?.first as? AccessibleItem)
         #expect(tab.accessibilityLabel()?.contains("unsaved") == true)
         bar.onSelect = { [weak bar] index in
-            bar?.items[39].isCurrent = false
-            bar?.items[index].isCurrent = true
+            guard let bar else { return }
+            if let current = bar.items.firstIndex(where: \.isCurrent) { bar.items[current].isCurrent = false }
+            bar.items[index].isCurrent = true
         }
         #expect(tab.accessibilityPerformPress())
         #expect(bar.bounds.contains(bar.tabFrames()[0]))
         #expect(bar.gapAlong(bar.tabFrames()[1].minX) == 1)
         var closed: Int?
         bar.onClose = { closed = $0 }
+        bar.click(at: middle(frames[1]))
+        #expect(bar.items[1].isCurrent && closed == nil)
+        // When there is room again the close marks come back.
+        bar.items = Array(bar.items.prefix(3))
+        #expect(bar.tabFrames().allSatisfy { $0.width >= 110 })
         bar.click(at: middle(bar.closeFrame(1)))
         #expect(closed == 1)
     }
@@ -174,6 +181,69 @@ struct TabBarTests {
         #expect(many.allSatisfy { $0.width < TabBarView.widestTab })
         #expect(many.last.map { $0.maxX <= controller.tabBar.bounds.maxX + 0.5 } == true, "all of them fit")
         #expect(Set(many.map { ($0.width * 10).rounded() }).count == 1, "and are one width")
+    }
+
+    @Test("Resizing between the file tree and chat keeps every tab inside the editor")
+    func resizeBetweenSidebars() throws {
+        let names = (1..<12).map { "document-\($0).swift" }
+        let folder = try TestFolder(Dictionary(uniqueKeysWithValues: names.map { ($0, "") }))
+        let (controller, session) = try window()
+        let window = try #require(controller.window)
+        window.setContentSize(NSSize(width: 1400, height: 640))
+        controller.openFolder(try Workspace.open(path: folder.path, in: session))
+        controller.showChat(nil)
+        defer { controller.discardChat() }
+        for name in names {
+            controller.open(try EditorDocument.open(path: folder.path + "/" + name, in: session))
+        }
+        let bar = controller.tabBar
+        var widths: [CGFloat] = []
+        for width: CGFloat in [1400, 1100, 900, 1400] {
+            window.setContentSize(NSSize(width: width, height: 640))
+            window.layoutIfNeeded()
+            try #require(!controller.sidebar.isHidden && !controller.chatDock.isHidden)
+            #expect(bar.frame.minX == controller.sidebar.frame.maxX)
+            #expect(bar.frame.maxX == controller.chatDock.frame.minX)
+            #expect(bar.clipsToBounds)
+            let frames = bar.tabFrames()
+            try #require(frames.count == 12)
+            #expect(frames.allSatisfy { bar.bounds.contains($0) && $0.width == frames[0].width })
+            #expect(bar.gapAlong(frames[5].minX) == 5)
+            widths.append(frames[0].width)
+            let move = try #require(NSEvent.mouseEvent(
+                with: .mouseMoved, location: bar.convert(middle(frames[5]), to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
+            ))
+            bar.mouseMoved(with: move)
+            #expect(bar.toolTip == bar.items[5].title)
+            bar.click(at: middle(frames[0]))
+            #expect(controller.currentTab === controller.tabs[0])
+            bar.click(at: middle(frames[11]))
+            #expect(controller.currentTab === controller.tabs[11])
+        }
+        #expect(widths[0] > widths[1] && widths[1] > widths[2])
+        #expect(widths[3] == widths[0])
+    }
+
+    @Test("Even a sliver of a split pane keeps scaled tabs and their hit areas inside it")
+    func tinyPane() {
+        _ = NSApplication.shared
+        var theme = EditorTheme.standard
+        theme.scale = 1.5
+        let bar = TabBarView(theme: theme)
+        bar.items = (0..<8).map { .init(title: "file\($0).swift", isDirty: true, isCurrent: $0 == 7) }
+        bar.frame = CGRect(x: 0, y: 0, width: 18, height: bar.barHeight)
+        let frames = bar.tabFrames()
+        #expect(frames.allSatisfy { $0.width > 0 && bar.bounds.contains($0) })
+        var selected: Int?
+        bar.onSelect = { selected = $0 }
+        bar.click(at: CGPoint(x: -2, y: 12))
+        #expect(selected == nil)
+        for i in frames.indices {
+            bar.click(at: middle(frames[i]))
+            #expect(selected == i)
+            #expect(bar.closeFrame(i) == .zero)
+        }
     }
 
     @Test("Files of one name say where each is")
