@@ -20,6 +20,10 @@ Provider errors use fixed messages. Editing and the gate work without chat.
 
 ## Asking a question
 
+On macOS the message box wraps text to the sidebar width and grows from
+three lines to as many as ten, depending on the window height. Longer
+drafts scroll inside the box so the send controls stay in view.
+
 Press Return to send, Shift-Return for another line or **Preview** to
 check the recipient and exact context first. Hosted requests with new
 [project excerpts](#project-context) or inferred [project rules](#project-rules),

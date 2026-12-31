@@ -108,6 +108,7 @@ extension EditorWindowController {
 @MainActor
 final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     let view = NSView()
+    let chatView = NSView()
     let chatScroll = NSScrollView()
     var manageRules: () -> Void = {}
     var openPatterns: () -> Void = {}
@@ -158,7 +159,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     let latest = NSButton(title: "↓ Latest", target: nil, action: nil)
     let setup = NSButton(title: "Model settings", target: nil, action: nil)
     private var settingsRows: [NSView] = []
-    private var composerHeight: NSLayoutConstraint?
+    private static let composerInset: CGFloat = 6
+    let composer = ChatComposer()
     private var payload = ""
     let placeholder: NSTextField = ComposerHint(labelWithString: "Message Drift…")
     private var lastReply = ""
@@ -222,7 +224,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         self.root = root
         super.init()
         view.translatesAutoresizingMaskIntoConstraints = false
-        for child in [chatScroll, rules.view] as [NSView] {
+        for child in [chatView, rules.view] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
             NSLayoutConstraint.activate([
@@ -232,13 +234,14 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 child.bottomAnchor.constraint(equalTo: view.bottomAnchor)
             ])
         }
-        let view = chatScroll
-        view.hasVerticalScroller = true
-        view.autohidesScrollers = true
-        view.scrollerStyle = .overlay
+        chatScroll.translatesAutoresizingMaskIntoConstraints = false
+        chatView.addSubview(chatScroll)
+        chatScroll.hasVerticalScroller = true
+        chatScroll.autohidesScrollers = true
+        chatScroll.scrollerStyle = .overlay
         // The editor already supplies the same material behind both sidebars.
-        view.drawsBackground = false
-        view.setAccessibilityLabel("Ask Drift")
+        chatScroll.drawsBackground = false
+        chatScroll.setAccessibilityLabel("Ask Drift")
         provider.title = providerLabel
         provider.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "AI settings")
         provider.imagePosition = .imageLeading
@@ -284,16 +287,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         // viewport as siblings of the scroll view, outside the document.
         func withHint(_ scroll: NSScrollView, _ hint: NSTextField) -> NSView {
             let container = NSView()
-            scroll.translatesAutoresizingMaskIntoConstraints = false
+            scroll.autoresizingMask = [.width, .height]
             hint.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(scroll)
             container.addSubview(hint)
-            NSLayoutConstraint.activate([
-                scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                scroll.topAnchor.constraint(equalTo: container.topAnchor),
-                scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-            ])
             return container
         }
         let transcriptScroll = textArea(transcript, editable: false)
@@ -309,23 +306,42 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(copilotSignedIn), name: .copilotSignedIn, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateLatest), name: NSView.boundsDidChangeNotification, object: viewport)
         NotificationCenter.default.addObserver(self, selector: #selector(updateLatest), name: NSView.frameDidChangeNotification, object: transcript)
-        let composer = withHint(textArea(prompt, editable: true), placeholder)
+        let promptScroll = textArea(prompt, editable: true)
+        // Put padding outside the scrolling text so the edges of the box
+        // don't show a sliver of the next line when the draft fills it.
+        prompt.textContainerInset.height = 0
+        prompt.drawsBackground = false
+        promptScroll.drawsBackground = false
+        promptScroll.layer?.cornerRadius = 0
+        composer.boxType = .custom
+        composer.titlePosition = .noTitle
+        composer.fillColor = .textBackgroundColor
+        composer.borderColor = .separatorColor
+        composer.cornerRadius = 9
+        composer.contentView = withHint(promptScroll, placeholder)
+        composer.contentViewMargins = NSSize(width: 0, height: Self.composerInset - composer.borderWidth)
         let inspector = textArea(details, editable: false)
         details.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         details.setAccessibilityLabel("Request details")
         inspector.isHidden = true
         inspector.heightAnchor.constraint(equalToConstant: 132).isActive = true
-        composerHeight = composer.heightAnchor.constraint(equalToConstant: 40)
-        composerHeight?.isActive = true
+        composer.setContentHuggingPriority(.required, for: .vertical)
+        composer.setContentCompressionResistancePriority(.required, for: .vertical)
+        prompt.isHorizontallyResizable = false
         prompt.alignment = .left
+        for viewport in [chatView, composer] {
+            viewport.postsFrameChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(composerResized),
+                                                   name: NSView.frameDidChangeNotification, object: viewport)
+        }
         prompt.delegate = self
         placeholder.font = prompt.font
         placeholder.textColor = .placeholderTextColor
         let inset = prompt.textContainerInset
         let padding = prompt.textContainer?.lineFragmentPadding ?? 0
         NSLayoutConstraint.activate([
-            placeholder.leadingAnchor.constraint(equalTo: composer.leadingAnchor, constant: inset.width + padding),
-            placeholder.topAnchor.constraint(equalTo: composer.topAnchor, constant: inset.height)
+            placeholder.leadingAnchor.constraint(equalTo: promptScroll.leadingAnchor, constant: inset.width + padding),
+            placeholder.topAnchor.constraint(equalTo: promptScroll.topAnchor, constant: inset.height)
         ])
         transcript.setAccessibilityLabel("Conversation")
         welcome.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -465,17 +481,39 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
         selection.placeholderString = "Hunks or whole files, e.g. 1 3 F2"
         selection.setAccessibilityLabel("Hunks or file IDs to check")
-        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, agentOptions, paths, attached, choices, file, fileActions, inspector, status, copilotSetup, attachText, refreshGit, composer, selection, controls])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 7
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        view.documentView = stack
-        let clip = view.contentView
+        // Keep the draft and its actions visible even when the options above
+        // the composer are taller than the sidebar.
+        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, agentOptions, paths, attached, choices, file, fileActions, inspector, status, copilotSetup, attachText, refreshGit])
+        composer.translatesAutoresizingMaskIntoConstraints = false
+        chatView.addSubview(composer)
+        let footer = NSStackView(views: [selection, controls])
+        chatView.addSubview(footer)
+        for column in [stack, footer] {
+            column.orientation = .vertical
+            column.alignment = .leading
+            column.spacing = 5
+            column.translatesAutoresizingMaskIntoConstraints = false
+            for child in column.arrangedSubviews {
+                child.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -24).isActive = true
+            }
+        }
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 5, right: 12)
+        footer.edgeInsets = NSEdgeInsets(top: 5, left: 12, bottom: 8, right: 12)
+        chatScroll.documentView = stack
+        let clip = chatScroll.contentView
         let fit = stack.heightAnchor.constraint(equalTo: clip.heightAnchor)
         fit.priority = .defaultLow
         NSLayoutConstraint.activate([
+            chatScroll.topAnchor.constraint(equalTo: chatView.topAnchor),
+            chatScroll.leadingAnchor.constraint(equalTo: chatView.leadingAnchor),
+            chatScroll.trailingAnchor.constraint(equalTo: chatView.trailingAnchor),
+            chatScroll.bottomAnchor.constraint(equalTo: composer.topAnchor),
+            composer.leadingAnchor.constraint(equalTo: chatView.leadingAnchor, constant: 12),
+            composer.trailingAnchor.constraint(equalTo: chatView.trailingAnchor, constant: -12),
+            composer.bottomAnchor.constraint(equalTo: footer.topAnchor),
+            footer.leadingAnchor.constraint(equalTo: chatView.leadingAnchor),
+            footer.trailingAnchor.constraint(equalTo: chatView.trailingAnchor),
+            footer.bottomAnchor.constraint(equalTo: chatView.bottomAnchor),
             stack.topAnchor.constraint(equalTo: clip.topAnchor),
             stack.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
             stack.widthAnchor.constraint(equalTo: clip.widthAnchor),
@@ -483,9 +521,6 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             conversation.heightAnchor.constraint(greaterThanOrEqualToConstant: 100),
             fit,
         ])
-        for child in stack.arrangedSubviews {
-            child.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
-        }
         referenceButton.isEnabled = false
         settingsRows = [folder, row, server]
         showSetup(true)
@@ -529,15 +564,32 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         canSendDirectly && ruleReference == nil && logView.recall.state == .off && excerpts.isEmpty && file.stringValue.isEmpty && source.state == .off
     }
 
-    @objc private func updateAction() {
-        if let layout = prompt.layoutManager, let container = prompt.textContainer {
-            layout.ensureLayout(for: container)
-            let height = ceil(layout.usedRect(for: container).height) + 2 * prompt.textContainerInset.height
-            composerHeight?.constant = min(92, max(40, height))
+    @objc private func composerResized() {
+        sizeComposer()
+        if prompt.window?.firstResponder === prompt {
+            prompt.scrollRangeToVisible(prompt.selectedRange())
         }
-        placeholder.isHidden = !prompt.string.isEmpty || !prompt.isEditable
+    }
+
+    private func sizeComposer() {
+        guard let layout = prompt.layoutManager, let container = prompt.textContainer, let font = prompt.font else { return }
+        let line = layout.defaultLineHeight(for: font)
+        layout.ensureLayout(for: container)
+        // Let a draft take up to a third of the sidebar in whole lines.
+        // Include the empty line at the caret after Shift-Return.
+        let padding = 2 * Self.composerInset
+        let available = floor((chatView.bounds.height / 3 - padding) / line)
+        let limit = min(10, max(3, available)) * line
+        let used = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)
+        let height = ceil(min(limit, max(3 * line, used)) + padding)
+        composer.height = height
+    }
+
+    @objc private func updateAction() {
+        sizeComposer()
         logView.recall.isHidden = !canSendDirectly || readOnlyChat || (logView.stack.isHidden && logView.recall.state == .off)
         prompt.isEditable = exchange == nil && !readOnlyChat
+        placeholder.isHidden = !prompt.string.isEmpty || !prompt.isEditable
         primary.isEnabled = exchange == nil
         previewButton.isEnabled = !readOnlyChat
         addCode.isHidden = mode.indexOfSelectedItem != 0 || handoff != nil
@@ -1657,6 +1709,18 @@ private final class ChatTranscript: NSTextView {
             NSColor.controlAccentColor.withAlphaComponent(0.16).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
         }
+    }
+}
+
+// Let Auto Layout resize the border and the scrolling text together
+// when a change in sidebar width reflows the draft.
+final class ChatComposer: NSBox {
+    var height: CGFloat = 0 {
+        didSet { if height != oldValue { invalidateIntrinsicContentSize() } }
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: height)
     }
 }
 
