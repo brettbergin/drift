@@ -384,6 +384,7 @@ windows-grammars:
 windows-dist:
 	$(MAKE) windows windows-engine windows-chat windows-grammars CONFIG=release
 	Scripts/packs.sh build/windows-packs
+	Scripts/copilot-sdk.sh win32-x64 build/windows-copilot build/windows-copilot
 	@$(CARGO) metadata --manifest-path windows/Cargo.toml --filter-platform $(WIN_TARGET) \
 		--locked --format-version=1 >build/windows-meta.json
 	@set -e; example=$$(mktemp -d build/windows-example.XXXXXX); \

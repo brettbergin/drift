@@ -737,14 +737,14 @@ pub enum Account {
 pub enum EditorService<'a> {
     /// The installed sibling helper, with the project as its working directory.
     Assistant(&'a Path),
-    /// The SDK adapter compiled into the client, in a private directory.
+    /// The pinned SDK runtime in the desktop installation.
     Copilot {
         /// Private session directory outside the repository.
         scratch: &'a Path,
-        /// The bundled SDK bridge, never taken from the project.
-        adapter: &'static str,
         /// The signed-in user's home.
-        home: &'a OsStr,
+        home: &'a Path,
+        /// Suppress automatic credential discovery when starting a new login.
+        login: bool,
     },
     /// One account lookup. No key material in arguments or logs.
     Credential(Account),
@@ -843,41 +843,57 @@ fn service_command(service: EditorService<'_>) -> io::Result<Command> {
         }
         EditorService::Copilot {
             scratch,
-            adapter,
             home,
+            login,
         } => {
-            #[cfg(unix)]
-            let mut cmd = Command::new("node");
-            #[cfg(unix)]
-            cmd.env_clear()
-                .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin");
+            let helper = std::env::current_exe()?;
+            #[cfg(target_os = "linux")]
+            let runtime = helper.with_file_name("../libexec/drift/copilot-runtime");
             #[cfg(windows)]
-            let mut cmd = {
-                let node = std::env::var_os("ProgramFiles")
-                    .map(std::path::PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                    .ok_or(io::ErrorKind::NotFound)?
-                    .join("nodejs");
-                let mut cmd = Command::new(node.join("node.exe"));
-                cmd.env_clear().env("USERPROFILE", home).env(
-                    "PATH",
-                    std::env::join_paths([node, system_dir()?]).map_err(io::Error::other)?,
-                );
+            let runtime = helper.with_file_name("copilot-runtime.exe");
+            #[cfg(not(any(windows, target_os = "linux")))]
+            let runtime = helper.with_file_name("copilot-runtime");
+            let mut cmd = Command::new(runtime);
+            cmd.env_clear()
+                .env("HOME", home)
+                .env("COPILOT_TELEMETRY_DISABLED", "true")
+                .current_dir(scratch)
+                .args([
+                    "--server",
+                    "--stdio",
+                    "--no-auto-update",
+                    "--log-level",
+                    "error",
+                ]);
+            if login {
+                cmd.arg("--no-auto-login");
+            }
+            #[cfg(unix)]
+            cmd.env("PATH", "/usr/bin:/bin");
+            #[cfg(windows)]
+            {
+                cmd.env("USERPROFILE", home).env("PATH", system_dir()?);
                 for key in ["SystemRoot", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"] {
                     if let Some(v) = std::env::var_os(key) {
                         cmd.env(key, v);
                     }
                 }
-                cmd
-            };
-            cmd.env("HOME", home).current_dir(scratch).args([
-                "--input-type=module",
-                "--eval",
-                adapter,
-            ]);
-            #[cfg(target_os = "linux")]
-            if let Some(address) = std::env::var_os("DBUS_SESSION_BUS_ADDRESS") {
-                cmd.env("DBUS_SESSION_BUS_ADDRESS", address);
+            }
+            // Preserve the credential store and managed-network settings, never
+            // tokens, runtime overrides or project search paths.
+            for key in [
+                "DBUS_SESSION_BUS_ADDRESS",
+                "XDG_RUNTIME_DIR",
+                "HTTPS_PROXY",
+                "HTTP_PROXY",
+                "NO_PROXY",
+                "https_proxy",
+                "http_proxy",
+                "no_proxy",
+            ] {
+                if let Some(v) = std::env::var_os(key) {
+                    cmd.env(key, v);
+                }
             }
             cmd
         }

@@ -1,4 +1,6 @@
 //! A disposable SDK exercises the actual helper without provider access.
+#[cfg(unix)]
+mod fixtures;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -49,31 +51,17 @@ fn rules_are_read_only_and_tied_to_observed_choices() {
     };
     commit();
     let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let sdk = root.join(".local/share/drift/copilot/node_modules/@github/copilot-sdk");
-    fs::create_dir_all(sdk.join("dist")).unwrap();
-    fs::write(
-        sdk.join("package.json"),
-        r#"{"version":"1.0.34","type":"module"}"#,
-    )
-    .unwrap();
-    fs::write(
-        sdk.join("dist/index.js"),
-        r#"
-    export class CopilotClient {
-       async start(){} async stop(){}
-       async getAuthStatus(){return {isAuthenticated:true,authType:"user"}}
-       async listModels(){return [{id:"fixture"}]}
-       async createSession(){
-          const events={};
-
-          return {on(n,f){events[n]=f},async sendAndWait({prompt}){
-            const content = JSON.stringify({choice:prompt.includes("invent")?999:prompt.includes("unsupported")?0:1, reason:"Prefer the shared wrapper."});
-            events["assistant.message_delta"]({data:{deltaContent:content}});
-            return {data:{content}};
-          }};
-       }
-    }"#,
-    ).unwrap();
+    #[cfg(unix)]
+    let installation = drift_gate::seal::Private::new().unwrap();
+    #[cfg(unix)]
+    let helper = {
+        let (helper, runtime) = fixtures::install(installation.root());
+        fixtures::install_runtime(&runtime);
+        fs::write(root.join("mode"), "rules").unwrap();
+        helper
+    };
+    #[cfg(not(unix))]
+    let helper = std::path::PathBuf::from(env!("CARGO_BIN_EXE_drift-chat"));
     for action in ["manual", "stale", "model", "invent", "unsupported", "held"] {
         if action == "held" {
             fs::create_dir_all(root.join(".drift")).unwrap();
@@ -98,19 +86,10 @@ only_in=["lib.py"]
             commit();
         }
         let online = matches!(action, "model" | "invent" | "unsupported");
-        if online
-            && ![
-                "/opt/homebrew/bin/node",
-                "/usr/local/bin/node",
-                "/usr/bin/node",
-                "/bin/node",
-            ]
-            .iter()
-            .any(|p| std::path::Path::new(p).is_file())
-        {
+        if online && !cfg!(unix) {
             continue;
         }
-        let mut process = command(env!("CARGO_BIN_EXE_drift-chat"))
+        let mut process = command(helper.to_str().unwrap())
             .env("TMPDIR", std::env::temp_dir())
             // The same of Windows, and what its programs do not start without.
             .env("TEMP", std::env::temp_dir())

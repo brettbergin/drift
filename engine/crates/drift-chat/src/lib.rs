@@ -104,14 +104,14 @@ pub enum Failure {
     Rate,
     /// Connection unavailable.
     Offline,
-    /// The fixed Node launcher is unavailable.
-    CopilotNode,
-    /// The SDK is absent from Drift's own directory.
+    /// The installed SDK runtime is missing.
     CopilotSdkMissing,
-    /// A different version of the SDK is installed.
-    CopilotSdkVersion,
-    /// The SDK or its bundled platform runtime could not load.
+    /// The bundled runtime failed its protocol handshake.
     CopilotSdkLoad,
+    /// The operating system could not save the credential securely.
+    CopilotStorage,
+    /// GitHub could not complete the interactive authorization.
+    CopilotLogin,
     /// Unable to reach the local inference server.
     LocalOffline,
     /// A local server requested credentials.
@@ -143,14 +143,8 @@ impl Failure {
     #[must_use]
     pub fn provider_message(self, provider: &str) -> &'static str {
         match (provider, self) {
-            ("copilot", Self::CopilotNode) if cfg!(target_os = "macos") => {
-                "Drift couldn’t start Node.js. Install Node.js 22.12+ in /opt/homebrew/bin or /usr/local/bin."
-            }
-            ("copilot", Self::CopilotSdkMissing) if cfg!(target_os = "macos") => {
-                "The Copilot SDK is missing. In Settings > AI, choose Copy SDK Command and run it in Terminal."
-            }
             ("copilot", Self::Auth) => {
-                "Run copilot login in Terminal with a GitHub account that has Copilot access."
+                "Choose Sign in with GitHub using an account with Copilot access. Check your organization’s policy if access is denied."
             }
             ("copilot", Self::Offline) => {
                 "Can’t reach Copilot. Check your connection, proxy and organization’s access rules."
@@ -173,17 +167,14 @@ impl Failure {
             Self::Auth => "Sign in again or replace the provider key.",
             Self::Rate => "Rate limit reached. Wait before retrying.",
             Self::Offline => "Can’t reach the provider. Check your connection and try again.",
-            Self::CopilotNode => {
-                "Drift couldn’t start Node.js. Install Node.js 22.12 or later in a system location."
+            Self::CopilotSdkMissing | Self::CopilotSdkLoad => {
+                "Couldn’t start the bundled Copilot SDK. Reinstall Drift and try again."
             }
-            Self::CopilotSdkMissing => {
-                "The Copilot SDK is missing. Install SDK 1.0.34 in Drift’s Copilot folder."
+            Self::CopilotStorage => {
+                "Copilot needs secure credential storage. Unlock your system keychain or keyring and try again."
             }
-            Self::CopilotSdkVersion => {
-                "This version of Drift requires SDK 1.0.34. Reinstall the Copilot SDK."
-            }
-            Self::CopilotSdkLoad => {
-                "Drift couldn’t load the Copilot SDK. Check Node.js and reinstall the SDK with its platform package."
+            Self::CopilotLogin => {
+                "GitHub sign-in was cancelled, expired or denied. Try again and approve access in your browser."
             }
             Self::LocalOffline => {
                 "Can’t reach the local server. Check that it’s running and the port matches Settings > AI."

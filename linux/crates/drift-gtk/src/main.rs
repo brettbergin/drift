@@ -307,7 +307,7 @@ impl App {
     /// drift > Third-Party Notices: the licenses of what drift is built
     /// from, in a window that only shows them.
     fn show_notices(self: &Rc<Self>) {
-        let text = match std::fs::read_to_string(&self.notices) {
+        let mut text = match std::fs::read_to_string(&self.notices) {
             Ok(text) => text,
             Err(error) => {
                 log::problem("the notices could not be read", &error.to_string());
@@ -323,6 +323,11 @@ impl App {
                 return;
             }
         };
+        if let Ok(sdk) = std::fs::read_to_string(self.notices.with_file_name("COPILOT_NOTICES.txt"))
+        {
+            text.push('\n');
+            text.push_str(&sdk);
+        }
         let view = gtk::TextView::new();
         view.set_editable(false);
         view.set_cursor_visible(false);

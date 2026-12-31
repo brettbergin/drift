@@ -3,7 +3,7 @@
 # one is built for the same macOS: the one Package.swift names
 # (Scripts/macos-target.sh). This fails when the app's executable says
 # another, when its Info.plist or its Quick Look extension's says
-# another, or when any Mach-O file in the bundle (helpers, grammars,
+# another, or when any Drift-built Mach-O file (helpers, grammars,
 # the extension) says another than the executable. Archives named after
 # the app (libdrift.a) may hold objects for an older macOS, as Rust's
 # own library does, and none for a newer one.
@@ -57,6 +57,12 @@ while IFS= read -r -d '' file; do
   [[ $(file -b "$file") == *Mach-O* ]] || continue
   checked=$((checked + 1))
   while IFS= read -r minimum; do
+    # The two upstream SDK binaries target macOS 13. They may support
+    # older releases but must never raise the editor's deployment floor.
+    case "$file" in
+      "$APP/Contents/Helpers/copilot-runtime"|"$APP/Contents/Helpers/runtime.node")
+        if same "$minimum" 13.0 && ! newer "$minimum" "$APP_MIN"; then continue; fi ;;
+    esac
     same "$minimum" "$APP_MIN" || fail "${file#"$APP"/} is built for macOS $minimum, the app for $APP_MIN"
   done < <(minimums "$file" | sort -u)
   [[ -n $(minimums "$file") ]] || fail "${file#"$APP"/} says no macOS it needs"
@@ -74,4 +80,4 @@ if ((problems > 0)); then
   echo "minos-check: $problems binaries or files not built for macOS $TARGET; the build sets MACOSX_DEPLOYMENT_TARGET from Package.swift (make, Scripts/macos-target.sh)" >&2
   exit 1
 fi
-echo "minos-check: $checked binaries in $APP, all for macOS $TARGET"
+echo "minos-check: $checked binaries in $APP, all compatible with macOS $TARGET"

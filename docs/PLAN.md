@@ -76,7 +76,7 @@ dependency outside this list.
 | Persistence | Bundled SQLite through `rusqlite` for concurrent Flow cache access, shared settings and separate private chat history. |
 | Git and seals | Installed Git for repository behavior and `ssh-keygen` for SSH signatures. Keys stay with the owner. |
 | Updates | URLSession and CryptoKit on macOS. Blocking `ureq` with rustls and system roots, `sha2` and the system's `gpgv` on Linux for download and verification. |
-| Optional chat | GitHub's Node Copilot SDK for subscription access, system curl for direct APIs, Keychain, Secret Service or Windows Credential Manager for credentials. Keep these out of the gate. |
+| Optional chat | The pinned native Copilot SDK runtime for subscription access and browser sign-in over a separate process's JSON-RPC pipes, system curl for direct APIs, Keychain, Secret Service or Windows Credential Manager for credentials. Keep these out of the gate. |
 | File icons | Material Icon Theme data for recognizable file types. See [credits](../icons/NOTICE.md). |
 
 Do not introduce an async runtime, Electron, Tauri, webviews, GPUI, egui,

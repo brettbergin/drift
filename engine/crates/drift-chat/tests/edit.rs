@@ -1,4 +1,6 @@
 //! A disposable SDK exercises the actual helper without provider access.
+#![cfg(unix)]
+mod fixtures;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -8,17 +10,6 @@ use std::{
 
 #[test]
 fn review_selected_hunks_and_check_the_combined_result() {
-    if ![
-        "/opt/homebrew/bin/node",
-        "/usr/local/bin/node",
-        "/usr/bin/node",
-        "/bin/node",
-    ]
-    .iter()
-    .any(|p| std::path::Path::new(p).is_file())
-    {
-        return;
-    }
     let temp = drift_gate::seal::Private::new().unwrap();
     let marker = temp.file("local", b"").unwrap();
     let root = marker.parent().unwrap();
@@ -57,36 +48,19 @@ fn review_selected_hunks_and_check_the_combined_result() {
     };
     commit();
     let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let sdk = root.join(".local/share/drift/copilot/node_modules/@github/copilot-sdk");
-    fs::create_dir_all(sdk.join("dist")).unwrap();
-    fs::write(
-        sdk.join("package.json"),
-        r#"{"version":"1.0.34","type":"module"}"#,
-    )
-    .unwrap();
-    fs::write(
-        sdk.join("dist/index.js"),
-        r#"
-    export class CopilotClient {
-       async start(){} async stop(){}
-       async getAuthStatus(){return {isAuthenticated:true,authType:"user"}}
-       async listModels(){return [{id:"fixture"}]}
-       async createSession(){
-          const events={};
-          const content=JSON.stringify([
-             {path:"one.py",old:"pass",new:"x=1"},
-             {path:"one.py",old:"z=0",new:"print(2)"},
-             {path:"two.py",old:"pass",new:"y=3"}
-          ]);
-          return {on(n,f){events[n]=f},async sendAndWait({prompt}){
-            const text=prompt.includes("agent-repair") && prompt.includes("Repair request") ? content.replace("print(2)","z=2") : content;
-            events["assistant.message_delta"]({data:{deltaContent:text}});
-            if (prompt.includes("agent-interrupt")) return undefined; return {data:{content:text}};
-          }};
-       }
-    }"#,
-    )
-    .unwrap();
+    #[cfg(unix)]
+    let installation = drift_gate::seal::Private::new().unwrap();
+    #[cfg(unix)]
+    let helper = {
+        let (helper, runtime) = fixtures::install(installation.root());
+        fixtures::install_runtime(&runtime);
+        fs::write(root.join("mode"), "edit").unwrap();
+        fs::create_dir_all(root.join(".local/share/drift")).unwrap();
+        fs::write(root.join(".local/share/drift/copilot-account"), "one").unwrap();
+        helper
+    };
+    #[cfg(not(unix))]
+    let helper = std::path::PathBuf::from(env!("CARGO_BIN_EXE_drift-chat"));
     for action in [
         "agent-reject",
         "agent-stop",
@@ -105,7 +79,7 @@ fn review_selected_hunks_and_check_the_combined_result() {
         fs::create_dir_all(profile.parent().unwrap()).unwrap();
         fs::write(&profile, "").unwrap();
         let agent = action.starts_with("agent-");
-        let mut process = command(env!("CARGO_BIN_EXE_drift-chat"))
+        let mut process = command(helper.to_str().unwrap())
             .env("TMPDIR", std::env::temp_dir())
             // The same of Windows, and what its programs do not start without.
             .env("TEMP", std::env::temp_dir())

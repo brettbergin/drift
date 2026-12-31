@@ -9,6 +9,9 @@ impl Assistant {
         if self.applying() {
             return;
         }
+        if self.signing_in {
+            self.stop("GitHub sign-in cancelled.");
+        }
         self.set(Secret, "");
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
@@ -50,6 +53,7 @@ impl Assistant {
         changed
     }
     fn stop(&mut self, note: &str) {
+        self.signing_in = false;
         if self.pending() && !self.review.goal.is_empty() {
             self.set(Prompt, &self.review.goal);
         }
@@ -168,6 +172,7 @@ impl Assistant {
         match id {
             New => return Ok(self.log("new", &Value::Null)),
             Refresh => return Ok(json!({"repository_status":true})),
+            Login if provider == "copilot" => return Ok(json!({"copilot_login":true})),
             Load => return Ok(json!({"list_models":provider,"port":port})),
             Suggest => return Ok(json!({"suggest":prompt})),
             Search => return Ok(self.log("list", &Value::Null)),
@@ -264,6 +269,7 @@ impl Assistant {
             return Err("Shorten the request to fit within 256 KiB.".into());
         }
         self.review.begin(e, &request)?;
+        self.signing_in = id == Login;
         self.conversation = false;
         self.direct = id == SendNow && request["mode"] == "ask" && self.review.handoff.is_null();
         self.started = std::time::Instant::now();
@@ -421,7 +427,9 @@ impl Assistant {
             };
             self.begin(e, Search)?;
         } else {
-            for id in [Go, Load, Suggest, UndoTask, Delete, Open, Archive, Refresh] {
+            for id in [
+                Go, Load, Login, Suggest, UndoTask, Delete, Open, Archive, Refresh,
+            ] {
                 if !is(id) {
                     continue;
                 }
@@ -475,6 +483,40 @@ impl Assistant {
                 }
             };
             changed = true;
+            if self.signing_in {
+                if let Some(url) = frame["copilot_url"].as_str() {
+                    if !url.starts_with("https://github.com/login/oauth/authorize?")
+                        || unsafe {
+                            ShellExecuteW(
+                                Some(self.hwnd),
+                                w!("open"),
+                                &HSTRING::from(url),
+                                None,
+                                None,
+                                SW_SHOWNORMAL,
+                            )
+                            .0 as usize
+                                <= 32
+                        }
+                    {
+                        self.stop(
+                            "Couldn't open GitHub. Check your default browser and try again.",
+                        );
+                        return true;
+                    }
+                    self.review.title = "Finish signing in through your browser.".into();
+                    continue;
+                }
+                self.signing_in = false;
+                if frame["signed_in"] == true {
+                    self.pipe = None;
+                    self.review.step = Step::Idle;
+                    if let Err(error) = self.begin(e, Load) {
+                        self.stop(&error);
+                    }
+                    return true;
+                }
+            }
             let send =
                 self.direct && frame["preview"].is_string() && frame["confirm_rules"] != true;
             if let Some(text) = frame["preview"].as_str() {
@@ -715,9 +757,9 @@ impl Assistant {
             self.latest();
         }
         for id in [
-            Mode, Provider, Model, Load, Port, Key, Files, Attach, Suggest, Source, Selection,
-            Save, Recall, Access, Task, Repair, UndoTask, Prompt, Secret, New, Query, Search,
-            Archived, Chat, Refresh, Excerpts, Remove, SendNow,
+            Mode, Provider, Model, Load, Login, Port, Key, Files, Attach, Suggest, Source,
+            Selection, Save, Recall, Access, Task, Repair, UndoTask, Prompt, Secret, New, Query,
+            Search, Archived, Chat, Refresh, Excerpts, Remove, SendNow,
         ] {
             self.enable(id, idle);
         }

@@ -84,6 +84,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     var entryViews: [String: SettingsEntriesView] = [:]
     var copilotHelper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/drift-chat")
     var copilotCheck: ChatExchange?
+    var openCopilotURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
     public init(context: Context) {
         self.context = context

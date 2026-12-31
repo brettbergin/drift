@@ -57,6 +57,8 @@ final class FlowConsoleView: NSView, NSTableViewDataSource, NSTableViewDelegate 
         holder.translatesAutoresizingMaskIntoConstraints = false
         detail.documentView = holder
         detail.hasVerticalScroller = true
+        // Keep the same room for narrow cards when a mouse is connected.
+        detail.scrollerStyle = .overlay
         detail.drawsBackground = false
         detail.translatesAutoresizingMaskIntoConstraints = false
 

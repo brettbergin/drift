@@ -60,6 +60,7 @@ pub(crate) enum Id {
     Matches,
     AddMatch,
     Latest,
+    Login,
 }
 use Id::*;
 const MODES: &[&str] = &[
@@ -100,6 +101,7 @@ pub(super) struct Assistant {
     attachments: Vec<Value>,
     last_request: String,
     direct: bool,
+    signing_in: bool,
     rich: bool,
     started: std::time::Instant,
     elapsed: u64,
@@ -362,6 +364,7 @@ impl Assistant {
             attachments: vec![],
             last_request: String::new(),
             direct: false,
+            signing_in: false,
             rich,
             started: std::time::Instant::now(),
             elapsed: 0,
@@ -438,6 +441,7 @@ impl Assistant {
             (Matches, list, "", dropdown),
             (AddMatch, button, "Add file", 0),
             (Latest, button, "Latest", 0),
+            (Login, button, "Sign in with GitHub", 0),
         ] {
             let mut flags = WS_CHILD | WINDOW_STYLE(style as u32);
             if class != label {
@@ -619,13 +623,16 @@ impl Assistant {
                 if self.index(Provider) == 0 {
                     place(PortLabel, right - 96, 59, 32, 21);
                     place(Port, right - 62, 55, 62, 26);
+                } else if self.index(Provider) == 1 {
+                    place(Login, right - 155, 53, 155, 29);
                 } else if self.index(Provider) > 1 {
                     place(Key, right - 84, 54, 84, 28);
                 }
                 place(FilesLabel, 16, 59, 53, 22);
-                place(Files, 70, 54, right - 401, 27);
-                place(Attach, right - 322, 53, 119, 29);
-                place(Suggest, right - 195, 53, 87, 29);
+                let shift = if self.index(Provider) == 1 { 58 } else { 0 };
+                place(Files, 70, 54, right - 401 - shift, 27);
+                place(Attach, right - 322 - shift, 53, 119, 29);
+                place(Suggest, right - 195 - shift, 53, 87, 29);
                 if mode == 4 {
                     place(Access, 16, 95, 143, 190);
                     place(Task, 167, 95, 135, 190);

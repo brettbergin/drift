@@ -814,6 +814,39 @@ fn private_state_reopens_for_the_user_and_rejects_duplicate_files_and_links() {
 
 #[cfg(windows)]
 #[test]
+fn bundled_copilot_opens_github_without_node_or_cli() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::{Command, Stdio},
+    };
+    let scratch = Scratch::new();
+    let bundle = PathBuf::from(std::env::var_os("DRIFT_TEST_BUNDLE").unwrap());
+    let mut process = Command::new(bundle.join("drift-chat.exe"))
+        .current_dir(&scratch.0)
+        .env("PATH", &scratch.0)
+        .env("USERPROFILE", &scratch.0)
+        .env("LOCALAPPDATA", &scratch.0)
+        .env("APPDATA", &scratch.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = process.stdin.as_mut().unwrap();
+    writeln!(input, "{}", json!({"copilot_login":true})).unwrap();
+    let mut replies = BufReader::new(process.stdout.take().unwrap()).lines();
+    let reply: serde_json::Value = serde_json::from_str(&replies.next().unwrap().unwrap()).unwrap();
+    // Do not print the URL, even when a test fails.
+    let ok = reply["copilot_url"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("https://github.com/login/oauth/authorize?"));
+    assert!(ok, "Copilot sign-in failed: {}", reply["error"]);
+    writeln!(input, "stop").unwrap();
+    assert!(replies.next().unwrap().unwrap().contains("error"));
+    process.wait().unwrap();
+}
+
+#[cfg(windows)]
+#[test]
 fn assistant_is_packaged_and_plans_without_a_provider() {
     use std::{
         io::Write,

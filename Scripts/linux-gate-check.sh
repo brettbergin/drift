@@ -46,6 +46,7 @@ prefix="$work/prefix"
 "$here/Scripts/linux-install.sh" "$binary" "$prefix" >/dev/null
 drift="$prefix/bin/drift"
 [[ -x $prefix/bin/drift-check ]] || fail "the install has no bin/drift-check"
+"$here/Scripts/copilot-smoke.sh" "$prefix/bin/drift-chat"
 
 # Typed as drift's own: the same words as drift-check says.
 said=$("$drift" check --version)
