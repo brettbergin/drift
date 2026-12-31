@@ -97,6 +97,8 @@ public struct DiffSheet: Equatable, Sendable {
     /// The commit whose changes these are, if they are a commit's.
     public private(set) var commit: String?
     public private(set) var rows: [Row] = []
+    /// Compute the width once per patch, never while moving the selection.
+    public private(set) var longestLine = 0
     /// Every hunk, in the order shown.
     public private(set) var hunks: [HunkID] = []
     /// Which of `hunks` is selected. None only while there is none.
@@ -332,6 +334,7 @@ public struct DiffSheet: Equatable, Sendable {
 
     /// Makes the rows and the list of hunks from the changes.
     private mutating func lay() {
+        defer { longestLine = rows.reduce(0) { max($0, $1.text.utf16.count) } }
         rows = []
         hunks = []
         if let conflicts {

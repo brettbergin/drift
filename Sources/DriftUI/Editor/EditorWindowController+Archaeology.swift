@@ -29,8 +29,7 @@ extension EditorWindowController {
     // MARK: A function's history
 
     /// Shows the history of the function the caret is in, of the text
-    /// as it is in the window, saved or not: each version of it in a
-    /// window beside this one, the newest first shown.
+    /// as it is in the window, saved or not: the newest version first.
     @objc public func showFunctionHistory(_: Any?) {
         guard let workspace, let path = pathInRepository(), let info = try? editorDocument.info() else {
             say("There is no file here to show a function's history in")
@@ -45,9 +44,12 @@ extension EditorWindowController {
         let document = editorDocument
         let lines = FunctionHistory.lines(of: symbol)
         let file = info.path
+        let token = UUID()
+        gitViews.navigation = token
         askGit({ git, done in
             try git.history(of: path, lines: lines, named: symbol.name, as: document, in: workspace, then: done)
         }) { [weak self] answer in
+            guard self?.gitViews.navigation == token else { return }
             switch answer {
             case let .failure(why): self?.say(why.said)
             case let .success(versions):
@@ -71,7 +73,7 @@ extension EditorWindowController {
         return history
     }
 
-    /// Puts `history` up in its window, in place of whatever history
+    /// Puts `history` up in the editor, in place of whatever history
     /// was up. `file` and `position` are where the function is now.
     private func showHistory(_ history: FunctionHistory, file: String?, at position: TextPosition) {
         let views = gitViews
@@ -79,10 +81,7 @@ extension EditorWindowController {
         pane.theme = theme
         pane.history = history
         pane.rows.onShowCommit = { [weak self] commit in self?.showCommit(commit) }
-        pane.rows.onLeave = { [weak self] in
-            self?.window?.makeKeyAndOrderFront(nil)
-            self?.window?.makeFirstResponder(self?.editor)
-        }
+        pane.rows.onLeave = { [weak self] in self?.gitViews.surface?.goBack() }
         pane.rows.onGo = { [weak self] in
             // The file's tab, if it is still open.
             guard let self, let file, let tab = tabs.first(where: { (try? $0.document.info())?.path == file }) else { return }
@@ -92,17 +91,8 @@ extension EditorWindowController {
             window?.makeFirstResponder(editor)
         }
         let title = "History: \(history.name)"
-        if let panel = views.historyPanel {
-            panel.title = title
-            panel.makeKeyAndOrderFront(nil)
-            panel.makeFirstResponder(pane.rows)
-        } else {
-            let panel = panel(title, size: NSSize(width: 760, height: 520), holding: pane)
-            views.historyPanel = panel
-            views.historyPane = pane
-            panel.makeKeyAndOrderFront(nil)
-            panel.makeFirstResponder(pane.rows)
-        }
+        views.historyPane = pane
+        gitSurface().show(.function, title: title, body: pane, focus: pane.rows)
         let count = history.versions.count
         say(count == 1 ? "\(history.name) has one version" : "\(history.name) has \(count) versions")
     }

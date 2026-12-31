@@ -66,6 +66,8 @@ extension EditorWindowController {
             guard let self else { return }
             window?.makeFirstResponder(editor)
         }
+        changesPanel.historyButton.target = self
+        changesPanel.historyButton.action = #selector(showHistory(_:))
         changesPanel.onCommit = { [weak self] in self?.commitChanges(nil) }
         changesPanel.onLeave = leave
         let list = changesPanel.list
@@ -123,7 +125,13 @@ extension EditorWindowController {
         guard usesGit else { return }
         switch answer {
         case let .success(status):
+            let prior = gitStatus
             gitStatus = status.repository ? status : nil
+            if let prior, prior.root != gitStatus?.root {
+                gitViews.closeAll()
+            } else if prior?.head.commit != gitStatus?.head.commit || prior?.head.branch != gitStatus?.head.branch {
+                historyHeadChanged()
+            }
             watchRepository(status.repository ? status.root : nil)
             worktreeRoot = status.repository && Git.isWorktree(status.root) ? status.root : nil
             if folders.count > 1 {

@@ -74,15 +74,15 @@ struct ArchaeologyWindowTests {
         controller.goTo(TextPosition(line: 0, column: 0))
         controller.showFunctionHistory(nil)
         try settle(controller)
-        #expect(controller.gitViews.historyPanel == nil)
+        #expect(controller.gitViews.historyPane == nil)
         #expect(controller.notice == "The caret is in no function to show the history of")
 
         controller.goTo(TextPosition(line: 4, column: 6))
         controller.showFunctionHistory(nil)
         try settle(controller)
         let views = controller.gitViews
-        #expect(views.historyPanel?.isVisible == true)
-        #expect(views.historyPanel?.title == "History: handle")
+        #expect(views.historyPane?.window === controller.window)
+        #expect(views.surface?.title == "History: handle")
         #expect(controller.notice == "handle has 3 versions")
         let pane = try #require(views.historyPane)
         #expect(pane.history.versions.map { $0.commit?.subject } == ["handle", "one more", "renamed, and two more"])
@@ -93,7 +93,7 @@ struct ArchaeologyWindowTests {
         #expect(pane.titleLabel.stringValue == "\(commits[2].prefix(7))  Ada  \(Git.day(1_767_323_045))  renamed, and two more")
         #expect(pane.detailLabel.stringValue == "1 line written, 1 taken out, renamed from app.py   web.py:4")
         #expect(pane.rows.history.shown?.lines.map(\.text) == ["def handle(x):", "    y = x + 2", "    return y"])
-        #expect(views.historyPanel?.firstResponder === pane.rows, "the keyboard is in the lines")
+        #expect(controller.window?.firstResponder === pane.rows, "the keyboard is in the lines")
         // Colored as the editor colors Python, in its look's font.
         let keyword = try #require(controller.theme.syntax.indices.contains(SyntaxRole.keyword.number)
             ? controller.theme.syntax[SyntaxRole.keyword.number] : nil)

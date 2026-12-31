@@ -293,6 +293,32 @@ struct GitViewsTests {
     ]}
     """#
 
+    @Test("Filtering keeps row identities, indexes incoming pages once and never draws false ancestry")
+    func timeline() {
+        func page(_ id: String, _ subject: String, column: Int) -> Git.Log {
+            let commit = Git.Commit(id: id, parents: [], author: "Ada", email: "ada@example.org",
+                                    time: 1_767_323_045, refs: ["tag: ship"], subject: subject)
+            return Git.Log(commits: [commit], graph: [.init(column: column, joins: [], through: [], forks: [])])
+        }
+        var timeline = GitTimeline()
+        timeline.append(page("123456789", "Tidy README", column: 1))
+        timeline.filter("  ADA   fix ")
+        #expect(timeline.count == 0)
+        timeline.append(page("abcdef012", "Fix file", column: 2))
+        #expect(timeline.count == 1)
+        #expect(timeline.commit(at: 0)?.id == "abcdef012")
+        #expect(timeline.graph(at: 0) == nil)
+        for term in ["abcDEF", "ada@EXAMPLE.org", "SHIP", Git.day(1_767_323_045)] {
+            timeline.filter(term)
+            #expect(timeline.position(of: "abcdef012") != nil)
+        }
+        timeline.filter("")
+        #expect(timeline.count == 2)
+        #expect(timeline.columns == 3)
+        #expect(timeline.graph(at: 0)?.column == 1)
+        #expect(timeline.position(of: "abcdef012") == 1)
+    }
+
     private func conflicts() throws -> Git.Conflicts {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

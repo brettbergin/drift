@@ -432,9 +432,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// What the last git command that offers choices offered: the
     /// branches to switch to, say. Kept for a test to choose from.
     var gitChoices: [PaletteItem] = []
-    /// git's views beside this window: a file's changes, the log, and
+    /// Git pages in this window: a file's changes, the log, and
     /// blame (see EditorWindowController+GitViews.swift).
-    let gitViews = GitViewPanels()
+    let gitViews = GitWindowViews()
     /// The fetch, pull, or push this window last started.
     let gitRemote = GitRemoteRun()
     /// How each of a window of several folders stands with git (see
@@ -606,7 +606,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let available = window?.contentView?.bounds.width ?? 0
         let right = chatDock.isHidden ? 0 : min(chatWidth, max(330, available - 220))
         chatWidthNow?.constant = right
-        let room = right > 0 ? available - right - 210 : CGFloat.greatestFiniteMagnitude
+        let room = gitViews.surface?.page != nil ? available - right - 320
+            : right > 0 ? available - right - 210 : CGFloat.greatestFiniteMagnitude
         let shows = hasSide && wantsSidebar && room >= 160
         sidebar.isHidden = !(shows && sideMode == .files)
         searchPanel.isHidden = !(shows && sideMode == .search)
@@ -1303,6 +1304,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             findBar.theme = newValue.unscaled
             searchPanel.theme = newValue
             changesPanel.theme = newValue
+            gitViews.surface?.theme = newValue
+            gitViews.history?.browser.restyle(newValue)
+            for session in gitViews.recent { session.browser.restyle(newValue) }
+            gitViews.blameView?.theme = newValue
+            gitViews.historyPane?.theme = newValue
+            gitViews.changes?.theme = newValue
             flowPanel.theme = newValue
             featurePanel.theme = newValue
             sideSwitcher.theme = newValue
@@ -1428,12 +1435,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// holds it, which takes the keyboard.
     public func select(_ tab: any PaneTab) {
         guard strip.contains(where: { $0 === tab }) else { return }
+        let leavingGit = gitViews.surface?.page != nil
+        hideGit()
         var pane = keyPane
         if tab is MarkdownPreviewTab || tab is FlowConsoleTab, let holder = paneTabs.panes(holding: tab.id).first { pane = holder }
         closeAssist()
         paneTabs.add(tab.id, to: pane)
         show(tab, in: pane)
-        if pane != keyPane { giveKeyboard(to: pane) }
+        if leavingGit || pane != keyPane { giveKeyboard(to: pane) }
         notice = nil
         refresh()
         onStateChange?()
@@ -1451,6 +1460,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Closes the tab the pane with the keyboard shows.
     @objc public func closeTab(_: Any?) {
+        if gitViews.surface?.page != nil { leaveGit(); return }
         close(item: currentItem)
     }
 
@@ -1795,6 +1805,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     private func paneTookFocus(_ view: EditorView) {
+        if gitViews.surface?.page != nil { hideGit(keepingBlame: true) }
         let pane = grid.pane(of: view)
         guard view !== editor || (pane != nil && pane != keyPane) else { return }
         if let pane { keyPane = pane }
@@ -3079,7 +3090,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     public func windowDidResize(_: Notification) {
-        if !chatDock.isHidden { layOutSidebar() }
+        if !chatDock.isHidden || gitViews.surface?.page != nil { layOutSidebar() }
         onStateChange?()
     }
 
