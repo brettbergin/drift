@@ -246,10 +246,17 @@ fn an_empty_ask_never_reports_success_or_creates_a_turn() {
 
 #[test]
 fn provider_errors_point_to_the_right_settings() {
+    assert!(!Failure::Offline.provider_message("copilot").contains("SDK"));
+    #[cfg(target_os = "macos")]
+    assert!(
+        Failure::CopilotNode
+            .provider_message("copilot")
+            .contains("/opt/homebrew/bin")
+    );
     assert!(
         Failure::Auth
             .provider_message("copilot")
-            .contains("copilot auth login")
+            .contains("copilot login")
     );
     for api in ["anthropic", "openai"] {
         let message = Failure::Auth.provider_message(api);

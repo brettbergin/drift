@@ -99,6 +99,7 @@ cp LICENSE THIRD_PARTY_NOTICES.txt "$APP/Contents/Resources/"
 # link. A script, so it goes with the resources, which the app's own
 # signature seals, and not in Helpers, where code is signed on its own.
 install -m 0755 Scripts/drift "$APP/Contents/Resources/drift"
+install -m 0755 Scripts/copilot-login.sh "$APP/Contents/Resources/copilot-login.command"
 mkdir -p "$APP/Contents/Frameworks/grammars"
 cp build/grammars/*.dylib "$APP/Contents/Frameworks/grammars/"
 

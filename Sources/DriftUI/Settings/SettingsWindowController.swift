@@ -82,6 +82,8 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     var keysView: SettingsKeysView?
     /// The lists of named values of the pane, by what each lists.
     var entryViews: [String: SettingsEntriesView] = [:]
+    var copilotHelper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/drift-chat")
+    var copilotCheck: ChatExchange?
 
     public init(context: Context) {
         self.context = context
@@ -229,6 +231,10 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     /// File > Close, which a window of this kind answers by closing.
     @objc public func closePane(_ sender: Any?) {
         window?.performClose(sender)
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        cancelCopilotCheck()
     }
 
     private func build() {
@@ -409,6 +415,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
 
     /// Makes the pane again from the files and what is waiting.
     func rebuildPane() {
+        cancelCopilotCheck()
         handlers = []
         controls = [:]
         keysView = nil
@@ -424,7 +431,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         stack.edgeInsets = NSEdgeInsets(top: 4, left: 24, bottom: 20, right: 24)
         for view in views(for: category) {
             stack.addArrangedSubview(view)
-            if view is SettingsEntriesView || view is SettingsKeysView {
+            if view is SettingsEntriesView || view is SettingsKeysView || view.identifier?.rawValue == "ai.copilot" {
                 view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -48).isActive = true
             }
         }
@@ -465,7 +472,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         case .updates: views += updatesViews()
         case .project: views += projectViews()
         case .flow: views += flowViews()
-        case .ai: views += credentialViews()
+        case .ai: views += [copilotSetup()] + credentialViews()
         case .editor, .appearance, .git: break
         }
         return views

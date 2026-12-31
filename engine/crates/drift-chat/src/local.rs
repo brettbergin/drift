@@ -43,7 +43,11 @@ impl Provider for Local {
         });
         let mut reply = Reply::default();
         let result = process::lines(
-            || EditorService::LocalChat(port).spawn(),
+            || {
+                EditorService::LocalChat(port)
+                    .spawn()
+                    .map_err(|_| Failure::Offline)
+            },
             serde_json::to_vec(&body).map_err(|_| Failure::Invalid)?,
             cancel,
             |line| reply.line(line, send),

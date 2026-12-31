@@ -826,6 +826,30 @@ struct ChatSheetTests {
         #expect(sheet.transcript.string.isEmpty)
     }
 
+    @Test("A failed Copilot lookup offers setup in AI settings without changing the draft")
+    func copilotRecovery() async throws {
+        let root = try TestFolder([:])
+        let script = URL(fileURLWithPath: root.path).appendingPathComponent("models")
+        try Data("#!/bin/sh\nread -r request\necho '{\"error\":\"Copilot SDK is missing.\"}'\n".utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let sheet = ChatSheet(root: root.path, file: "", helper: script)
+        sheet.prompt.string = "private draft"
+        sheet.loadModels()
+        try await waitOnMain(seconds: 3) { sheet.reload.isEnabled }
+        let button = try #require(sheet.view.enabledButton("Set Up Copilot…"))
+        var opened = 0
+        sheet.onAISettings = { opened += 1 }
+        button.performClick(nil)
+        #expect(opened == 1)
+        #expect(sheet.prompt.string == "private draft")
+        sheet.setModels(["available"])
+        #expect(!sheet.view.containsButton("Set Up Copilot…"))
+        sheet.configure(.local, port: 1234)
+        sheet.loadModels()
+        try await waitOnMain(seconds: 3) { sheet.reload.isEnabled }
+        #expect(!sheet.view.containsButton("Set Up Copilot…"))
+    }
+
     @Test("Only explicit model refresh contacts the selected port, never with the draft")
     func discovery() async throws {
         let root = try TestFolder([:])

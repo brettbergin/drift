@@ -391,6 +391,26 @@ requested JSON format. Partial responses cannot produce applicable edits.
 
 ## GitHub Copilot
 
+On macOS open **Settings > AI > GitHub Copilot**. If Load Models
+failed, **Set Up Copilot** opens the same pane and keeps your draft.
+
+1. Choose **Check Setup** to check Node.js, the SDK and your sign-in.
+   The check may contact GitHub. It runs outside your project and sends
+   no prompts or files. It does not request models or verify model access.
+2. If needed, use **Get Node.js** and **Get CLI** for installation
+   instructions. Drift looks for Node in `/opt/homebrew/bin`,
+   `/usr/local/bin`, `/usr/bin` and `/bin`. A version manager available
+   only in your interactive shell will not work.
+3. For a missing or incompatible SDK, choose **Copy SDK Command**.
+   Paste it in Terminal, review it and press Return. Copilot CLI alone
+   does not install the SDK in Drift's folder. npm may warn that the
+   package is deprecated. This adapter requires exactly version 1.0.34.
+4. Choose **Sign In via Terminal**. The CLI handles GitHub sign-in and
+   Keychain storage. If the CLI is installed outside the system paths
+   and `~/.local/bin`, run `copilot login` in your usual terminal.
+5. Choose **Check Setup** again. Select GitHub Copilot as the provider,
+   apply any changes, then choose **Load Models** in Ask Drift.
+
 The optional adapter uses the [official Node SDK](https://www.npmjs.com/package/@github/copilot-sdk/v/1.0.34)
 and [signed-in user authentication](https://docs.github.com/en/copilot/how-tos/copilot-sdk/auth/authenticate).
 Check the [Copilot CLI prerequisites](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli)
@@ -404,7 +424,7 @@ sign-in flow and an OS credential store. Decline any plaintext fallback.
 
 ```sh
 npm install --prefix "$HOME/.local/share/drift/copilot" --save-exact @github/copilot-sdk@1.0.34
-copilot auth login
+copilot login
 ```
 
 After confirmation the adapter checks the login and compares the
@@ -414,7 +434,7 @@ and optional usage. A private working directory, disabled configuration
 discovery, an empty tool list and a rejecting permission handler keep
 the SDK out of the checkout. No MCP tools or automatic edits are
 offered. Stop terminates the local adapter. This cannot retract a
-prompt already delivered. Use `copilot auth logout` to revoke local
+prompt already delivered. Use `/logout` in Copilot CLI to revoke local
 access. Provider-side retention and billing follow GitHub's terms.
 
 ## Personal API credentials

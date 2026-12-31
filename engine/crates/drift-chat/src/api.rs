@@ -257,7 +257,7 @@ impl Provider for Api {
         let input = config(self.service, &credential(self.service)?, &body)?;
         let mut events = Stream::default();
         process::lines(
-            || EditorService::Stream.spawn(),
+            || EditorService::Stream.spawn().map_err(|_| Failure::Offline),
             input,
             cancel,
             |line| events.line(line, send),

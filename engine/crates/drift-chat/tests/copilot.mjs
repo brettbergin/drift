@@ -13,7 +13,10 @@ try {
     writeFileSync(join(sdk, "package.json"), JSON.stringify({ version: "1.0.34", type: "module" }));
     writeFileSync(join(sdk, "dist/index.js"), `
         export class CopilotClient {
-            async start() {}
+            async start() {
+                if (process.env.TEST === "runtime") throw new Error("Could not resolve @github/copilot-sdk-darwin-arm64. secret");
+                if (process.env.TEST === "network") throw new Error("ECONNREFUSED secret");
+            }
             async stop() {}
             async getAuthStatus() { return { isAuthenticated: process.env.TEST !== "missing", authType: "user" }; }
             async listModels() { return [{ id: "fixture" }, { id:"blocked", policy:{state:"disabled"} }]; }
@@ -38,6 +41,7 @@ try {
         }
     `);
     for (const [name, expected] of [
+        ["runtime", [{failure:"sdk_load"}]], ["network", [{failure:"offline"}]],
         ["models", [{models:["fixture"]}]],
         ["missing", [{failure:"auth"}]], ["expired", [{failure:"auth"}]],
         ["rate", [{failure:"rate"}]], ["cut", [{text:"response"},{failure:"interrupted"}]],

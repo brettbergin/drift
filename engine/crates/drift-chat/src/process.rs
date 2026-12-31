@@ -52,7 +52,7 @@ impl Deadlines {
 }
 
 pub(crate) fn lines(
-    start: impl FnOnce() -> std::io::Result<Child>,
+    start: impl FnOnce() -> Result<Child, Failure>,
     input: Vec<u8>,
     cancel: &AtomicBool,
     mut receive: impl FnMut(&str) -> Result<(), Failure>,
@@ -60,7 +60,7 @@ pub(crate) fn lines(
     if cancel.load(Ordering::Acquire) {
         return Err(Failure::Cancelled);
     }
-    let mut child = start().map_err(|_| Failure::Offline)?;
+    let mut child = start()?;
     let mut writer = child.stdin.take().expect("pipe");
     let mut reader = BufReader::new(child.stdout.take().expect("pipe"));
     let (tx, rx) = mpsc::sync_channel(4);
@@ -172,6 +172,7 @@ mod tests {
                     .stdout(Stdio::piped())
                     .stderr(Stdio::null())
                     .spawn()
+                    .map_err(|_| Failure::Offline)
             },
             vec![],
             &cancel,

@@ -179,6 +179,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private var generationStart: TimeInterval?
     private var progressLabel = ""
     let refreshGit = NSButton(title: "Refresh Git", target: nil, action: nil)
+    private let copilotSetup = NSButton(title: "Set Up Copilot…", target: nil, action: nil)
     private var taskAction: String?
     private var taskPaths: [String] = []
     private var previousText: NSAttributedString?
@@ -237,7 +238,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         provider.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "AI settings")
         provider.imagePosition = .imageLeading
         provider.controlSize = .small
-        provider.toolTip = "Open Settings → AI to change provider or local port"
+        provider.toolTip = "Open Settings → AI to set up Copilot or change the provider or local port"
         provider.target = self
         provider.action = #selector(openAISettings)
         mode.addItems(withTitles: ["Ask", "Plan", "Edit", "Agent"])
@@ -384,6 +385,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         refreshGit.action = #selector(refreshRepository)
         refreshGit.isHidden = true
         refreshGit.controlSize = .small
+        copilotSetup.target = self
+        copilotSetup.action = #selector(openAISettings)
+        copilotSetup.controlSize = .small
+        copilotSetup.isHidden = true
+        copilotSetup.toolTip = "Open Settings → AI for installation and sign-in"
         status.isSelectable = true
         status.lineBreakMode = .byWordWrapping
         status.maximumNumberOfLines = 5
@@ -448,7 +454,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
         selection.placeholderString = "Hunks or whole files, e.g. 1 3 F2"
         selection.setAccessibilityLabel("Hunks or file IDs to check")
-        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, agentOptions, paths, attached, choices, file, fileActions, inspector, status, attachText, refreshGit, composer, selection, controls])
+        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, agentOptions, paths, attached, choices, file, fileActions, inspector, status, copilotSetup, attachText, refreshGit, composer, selection, controls])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 7
@@ -546,7 +552,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func busy(_ running: Bool) {
-        if running { missingFile = nil }
+        if running {
+            missingFile = nil
+            copilotSetup.isHidden = true
+        }
         refreshGit.isEnabled = !running
         ruleButton.isEnabled = !running
         logView.busy(running)
@@ -854,6 +863,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     func setModels(_ ids: [String]) {
+        copilotSetup.isHidden = true
         let previous = selectedModel
         model.removeAllItems()
         model.addItem(withTitle: "Select model")
@@ -886,6 +896,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 self.idle()
                 self.refreshGit.isHidden = value["repository"] == nil
                 if let error = value["error"] as? String {
+                    self.copilotSetup.isHidden = self.destination != .copilot || !self.refreshGit.isHidden
                     self.status.stringValue = self.selectedModel == nil ? error : "Refresh failed. \(error)"
                     return
                 }
@@ -895,6 +906,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 }
                 self.setModels(ids)
                 if ids.isEmpty {
+                    self.copilotSetup.isHidden = self.destination != .copilot
                     self.status.stringValue = "No models available. Check the provider in Settings > AI."
                 } else {
                     self.status.stringValue = self.selectedModel == nil ? "Choose a model to start chatting." : "Model list updated."
@@ -1454,6 +1466,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc func clear() {
+        copilotSetup.isHidden = true
         agentOptions.reset()
         if !rules.view.isHidden { rules.close() }
         chatID = nil

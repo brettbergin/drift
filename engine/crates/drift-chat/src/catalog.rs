@@ -83,7 +83,7 @@ fn page(service: EditorService<'_>, input: Vec<u8>, cancel: &AtomicBool) -> Resu
     let local = matches!(service, EditorService::LocalModels(_));
     let mut reply = Response::default();
     let result = process::lines(
-        || service.spawn(),
+        || service.spawn().map_err(|_| Failure::Offline),
         input,
         cancel,
         |line| reply.line(line, local),
