@@ -348,49 +348,14 @@ extension EditorWindowController {
 
     // MARK: What has been
 
-    /// A commit in a line: `abc1234   2026-01-02   Ada   HEAD -> main`.
-    /// What is most looked for is first: a line too long for its row is
-    /// cut at its end.
-    private static func detail(of commit: Git.Commit) -> String {
-        ([String(commit.id.prefix(7)), Git.day(commit.time), commit.author] + (commit.refs.isEmpty ? [] : [commit.refs.joined(separator: ", ")]))
-            .joined(separator: "   ")
-    }
+    @objc public func showLog(_: Any?) { browseHistory(.branch) }
 
-    /// Lists `answer`'s commits; choosing one says it and shows it in
-    /// the log's window, drawn as a graph unless the log is of a file.
-    private func logAnswered(_ answer: Result<Git.Log, Git.Failure>, placeholder: String, ofFile: Bool = false) {
-        switch answer {
-        case let .failure(why):
-            say(why.said)
-        case let .success(log):
-            let items = log.commits.map { commit in
-                PaletteItem(title: commit.subject, detail: Self.detail(of: commit)) { [weak self] in
-                    self?.say("\(commit.id.prefix(7)): \(commit.subject) (\(commit.author), \(Git.day(commit.time)))")
-                    self?.presentLog(log, graph: !ofFile, choosing: commit.id)
-                }
-            }
-            choose(items, placeholder: placeholder, none: "There are no commits yet")
-        }
-    }
-
-    /// Lists the commits of the branch that is checked out, newest
-    /// first.
-    @objc public func showLog(_: Any?) {
-        guard let workspace else { return }
-        askGit({ git, done in try git.log(in: workspace, then: done) }) { [weak self] answer in
-            self?.logAnswered(answer, placeholder: "Find a commit")
-        }
-    }
-
-    /// Lists the commits that changed the file in front.
     @objc public func showFileHistory(_: Any?) {
-        guard let workspace, let path = pathInRepository() else {
+        guard let path = pathInRepository() else {
             say("There is no file here to show the history of")
             return
         }
-        askGit({ git, done in try git.log(in: workspace, path: path, then: done) }) { [weak self] answer in
-            self?.logAnswered(answer, placeholder: "Find a commit that changed this file", ofFile: true)
-        }
+        browseHistory(.file(path))
     }
 
     /// Says who last changed the line the caret is on, as the file is
@@ -415,23 +380,7 @@ extension EditorWindowController {
         }
     }
 
-    /// Lists where the checkout has been, newest first.
-    @objc public func showReflog(_: Any?) {
-        guard let workspace else { return }
-        askGit({ git, done in try git.reflog(in: workspace, then: done) }) { [weak self] answer in
-            switch answer {
-            case let .failure(why):
-                self?.say(why.said)
-            case let .success(entries):
-                let items = entries.map { entry in
-                    PaletteItem(title: entry.what, detail: "\(entry.name)   \(entry.commit.prefix(7))") {
-                        self?.say("\(entry.name): \(entry.what)")
-                    }
-                }
-                self?.choose(items, placeholder: "Find where the checkout has been", none: "The checkout has not been anywhere yet")
-            }
-        }
-    }
+    @objc public func showReflog(_: Any?) { browseHistory(.reflog) }
 
     // MARK: Conflicts
 

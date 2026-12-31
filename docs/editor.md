@@ -62,6 +62,37 @@ reviewed file before Git Discard or a destructive language-server edit.
 Save, bulk replace and its undo stop at files with multiple hard links.
 Use **Save As** with a fresh name to make an independent copy.
 
+## Browse Git history on macOS
+
+Choose **Git > Show History** or click the history button in **Changes**.
+History uses the space between the sidebars. Your editor tabs and splits
+stay in place. Close the view with the x or Command-W to resume editing.
+
+![Commit graph and inline file diff](images/git-history.png)
+
+- **All branches** shows the graph. **Branch** follows the current
+  checkout, the same as **Show Log**. **File** follows the active file
+  through renames, the same as **Show File History**. **Show Reflog**
+  lists recent checkout movements and previews the commit at each stop.
+- Press Command-F to filter the loaded commits by subject, author, email,
+  date, tag, branch name or commit ID. Combine words to narrow the list.
+  Scroll down or use **Load older** to read another page. Filtering hides
+  the graph so that unrelated matches do not look connected.
+- Select a commit to see its full message, changed files and the first
+  patch. Select a file to preview it. The counts beside its path are
+  additions and deletions in that file. Merges compare with the first
+  parent. The parent button lets you choose which parent to visit.
+- Drag the divider to resize the list. In a short, narrow window, use
+  **Details** to switch from the list to the selected commit. Press Space
+  on a commit or file to expand the patch. Escape steps back.
+- Use Up and Down to browse. Return moves from a commit to its files,
+  then to the patch. Return on a hunk opens the current file at that
+  change if the file still exists. Command-C copies the selected commit
+  ID or file path. The clock beside a path follows that file's history.
+- **Blame File** and **Show Function History** open in the same area.
+  Space follows a line or revision to its commit. Use the back arrow to
+  return. Historical patches are read-only.
+
 ## Review and commit changes
 
 ![Git changes and history](images/git.png)

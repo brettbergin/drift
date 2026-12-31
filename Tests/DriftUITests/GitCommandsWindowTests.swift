@@ -533,21 +533,24 @@ struct GitCommandsWindowTests {
             try folder.commit("change b")
         }
         let head = try folder.head()
-        let listed = try choices(controller) { $0.showLog(nil) }
-        #expect(listed.map(\.title) == ["change b", "change a", "first"])
-        // The fixture's commits are all made at one moment; which day
-        // that is depends on where this Mac is.
-        let day = Git.day(1_767_323_045)
-        // What is most looked for is first: a detail too long for its
-        // row is cut at its end.
-        #expect(listed[0].detail == "\(head.prefix(7))   \(day)   Ada   HEAD -> main")
-        #expect(listed[2].detail.hasSuffix("   \(day)   Ada"), "no branch is at it: \(listed[2].detail)")
-        listed[1].run()
-        #expect(controller.statusText.contains(": change a (Ada, \(day))   "), "\(controller.statusText)")
+        controller.showLog(nil)
+        try settle(controller)
+        let log = try #require(controller.gitViews.logView)
+        #expect(log.log.commits.map(\.subject) == ["change b", "change a", "first"])
+        #expect(log.log.commits[0].id == head)
+        #expect(log.log.commits[0].refs == ["HEAD -> main"])
+        #expect(log.log.commits[2].refs.isEmpty)
+        log.choose(1)
+        try settle(controller)
+        let browser = try #require(controller.gitViews.history?.browser)
+        #expect(browser.author.stringValue == "Ada  ·  \(Git.day(1_767_323_045))")
+        #expect(browser.message.string == "change a")
         controller.openFile("a.txt")
         try settle(controller)
-        let ofFile = try choices(controller) { $0.showFileHistory(nil) }
-        #expect(ofFile.map(\.title) == ["change a", "first"])
+        controller.showFileHistory(nil)
+        try settle(controller)
+        #expect(controller.gitViews.logView?.log.commits.map(\.subject) == ["change a", "first"])
+        #expect(controller.gitViews.logView?.showsGraph == false)
     }
 
     @Test("Blame Line says who last changed the line the caret is on, or that nobody has committed it")
@@ -609,12 +612,24 @@ struct GitCommandsWindowTests {
         let (controller, folder) = try window { folder in
             try folder.git("switch", "-q", "-c", "side")
         }
-        let listed = try choices(controller) { $0.showReflog(nil) }
-        #expect(listed.count == 2)
-        #expect(listed[0].title == "checkout: moving from main to side")
-        #expect(listed.map(\.detail) == ["HEAD@{0}   \(try folder.head().prefix(7))", "HEAD@{1}   \(try folder.head().prefix(7))"])
-        listed[0].run()
-        #expect(controller.statusText.hasPrefix("HEAD@{0}: checkout: moving from main to side   "), "\(controller.statusText)")
+        controller.showReflog(nil)
+        try settle(controller)
+        #expect(!controller.isShowingPalette)
+        let views = controller.gitViews
+        let log = try #require(views.logView)
+        let head = try folder.head()
+        #expect(log.window === controller.window)
+        #expect(log.rowCount == 2)
+        #expect(log.log.commits[0].subject == "checkout: moving from main to side")
+        #expect(log.log.commits.map(\.id) == [head, head])
+        #expect(log.log.commits.map(\.refs) == [["HEAD@{0}"], ["HEAD@{1}"]])
+        #expect(views.shown?.commit.author == "Ada")
+        #expect(views.messageView?.string == "first")
+        log.choose(1)
+        controller.filterHistory("HEAD@{1}")
+        #expect(log.rowCount == 1)
+        #expect(log.selectedCommit?.subject.contains("initial") == true)
+        #expect(controller.gitAsked.isEmpty)
     }
 
     // MARK: Nothing to choose from, nothing to act on

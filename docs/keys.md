@@ -172,13 +172,13 @@ for modifier keys. For workflows, see [editing and Git](editor.md),
 | `git.push` | Push: push to the upstream or create one with the same branch name, preferring `origin`. Review any remote changes if refused | |
 | `git.push_force` | Push, Overwriting...: push over what the remote has, if that is still what was last fetched from it (`--force-with-lease`, never a plain force). Asks first | |
 | `git.stop` | Stop Fetch, Pull, or Push: cancel a running or queued Git transfer. The status line shows progress | |
-| `git.log` | Show Log: list the commits of the branch that is checked out, newest first, each with its short name, its author, its day, and the branches at it. Choosing one shows it as Show History does | |
-| `git.history` | Show History: browse the graph across branches. Return opens a commit file list, then its diff. Scroll to load earlier commits | |
-| `git.file_history` | Show File History: list the commits that changed the file in front. Choosing one shows it as Show History does, without the graph | |
+| `git.log` | Show Log in the editor for the current branch. Command-F filters the loaded commits | |
+| `git.history` | Show History across branches. Arrows select, Return moves to files and the diff, Space expands, Escape steps back | |
+| `git.file_history` | Show File History in the editor, following renames | |
 | `git.function_history` | Show Function History: compare revisions across file renames and whole-function moves, including uncommitted text. Left and Right step, Space shows the commit and Return jumps | |
 | `git.blame_line` | Blame Line: say in the status line which commit last changed the line the caret is on, whose it was, and when; of the text as it is in the window, saved or not | |
 | `git.blame` | Blame File: group lines by last commit, including unsaved changes. Return jumps to a line, Space or double-click shows its commit. Toggle to close | |
-| `git.reflog` | Show Reflog: list where the checkout has been, newest first | |
+| `git.reflog` | Show Reflog with an inline preview of the commit at each stop | |
 | `git.take_ours` | Take Our Side...: settle the conflict in the file selected in the list of changes, or the one in front, by taking the whole of what was here. Asks first: the other side's changes to the file are dropped | |
 | `git.take_theirs` | Take Their Side...: the same, taking the whole of what was being brought in | |
 | `git.worktrees` | Show Worktrees: inspect branch, changes, ahead and behind counts, lock and last commit | |

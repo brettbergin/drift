@@ -2,7 +2,7 @@ import AppKit
 import DriftCore
 
 /// Rows of text, drawn one under another, as tall as they are and as
-/// wide as their widest: what the views of git beside a window are made
+/// wide as their widest: what the views of git in a window are made
 /// of. Each kind says how many rows it has and draws one; this keeps
 /// them in a scroll view, finds the row under a point, and keeps a row
 /// in view.
@@ -189,8 +189,7 @@ public final class DiffView: GitRowsView {
     override var rowCount: Int { sheet.rows.count }
 
     override var wantedWidth: CGFloat {
-        let widest = sheet.rows.map { $0.text.utf16.count }.max() ?? 0
-        return textStart + width(of: widest) + theme.scaled(24)
+        textStart + width(of: sheet.longestLine) + theme.scaled(24)
     }
 
     /// Where a line's number on each side goes, and where its text
@@ -408,6 +407,72 @@ public final class DiffView: GitRowsView {
     }
 }
 
+/// Commit and path lists share keyboard focus, tooltips and actionable
+/// accessibility rows. Only build the row elements on an accessibility query.
+@MainActor
+public class GitReviewRows: GitRowsView {
+    private var items: [String: AccessibleItem] = [:]
+    private var tracking: NSTrackingArea?
+    var onExpand: (() -> Void)?
+    public var selection: Int? {
+        didSet {
+            needsDisplay = true
+            if oldValue != selection && !items.isEmpty {
+                NSAccessibility.post(element: self, notification: .selectedRowsChanged)
+            }
+        }
+    }
+
+    func choose(_ index: Int) {}
+    func describe(_ index: Int) -> (key: String, label: String) { ("", "") }
+
+    override public func isAccessibilityElement() -> Bool { true }
+    override public func accessibilityRole() -> NSAccessibility.Role? { .table }
+    override public func accessibilityRowCount() -> Int { rowCount }
+    override public func accessibilityRows() -> [Any]? { accessibilityChildren() }
+
+    override public func accessibilitySelectedRows() -> [Any]? {
+        guard let selection, let rows = accessibilityChildren(), rows.indices.contains(selection) else { return [] }
+        return [rows[selection]]
+    }
+
+    override public func accessibilityChildren() -> [Any]? {
+        var updated: [String: AccessibleItem] = [:]
+        let rows = (0..<rowCount).map { index in
+            let (key, label) = describe(index)
+            let item = items[key] ?? AccessibleItem()
+            item.configure(in: self, frame: rowFrame(index), label: label, role: .row, selected: selection == index)
+            item.setAccessibilityIndex(index)
+            item.press = { [weak self] in
+                guard let self, index < rowCount, describe(index).key == key else { return false }
+                window?.makeFirstResponder(self)
+                choose(index)
+                return true
+            }
+            updated[key] = item
+            return item
+        }
+        items = updated
+        return rows
+    }
+
+    override public func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .inVisibleRect, .activeInKeyWindow],
+                                  owner: self, userInfo: nil)
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override public func mouseMoved(with event: NSEvent) {
+        let label = row(at: convert(event.locationInWindow, from: nil)).map { describe($0).label }
+        if toolTip != label { toolTip = label }
+    }
+
+    override public func mouseExited(with event: NSEvent) { toolTip = nil }
+}
+
 // MARK: The log
 
 /// The log, drawn: a row to a commit, newest first, with the lines of
@@ -416,12 +481,28 @@ public final class DiffView: GitRowsView {
 /// its first line, and who made it and when. The arrows choose a
 /// commit; Return goes to its files.
 @MainActor
-public final class GitLogView: GitRowsView {
-    public var log = Git.Log(commits: [], graph: []) {
-        didSet {
-            selection = log.commits.isEmpty ? nil : min(selection ?? 0, log.commits.count - 1)
-            fit()
+public final class GitLogView: GitReviewRows {
+    private(set) var timeline = GitTimeline()
+    public var log: Git.Log {
+        get { timeline.log }
+        set {
+            timeline = GitTimeline()
+            append(newValue)
+            selection = rowCount > 0 ? 0 : nil
         }
+    }
+
+    func append(_ page: Git.Log) {
+        timeline.append(page)
+        fit()
+    }
+
+    func filter(_ query: String) {
+        let previous = selectedCommit
+        timeline.filter(query)
+        selection = previous.flatMap(timeline.position) ?? (rowCount > 0 ? 0 : nil)
+        fit()
+        if let selection { reveal(selection) }
     }
 
     /// Whether the graph is drawn: not for a file's history, whose
@@ -430,13 +511,8 @@ public final class GitLogView: GitRowsView {
         didSet { fit() }
     }
 
-    /// Which commit is chosen.
-    public var selection: Int? {
-        didSet { needsDisplay = true }
-    }
-
     public var selectedCommit: Git.Commit? {
-        selection.flatMap { log.commits.indices.contains($0) ? log.commits[$0] : nil }
+        selection.flatMap { timeline.commit(at: $0) }
     }
 
     /// A commit was chosen.
@@ -450,7 +526,7 @@ public final class GitLogView: GitRowsView {
     /// The log was scrolled: asks for more if its end is near what is
     /// in view.
     func scrolled() {
-        guard rowCount > 0 else { return }
+        guard !timeline.filtered, rowCount > 0 else { return }
         if visibleRect.maxY >= rowFrame(rowCount - 1).minY - CGFloat(Self.near) * rowHeight { onNeedMore?() }
     }
 
@@ -477,26 +553,22 @@ public final class GitLogView: GitRowsView {
     /// Go to the chosen commit's files.
     var onOpen: (() -> Void)?
 
-    override var rowCount: Int { log.commits.count }
+    override var rowCount: Int { timeline.count }
+    override var rowHeight: CGFloat { theme.scaled(48) }
+    public var columns: Int { showsGraph && !timeline.filtered ? timeline.columns : 0 }
 
-    /// How many columns the graph takes.
-    public var columns: Int {
-        showsGraph ? log.graph.map(\.width).max() ?? 0 : 0
-    }
-
-    private var lane: CGFloat { theme.scaled(14) }
-    private var textStart: CGFloat { theme.scaled(10) + CGFloat(columns) * lane + theme.scaled(8) }
-
-    override var wantedWidth: CGFloat { textStart + theme.scaled(480) }
+    // Keep subjects legible even with many parallel branches.
+    private var lane: CGFloat { theme.scaled(13) }
+    private var textStart: CGFloat { min(bounds.width * 0.32, theme.scaled(14) + CGFloat(columns) * lane) }
 
     /// Chooses commit `index`, keeps it in view, and says so.
-    func choose(_ index: Int) {
-        guard log.commits.indices.contains(index) else { return }
+    override func choose(_ index: Int) {
+        guard let commit = timeline.commit(at: index) else { return }
         selection = index
         reveal(index)
-        onSelect?(log.commits[index])
+        onSelect?(commit)
         // At the last commit there is nothing to scroll to.
-        if index == log.commits.count - 1 { onNeedMore?() }
+        if index == rowCount - 1 && !timeline.filtered { onNeedMore?() }
     }
 
     override public func mouseDown(with event: NSEvent) {
@@ -508,10 +580,29 @@ public final class GitLogView: GitRowsView {
     override public func keyDown(with event: NSEvent) {
         switch event.specialKey {
         case .upArrow: choose(max(0, (selection ?? 0) - 1))
-        case .downArrow: choose(min(log.commits.count - 1, (selection ?? -1) + 1))
-        case .carriageReturn, .enter, .tab: onOpen?()
-        default: if !tookKey(event) { super.keyDown(with: event) }
+        case .downArrow: choose(min(rowCount - 1, (selection ?? -1) + 1))
+        case .home: choose(0)
+        case .end: choose(rowCount - 1)
+        case .pageUp: choose(max(0, (selection ?? 0) - max(1, Int(visibleRect.height / rowHeight) - 1)))
+        case .pageDown: choose(min(rowCount - 1, (selection ?? 0) + max(1, Int(visibleRect.height / rowHeight) - 1)))
+        case .carriageReturn, .enter, .tab, .rightArrow: onOpen?()
+        default:
+            if event.charactersIgnoringModifiers == " " { onExpand?() }
+            else if !tookKey(event) { super.keyDown(with: event) }
         }
+    }
+
+    @objc public func copy(_ sender: Any?) {
+        guard let commit = selectedCommit else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(commit.id, forType: .string)
+    }
+
+    override func describe(_ index: Int) -> (key: String, label: String) {
+        guard let commit = timeline.commit(at: index) else { return ("", "") }
+        let refs = commit.refs.joined(separator: ", ")
+        let parts = [commit.subject, commit.author, timeline.date(at: index), refs, String(commit.id.prefix(9))]
+        return (commit.id + refs, parts.filter { !$0.isEmpty }.joined(separator: "  ·  "))
     }
 
     /// The color of the lines in column `column`.
@@ -521,12 +612,20 @@ public final class GitLogView: GitRowsView {
     }
 
     override func drawRow(_ index: Int, in frame: CGRect) {
-        let commit = log.commits[index]
+        guard let commit = timeline.commit(at: index) else { return }
         let scale = theme.scale
-        if index == selection { pill(frame) }
-        if showsGraph, log.graph.indices.contains(index) {
-            let row = log.graph[index]
-            let x = { (column: Int) in self.theme.scaled(10) + (CGFloat(column) + 0.5) * self.lane }
+        let selected = index == selection
+        if selected {
+            let shape = NSBezierPath(roundedRect: frame.insetBy(dx: 5, dy: 1), xRadius: 7, yRadius: 7)
+            NSColor.controlAccentColor.withAlphaComponent(isFocused ? 0.24 : 0.14).setFill()
+            shape.fill()
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: CGRect(x: 5, y: frame.minY + 10, width: 3, height: frame.height - 20), xRadius: 1.5, yRadius: 1.5).fill()
+        }
+        let start = textStart
+        if showsGraph, let row = timeline.graph(at: index) {
+            let step = max(0, start - 14 * scale) / CGFloat(max(1, columns))
+            let x = { (column: Int) in 10 * scale + (CGFloat(column) + 0.5) * step }
             let y = { (level: Git.GraphRow.Level) -> CGFloat in
                 switch level {
                 case .top: frame.minY
@@ -555,28 +654,35 @@ public final class GitLogView: GitRowsView {
             color(ofColumn: row.column).setFill()
             dot.fill()
         }
-        let detail = "\(commit.id.prefix(7))   \(Git.day(commit.time))   \(commit.author)"
-        let detailWidth = (detail as NSString).size(withAttributes: [.font: theme.mono(11)]).width
-        let right = max(textStart, frame.maxX - detailWidth - 12 * scale)
-        write(detail, in: CGRect(x: right, y: frame.minY, width: detailWidth + 4, height: frame.height), color: theme.statusText, font: theme.mono(11))
-        var left = textStart
-        if !commit.refs.isEmpty {
-            let refs = commit.refs.joined(separator: ", ")
-            let width = min((refs as NSString).size(withAttributes: [.font: theme.mono(11)]).width, max(0, right - left) / 2)
-            write(refs, in: CGRect(x: left, y: frame.minY, width: width, height: frame.height),
-                  color: color(ofColumn: showsGraph && log.graph.indices.contains(index) ? log.graph[index].column : 0),
-                  font: theme.mono(11, weight: .semibold), cut: .byTruncatingTail)
-            left += width + 8 * scale
+        let room = max(0, frame.width - start - 14 * scale)
+        let top = CGRect(x: start, y: frame.minY + scale * 5, width: room, height: scale * 18)
+        let bottom = top.offsetBy(dx: 0, dy: 19 * scale)
+        let meta = theme.mono(10)
+        let hashWidth = min(room, 51 * scale)
+        let ref = commit.refs.first?.replacingOccurrences(of: "HEAD -> ", with: "")
+        var title = top
+        if let ref, room > 170 * scale {
+            let size = min((ref as NSString).size(withAttributes: [.font: meta]).width + 12 * scale, room * 0.39)
+            let tag = CGRect(x: top.maxX - size, y: top.minY, width: size, height: top.height)
+            let accent = color(ofColumn: timeline.graph(at: index)?.column ?? 0)
+            accent.withAlphaComponent(0.15).setFill()
+            NSBezierPath(roundedRect: tag, xRadius: 5, yRadius: 5).fill()
+            write(ref, in: tag.insetBy(dx: 5 * scale, dy: 0), color: accent, font: meta, cut: .byTruncatingTail)
+            title.size.width -= size + 6 * scale
         }
-        write(commit.subject, in: CGRect(x: left, y: frame.minY, width: max(0, right - left - 8 * scale), height: frame.height),
-              color: theme.text, cut: .byTruncatingTail)
+        write(commit.subject, in: title, color: theme.text, font: .systemFont(ofSize: 13 * scale, weight: .medium), cut: .byTruncatingTail)
+        let author = commit.author.isEmpty ? timeline.date(at: index) : room >= 190 * scale ? "\(commit.author)  ·  \(timeline.date(at: index))" : commit.author
+        write(author, in: bottom.divided(atDistance: max(0, room - hashWidth - 4), from: .minXEdge).slice,
+              color: theme.statusText, font: .systemFont(ofSize: 11 * scale), cut: .byTruncatingTail)
+        write(String(commit.id.prefix(7)), in: bottom.divided(atDistance: hashWidth, from: .maxXEdge).slice,
+              color: theme.statusText, font: meta)
     }
 }
 
 /// The files a commit changed, a row to each with a letter for what it
 /// did. Return, or a double click, opens what it did to one.
 @MainActor
-public final class CommitFilesView: GitRowsView {
+public final class CommitFilesView: GitReviewRows {
     public var files: [Git.ChangedFile] = [] {
         didSet {
             selection = files.isEmpty ? nil : 0
@@ -584,17 +690,31 @@ public final class CommitFilesView: GitRowsView {
         }
     }
 
-    public var selection: Int? {
-        didSet { needsDisplay = true }
+    var onSelect: ((Git.ChangedFile) -> Void)?
+
+    override func choose(_ index: Int) {
+        guard files.indices.contains(index) else { return }
+        selection = index
+        reveal(index)
+        onSelect?(files[index])
     }
 
     /// Open what the commit did to a file.
     var onOpen: ((Git.ChangedFile) -> Void)?
 
-    override var rowCount: Int { files.count }
+    override func describe(_ index: Int) -> (key: String, label: String) {
+        let file = files[index]
+        let path = file.from.map { "\($0) → \(file.path)" } ?? file.path
+        return (file.path, "\(file.change)  \(path)")
+    }
 
-    override var wantedWidth: CGFloat {
-        theme.scaled(40) + width(of: files.map { ($0.from.map { "\($0) -> " } ?? "").count + $0.path.count }.max() ?? 0)
+    override var rowCount: Int { files.count }
+    override var rowHeight: CGFloat { theme.scaled(23) }
+
+    @objc public func copy(_ sender: Any?) {
+        guard let selection, files.indices.contains(selection) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(files[selection].path, forType: .string)
     }
 
     private func open() {
@@ -603,16 +723,19 @@ public final class CommitFilesView: GitRowsView {
 
     override public func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        if let index = row(at: convert(event.locationInWindow, from: nil)) { selection = index }
+        if let index = row(at: convert(event.locationInWindow, from: nil)) { choose(index) }
         if event.clickCount == 2 { open() }
     }
 
     override public func keyDown(with event: NSEvent) {
         switch event.specialKey {
-        case .upArrow: if let selection, selection > 0 { self.selection = selection - 1; reveal(selection - 1) }
-        case .downArrow: if let selection, selection + 1 < files.count { self.selection = selection + 1; reveal(selection + 1) }
-        case .carriageReturn, .enter: open()
-        default: if !tookKey(event) { super.keyDown(with: event) }
+        case .upArrow: if let selection { choose(selection - 1) }
+        case .downArrow: if let selection { choose(selection + 1) }
+        case .leftArrow: onLeave?()
+        case .carriageReturn, .enter, .rightArrow: open()
+        default:
+            if event.charactersIgnoringModifiers == " " { onExpand?() }
+            else if !tookKey(event) { super.keyDown(with: event) }
         }
     }
 

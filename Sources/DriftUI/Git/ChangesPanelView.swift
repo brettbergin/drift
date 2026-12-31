@@ -309,6 +309,7 @@ public final class ChangesPanelView: NSView, NSTextFieldDelegate {
     /// What to say of the commit.
     public var messageField: NSTextField { messageBox.field }
     public let commitButton: ChipButton
+    let historyButton = GitWorkspaceView.icon("clock.arrow.circlepath", "Browse Git history")
     /// Where the checkout is: "main, 2 ahead, 3 changed".
     public let summaryLabel = NSTextField(labelWithString: "")
     /// What has changed.
@@ -359,7 +360,8 @@ public final class ChangesPanelView: NSView, NSTextFieldDelegate {
         scroll.scrollerStyle = .overlay
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
-        for view in [messageBox, commitButton, summaryLabel, scroll] { addSubview(view) }
+        historyButton.translatesAutoresizingMaskIntoConstraints = false
+        for view in [messageBox, commitButton, summaryLabel, historyButton, scroll] { addSubview(view) }
         commitButton.target = self
         commitButton.action = #selector(commitPressed(_:))
         messageField.delegate = self
@@ -377,7 +379,11 @@ public final class ChangesPanelView: NSView, NSTextFieldDelegate {
 
             summaryLabel.topAnchor.constraint(equalTo: messageBox.bottomAnchor, constant: 8),
             summaryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edge + 2),
-            summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
+            summaryLabel.trailingAnchor.constraint(equalTo: historyButton.leadingAnchor, constant: -4),
+            historyButton.centerYAnchor.constraint(equalTo: summaryLabel.centerYAnchor),
+            historyButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            historyButton.widthAnchor.constraint(equalToConstant: 24),
+            historyButton.heightAnchor.constraint(equalToConstant: 20),
             summaryHeight,
 
             scroll.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 4),
@@ -404,6 +410,7 @@ public final class ChangesPanelView: NSView, NSTextFieldDelegate {
     /// the checkout is. Nil, or a status of no repository, is a folder
     /// that is in none.
     func show(_ status: Git.Status?) {
+        historyButton.isEnabled = status?.repository == true
         list.onChoose = nil
         guard let status, status.repository, let summary = status.summary else {
             list.changes.update(Git.Status(repository: false, root: "", head: Git.Head(), entries: []))
@@ -418,6 +425,7 @@ public final class ChangesPanelView: NSView, NSTextFieldDelegate {
     /// stand, a section to each. While none is chosen, the one at
     /// `front` (the folder in front's) is, or else the first.
     func show(repositories: [FolderRepository], front: String?) {
+        historyButton.isEnabled = front != nil
         list.changes.update(repositories: repositories)
         if list.changes.chosen == nil, !repositories.isEmpty {
             list.changes.choose(repositories.firstIndex { $0.root == front } ?? 0)

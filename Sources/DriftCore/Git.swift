@@ -736,7 +736,15 @@ public final class Git {
                 }
             })
         }
-        if listensWhenAsked { listen() }
+        // A log selection chains several short reads. Poll once per frame
+        // for that burst instead of adding 50 ms to every step. The timer
+        // still stops when the last answer arrives.
+        if listensWhenAsked {
+            switch command {
+            case .gitLog, .gitShow, .gitDiff, .gitReflog: listen(every: 1.0 / 60)
+            default: listen()
+            }
+        }
         return asked.request
     }
 

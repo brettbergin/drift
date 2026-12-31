@@ -3,7 +3,7 @@ import DriftCore
 import Testing
 @testable import DriftUI
 
-/// More of git's views beside a window: a file's changes colored as
+/// More of the editor's Git views: a file's changes colored as
 /// its language, some lines of a hunk staged, unstaged, and discarded,
 /// the log read a page at a time, blame kept to the text as it is
 /// typed, and a file in conflict settled a place at a time.
@@ -287,7 +287,7 @@ struct GitViewsDepthWindowTests {
         controller.showChanges(of: "a.txt")
         try settle(controller)
         let view = try #require(controller.gitViews.diffView)
-        #expect(controller.gitViews.diffPanel?.title == "Conflicts in a.txt")
+        #expect(controller.gitViews.surface?.title == "Conflicts in a.txt")
         #expect(rows(controller) == [
             "heading Conflicts",
             "hunk Conflict 1 of 2, lines 2 to 6", "note Ours: HEAD", "ours two, ours", "note Theirs: topic", "theirs two, theirs",
@@ -327,7 +327,7 @@ struct GitViewsDepthWindowTests {
         #expect(try folder.git("status", "--porcelain").hasPrefix("M  a.txt"))
         #expect(controller.notice == "Took both sides of the last conflict in a.txt")
         #expect(rows(controller).first == "heading Staged", "\(rows(controller))")
-        #expect(controller.gitViews.diffPanel?.title == "Changes to a.txt")
+        #expect(controller.gitViews.surface?.title == "Changes to a.txt")
     }
 
     @Test("A place is settled by the key git gave it: one that has moved or changed since it was shown is refused, and shown again")

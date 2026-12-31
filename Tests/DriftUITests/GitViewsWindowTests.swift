@@ -3,7 +3,7 @@ import DriftCore
 import Testing
 @testable import DriftUI
 
-/// What git shows in views of their own beside a window: a file's
+/// What Git shows inside the editor: a file's
 /// changes, staged and not, a hunk at a time; the log drawn as a graph,
 /// with a chosen commit's message and files; and a file's lines with
 /// who last changed each.
@@ -70,8 +70,8 @@ struct GitViewsWindowTests {
         #expect(controller.validateMenuItem(NSMenuItem(title: "", action: #selector(EditorWindowController.showFileChanges(_:)), keyEquivalent: "")))
         controller.showFileChanges(nil)
         try settle(controller)
-        #expect(controller.gitViews.diffPanel?.isVisible == true)
-        #expect(controller.gitViews.diffPanel?.title == "Changes to a.txt")
+        #expect(controller.gitViews.diffView?.window === controller.window)
+        #expect(controller.gitViews.surface?.title == "Changes to a.txt")
         #expect(rows(controller) == [
             "heading Staged", "hunk @@ -1,4 +1,4 @@", "removed line 1", "added line one", "context line 2", "context line 3",
             "context line 4",
@@ -83,7 +83,7 @@ struct GitViewsWindowTests {
         let added = try #require(view.sheet.rows.last)
         #expect(added.marks.map { (added.text as NSString).substring(with: NSRange($0)) } == ["ten"])
         #expect(view.sheet.selected == DiffSheet.HunkID(part: .staged, index: 0), "the first hunk is selected")
-        #expect(controller.gitViews.diffPanel?.firstResponder === view, "the keyboard is in the view")
+        #expect(controller.window?.firstResponder === view, "the keyboard is in the view")
     }
 
     @Test("A hunk is staged, unstaged, and discarded from the view, discarding only once that has been agreed to")
@@ -150,7 +150,7 @@ struct GitViewsWindowTests {
         list.changes.select(index)
         list.keyDown(with: try key(String(UnicodeScalar(UInt16(NSRightArrowFunctionKey))!), code: 124))
         try settle(controller)
-        #expect(controller.gitViews.diffPanel?.title == "Changes to a.txt")
+        #expect(controller.gitViews.surface?.title == "Changes to a.txt")
         #expect(rows(controller).first == "heading Staged")
     }
 
@@ -192,7 +192,7 @@ struct GitViewsWindowTests {
         controller.showHistory(nil)
         try settle(controller)
         let views = controller.gitViews
-        #expect(views.logPanel?.isVisible == true)
+        #expect(views.logView?.window === controller.window)
         let log = try #require(views.logView)
         // Every commit before its parents; the two between, which
         // were made at one moment, in git's order.
@@ -222,25 +222,309 @@ struct GitViewsWindowTests {
         let files = try #require(views.filesView)
         files.keyDown(with: try key("\r"))
         try settle(controller)
-        #expect(views.diffPanel?.title == "\(views.shown?.commit.id.prefix(7) ?? ""): a.txt")
+        #expect(views.diffView?.window === controller.window)
+        #expect(views.diffView?.sheet.path == "a.txt")
+        #expect(controller.window?.firstResponder === views.diffView)
         #expect(rows(controller) == ["heading \(views.shown?.commit.id.prefix(7) ?? "")", "hunk @@ -1 +1 @@", "removed a", "added a, on main"])
         let view = try #require(views.diffView)
         #expect(view.buttons(of: DiffSheet.HunkID(part: .commit, index: 0)).isEmpty, "what a commit did is only looked at")
     }
 
-    @Test("Choosing a commit in Show Log says it and shows it")
+    @Test("Choosing a commit in Show Log shows its author and message inline")
     func choosingFromTheLog() throws {
         let (controller, _) = try window(merged)
         controller.gitChoices = []
         controller.showLog(nil)
         try settle(controller)
-        if controller.isShowingPalette { controller.dismissPalette() }
-        let chosen = try #require(controller.gitChoices.first { $0.title == "on main" })
-        chosen.run()
+        #expect(!controller.isShowingPalette)
+        let log = try #require(controller.gitViews.logView)
+        log.choose(try #require(log.log.commits.firstIndex { $0.subject == "on main" }))
         try settle(controller)
-        #expect(controller.statusText.contains(": on main (Ada, "), "\(controller.statusText)")
+        #expect(controller.gitViews.history?.browser.author.stringValue.hasPrefix("Ada") == true)
         #expect(controller.gitViews.logView?.selectedCommit?.subject == "on main")
         #expect(controller.gitViews.messageView?.string == "on main")
+    }
+
+    @Test("Show Log opens in place, previews the first patch, and reuses a commit without another request")
+    func inlineLog() throws {
+        let (controller, _) = try window(merged)
+        let document = controller.editorDocument
+        controller.showLog(nil)
+        #expect(controller.gitViews.logView?.window === controller.window, "show the workspace before Git replies")
+        try settle(controller)
+        #expect(!controller.isShowingPalette)
+        let views = controller.gitViews
+        let log = try #require(views.logView)
+        #expect(log.window === controller.window)
+        #expect(views.filesView?.window === controller.window)
+        #expect(views.diffView?.window === controller.window)
+        #expect(rows(controller).contains("added side"))
+        log.choose(0)
+        #expect(controller.gitAsked.isEmpty)
+        log.choose(1)
+        log.choose(2)
+        log.choose(3)
+        #expect(controller.gitAsked.count <= 1, "arrowing through rows must not enqueue a request for every commit")
+        try settle(controller)
+        #expect(views.shown?.commit.subject == "first")
+        log.choose(0)
+        #expect(controller.gitAsked.isEmpty, "the detail and patch were already read")
+        #expect(rows(controller).contains("added side"))
+        log.keyDown(with: try key("\u{1b}", code: 53))
+        #expect(controller.window?.firstResponder === controller.editor)
+        #expect(log.isHiddenOrHasHiddenAncestor || log.window == nil)
+        controller.showLog(nil)
+        #expect(controller.gitAsked.isEmpty)
+        #expect(controller.gitViews.logView === log)
+        #expect(controller.editorDocument === document)
+    }
+
+    @Test("A history query cannot bring the UI back after the user leaves")
+    func leavingHistory() throws {
+        let (controller, _) = try window(merged)
+        controller.showHistory(nil)
+        let log = try #require(controller.gitViews.logView)
+        log.keyDown(with: try key("\u{1b}", code: 53))
+        try settle(controller)
+        #expect(log.isHiddenOrHasHiddenAncestor || log.window == nil)
+        #expect(controller.window?.firstResponder === controller.editor)
+    }
+
+    @Test("History from Changes, branch log and file scope share the editor and remember each selection")
+    func switchingHistory() throws {
+        let (controller, _) = try window(merged)
+        controller.openFile("a.txt")
+        try settle(controller)
+        let window = try #require(controller.window)
+        controller.showChanges(nil)
+        controller.changesPanel.historyButton.performClick(nil)
+        try settle(controller)
+        let views = controller.gitViews
+        let surface = try #require(views.surface)
+        let all = try #require(views.history?.browser)
+        #expect(surface.window === window)
+        #expect(views.history?.scope == .all)
+        all.log.choose(2)
+        try settle(controller)
+        let id = all.log.selectedCommit?.id
+        controller.showFind(nil)
+        #expect(window.firstResponder === all.search.currentEditor())
+        #expect(controller.findBar.isHidden)
+        controller.filterHistory("not-in-this-history")
+        #expect(all.log.rowCount == 0)
+        #expect(views.shown == nil && all.files.files.isEmpty)
+        #expect(all.diff.isHiddenOrHasHiddenAncestor)
+        controller.filterHistory("mAiN Ada")
+        try settle(controller)
+        #expect(all.log.rowCount == 2)
+        #expect(all.log.columns == 0)
+        controller.filterHistory("")
+        all.log.choose(2)
+        try settle(controller)
+        controller.showLog(nil)
+        try settle(controller)
+        #expect(views.history?.scope == .branch)
+        controller.showFileHistory(nil)
+        try settle(controller)
+        #expect(views.history?.scope == .file("a.txt"))
+        #expect(views.filesView?.window === window)
+        #expect(views.history?.selectedFile?.path == "a.txt")
+        controller.showHistory(nil)
+        #expect(views.history?.browser === all)
+        #expect(controller.gitAsked.isEmpty)
+        #expect(views.shown?.commit.id == id)
+        controller.closeTab(nil)
+        #expect(views.surface?.page == nil)
+        #expect(controller.currentTab.title == "a.txt")
+        #expect(window.firstResponder === controller.editor)
+    }
+
+    @Test("A filter can find an older page and keeps pending responses in their own scope")
+    func olderMatches() throws {
+        let (controller, _) = try window(merged)
+        controller.gitViews.logPage = 2
+        controller.showHistory(nil)
+        controller.showLog(nil)
+        try settle(controller)
+        let browser = try #require(controller.gitViews.history?.browser)
+        #expect(controller.gitViews.history?.scope == .branch)
+        controller.filterHistory("first")
+        #expect(browser.log.rowCount == 0)
+        #expect(browser.earlier.isEnabled)
+        browser.earlier.performClick(nil)
+        try settle(controller)
+        #expect(browser.log.rowCount == 1)
+        #expect(controller.gitViews.shown?.commit.subject == "first")
+        controller.filterHistory("")
+        #expect(browser.log.selection == 3)
+        browser.files.choose(2)
+        browser.files.choose(1)
+        try settle(controller)
+        #expect(browser.diff.sheet.path == browser.files.files[1].path)
+        #expect(browser.diff.sheet.commit != nil)
+        #expect(browser.diff.sheet.actions(for: .init(part: .commit, index: 0)).isEmpty)
+        browser.setExpanded(true)
+        controller.window?.layoutIfNeeded()
+        #expect(browser.diff.visibleRect.width > browser.bounds.width - 2)
+        browser.diff.keyDown(with: try key("\u{1b}", code: 53))
+        #expect(!browser.expanded)
+        #expect(controller.window?.firstResponder === browser.files)
+        #expect(browser.diff.sheet.path == browser.files.files[1].path)
+    }
+
+    @Test("Git controls stay readable when the editor theme differs from the system appearance")
+    func historyAppearance() throws {
+        let window = NSWindow()
+        window.appearance = NSAppearance(named: .aqua)
+        let surface = GitWorkspaceView(theme: .standard)
+        window.contentView = surface
+        #expect(surface.scope.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        window.appearance = NSAppearance(named: .darkAqua)
+        surface.theme.background = .white
+        #expect(surface.scope.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
+    }
+
+    @Test("Moving HEAD refreshes cached scopes and keeps the selected commit on screen")
+    func refreshHistory() throws {
+        let (controller, folder) = try window(merged)
+        controller.showHistory(nil)
+        try settle(controller)
+        let oldHead = try folder.head()
+        controller.showFind(nil)
+        let search = try #require(controller.gitViews.history?.browser.search)
+        #expect(search.currentEditor() === controller.window?.firstResponder)
+        try folder.write("a.txt", "changed again\n")
+        let head = try folder.commit("new commit")
+        controller.refreshGit()
+        try settle(controller)
+        let views = controller.gitViews
+        #expect(views.logView?.log.commits.first?.id == head)
+        #expect(views.shown?.commit.id == oldHead)
+        #expect(views.history?.browser.search.currentEditor() === controller.window?.firstResponder)
+        controller.leaveGit()
+        try folder.write("a.txt", "changed once more\n")
+        let newer = try folder.commit("latest")
+        controller.refreshGit()
+        try settle(controller)
+        #expect(views.surface?.page == nil)
+        controller.showHistory(nil)
+        try settle(controller)
+        #expect(views.logView?.log.commits.first?.id == newer)
+    }
+
+    @Test("Refreshing history in the background leaves the commit message editor alone")
+    func sidebarWhileBrowsing() throws {
+        let (controller, _) = try window(merged)
+        controller.showChanges(nil)
+        controller.showHistory(nil)
+        try settle(controller)
+        let field = controller.changesPanel.messageField
+        let window = try #require(controller.window)
+        window.makeFirstResponder(field)
+        let writer = try #require(field.currentEditor())
+        #expect(window.firstResponder === writer)
+        controller.historyHeadChanged()
+        try settle(controller)
+        #expect(window.firstResponder === writer)
+        #expect(field.currentEditor() === writer)
+    }
+
+    @Test("Closing Git stops tracking blame for edits in the background")
+    func closeBlame() throws {
+        let (controller, _) = try window()
+        controller.openFile("a.txt")
+        try settle(controller)
+        controller.toggleBlame(nil)
+        try settle(controller)
+        let views = controller.gitViews
+        let blame = try #require(views.blameView)
+        blame.keyDown(with: try key("\u{1b}", code: 53))
+        #expect(views.surface?.page == nil)
+        #expect(views.blameView == nil)
+        #expect(views.blamePath == nil)
+    }
+
+    @Test("The dock adapts to a short window, expands a patch, and restores focus after returning from blame")
+    func compactHistory() throws {
+        let (controller, _) = try window(merged)
+        controller.openFile("a.txt")
+        try settle(controller)
+        let window = try #require(controller.window)
+        window.setContentSize(NSSize(width: 598, height: 360))
+        controller.toggleBlame(nil)
+        try settle(controller)
+        let blame = try #require(controller.gitViews.blameView)
+        blame.keyDown(with: try key(" "))
+        try settle(controller)
+        let browser = try #require(controller.gitViews.history?.browser)
+        window.layoutIfNeeded()
+        #expect(browser.bounds.width >= 300)
+        let enter = try key("\r")
+        browser.log.keyDown(with: enter)
+        window.layoutIfNeeded()
+        #expect(window.firstResponder === browser.files)
+        #expect(browser.files.visibleRect.height >= browser.files.rowHeight)
+        #expect(browser.diff.visibleRect.height >= 3 * browser.diff.rowHeight)
+        browser.files.keyDown(with: try key(" "))
+        window.layoutIfNeeded()
+        #expect(browser.expanded && browser.diff.visibleRect.height >= browser.bounds.height - 36)
+        let esc = try key("\u{1b}", code: 53)
+        browser.diff.keyDown(with: esc)
+        browser.files.keyDown(with: esc)
+        #expect(window.firstResponder === browser.log)
+        browser.log.keyDown(with: esc)
+        #expect(window.firstResponder === blame)
+        #expect(controller.gitViews.surface?.page == .blame)
+        #expect(blame.window === window)
+    }
+
+    @Test("Visit the selected file and a parent commit, then go back to the same patch")
+    func followCommit() throws {
+        let (controller, _) = try window(merged)
+        controller.showHistory(nil)
+        try settle(controller)
+        let views = controller.gitViews
+        let browser = try #require(views.history?.browser)
+        let merge = try #require(views.shown?.commit)
+        browser.onParent?(merge.parents[0])
+        try settle(controller)
+        #expect(views.shown?.commit.id == merge.parents[0])
+        views.surface?.goBack()
+        try settle(controller)
+        #expect(views.shown?.commit.id == merge.id)
+        #expect(views.history?.selectedFile?.path == "side.txt")
+        browser.fileHistory.performClick(nil)
+        try settle(controller)
+        #expect(views.history?.scope == .file("side.txt"))
+        views.surface?.goBack()
+        try settle(controller)
+        #expect(views.history?.browser === browser)
+        #expect(views.shown?.commit.id == merge.id)
+        #expect(views.history?.selectedFile?.path == "side.txt")
+        #expect(views.surface?.page == .history)
+        #expect(controller.gitAsked.isEmpty)
+    }
+
+    @Test("Accessible history rows follow the filtered list and open the corresponding preview")
+    func accessibleRows() throws {
+        let (controller, _) = try window(merged)
+        controller.showHistory(nil)
+        try settle(controller)
+        let browser = try #require(controller.gitViews.history?.browser)
+        let rows = try #require(browser.log.accessibilityRows() as? [AccessibleItem])
+        #expect(rows.count == 4)
+        let first = try #require(rows.first { $0.accessibilityLabel()?.contains("first") == true })
+        #expect(first.accessibilityPerformPress())
+        try settle(controller)
+        #expect(controller.gitViews.shown?.commit.subject == "first")
+        controller.filterHistory("first")
+        let filtered = try #require(browser.log.accessibilityRows() as? [AccessibleItem])
+        #expect(filtered.count == 1 && filtered.first === first)
+        let files = try #require(browser.files.accessibilityRows() as? [AccessibleItem])
+        let file = try #require(files.first { $0.accessibilityLabel()?.contains("b.txt") == true })
+        #expect(file.accessibilityPerformPress())
+        try settle(controller)
+        #expect(browser.diff.sheet.path == "b.txt")
     }
 
     // MARK: Blame
@@ -261,8 +545,8 @@ struct GitViewsWindowTests {
         controller.toggleBlame(nil)
         try settle(controller)
         let views = controller.gitViews
-        #expect(views.blamePanel?.isVisible == true)
-        #expect(views.blamePanel?.title == "Blame: a.txt")
+        #expect(views.blameView?.window === controller.window)
+        #expect(views.surface?.title == "Blame: a.txt")
         let view = try #require(views.blameView)
         #expect(view.lines == ["one", "2", "three"])
         #expect(view.sheet.runs.map(\.lines) == [0..<1, 1..<2, 2..<3])
@@ -282,7 +566,7 @@ struct GitViewsWindowTests {
         #expect(views.messageView?.string == "the second, as a number")
 
         controller.toggleBlame(nil)
-        #expect(views.blamePanel == nil)
+        #expect(views.surface?.page != .blame)
     }
 
     @Test("Blame opens on the line the caret is on, in sight")
@@ -337,9 +621,9 @@ struct GitViewsWindowTests {
         let (controller, _) = try window(merged)
         controller.showHistory(nil)
         try settle(controller)
-        #expect(controller.gitViews.logPanel != nil)
+        #expect(controller.gitViews.surface?.page == .history)
         controller.stopHearingGit()
-        #expect(controller.gitViews.logPanel == nil)
+        #expect(controller.gitViews.surface == nil)
     }
 
     /// A key press, as AppKit would hand it to a view.
