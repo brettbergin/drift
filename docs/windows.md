@@ -46,6 +46,9 @@ project. Use the Assistant menu to switch workflows.
 
 In Ask, Enter sends, Shift+Enter adds a line, and Ctrl+Enter previews.
 Use Preview to inspect the outgoing request before sharing code.
+[Project context](chat.md#project-context) is on by default. Review new
+automatic excerpts before sending them to a hosted provider. Turn it off
+to ask without project excerpts.
 Suggest searches committed filenames using the prompt. Select a
 match and choose Add File, attach a selected range from an open tab,
 or add the active file. Opt into committed source to share entire

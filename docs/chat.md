@@ -21,9 +21,10 @@ Provider errors use fixed messages. Editing and the gate work without chat.
 ## Asking a question
 
 Press Return to send, Shift-Return for another line or **Preview** to
-check the recipient and exact context first. Hosted requests that infer
-[project rules](#project-rules), Plan handoffs, Edit and Agent require
-review before sending. **Details** shows the latest request locally.
+check the recipient and exact context first. Hosted requests with new
+[project excerpts](#project-context) or inferred [project rules](#project-rules),
+Plan handoffs, Edit and Agent require review before sending. **Details**
+shows the latest request locally.
 
 Scroll up to read earlier messages and choose **Latest** to resume
 following the reply. **Hide** or Escape in the composer returns focus
@@ -37,6 +38,35 @@ but cannot be applied or used as follow-up context. Completed replies
 render Markdown with inactive links. Drift highlights up to 24 blocks or
 32 KiB per reply, inferring a missing language from the first excerpt,
 attachment or active file. **Copy reply** copies the original Markdown.
+
+### Project context
+
+Ask "What does this repo do?" with no files attached. **Project context**
+is on by default. Drift looks in the open folder at the latest commit for
+a README, package manifests, entry points and paths related to your
+question. For a longer file it can show an excerpt near a matching term.
+The model gets up to six read-only excerpts (24 KiB total). Large requests
+leave less room for automatic context. Use **+ Files** to include a
+particular file in full.
+
+In Ask, review the excerpts before sharing them with a hosted provider.
+Choose **Send** to proceed or **Stop** to change the request. Follow-ups
+can send directly while the reviewed excerpts, commit, model and provider
+stay the same in this chat. Local sends directly. Switch off **Project
+context** to leave out automatic excerpts and reset follow-up memory.
+This keeps explicit attachments and the project agent's normal discovery
+workflow available.
+
+Discovery skips ignored paths, symbolic links, hidden directories, common
+build and dependency folders, credential filenames and binary files.
+Always check the preview for sensitive content in ordinary files.
+Selections, rules questions, history searches, approved plan handoffs and
+file requests with committed source unchecked keep their narrower context.
+Uncommitted edits require an explicit editor attachment.
+
+In Edit and Agent, background excerpts never authorize a write. Only
+selected targets or files the workspace agent explicitly reads and
+reviews can be edited. Workspace discovery stays within **Scope**.
 
 ### Referencing code
 
@@ -153,12 +183,17 @@ New Chat starts with empty context. Changing provider, model, port or
 project resets it. Project rules, file and history search turns,
 selected code, plans,
 edited proposals and incomplete replies never enter automatic context.
+An otherwise plain Ask turn with automatic project excerpts can inform
+follow-ups in the current chat. Saved project references are labels.
+Reopening the conversation does not restore these turns into memory.
 Preview lets you check what will be sent.
 
 ## Planning locally
 
-Select Plan and enter a goal and one to eight distinct tracked paths
-separated by commas. Choose Plan to build a local checklist in path
+Select Plan and enter a goal. With Project context on, leave the paths
+blank to have Drift suggest starting files. To set the scope yourself,
+enter one to eight distinct tracked paths separated by commas.
+Choose Plan to build a local checklist in path
 order with verification commands. With committed source included, a goal
 that says "from A to B" gets the lines that hold A. Otherwise the step
 says that no lines were found. The effective committed rules and their
@@ -243,7 +278,9 @@ When the task starts, the prompt stays in the conversation. Stopping
 or failing can restore the draft. Status shows elapsed time and bytes
 received. Neither predicts the remaining time.
 
-Agent can look for literal text before requesting source. Search reads
+The first review includes read-only project excerpts when Project
+context is on. The model must still request a full read before editing
+an existing file. Agent can look for literal text before requesting source. Search reads
 up to the first 64 listed committed files locally, each up to 64 KiB.
 The next review shows coverage and up to eight matching paths with the
 first matching line number in each. Narrow Scope if the search is partial.

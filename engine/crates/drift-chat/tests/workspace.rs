@@ -147,6 +147,9 @@ impl Demo {
         for (k, v) in overrides.as_object().unwrap() {
             q[k] = v.clone();
         }
+        self.request(folder, json!({"workspace":q}))
+    }
+    fn request(&self, folder: &str, draft: Value) -> Session {
         let mut p = self
             .cmd(env!("CARGO_BIN_EXE_drift-chat"))
             .current_dir(self.root.join(folder))
@@ -161,10 +164,13 @@ impl Demo {
             progress: Vec::new(),
             frames: Vec::new(),
         };
-        s.send(&json!({"workspace":q}).to_string());
+        s.send(&draft.to_string());
         s
     }
     fn model(&self, s: &mut Session, data: &Value) {
+        self.respond(s, data);
+    }
+    fn respond(&self, s: &mut Session, data: &Value) -> String {
         s.send("send");
         self.listener.set_nonblocking(true).unwrap();
         let until = std::time::Instant::now() + Duration::from_secs(10);
@@ -193,10 +199,12 @@ impl Demo {
             .unwrap();
         let mut body = vec![0; n];
         r.read_exact(&mut body).unwrap();
-        assert!(!String::from_utf8(body).unwrap().contains("NO_SHARE"));
+        let body = String::from_utf8(body).unwrap();
+        assert!(!body.contains("NO_SHARE"));
         let delta =
             json!({"choices":[{"delta":{"content":data.to_string()},"finish_reason":"stop"}]});
         write!(client,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {delta}\n\ndata: [DONE]\n\n").unwrap();
+        body
     }
 }
 fn edit(value: &str) -> Value {
@@ -654,4 +662,202 @@ fn separated_hunks_count_changes_and_preserve_final_newlines() {
         "{text}"
     );
     s.send("stop");
+}
+
+fn project() -> Demo {
+    let d = Demo::new();
+    fs::create_dir_all(d.root.join("src/inbox_triage")).unwrap();
+    fs::create_dir(d.root.join("vendor")).unwrap();
+    d.write(
+        "README.md",
+        "# Inbox triage\nSorts incoming mail by urgency.\n",
+    );
+    d.write("pyproject.toml", "[project]\nname='inbox-triage'\n");
+    d.write("src/inbox_triage/__main__.py", "start_triage()\n");
+    d.write(
+        "src/inbox_triage/sender.py",
+        "def recognize_sender(): pass\n",
+    );
+    d.write("vendor/README.md", "NO_SHARE");
+    d.write("private_key.py", "NO_SHARE");
+    d.write("binary.py", "NO_SHARE\0");
+    d.write("untracked.txt", "NO_SHARE");
+    d.git(&[
+        "add",
+        "README.md",
+        "pyproject.toml",
+        "src",
+        "vendor",
+        "private_key.py",
+        "binary.py",
+    ]);
+    d.commit();
+    d.write("README.md", "NO_SHARE");
+    d
+}
+
+fn project_draft(d: &Demo, mode: &str, path: &str) -> Value {
+    json!({"provider":"local","model":"fixture","port":d.listener.local_addr().unwrap().port().to_string(),
+        "mode":mode,"path":path,"include_source":!path.is_empty(),"project_context":true,
+        "prompt":"what does this repo do?"})
+}
+
+#[test]
+fn project_context_reaches_the_provider_and_respects_folder_and_opt_out() {
+    let d = project();
+    let mut draft = project_draft(&d, "ask", "");
+    let mut s = d.request("", draft.clone());
+    let review = s.next();
+    let preview = review["preview"]
+        .as_str()
+        .expect("review for an unadorned question");
+    for text in [
+        "Sorts incoming mail",
+        "inbox-triage",
+        "start_triage()",
+        "README.md",
+    ] {
+        assert!(preview.contains(text), "{preview}");
+    }
+    assert!(!preview.contains("NO_SHARE") && !preview.contains("private_key"));
+    assert!(
+        review["project_reference"]
+            .as_str()
+            .unwrap()
+            .contains("README.md")
+    );
+    assert_eq!(review["path"], "");
+    assert_eq!(review["reference"], "");
+    let body = d.respond(&mut s, &json!({"ok":true}));
+    assert!(body.contains("Sorts incoming mail") && body.contains("what does this repo do?"));
+    assert!(s.next()["event"]["text"].is_string());
+
+    draft["prompt"] = json!("Explain sender.py");
+    let nested = d.request("src", draft.clone()).next();
+    let inner = nested["preview"].as_str().unwrap();
+    assert!(inner.contains("recognize_sender") && !inner.contains("Sorts incoming mail"));
+    draft["project_context"] = json!(false);
+    let off = d.request("", draft.clone()).next();
+    assert!(
+        !off["preview"]
+            .as_str()
+            .unwrap()
+            .contains("recognize_sender")
+    );
+    assert!(off["project_reference"].is_null());
+    draft["project_context"] = json!(true);
+    draft["selections"] =
+        json!([{"path":"src/inbox_triage/sender.py","first":1,"last":1,"text":"explicit excerpt"}]);
+    let selection = d.request("", draft).next();
+    assert!(
+        selection["preview"]
+            .as_str()
+            .unwrap()
+            .contains("explicit excerpt")
+    );
+    assert!(!selection.to_string().contains("recognize_sender"));
+}
+
+#[test]
+fn project_context_is_background_never_an_edit_target() {
+    let d = project();
+    for mode in ["edit", "agent"] {
+        let draft = project_draft(&d, mode, "a.py");
+        let mut s = d.request("", draft);
+        let frame = s.next();
+        assert_eq!(frame["path"], "a.py", "{frame}");
+        assert!(
+            frame["preview"]
+                .as_str()
+                .unwrap()
+                .contains("Sorts incoming mail")
+        );
+        assert_eq!(frame["reference"], "count = 1\n");
+        let body = d.respond(
+            &mut s,
+            &json!([{"path":"README.md","old":"urgency","new":"priority"}]),
+        );
+        assert!(body.contains("Sorts incoming mail"));
+        assert!(s.next()["error"].is_string());
+    }
+    let mut s =
+        d.start(json!({"project_context":true,"scope":"src","goal":"Explain the entry point"}));
+    let frame = s.next();
+    let details = frame["details"].as_str().unwrap();
+    assert!(details.contains("start_triage()") && !details.contains("Sorts incoming mail"));
+    assert!(
+        frame["workspace"]
+            .as_str()
+            .unwrap()
+            .contains("start_triage()")
+    );
+    d.model(&mut s,&json!({"plan":"change", "changes":[{"op":"edit","path":"src/inbox_triage/__main__.py","old":"start_triage","new":"changed"}]}));
+    assert!(s.next()["error"].is_string());
+}
+
+#[test]
+fn project_context_supports_local_plans_and_scoped_hosted_review() {
+    let d = project();
+    let plan = d.request("", project_draft(&d, "plan", "")).next();
+    assert!(
+        plan["plan"]
+            .as_str()
+            .is_some_and(|s| s.contains("README.md")),
+        "{plan}"
+    );
+    let mut ask = project_draft(&d, "ask", "");
+    ask["provider"] = json!("copilot");
+    ask.as_object_mut().unwrap().remove("port");
+    let frame = d.request("", ask.clone()).next();
+    assert!(frame["project_reference"].is_string());
+    assert!(frame["project_id"].is_string());
+    ask["path"] = json!("a.py");
+    let rules = d.request("", ask).next();
+    assert!(rules["project_reference"].is_null());
+    assert!(!rules.to_string().contains("Sorts incoming mail"));
+}
+
+#[test]
+fn project_context_finds_a_named_symbol_beyond_the_header_and_limits_bytes() {
+    let d = project();
+    let padding = "# utf8 text 🦀\n".repeat(650);
+    d.write("README.md", &format!("Project overview\n{padding}"));
+    d.write(
+        "src/inbox_triage/sender.py",
+        &format!("{padding}def normalize_mailbox(): pass\n{padding}"),
+    );
+    for n in 0..15 {
+        d.write(&format!("extra{n}.py"), &padding);
+    }
+    d.git(&["add", "README.md", "src", "extra*.py"]);
+    d.commit();
+    let mut draft = project_draft(&d, "ask", "");
+    draft["prompt"] = json!("What does normalize_mailbox do in sender.py?");
+    let frame = d.request("", draft.clone()).next();
+    let text = frame["preview"].as_str().unwrap();
+    assert!(text.contains("def normalize_mailbox") && text.contains("Project overview"));
+    let context = text
+        .split_once("Project context JSON\n")
+        .unwrap()
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    let files: Vec<Value> = serde_json::from_str(context).unwrap();
+    assert!(files.len() <= 6);
+    assert!(
+        files
+            .iter()
+            .map(|f| f["text"].as_str().unwrap().len())
+            .sum::<usize>()
+            <= 24 * 1024
+    );
+    assert!(
+        files
+            .iter()
+            .all(|f| !f["path"].as_str().unwrap().contains("untracked"))
+    );
+    draft["prompt"] = json!("Q".repeat(249_000));
+    let large = d.request("", draft).next();
+    assert!(large["preview"].as_str().unwrap().contains("QQQQQQ"));
 }

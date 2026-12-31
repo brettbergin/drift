@@ -1077,6 +1077,90 @@ struct ChatSheetTests {
         #expect(!pane.view.containsButton("Attach editor text"))
     }
 
+    @Test("Ask previews the open project through the chat helper with no manual attachments")
+    func askAboutThisRepo() async throws {
+        let repo = try RepoFolder()
+        try repo.write("README.md", "Inbox triage sorts incoming messages by priority.\n")
+        try repo.write("pyproject.toml", "[project]\nname = 'triage'\n")
+        try repo.write("src/cli.py", "def classify_inbox(): pass\n")
+        try repo.write(".env", "NO_SHARE\n")
+        try repo.commit("A sample project")
+        try repo.write("README.md", "NO_SHARE")
+        let checkout = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let script = repo.top.appendingPathComponent("preview")
+        let stub = """
+        #!/bin/sh
+        export HOME="$PWD/../home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+        exec "\(checkout.path)/engine/target/debug/drift-chat"
+        """
+        try Data(stub.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let sheet = ChatSheet(root: repo.root, file: "", helper: script)
+        sheet.setModels(["fixture"])
+        sheet.model.selectItem(at: 1)
+        sheet.prompt.string = "what does this repo do?"
+        sheet.preview()
+        try await waitOnMain(seconds: 10) { sheet.provider.isEnabled || sheet.sendButton.isEnabled }
+        try #require(sheet.sendButton.isEnabled, "\(sheet.status.stringValue)")
+        #expect(sheet.file.stringValue.isEmpty)
+        #expect(sheet.details.string.contains("sorts incoming messages by priority"))
+        #expect(sheet.details.string.contains("pyproject.toml"))
+        #expect(sheet.details.string.contains("classify_inbox"))
+        #expect(!sheet.details.string.contains("NO_SHARE"))
+        sheet.stop(nil)
+    }
+
+    @Test("Project context defaults on, asks before hosted sharing, and can be switched off")
+    func projectContext() async throws {
+        let root = try TestFolder([:])
+        let script = URL(fileURLWithPath: root.path).appendingPathComponent("fixture")
+        let stub = #"""
+        #!/bin/sh
+        read -r draft || exit 1
+        case "$draft" in
+            *'"project_context":true'*) echo '{"preview":"readme contents","project_id":"review1","project_reference":"Project · README.md","path":""}' ;;
+            *'"project_context":false'*) echo '{"preview":"no project","path":""}' ;;
+            *) exit 2 ;;
+        esac
+        read -r answer || exit 0
+        [ "$answer" = send ] || exit 1
+        echo '{"event":{"text":"answered"}}'
+        echo '{"event":"done"}'
+        """#
+        try Data(stub.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let sheet = ChatSheet(root: root.path, file: "", helper: script)
+        sheet.setModels(["fixture"])
+        sheet.model.selectItem(at: 1)
+        sheet.prompt.string = "what does this repo do?"
+        sheet.submit()
+        try await waitOnMain(seconds: 3) { sheet.provider.isEnabled || sheet.sendButton.isEnabled }
+        try #require(sheet.sendButton.isEnabled)
+        #expect(sheet.details.string == "readme contents")
+        #expect(sheet.details.enclosingScrollView?.isHidden == false)
+        #expect(sheet.status.stringValue.contains("GitHub Copilot"))
+        sheet.send()
+        try await waitOnMain(seconds: 3) { sheet.provider.isEnabled }
+        #expect(sheet.transcript.string.contains("README.md"))
+        sheet.prompt.string = "What else?"
+        sheet.submit()
+        try await waitOnMain(seconds: 3) { sheet.provider.isEnabled || sheet.sendButton.isEnabled }
+        #expect(sheet.provider.isEnabled)
+        #expect(sheet.transcript.string.components(separatedBy: "answered").count == 3)
+        func findToggle(_ v: NSView) -> NSButton? {
+            if let b = v as? NSButton, b.title == "Project context" { return b }
+            return v.subviews.compactMap(findToggle).first
+        }
+        let toggle = try #require(findToggle(sheet.view))
+        toggle.performClick(nil)
+        #expect(sheet.history.turns.isEmpty)
+        sheet.prompt.string = "Just a general question"
+        sheet.submit()
+        try await waitOnMain(seconds: 3) { sheet.provider.isEnabled }
+        #expect(sheet.details.string == "no project")
+    }
+
     @Test("Send and Return dispatch attached Ask turns once without opening the inspector")
     func directAttachments() async throws {
         let root = try TestFolder([:])

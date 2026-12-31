@@ -216,7 +216,7 @@ impl Assistant {
         }
         if mode == 4 {
             return Ok(
-                json!({"workspace":{"goal":prompt,"scope":path,"access":(["read","edit","manage"][self.index(Access)]),
+                json!({"workspace":{"project_context":self.checked(ProjectContext),"goal":prompt,"scope":path,"access":(["read","edit","manage"][self.index(Access)]),
                 "task":(["","build","test","lint"][self.index(Task)]),"repair":self.checked(Repair),
                 "rollback":id==UndoTask,"provider":provider,"model":model,"port":port}}),
             );
@@ -235,7 +235,7 @@ impl Assistant {
         };
         Ok(
             json!({"mode":(["ask","plan","edit","agent"][mode]),"provider":provider,"model":model,"port":port,
-            "prompt":prompt,"path":path,"include_source":self.checked(Source),"live":true,"selections":selections,
+            "prompt":prompt,"project_context":self.checked(ProjectContext),"path":path,"include_source":self.checked(Source),"live":true,"selections":selections,
             "save_chat":save,"chat_id":if save{self.review.chat_id.clone()}else{Value::Null},
             "history":history,"search_history":plain&&self.checked(Recall),"handoff":self.review.handoff}),
         )
@@ -311,6 +311,17 @@ impl Assistant {
             return Ok(());
         }
         if code != BN_CLICKED {
+            return Ok(());
+        }
+        if is(ProjectContext) && self.review.step == Step::Idle {
+            self.review.forget_project();
+            self.review.title = if self.checked(ProjectContext) {
+                "Preview to review relevant committed excerpts."
+            } else {
+                "Automatic excerpts off. Explicit attachments still apply."
+            }
+            .into();
+            self.render();
             return Ok(());
         }
         if is(Hide) {
@@ -517,8 +528,10 @@ impl Assistant {
                     return true;
                 }
             }
-            let send =
-                self.direct && frame["preview"].is_string() && frame["confirm_rules"] != true;
+            let send = self.direct
+                && frame["preview"].is_string()
+                && frame["confirm_rules"] != true
+                && !self.review.needs_project_review(&frame);
             if let Some(text) = frame["preview"].as_str() {
                 self.last_request = text.into();
                 self.direct = false;
@@ -757,9 +770,36 @@ impl Assistant {
             self.latest();
         }
         for id in [
-            Mode, Provider, Model, Load, Login, Port, Key, Files, Attach, Suggest, Source,
-            Selection, Save, Recall, Access, Task, Repair, UndoTask, Prompt, Secret, New, Query,
-            Search, Archived, Chat, Refresh, Excerpts, Remove, SendNow,
+            Mode,
+            Provider,
+            Model,
+            Load,
+            Login,
+            Port,
+            Key,
+            Files,
+            Attach,
+            Suggest,
+            Source,
+            ProjectContext,
+            Selection,
+            Save,
+            Recall,
+            Access,
+            Task,
+            Repair,
+            UndoTask,
+            Prompt,
+            Secret,
+            New,
+            Query,
+            Search,
+            Archived,
+            Chat,
+            Refresh,
+            Excerpts,
+            Remove,
+            SendNow,
         ] {
             self.enable(id, idle);
         }

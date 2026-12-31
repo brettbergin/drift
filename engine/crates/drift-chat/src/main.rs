@@ -26,6 +26,7 @@ use std::{
 mod edit;
 mod live;
 mod plan;
+mod project;
 mod rules;
 mod workspace;
 
@@ -54,6 +55,8 @@ struct Selection {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Draft {
+    #[serde(default)]
+    project_context: bool,
     #[serde(default)]
     live: bool,
     #[serde(default)]
@@ -188,7 +191,7 @@ fn cancel_on_input() -> Arc<AtomicBool> {
     cancel
 }
 
-// Only filenames are ranked. Reading a blob still requires explicit selection.
+// Suggestions are filename-only, independent of project context.
 fn suggestions<'a>(tree: &'a str, question: &str) -> Vec<&'a str> {
     let query = question.to_lowercase();
     let words: Vec<_> = query
@@ -452,8 +455,22 @@ fn session() -> Result<(), &'static str> {
     {
         return Err(INVALID);
     }
+    // Explicit excerpts, rules-only questions, history searches and
+    // approved plans each have a narrower sharing contract.
+    let project = if input.project_context
+        && input.selections.is_empty()
+        && !input.search_history
+        && input.handoff.is_none()
+        && (input.path.trim().is_empty() || input.include_source)
+        && !(input.mode == Mode::Ask && rules::requested(&input.prompt).is_some())
+    {
+        let scope = paths.scope("").ok_or(INVALID)?;
+        project::discover(&repo, &revision, &scope, &input.prompt, &input.path)
+    } else {
+        Vec::new()
+    };
     if input.mode == Mode::Plan {
-        return plan::run(&repo, &revision, &input);
+        return plan::run(&repo, &revision, input, &project);
     }
     let local_port = port_for(&input.provider, input.port.as_deref())?;
     let agent = input.mode == Mode::Agent;
@@ -652,6 +669,7 @@ fn session() -> Result<(), &'static str> {
         mode: input.mode,
         revision: revision.clone(),
         prompt,
+        project,
         files,
     };
     let (stop, rx) = controls();
@@ -660,6 +678,33 @@ fn session() -> Result<(), &'static str> {
         if stop.load(Ordering::Acquire) {
             return Err("Task stopped.");
         }
+        project::fit(&mut request);
+        let project_reference = project::label(&request.project);
+        if input.save_chat
+            && let Some(label) = &project_reference
+        {
+            references.push(label.clone());
+            saved["references"] = json!(references.join(", "));
+            saved["plain"] = json!(false);
+        }
+        // Approval is reusable only within the same chat, destination,
+        // revision and exact set of read-only excerpts.
+        let project_id = if request.mode == Mode::Ask
+            && project_reference.is_some()
+            && request.provider != "local"
+        {
+            Some(sha256::hex(
+                &serde_json::to_vec(&(
+                    &request.provider,
+                    &request.model,
+                    &request.revision,
+                    &request.project,
+                ))
+                .map_err(|_| INVALID)?,
+            ))
+        } else {
+            None
+        };
         let preview =
             drift_chat::review(&provider.capabilities(), &request).map_err(|e| e.message())?;
         let data = serde_json::to_vec(&request).map_err(|_| INVALID)?;
@@ -670,12 +715,18 @@ fn session() -> Result<(), &'static str> {
             proposed: &data,
         };
         let profile = permissions::personal().map_err(|_| ACCESS)?;
-        for file in request.files.iter().skip(1) {
+        for file in request.files.iter().skip(1).chain(&request.project) {
             let context = Operation {
                 path: &file.path,
                 ..operation
             };
-            permissions::review(root, &profile, &context).map_err(|_| ACCESS)?;
+            if permissions::review(root, &profile, &context)
+                .map_err(|_| ACCESS)?
+                .decision()
+                != permissions::Decision::Ask
+            {
+                return Err(ACCESS);
+            }
         }
         let permission = permissions::review(root, &profile, &operation).map_err(|_| ACCESS)?;
         if permission.decision() != permissions::Decision::Ask {
@@ -695,7 +746,7 @@ fn session() -> Result<(), &'static str> {
             text
         };
         emit(
-            &json!({"preview":text,"revision":revision,"reference":reference,"path":path,"id":sha256::hex(&data),"matches":used.len(),"rule_reference":rule_reference,"confirm_rules":confirm_rules}),
+            &json!({"preview":text,"revision":revision,"reference":reference,"path":path,"id":sha256::hex(&data),"matches":used.len(),"rule_reference":rule_reference,"confirm_rules":confirm_rules,"project_reference":project_reference,"project_id":project_id}),
         );
         if rx.recv().map_err(|_| "Task stopped.")?.trim() != "send" || stop.load(Ordering::Acquire)
         {

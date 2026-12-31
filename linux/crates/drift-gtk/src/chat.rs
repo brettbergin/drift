@@ -69,6 +69,10 @@ struct Panel {
     welcome: gtk::Label,
     direct: Cell<bool>,
     rule_reference: RefCell<Option<String>>,
+    project: gtk::CheckButton,
+    project_reference: RefCell<Option<String>>,
+    project_id: RefCell<Option<String>>,
+    reviewed_project: RefCell<Option<String>>,
     pending: RefCell<Option<String>>,
     answer: RefCell<String>,
     previous: RefCell<(String, String)>,
@@ -358,6 +362,9 @@ impl Panel {
 
     fn forget(&self) {
         self.log.recall.set_active(false);
+        self.project_reference.take();
+        self.project_id.take();
+        self.reviewed_project.take();
         self.reference.take();
         self.view.set_visible(false);
         self.history.take();
@@ -597,6 +604,7 @@ impl Panel {
         self.login.set_sensitive(!busy);
         self.file.set_sensitive(!busy);
         self.source.set_sensitive(!busy);
+        self.project.set_sensitive(!busy);
         self.question.set_editable(!busy);
         self.files.set_sensitive(!busy);
         self.context.set_sensitive(!busy);
@@ -646,7 +654,11 @@ impl Panel {
         self.transcript.buffer().set_text("");
         self.context.set_visible(false);
         self.forget();
-        self.status.set_label("New chat • No files attached.");
+        self.status.set_label(if self.project.is_active() {
+            "New chat • Project context on."
+        } else {
+            "New chat • No files attached."
+        });
     }
 
     fn send(&self) {
@@ -692,6 +704,11 @@ impl Panel {
                 self.append("\n");
             }
             self.heading(Speaker::You, "You\n");
+            if let Some(label) = self.project_reference.borrow().as_ref() {
+                self.append(&format!("{label}\n"));
+                self.reviewed_project
+                    .replace(self.project_id.borrow().clone());
+            }
             if let Some(label) = self.rule_reference.borrow().as_ref() {
                 self.append(&format!("{label}\n"));
             }
@@ -841,6 +858,11 @@ impl Panel {
                 .set(value["matches"].as_u64().unwrap_or_default());
             self.rule_reference
                 .replace(value["rule_reference"].as_str().map(str::to_owned));
+            self.project_reference
+                .replace(value["project_reference"].as_str().map(str::to_owned));
+            let id = value["project_id"].as_str();
+            let needs_review = id.is_some() && id != self.reviewed_project.borrow().as_deref();
+            self.project_id.replace(id.map(str::to_owned));
             self.payload.replace(preview.to_owned());
             self.details.buffer().set_text(preview);
             self.inspect.set_visible(true);
@@ -859,6 +881,7 @@ impl Panel {
             self.view.set_sensitive(has_files);
             self.send.set_sensitive(true);
             if self.direct.replace(false)
+                && !needs_review
                 && value["confirm_rules"] != true
                 && self.can_send_directly()
                 && value["path"].as_str() == Some(self.file.text().trim())
@@ -867,7 +890,9 @@ impl Panel {
             } else {
                 self.inspector.set_visible(true);
                 self.status
-                    .set_label(if self.rule_reference.borrow().is_some() {
+                    .set_label(if self.project_reference.borrow().is_some() {
+                        "Review the project excerpts. Send shares this request with the selected provider."
+                    } else if self.rule_reference.borrow().is_some() {
                         "Send shares the committed rule summary and selected context with the selected provider."
                     } else if has_files && self.mode.selected() == 0 {
                         if self.source.is_active() {
@@ -1099,7 +1124,7 @@ impl Panel {
             "ask"
         };
         let mut draft = json!({"live":true,"provider":provider,"model":selected.as_deref().unwrap_or_default(),"mode":mode,"handoff":*self.handoff.borrow(),
-            "path":self.file.text().as_str(),"include_source":self.source.is_active(),"prompt":self.draft().as_str()});
+            "project_context":self.project.is_active(),"path":self.file.text().as_str(),"include_source":self.source.is_active(),"prompt":self.draft().as_str()});
         if provider == "local" {
             draft["port"] = json!(self.port.get().to_string());
         }
@@ -1288,9 +1313,13 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
         files:gtk::Button::with_label("+ Files"),
         context:gtk::Box::new(gtk::Orientation::Vertical,6),
         matches:gtk::DropDown::from_strings(&[]),
-        welcome:gtk::Label::builder().label("What can I help with?\n\nAsk a coding question, explore an idea or add files to discuss your project.").wrap(true).max_width_chars(32).justify(gtk::Justification::Center).can_target(false).build(),
+        welcome:gtk::Label::builder().label("What can I help with?\n\nAsk about this project or a coding idea. Preview shows which excerpts will be shared.").wrap(true).max_width_chars(32).justify(gtk::Justification::Center).can_target(false).build(),
         direct:Cell::default(),
         rule_reference:RefCell::default(),
+        project:gtk::CheckButton::with_label("Project context"),
+        project_reference:RefCell::default(),
+        project_id:RefCell::default(),
+        reviewed_project:RefCell::default(),
         pending:RefCell::default(),
         answer:RefCell::default(),
         previous:RefCell::default(),
@@ -1566,6 +1595,9 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
         btn.add_css_class("flat");
         tools.append(btn);
     }
+    panel.project.set_active(true);
+    panel.project.set_tooltip_text(Some("Include relevant committed excerpts as read-only context. Use Preview to see what will be shared."));
+    body.append(&panel.project);
     body.append(&tools);
     body.append(&panel.attached);
     panel
@@ -1734,6 +1766,17 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     panel.file.connect_changed(move |_| {
         if let Some(p) = weak.upgrade() {
             p.file_changed();
+        }
+    });
+    let weak = Rc::downgrade(panel);
+    panel.project.connect_toggled(move |_| {
+        if let Some(p) = weak.upgrade() {
+            p.forget();
+            p.status.set_label(if p.project.is_active() {
+                "Project context on. Preview to review committed excerpts."
+            } else {
+                "Automatic excerpts off. Explicit attachments still apply."
+            });
         }
     });
     let weak = Rc::downgrade(panel);
@@ -2055,6 +2098,19 @@ mod tests {
         assert!(p.status.text().contains("offline") && p.model.is_sensitive());
         assert_eq!(p.history.borrow()[0]["assistant"], "Hello");
         host.window.present();
+        assert!(p.project.is_active());
+        p.question.buffer().set_text("What does this repo do?");
+        p.busy(true);
+        p.direct.set(true);
+        p.receive(&json!({"preview":"committed excerpts","path":"","project_reference":"Project · README.md","project_id":"a"}));
+        assert!(rx.try_recv().is_err() && p.inspector.is_visible());
+        assert!(p.reviewed_project.borrow().is_none());
+        p.send();
+        assert_eq!(rx.try_recv().unwrap(), "send");
+        assert_eq!(p.reviewed_project.borrow().as_deref(), Some("a"));
+        assert!(transcript().contains("Project · README.md"));
+        p.receive(&json!({"error":"offline"}));
+        p.busy(false);
         p.question.buffer().set_text("Can you see my Drift rules?");
         p.busy(true);
         p.direct.set(true);
