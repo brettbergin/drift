@@ -1,133 +1,55 @@
-<h1 align="center">drift</h1>
+# Drift
 
-<p align="center">
-  <b>Keep architecture rules consistent across human and agent changes.</b>
-</p>
+Drift is a native code editor with Git review, call tracing, and optional
+[AI assistance](docs/chat.md). Its architecture checker flags changes that
+bypass project rules, whether you work in the editor, a terminal, or CI.
 
-<p align="center">
-  <a href="https://github.com/brettbergin/drift/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/brettbergin/drift?label=release"></a>
-  <img alt="macOS 14 or later" src="https://img.shields.io/badge/macOS-14%2B-informational">
-  <img alt="Linux GTK4" src="https://img.shields.io/badge/Linux-GTK4-informational">
-  <img alt="Windows x64 preview" src="https://img.shields.io/badge/Windows-x64_preview-informational">
-</p>
-
-drift checks architecture rules in Git. If a change reads configuration
-directly, for example, drift can point to the exact call and the team's
-approved reader. Use it from any editor, a coding agent or CI.
-
-- [Try the checker](#try-the-checker) or [check pull requests](#check-pull-requests).
-- [Install the native editor](#install) for code navigation, Git, call
-  paths and optional [chat](docs/chat.md).
-- [Browse the documentation](docs/README.md) or [build from source](CONTRIBUTING.md#build-from-source).
-
-## Try the checker
-
-[Watch the refusal and correction](docs/demo/config.cast) or
-[read the transcript](docs/demo/README.md). The demo uses a seeded
-mistake in a disposable project.
-
-[Install the standalone checker](docs/standalone.md) for Apple silicon
-or Linux and set `checker` to the verified executable's absolute path.
-For Drift 0.1.109 or later, try the offline rule trial first.
-
-```sh
-"$checker" --identity
-"$checker" --demo
-```
-
-Check for `brettbergin/drift` and the expected path. The trial checks a
-disposable project, refuses a new direct configuration read, and checks
-the corrected code. In a real project, use `"$checker" --start` for a
-read-only suggestion. The desktop equivalents are `drift check --identity`,
-`drift check --demo` and `drift check --start`.
-
-### Walk through the same example by hand
-
-Use a new Bash shell. The first command only prints the version.
-The rest creates a temporary Git repository with two ways to read
-configuration. It leaves your other repositories and hooks alone.
-
-```sh
-"$checker" --version
-trial=$(mktemp -d) && cd "$trial" || exit 1
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null DRIFT_FLOW_STORE=off
-git init -q -b main
-git config user.name Example
-git config user.email example@example.invalid
-printf 'import os\n\ndef read(key):\n    return os.getenv(key)\n' >settings.py
-printf 'import os\nlegacy = os.getenv("LEGACY")\n' >legacy.py
-git add settings.py legacy.py
-git commit -qm initial
-"$checker" capabilities
-"$checker" gate init --capability config=settings.py::read --dry-run
-```
-
-The census and preview leave policy untouched. Choose `settings.read`
-as the approved path. The next command writes local rules and a baseline
-under `.drift/`. Review the exception for `legacy.py` before committing.
-Try adding one direct read in a new file.
-
-```sh
-"$checker" gate init --capability config=settings.py::read
-cat .drift/accepted.toml
-git add .drift
-git commit -qm 'Use settings.read for configuration'
-printf 'import os\nregion = os.getenv("REGION")\n' >feature.py
-git add feature.py
-"$checker" check --staged --base HEAD || test "$?" -eq 1
-```
-
-Expect a block at `feature.py:2:10` pointing to `settings.py::read`.
-The existing exception applies only in the legacy file. Replace the
-direct read and run the same check again.
-
-```sh
-printf 'from settings import read\nregion = read("REGION")\n' >feature.py
-git add feature.py
-"$checker" check --staged --base HEAD
-```
-
-Expect no new break and one accepted finding. Close the trial shell
-and discard the temporary folder when finished. This trial leaves
-the policy unsigned. For a shared project, an owner reviews and
-[signs the policy](docs/gate.md#drift-gate-seal). See [local hooks](docs/gate.md#the-gate)
-and [how to interpret a check](docs/gate.md#what-blocks) before rolling
-it out. The [language matrix](docs/conformance.md) shows tested coverage.
+**[Download the latest release](https://github.com/brettbergin/drift/releases/latest)** &middot; [All releases and notes](https://github.com/brettbergin/drift/releases) &middot; [Documentation](docs/README.md)
 
 ## Install
 
-**macOS 14+ (Apple silicon).** Download `drift-<version>.dmg` from the
-[latest release](https://github.com/brettbergin/drift/releases/latest)
-and drag drift into Applications. Mac releases are signed and notarized,
-and drift updates itself (drift > Check for Updates). For Homebrew,
-run the following commands.
+Pick your platform under **Assets** on the release page.
 
-```bash
-brew tap brettbergin/drift https://github.com/brettbergin/drift
-brew install --cask brettbergin/drift/drift
-```
+| Platform | Get started |
+| --- | --- |
+| macOS 14+, Apple silicon | Open the `.dmg` and drag Drift to Applications, or use [Homebrew](docs/editor.md#homebrew). |
+| Linux, x86-64 or ARM64 | [Install with apt](docs/linux.md#install-with-apt) on Ubuntu 24.04+ or Debian 13+, or extract the Linux tarball. |
+| Windows x64 preview | [Verify the checksum](docs/windows.md), then run the installer or extract the portable ZIP. Both are unsigned. |
 
-**Linux (Ubuntu 24.04+, Debian 13+, x86-64 and arm64).** Install from
-the [apt repository](https://brettbergin.github.io/drift/).
+Open a project folder. Find files with **Cmd+P** on Mac or **Ctrl+P** on
+Linux and Windows. Add **Shift** to open the command palette.
 
-```bash
-curl -fsSL https://brettbergin.github.io/drift/drift.gpg | sudo tee /usr/share/keyrings/drift.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/drift.gpg] https://brettbergin.github.io/drift stable main" | sudo tee /etc/apt/sources.list.d/drift.list
-sudo apt update && sudo apt install drift
-```
+## Review and commit changes
 
-**Windows (x64 preview).** From the
-[latest release](https://github.com/brettbergin/drift/releases/latest),
-download `Drift-<version>-windows-x64-setup.exe` for a per-user install
-or extract `Drift-<version>-windows-x64.zip` and run `Drift\drift.exe`.
-Both downloads are unsigned. See [Drift for Windows](docs/windows.md)
-for checksum verification, upgrades and build instructions.
+On macOS, open [Changes](docs/editor.md#review-and-commit-changes) with **Ctrl+Shift+G**.
+Select a file to preview its diff. Press **Space** to stage it, **Tab** to
+write a message, and **Return** to commit. Click the arrow beside the
+confirmation to open [History](docs/editor.md#browse-git-history-on-macos).
 
-## Check pull requests
+![Drift previews a diff, stages one file, commits it and opens the commit in History](docs/images/git-changes.gif)
 
-Save this as `.github/workflows/architecture.yml`. The action needs
-full history. Start with an advisory job and review the [action inputs
-and trust boundaries](docs/gate.md#in-ci) before requiring it.
+## Explore a call path
+
+Choose **Flow > Find Flows**, expand a result, and press **F9** to follow
+each call. [Review the code](docs/flow.md) to see whether a request
+parameter can reach the database query.
+
+![Following a search parameter from a Flask request through the catalog to a SQL query](docs/images/demo.gif)
+
+## Try the checker
+
+Run `drift check --demo` with the desktop launcher or `drift-check --demo`
+with the [standalone checker](docs/standalone.md). In a temporary project,
+Drift flags a direct call to `os.getenv`, suggests `settings.read`, and
+checks the fix.
+[Walk through the example](docs/demo/README.md#run-the-trial-by-hand) or [set up a project rule](docs/capabilities.md).
+
+<a name="check-pull-requests"></a>
+<details>
+<summary>Check pull requests with GitHub Actions</summary>
+
+Save this as `.github/workflows/architecture.yml`. Keep the full history
+and [review permissions](docs/gate.md#in-ci) before requiring the check.
 
 ```yaml
 name: Architecture
@@ -144,28 +66,10 @@ jobs:
       - uses: brettbergin/drift/.github/actions/drift-check@v0.1.77
 ```
 
-## Explore a call path
-
-[Flow](docs/flow.md) lets you step from a source to a sink and inspect
-each call in the [editor](docs/editor.md). A path shows possible
-reachability. Inspect the code before drawing conclusions about the data.
-
-![Find Flows on a small Flask app, then F9 walking one path from request.args through two calls to cursor.execute](docs/images/demo.gif)
+</details>
 
 ## License
 
-drift is [source-available](LICENSE). You can use, build and modify the
-engine, CLI, native apps and release artifacts free for personal and
-internal business use, including CI for a commercial product. You can
-share copies at no charge under the same terms. Resale, commercial
-embedding or bundling, and paid hosted drift require a separate
-written agreement. See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
+Drift is [source-available](LICENSE) and free for personal and internal business use.
 
-Run `drift check --license` or `drift-check --license` for the full
-terms. The Mac app carries `LICENSE` in `Contents/Resources`, Linux
-installs it in `share/drift`, and the standalone checker includes it
-beside the binary.
-
-Third-party components retain their licenses. See the
-[dependency notices](THIRD_PARTY_NOTICES.txt), [language pack credits](packs/NOTICE.md)
-and [icon credits](icons/NOTICE.md).
+[Contribute](CONTRIBUTING.md) &middot; [Dependency notices](THIRD_PARTY_NOTICES.txt) &middot; [Language credits](packs/NOTICE.md) &middot; [Icon credits](icons/NOTICE.md)

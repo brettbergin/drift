@@ -17,7 +17,7 @@ to reproduce it. Every contributor faces the same check.
 
 ## Reproduce
 
-Use the [terminal trial](../../README.md#try-the-checker). The recording
+Use the [manual setup](#run-the-trial-by-hand) below. The recording
 uses the 0.1.85 candidate checker. The standalone installation guide
 starts at 0.1.86. The example files, both edits and the checks are
 in the trial. For this recording only, immediately before staging
@@ -89,3 +89,63 @@ Compared with HEAD (ed241b144242): only what is new blocks.
 The assertions are sealed by example@example.invalid (2026-12-13T15:46:26Z).
 drift check: nothing new is broken (3 assertions); 1 accepted.
 ```
+
+## Run the trial by hand
+
+[Install the standalone checker](../standalone.md) for Apple silicon
+or Linux and set `checker` to the verified executable's absolute path.
+Check that `"$checker" --identity` shows `brettbergin/drift` and the expected path.
+For the automated version, run `"$checker" --demo`. Use `"$checker" --start`
+in an existing project to preview a rule. With the desktop launcher,
+use `drift check --demo` and `drift check --start`.
+
+Use a new Bash shell. The first command only prints the version.
+The rest creates a temporary Git repository with two ways to read
+configuration. It leaves your other repositories and hooks alone.
+
+```sh
+"$checker" --version
+trial=$(mktemp -d) && cd "$trial" || exit 1
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null DRIFT_FLOW_STORE=off
+git init -q -b main
+git config user.name Example
+git config user.email example@example.invalid
+printf 'import os\n\ndef read(key):\n    return os.getenv(key)\n' >settings.py
+printf 'import os\nlegacy = os.getenv("LEGACY")\n' >legacy.py
+git add settings.py legacy.py
+git commit -qm initial
+"$checker" capabilities
+"$checker" gate init --capability config=settings.py::read --dry-run
+```
+
+The census and preview leave policy untouched. Choose `settings.read`
+as the approved path. The next command writes local rules and a baseline
+under `.drift/`. Review the exception for `legacy.py` before committing.
+Try adding one direct read in a new file.
+
+```sh
+"$checker" gate init --capability config=settings.py::read
+cat .drift/accepted.toml
+git add .drift
+git commit -qm 'Use settings.read for configuration'
+printf 'import os\nregion = os.getenv("REGION")\n' >feature.py
+git add feature.py
+"$checker" check --staged --base HEAD || test "$?" -eq 1
+```
+
+Expect a block at `feature.py:2:10` pointing to `settings.py::read`.
+The existing exception applies only in the legacy file. Replace the
+direct read and run the same check again.
+
+```sh
+printf 'from settings import read\nregion = read("REGION")\n' >feature.py
+git add feature.py
+"$checker" check --staged --base HEAD
+```
+
+Expect no new break and one accepted finding. Close the trial shell
+and discard the temporary folder when finished. This trial leaves
+the policy unsigned. For a shared project, an owner reviews and
+[signs the policy](../gate.md#drift-gate-seal). See [local hooks](../gate.md#the-gate)
+and [how to interpret a check](../gate.md#what-blocks) before rolling
+it out. The [language matrix](../conformance.md) shows tested coverage.

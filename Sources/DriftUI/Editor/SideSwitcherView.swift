@@ -25,7 +25,7 @@ public final class SideSwitcherView: NSView {
     public let moreButton = NSButton(title: "", target: nil, action: nil)
 
     var theme = EditorTheme.standard {
-        didSet { needsLayout = true }
+        didSet { needsLayout = true; needsDisplay = true }
     }
 
     /// How the row was last fitted to its width.
@@ -64,8 +64,18 @@ public final class SideSwitcherView: NSView {
                 return button
             }
         }
+        if self.chosen != chosen { needsDisplay = true }
         self.chosen = chosen
         needsLayout = true
+    }
+
+    override public func draw(_ dirty: NSRect) {
+        if chosen == .changes {
+            theme.background.withAlphaComponent(1).setFill()
+            bounds.fill()
+            theme.text.withAlphaComponent(0.055).setFill()
+            bounds.fill()
+        }
     }
 
     override public func layout() {

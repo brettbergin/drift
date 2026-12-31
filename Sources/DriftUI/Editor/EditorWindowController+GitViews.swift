@@ -10,6 +10,12 @@ final class GitWindowViews {
     var changes: DiffView?
     var diffGeneration = UUID()
     var diffPath: String?
+    struct Preview: Equatable {
+        let root: String
+        let row: ChangesList.Row
+    }
+    var preview: Preview?
+    var readingPreview = false
     var diffView: DiffView? { surface?.page == .history ? history?.browser.diff : changes }
 
     var history: GitHistorySession?
@@ -66,6 +72,7 @@ final class GitWindowViews {
         (surface, changes, history, historyPane) = (nil, nil, nil, nil)
         diffGeneration = UUID()
         diffPath = nil
+        preview = nil
     }
 }
 
@@ -93,6 +100,13 @@ extension EditorWindowController {
             default: showFileHistory(nil)
             }
         }
+        surface.onBackToChanges = { [weak self] in self?.refreshChangePreview() }
+        surface.onStageFile = { [weak self] in
+            guard let self, let preview = gitViews.preview, !changesPanel.list.busy,
+                  let row = changesPanel.list.changes.selected, preview.row == row,
+                  gitPlace(of: row)?.status.root == preview.root else { return }
+            toggle([row])
+        }
         surface.onReload = { [weak self] in self?.refreshHistory() }
         return surface
     }
@@ -102,6 +116,11 @@ extension EditorWindowController {
         gitViews.navigation = UUID()
         if !keepingBlame { gitViews.stopBlame() }
         guard let surface = gitViews.surface, surface.page != nil else { return }
+        if gitViews.preview != nil {
+            gitViews.preview = nil
+            gitViews.diffPath = nil
+            gitViews.diffGeneration = UUID()
+        }
         gitViews.visits.removeAll()
         surface.hasReturn = false
         surface.hide()
@@ -158,6 +177,8 @@ extension EditorWindowController {
     /// Shows the changes to `path`, from the repository's top.
     func showChanges(of path: String) {
         let views = gitViews
+        views.preview = nil
+        views.surface?.review(nil)
         views.diffPath = path
         let conflicted = gitStatus?.entries.contains { $0.path == path && $0.conflicted } == true
         let view = diffView(titled: Self.diffTitle(path, conflicted: conflicted))
@@ -167,7 +188,7 @@ extension EditorWindowController {
     }
 
     /// What the diff view's window is called when it shows `path`.
-    private static func diffTitle(_ path: String, conflicted: Bool) -> String {
+    static func diffTitle(_ path: String, conflicted: Bool) -> String {
         "\(conflicted ? "Conflicts in" : "Changes to") \((path as NSString).lastPathComponent)"
     }
 
@@ -193,15 +214,27 @@ extension EditorWindowController {
         tabs.first { (try? $0.document.info())?.path == file }
     }
 
-    private func diffView(titled title: String) -> DiffView {
+    func diffView(titled title: String, takeFocus: Bool = true) -> DiffView {
         let view = gitViews.changes ?? DiffView(theme: theme)
         gitViews.changes = view
         gitViews.navigation = UUID()
         view.onAction = { [weak self] action, hunk, lines in self?.act(action, on: hunk, lines: lines) }
         view.onOpen = { [weak self] hunk in self?.open(hunk, in: self?.gitViews.changes) }
-        view.onLeave = { [weak self] in self?.gitViews.surface?.goBack() }
-        let body = view.enclosingScrollView ?? scrolling(view)
-        gitSurface().show(.changes, title: title, body: body, focus: view)
+        view.onLeave = { [weak self] in
+            guard let self else { return }
+            if gitViews.preview != nil && !changesPanel.isHidden {
+                window?.makeFirstResponder(changesPanel.list)
+            } else {
+                gitViews.surface?.goBack()
+            }
+        }
+        if gitViews.surface?.page == .changes {
+            gitViews.surface?.title = title
+            if takeFocus { window?.makeFirstResponder(view) }
+        } else {
+            let body = view.enclosingScrollView ?? scrolling(view)
+            gitSurface().show(.changes, title: title, body: body, focus: view, takeFocus: takeFocus)
+        }
         return view
     }
 
@@ -211,6 +244,7 @@ extension EditorWindowController {
     /// not, and both are shown once both have come.
     private func readChanges(selectingFirst: Bool = false) {
         let views = gitViews
+        if views.preview != nil { refreshChangePreview(); return }
         guard let workspace, let path = views.diffPath else { return }
         let generation = UUID()
         views.diffGeneration = generation
@@ -275,7 +309,7 @@ extension EditorWindowController {
     /// discarded whole.
     private func act(_ action: DiffSheet.Action, on hunk: DiffSheet.HunkID, lines: [Int]) {
         let views = gitViews
-        guard let workspace, let path = views.diffPath, let sheet = views.changes?.sheet else { return }
+        guard let workspace = reviewWorkspace, let path = views.diffPath, let sheet = views.changes?.sheet else { return }
         let name = (path as NSString).lastPathComponent
         if let conflicts = sheet.conflicts {
             settle(hunk.index, of: conflicts, in: path, with: action)
@@ -331,7 +365,8 @@ extension EditorWindowController {
         case .takeBoth: (take, whose) = (.both, "both sides")
         default: return
         }
-        guard let workspace, conflicts.regions.indices.contains(region), savedForGit(path, to: "settle") else { return }
+        guard let workspace = reviewWorkspace, conflicts.regions.indices.contains(region),
+              savedForGit(path, to: "settle", in: gitViews.preview?.root) else { return }
         let name = (path as NSString).lastPathComponent
         let key = conflicts.regions[region].key
         let done = conflicts.regions.count == 1 ? "Took \(whose) of the last conflict in \(name)" : "Took \(whose) of a conflict in \(name)"
@@ -364,7 +399,9 @@ extension EditorWindowController {
     /// Opens the file the diff view is on, at the first line `hunk`
     /// changed.
     func open(_ hunk: DiffSheet.HunkID?, in view: DiffView?) {
-        guard let status = gitStatus, let view else { return }
+        guard let view else { return }
+        let owner = view === gitViews.changes ? gitViews.preview?.root : nil
+        guard let root = owner ?? gitStatus?.root else { return }
         let path = view.sheet.path
         // The line of the new side the hunk's first change is at: an
         // added line's own, or for lines gone, the line after them.
@@ -377,7 +414,7 @@ extension EditorWindowController {
             line = row.new ?? line
             break
         }
-        let file = status.root + "/" + path
+        let file = root + "/" + path
         guard FileManager.default.fileExists(atPath: file) else {
             say("\((path as NSString).lastPathComponent) is not there to open")
             return
@@ -395,7 +432,7 @@ extension EditorWindowController {
 
     /// The repository has changed: what the views show is read again.
     func gitViewsHearChange() {
-        if gitViews.surface?.page != nil { readChanges() }
+        if gitViews.surface?.page != nil, gitViews.preview == nil { readChanges() }
         readBlameAgain()
     }
 

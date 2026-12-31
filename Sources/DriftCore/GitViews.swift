@@ -113,6 +113,13 @@ public struct DiffSheet: Equatable, Sendable {
     /// The places the file is in conflict, if that is what is shown.
     public private(set) var conflicts: ConflictSheet?
 
+    /// An inactive placeholder while a patch is loading or unavailable.
+    public init(path: String, note: String) {
+        self.path = path
+        rows = [Row(kind: .note, text: note)]
+        longestLine = note.utf16.count
+    }
+
     /// What is not staged of `path`, and what is.
     public init(path: String, notStaged: Git.FileDiff?, staged: Git.FileDiff?) {
         self.path = path

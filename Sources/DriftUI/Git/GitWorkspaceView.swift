@@ -18,6 +18,10 @@ final class GitWorkspaceView: NSView {
     private let heading = NSTextField(labelWithString: "")
     private let back = GitWorkspaceView.icon("chevron.backward", "Go back")
     private let close = GitWorkspaceView.icon("xmark", "Close Git and return to the editor")
+    let stageFile = NSButton(title: "", target: nil, action: nil)
+    private let totals = NSTextField(labelWithString: "")
+    var onStageFile: (() -> Void)?
+    var onBackToChanges: (() -> Void)?
     private let history = NSButton(title: "History", target: nil, action: nil)
     let reload = GitWorkspaceView.icon("arrow.clockwise", "Refresh history")
     let scope = NSSegmentedControl(labels: ["All branches", "Branch", "File"], trackingMode: .selectOne, target: nil, action: nil)
@@ -64,7 +68,9 @@ final class GitWorkspaceView: NSView {
         history.bezelStyle = .accessoryBarAction
         history.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
         history.imagePosition = .imageLeading
-        for item in [back, close, history, reload, scope] as [NSControl] {
+        stageFile.bezelStyle = .accessoryBarAction
+        addSubview(totals)
+        for item in [back, close, history, reload, stageFile, scope] as [NSControl] {
             addSubview(item)
             item.target = self
             item.action = #selector(pressed(_:))
@@ -93,6 +99,7 @@ final class GitWorkspaceView: NSView {
         case close: onClose?()
         case back: goBack()
         case reload: onReload?()
+        case stageFile: onStageFile?()
         case scope: onScope?(scope.selectedSegment)
         default: onHistory?()
         }
@@ -111,8 +118,14 @@ final class GitWorkspaceView: NSView {
         if page == target { title = value }
     }
 
-    func remove(_ page: Page) {
-        if self.page == page { goBack() }
+    func remove(_ page: Page, takeFocus: Bool = true) {
+        if self.page == page && !takeFocus {
+            if pages.count == 1 { hide() }
+            else {
+                pages.removeLast().body.removeFromSuperview()
+                displayPage(takeFocus: false)
+            }
+        } else if self.page == page { goBack() }
         pages.removeAll { $0.page == page }
         needsLayout = true
     }
@@ -122,6 +135,7 @@ final class GitWorkspaceView: NSView {
         guard pages.count > 1 else { onClose?(); return }
         pages.removeLast().body.removeFromSuperview()
         displayPage()
+        if page == .changes { onBackToChanges?() }
     }
 
     func hide() {
@@ -142,6 +156,26 @@ final class GitWorkspaceView: NSView {
         if takeFocus { window?.makeFirstResponder(entry.focus) }
     }
 
+    /// Reserve whole-file actions for a mutable sidebar preview.
+    func review(_ row: ChangesList.Row?, sheet: DiffSheet? = nil) {
+        stageFile.title = row == nil || row?.section == .conflicts ? "" :
+            row?.section == .staged ? "Unstage file" : "Stage file"
+        stageFile.toolTip = row.map { stageFile.title + "  ·  " + $0.path }
+        totals.stringValue = ""
+        if let sheet, !sheet.hunks.isEmpty, sheet.conflicts == nil {
+            let counts = NSMutableAttributedString()
+            for (kind, sign, index) in [(DiffSheet.Kind.added, "+", 2), (.removed, "−", 0)] {
+                let number = sheet.rows.count { $0.kind == kind }
+                let color = theme.problemMarks.indices.contains(index) ? theme.problemMarks[index] : theme.text
+                counts.append(NSAttributedString(string: "\(sign)\(number) ", attributes: [
+                    .font: theme.mono(11, weight: .semibold), .foregroundColor: color,
+                ]))
+            }
+            totals.attributedStringValue = counts
+        }
+        needsLayout = true
+    }
+
     override func cancelOperation(_ sender: Any?) { goBack() }
 
     override func layout() {
@@ -155,14 +189,27 @@ final class GitWorkspaceView: NSView {
         let start: CGFloat = back.isHidden ? 13 : 34
         reload.isHidden = !browsing || w < 265
         reload.frame = NSRect(x: w - 64, y: 7, width: 28, height: 28)
-        history.isHidden = browsing || w < 200
+        let reviewing = page == .changes && !stageFile.title.isEmpty
+        history.isHidden = browsing || w < (reviewing ? 485 : 200)
         history.frame = NSRect(x: w - 128, y: 8, width: 90, height: 26)
         scope.isHidden = !browsing
         let end = w - (reload.isHidden ? 38 : 70)
         let size = min(max(0, end - start), 242)
         scope.setLabel(size < 203 ? "All" : "All branches", forSegment: 0)
         scope.frame = NSRect(x: end - size, y: 8, width: size, height: 26)
-        let room = (browsing ? scope.frame.minX : (history.isHidden ? w - 34 : history.frame.minX)) - start - 6
+        var trailing = browsing ? scope.frame.minX : (history.isHidden ? w - 34 : history.frame.minX)
+        stageFile.isHidden = !reviewing || w < 235
+        if !stageFile.isHidden {
+            stageFile.frame = NSRect(x: trailing - 110, y: 8, width: 106, height: 26)
+            trailing = stageFile.frame.minX
+        }
+        let width = totals.intrinsicContentSize.width + 6
+        totals.isHidden = !reviewing || totals.stringValue.isEmpty || trailing - start < 160 + width
+        if !totals.isHidden {
+            totals.frame = NSRect(x: trailing - width, y: 12, width: width, height: 18)
+            trailing = totals.frame.minX
+        }
+        let room = trailing - start - 6
         heading.isHidden = room < 50
         heading.frame = NSRect(x: start, y: 12, width: max(0, room), height: 19)
         pages.last?.body.frame = NSRect(x: 0, y: h, width: w, height: max(0, bounds.height - h))

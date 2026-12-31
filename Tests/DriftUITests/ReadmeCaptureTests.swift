@@ -151,25 +151,117 @@ struct ReadmeCaptures {
         try write(controller.window?.contentView?.superview, "markdown.png")
     }
 
-    @Test("demo.gif: Find Flows, then Next Step along one path")
+    @Test("git-changes.gif follows one edit from the working tree into History")
+    func changesDemo() throws {
+        let place = try ShopPlace()
+        kept.places.append(place)
+        try place.write("shop-api/shop/catalog.py", ShopPlace.catalogChanged)
+        try place.write("shop-api/README.md", ShopPlace.readme + "\n## Tests\n\nRun pytest.\n")
+        let controller = try window(on: [place.api], git: true)
+        let date = "2026-11-07T12:00:00+00:00"
+        try controller.editorDocument.session.git.configure(environment: place.environment.merging([
+            "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date,
+        ]) { _, new in new })
+        let panel = controller.changesPanel
+        controller.window?.setContentSize(Self.demoSize)
+        controller.openFile("shop/catalog.py")
+        controller.showChanges(nil)
+        try settleGit(controller)
+        var frames: [(CGImage, Double)] = []
+        func frame(_ step: Int, _ label: String, _ key: String, _ seconds: Double) throws {
+            try settleGit(controller)
+            frames.append((try demoFrame(controller, step, label, key), seconds))
+        }
+
+        let row = try #require(panel.list.changes.rows.firstIndex { $0.path == "shop/catalog.py" })
+        let line = try #require(panel.list.outline.line(for: row))
+        panel.list.click(at: CGPoint(x: 46, y: panel.list.lineFrame(line).midY))
+        try frame(1, "Open Changes and select a file", "Ctrl + Shift + G", 2.3)
+        panel.list.toggleSelected()
+        try frame(2, "Stage just the file you reviewed", "Space", 1.8)
+        panel.list.onMessage?()
+        let editor = try #require(panel.messageField.currentEditor() as? NSTextView)
+        for part in ["Normalize ", "catalog ", "searches"] {
+            editor.insertText(part, replacementRange: editor.selectedRange())
+            try frame(3, "Write a commit message", "Tab", part == "searches" ? 1.4 : 0.28)
+        }
+        panel.commitButton.performClick(nil)
+        try frame(4, "Commit the staged file", "Return", 1.9)
+        let hash = try place.git("rev-parse", "HEAD", in: place.api).trimmingCharacters(in: .whitespacesAndNewlines)
+        let button = try #require(panel.subviews.compactMap { $0 as? NSButton }.first { $0.toolTip == "View commit" })
+        try #require(!button.isHidden)
+        button.performClick(nil)
+        if !panel.isHidden { controller.toggleSidebar(nil) }
+        try frame(5, "Review the new commit", "View commit", 1.8)
+        #expect(controller.gitViews.shown?.commit.id == hash)
+        #expect(controller.gitViews.diffView?.sheet.path == "shop/catalog.py")
+        controller.showHistory(nil)
+        try frame(6, "Browse the rest of the history", "All branches", 2.4)
+        try writeGIF(frames, "git-changes.gif", width: Int(Self.demoSize.width))
+    }
+
+    @Test("demo.gif follows a request parameter through three files")
     func demo() throws {
         let place = try ShopPlace()
         kept.places.append(place)
+        let app = try #require(ShopPlace.app.components(separatedBy: "@app.post").first)
+        try place.write("shop-api/app.py", app.replacingOccurrences(of: "import subprocess\n\n", with: ""))
+        let store = ShopPlace.store.replacingOccurrences(of: "id, name, price, sold", with: "*")
+        try place.write("shop-api/shop/store.py", store)
         let controller = try window(on: [place.api], git: false)
+        controller.window?.setContentSize(Self.demoSize)
         controller.openFile("app.py")
-        var frames: [(CGImage, Double)] = []
-        func frame(_ seconds: Double) throws {
-            settle(controller)
-            frames.append((try image(of: controller.window?.contentView?.superview, scale: 1), seconds))
-        }
-        try frame(1.2)
         try findAndOpenSQLPath(controller)
-        try frame(1.4)
-        for _ in 0..<5 {
-            controller.nextFlowStep(nil)
-            try frame(1.3)
+        var frames: [(CGImage, Double)] = []
+        let labels = [
+            "Select a possible path to a SQL query",
+            "Start at the request parameter",
+            "Follow the call into the catalog",
+            "See where search calls the product store",
+            "Review the database query",
+        ]
+        for (index, label) in labels.enumerated() {
+            if index > 0 { controller.nextFlowStep(nil) }
+            settle(controller)
+            let key = index == 0 ? "Find Flows" : "F9"
+            let duration = index == labels.count - 1 ? 2.6 : 1.75
+            frames.append((try demoFrame(controller, index + 1, label, key), duration))
         }
-        try writeGIF(frames, "demo.gif", width: 1200)
+        try writeGIF(frames, "demo.gif", width: Int(Self.demoSize.width))
+    }
+
+    // Leave the app itself unannotated. The strip below names the current action.
+    private static let demoSize = NSSize(width: 1060, height: 480)
+
+    private func demoFrame(_ controller: EditorWindowController, _ step: Int, _ label: String, _ key: String) throws -> CGImage {
+        let picture = try image(of: controller.window?.contentView, scale: 2)
+        let w = CGFloat(picture.width) / 2
+        let strip: CGFloat = 52
+        let context = try #require(CGContext(
+            data: nil, width: picture.width, height: picture.height + Int(strip * 2),
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.scaleBy(x: 2, y: 2)
+        context.draw(picture, in: CGRect(x: 0, y: strip, width: w, height: CGFloat(picture.height) / 2))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        NSColor(srgbRed: 0.09, green: 0.11, blue: 0.16, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: w, height: strip).fill()
+        let accent = NSColor(srgbRed: 0.59, green: 0.79, blue: 1, alpha: 1)
+        let text = NSAttributedString(string: "\(step)   /   \(label)", attributes: [
+            .font: NSFont.systemFont(ofSize: 18, weight: .semibold), .foregroundColor: NSColor.white,
+        ])
+        text.draw(at: NSPoint(x: 20, y: (strip - text.size().height) / 2))
+        let action = NSAttributedString(string: key, attributes: [
+            .font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: accent,
+        ])
+        let box = NSRect(x: w - action.size().width - 44, y: 11, width: action.size().width + 24, height: 30)
+        accent.withAlphaComponent(0.12).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
+        action.draw(at: NSPoint(x: box.minX + 12, y: (strip - action.size().height) / 2))
+        return try #require(context.makeImage())
     }
 
     // MARK: Windows

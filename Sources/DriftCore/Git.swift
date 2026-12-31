@@ -736,12 +736,15 @@ public final class Git {
                 }
             })
         }
-        // A log selection chains several short reads. Poll once per frame
-        // for that burst instead of adding 50 ms to every step. The timer
-        // still stops when the last answer arrives.
+        // History and staging both chain short requests (for example,
+        // stage, status, diff). Check once per frame during these bursts.
+        // The timer still stops when the last answer arrives.
         if listensWhenAsked {
             switch command {
-            case .gitLog, .gitShow, .gitDiff, .gitReflog: listen(every: 1.0 / 60)
+            case .gitLog, .gitShow, .gitDiff, .gitReflog,
+                 .gitStage, .gitUnstage, .gitStageAll, .gitUnstageAll,
+                 .gitStageHunk, .gitUnstageHunk, .gitStageLines, .gitUnstageLines:
+                listen(every: 1.0 / 60)
             default: listen()
             }
         }

@@ -1,6 +1,6 @@
 # Reproduce the adoption trial
 
-For a hands-on walkthrough, use the [terminal example](../README.md#try-the-checker).
+For a hands-on walkthrough, use the [terminal example](demo/README.md#run-the-trial-by-hand).
 To measure the same refusal and correction automatically, start with
 a [verified standalone checker](standalone.md) and a matching checkout.
 

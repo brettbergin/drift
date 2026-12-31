@@ -56,6 +56,26 @@ struct GitRepositoriesTests {
         #expect(ChangesList(Self.status("/w/api")).repositories.isEmpty)
     }
 
+    @Test("A filter narrows group actions and navigation without hiding staged counts")
+    func outline() {
+        let list = ChangesList(repositories: GitRepositories.of([
+            Self.status("/w/api", [Self.entry("a.txt", .modified), Self.entry("src/b.txt", .modified, .modified)]),
+            Self.status("/w/other"),
+            Self.status("/w/lib", [Self.entry("src/b.txt", .none, .untracked)]),
+        ]))
+        let outline = ChangesOutline(list, filter: "B.TXT src")
+        #expect(outline.staged[0] == 2)
+        #expect(outline.files == [1, 2, 3])
+        #expect(outline.lines == [.repository(0), .heading("Staged", 1), .file(1), .heading("Changes", 1), .file(2),
+                                   .repository(2), .heading("Changes", 1), .file(3)])
+        #expect(outline.group(at: 3) == [2])
+        #expect(outline.group(at: 6) == [3])
+        #expect(outline.moving(from: nil, by: -1) == 3)
+        #expect(outline.moving(from: 3, by: -1) == 2)
+        #expect(outline.line(for: 2) == 4)
+        #expect(ChangesOutline(list, filter: "missing").lines.isEmpty)
+    }
+
     @Test("The repository chosen is that of the selected row, or of its heading, and stays on it as the list changes")
     func chosen() {
         let api = Self.status("/w/api", [Self.entry("a.txt", .none, .modified)])

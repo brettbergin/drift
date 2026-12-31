@@ -240,6 +240,14 @@ public final class DiffView: GitRowsView {
         return found
     }
 
+    func hunkLabel(in frame: CGRect, before actions: [Button]) -> CGRect {
+        var label = frame.insetBy(dx: theme.scaled(10), dy: 0)
+        if let first = actions.first {
+            label.size.width = max(0, first.frame.minX - theme.scaled(8) - label.minX)
+        }
+        return label
+    }
+
     /// What a click at `point` does: on a button, what it says, to
     /// the lines chosen in its hunk or the hunk whole; on a hunk's
     /// first row, selects the hunk whole; on a line, chooses it, or
@@ -343,10 +351,11 @@ public final class DiffView: GitRowsView {
                 theme.text.withAlphaComponent(0.05).setFill()
                 frame.insetBy(dx: 0, dy: 1).fill()
             }
-            let room = CGRect(x: 10 * scale, y: frame.minY, width: frame.width - 20 * scale, height: frame.height)
+            let actions = row.hunk.map { buttons(of: $0) } ?? []
+            let room = hunkLabel(in: frame, before: actions)
             write(row.text, in: room, color: theme.statusText, cut: .byTruncatingTail)
             if let hunk = row.hunk {
-                for button in buttons(of: hunk) {
+                for button in actions {
                     let shape = NSBezierPath(roundedRect: button.frame, xRadius: 4 * scale, yRadius: 4 * scale)
                     theme.background.withAlphaComponent(1).setFill()
                     shape.fill()
