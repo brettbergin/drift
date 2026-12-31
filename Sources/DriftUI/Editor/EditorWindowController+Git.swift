@@ -70,23 +70,25 @@ extension EditorWindowController {
         changesPanel.historyButton.action = #selector(showHistory(_:))
         changesPanel.onCommit = { [weak self] in self?.commitChanges(nil) }
         changesPanel.onLeave = leave
+        changesPanel.onReviewCommit = { [weak self] id in self?.showCommit(id) }
+        changesPanel.onReload = { [weak self] in self?.refreshGit() }
+        changesPanel.onRefresh = { [weak self] in self?.refreshChangePreview() }
         let list = changesPanel.list
         list.onOpen = { [weak self] row in self?.openChange(row) }
-        list.onToggle = { [weak self] row in self?.toggle(row) }
+        list.onToggle = { [weak self] row in
+            guard let self else { return }
+            if gitViews.surface?.page == .changes, let current = gitViews.preview, current.row != row {
+                previewChange(row)
+            }
+            toggle([row])
+        }
+        list.onGroup = { [weak self] rows in self?.toggle(rows) }
         list.onDiscard = { [weak self] row in
             guard let self, let place = gitPlace(of: row) else { return }
             discard(row.path, staged: row.section == .staged, in: place)
         }
-        list.onShowChanges = { [weak self] row in
-            guard let self else { return }
-            // The views of a file's changes are of the repository in
-            // front's files.
-            guard gitPlace(of: row)?.status.root == gitStatus?.root else {
-                say("Open \(row.name) to see its changes: they are of the repository of the file in front")
-                return
-            }
-            showChanges(of: row.path)
-        }
+        list.onPreview = { [weak self] row in self?.previewChange(row) }
+        list.onShowChanges = { [weak self] row in self?.previewChange(row, focus: true) }
         list.onLeave = leave
     }
 
@@ -374,7 +376,7 @@ extension EditorWindowController {
     /// Whether the keyboard is somewhere in the changes panel.
     var keyboardIsInChanges: Bool {
         guard let view = window?.firstResponder as? NSView else { return false }
-        return view.isDescendant(of: changesPanel)
+        return view.isDescendant(of: changesPanel) || (gitViews.preview != nil && view === gitViews.changes)
     }
 
     /// Puts what has changed down the side, in the tree's place, with
@@ -406,13 +408,11 @@ extension EditorWindowController {
     /// Its path from the repository's top, and whether it is the staged
     /// row of the list that is selected.
     func gitTarget() -> (path: String, staged: Bool)? {
-        if keyboardIsInChanges, let row = changesPanel.list.changes.selected {
-            // In a window of several, what is about the repository in
-            // front is not about a row of another.
-            guard gitPlace(of: row)?.status.root == gitStatus?.root else { return nil }
-            return (row.path, row.section == .staged)
+        if keyboardIsInChanges {
+            guard let row = changesPanel.list.changes.selected,
+                  gitPlace(of: row)?.status.root == gitStatus?.root else { return nil }
         }
-        return pathInRepository().map { ($0, false) }
+        return panelTarget()
     }
 
     /// The path of the file in front, from the repository's top. Nil
@@ -465,8 +465,8 @@ extension EditorWindowController {
     /// repository, else the one in front. Its path from its
     /// repository's top, and whether it is a staged row.
     private func panelTarget() -> (path: String, staged: Bool)? {
-        if keyboardIsInChanges, let row = changesPanel.list.changes.selected {
-            return (row.path, row.section == .staged)
+        if keyboardIsInChanges {
+            return changesPanel.list.changes.selected.map { ($0.path, $0.section == .staged) }
         }
         return pathInRepository().map { ($0, false) }
     }
@@ -490,14 +490,40 @@ extension EditorWindowController {
         tellGit { git, done in try git.unstageAll(in: workspace, then: done) }
     }
 
-    /// Stages a row's file, or unstages it if it is the staged row.
-    private func toggle(_ row: ChangesList.Row) {
-        guard let (workspace, status) = gitPlace(of: row) else { return }
-        if row.section == .staged {
-            tellGit { git, done in try git.unstage([row.path], in: workspace, then: done) }
-        } else if savedForGit(row.path, to: "stage", in: status.root) {
-            tellGit { git, done in try git.stage([row.path], in: workspace, then: done) }
+    /// A section action uses exactly the paths on screen, including
+    /// under a filter. Stage All in the Git menu remains repository-wide.
+    func toggle(_ rows: [ChangesList.Row]) {
+        guard let first = rows.first, let (workspace, status) = gitPlace(of: first),
+              rows.allSatisfy({ $0.repository == first.repository && $0.section == first.section })
+        else { return }
+        if first.section == .conflicts {
+            previewChange(first, focus: true)
+            return
         }
+        let paths = rows.map(\.path)
+        let stage = first.section == .changes
+        if stage {
+            // Check each open buffer once, even for a large group.
+            let targets = Set(paths.map { status.root + "/" + $0 })
+            for tab in tabs {
+                guard let info = try? tab.document.info(), info.dirty, let path = info.path, targets.contains(path) else { continue }
+                let relative = String(path.dropFirst(status.root.count + 1))
+                guard savedForGit(relative, to: "stage", in: status.root) else { return }
+            }
+        }
+        guard changesPanel.beginStaging(in: status.root) else { return }
+        let asked = askGit({ git, done in
+            if stage { return try git.stage(paths, in: workspace, then: done) }
+            return try git.unstage(paths, in: workspace, then: done)
+        }) { [weak self] (answer: Result<Void, Git.Failure>) in
+            if case let .failure(why) = answer {
+                self?.changesPanel.endStaging(error: why.said)
+                self?.say(why.said)
+            } else {
+                self?.changesPanel.endStaging()
+            }
+        }
+        if !asked { changesPanel.endStaging(error: "Could not update staged files") }
     }
 
     // MARK: Discarding
@@ -557,7 +583,7 @@ extension EditorWindowController {
     /// What is committed goes to the repository chosen in the changes
     /// panel: in a window of one, the folder's.
     private func commit(amend: Bool) {
-        guard let (workspace, _) = gitPlace(fromPanel: true) else { return }
+        guard let (workspace, status) = gitPlace(fromPanel: true) else { return }
         let message = changesPanel.messageField.stringValue
         if message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !amend {
             say("A commit needs a message")
@@ -565,21 +591,22 @@ extension EditorWindowController {
             window?.makeFirstResponder(changesPanel.messageField)
             return
         }
-        askGit({ git, done in try git.commit(message, amend: amend, in: workspace, then: done) }) { [weak self] answer in
-            self?.committed(answer, amend: amend, with: message)
+        let root = status.root
+        guard changesPanel.beginCommit(in: root) else { return }
+        let asked = askGit({ git, done in try git.commit(message, amend: amend, in: workspace, then: done) }) { [weak self] answer in
+            let result: String, id: String?
+            switch answer {
+            case let .success(commit):
+                result = "\(amend ? "Amended" : "Committed") \(commit.id.prefix(7)): \(commit.subject)"
+                id = commit.id
+            case let .failure(why):
+                result = why.said
+                id = nil
+            }
+            self?.changesPanel.endCommit(in: root, draft: message, result: result, commit: id)
+            self?.say(result)
         }
-    }
-
-    private func committed(_ answer: Result<Git.Commit, Git.Failure>, amend: Bool, with message: String) {
-        switch answer {
-        case let .success(commit):
-            // Only what was committed is cleared: more may have been
-            // typed since.
-            if changesPanel.messageField.stringValue == message { changesPanel.setMessage("") }
-            say("\(amend ? "Amended" : "Committed") \(commit.id.prefix(7)): \(commit.subject)")
-        case let .failure(why):
-            say(why.said)
-        }
+        if !asked { changesPanel.endCommit(in: root, draft: message, result: "Could not start commit", commit: nil) }
     }
 
     /// Puts `question` to the person, and gives back whether they

@@ -1,10 +1,20 @@
 # drift on Linux
 
-For the desktop app, use the [apt installation](../README.md#install)
+For the desktop app, use the [apt installation](#install-with-apt)
 on Ubuntu 24.04 or Debian 13 and later, on x86-64 or arm64. For CI or
 a terminal without GTK, install the [standalone checker](standalone.md).
 
 ![GTK editor with a source file open](images/linux/l0-editor.png)
+
+## Install with apt
+
+Use the [Drift apt repository](https://brettbergin.github.io/drift/) to get updates through apt.
+
+```bash
+curl -fsSL https://brettbergin.github.io/drift/drift.gpg | sudo tee /usr/share/keyrings/drift.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/drift.gpg] https://brettbergin.github.io/drift stable main" | sudo tee /etc/apt/sources.list.d/drift.list
+sudo apt update && sudo apt install drift
+```
 
 ## Desktop conventions
 

@@ -82,6 +82,57 @@ struct GitFoldersWindowTests {
         ])
     }
 
+    @Test("Same paths in different checkouts have separate previews, stage targets and commit drafts")
+    func separateReviews() throws {
+        let (controller, a, b, _) = try window { a, b, _ in
+            try a.write("a.txt", "changes to a\n")
+            try b.write("a.txt", "changes to b\n")
+        }
+        controller.showChanges(nil)
+        let panel = controller.changesPanel
+        panel.list.move(by: 1)
+        panel.setMessage("For A")
+        panel.list.move(by: 1)
+        #expect(panel.messageField.stringValue == "")
+        panel.setMessage("For B")
+        try settle(controller)
+        let preview = try #require(controller.gitViews.diffView)
+        #expect(preview.sheet.rows.contains { $0.text == "changes to b" })
+        let hunk = try #require(preview.sheet.selected)
+        preview.onAction?(.stage, hunk, [])
+        try settle(controller)
+        #expect(try a.short() == [" M a.txt"])
+        #expect(try b.short() == ["M  a.txt"])
+        panel.list.move(by: -1)
+        #expect(panel.messageField.stringValue == "For A")
+        try settle(controller)
+        #expect(preview.sheet.rows.contains { $0.text == "changes to a" })
+        panel.list.move(by: 1)
+        #expect(panel.messageField.stringValue == "For B")
+        try settle(controller)
+    }
+
+    @Test("The file button moves the open preview to the checkout being staged")
+    func stageBesidePreview() throws {
+        let (controller, a, b, _) = try window { a, b, _ in
+            try a.write("a.txt", "first checkout\n")
+            try b.write("a.txt", "second checkout\n")
+        }
+        controller.showChanges(nil)
+        let list = controller.changesPanel.list
+        list.move(by: 1)
+        try settle(controller)
+        let line = try #require(list.lines.firstIndex(of: .file(1)))
+        let button = list.actionRect(line)
+        list.click(at: CGPoint(x: button.midX, y: button.midY))
+        try settle(controller)
+        #expect(controller.gitViews.surface?.page == .changes)
+        #expect(controller.gitViews.changes?.sheet.selected?.part == .staged)
+        #expect(controller.gitViews.changes?.sheet.rows.contains { $0.text == "second checkout" } == true)
+        #expect(try a.short() == [" M a.txt"])
+        #expect(try b.short() == ["M  a.txt"])
+    }
+
     @Test("A commit goes to the repository chosen in the panel, and the panel says which that is")
     func commitToChosen() throws {
         let (controller, a, b, _) = try window { a, b, _ in

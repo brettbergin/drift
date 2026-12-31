@@ -67,6 +67,11 @@ extension EditorWindowController {
     /// Shows the find bar, with the keyboard in it. What is selected on
     /// one line is what it looks for.
     @objc public func showFind(_: Any?) {
+        if keyboardIsInChanges || (gitViews.surface?.page == .changes && !changesPanel.isHidden) {
+            window?.makeFirstResponder(changesPanel.search)
+            changesPanel.search.selectText(nil)
+            return
+        }
         if gitViews.surface?.page == .history, let browser = gitViews.history?.browser {
             browser.setExpanded(false)
             browser.focusLog()

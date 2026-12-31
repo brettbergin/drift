@@ -7,6 +7,18 @@ lists command IDs and shortcuts. For more than one project, see
 
 ![Editor with a project open](images/editor.png)
 
+## Homebrew
+
+On Apple silicon with macOS 14 or later, install the Mac app with Homebrew.
+
+```bash
+brew tap brettbergin/drift https://github.com/brettbergin/drift
+brew install --cask brettbergin/drift/drift
+```
+
+For a manual install, open the [latest release](https://github.com/brettbergin/drift/releases/latest)
+and drag the app from the disk image into Applications. For updates, choose **drift > Check for Updates**.
+
 ## Open files
 
 The macOS launcher opens `drift file` in the front window and
@@ -95,20 +107,41 @@ stay in place. Close the view with the x or Command-W to resume editing.
 
 ## Review and commit changes
 
-![Git changes and history](images/git.png)
+Press Control-Shift-G or choose **Git > Show Changes** on macOS. Click a
+file or use Up and Down to preview its diff beside the list. A file with
+both staged and unstaged edits appears twice. **Staged** shows what will
+go into the commit. **Changes** shows what is still on disk to review.
 
-1. Open **Show Changes**. Select a file and press Right to inspect hunks
-   or Return to edit it. Git uses the file on disk. If prompted, review
-   unsaved changes before saving.
-2. In **Show File Changes**, move between hunks with the arrows. Press
-   Right for individual lines and Shift+arrows to extend the selection.
-   Space stages or unstages. Delete discards after confirmation. Left
-   or Escape returns to the hunk.
-3. For a conflict, compare the two sides and the base. Take ours, theirs
-   or both with O, T or B. Resolving the last conflict stages the file.
-4. Check the target repository, type the message and choose **Commit**.
-   If the [commit check](gate.md#what-blocks) refuses it, inspect the
-   reported location and approved example before retrying.
+![Reviewing a staged file beside the commit message](images/git-changes.png)
+
+- Press Command-F to filter by path. Combine words to narrow the list.
+  Press Return or Down in the filter to move to the list. Double-click
+  a file or press Return in the list to edit it.
+- Use + to stage a file and - to unstage it, or press Space. The button
+  above the diff acts on the whole file too. Git uses the file on disk.
+  If prompted, review unsaved edits before saving.
+- Use the action beside a section heading to stage or unstage that
+  group. With a filter, **Stage shown** and **Unstage shown** affect only
+  matching files. **Git > Stage All** and **Git > Unstage All** still
+  apply to the entire repository.
+- Press Right to enter the diff. Use Up and Down to move between hunks,
+  Right again for individual lines and Shift+arrows to extend the
+  selection. Space stages or unstages the selection. Delete discards
+  after confirmation. Escape steps back. **Git > Show File Changes**
+  shows both sides of the file together.
+- For a conflict, compare the two sides and the base. Take ours, theirs
+  or both with O, T or B. Resolving the last conflict stages the file.
+
+Press Tab from the list to write a commit message. The window keeps
+a separate draft for each repository. Use Option-Return or Shift-Return
+for a new line. Check the repository and file count before pressing
+Return or clicking **Commit**. The commit includes **all staged files**
+in that repository, even those hidden by the filter.
+
+For the active repository, use the arrow beside the confirmation to
+open the new commit in History. If the [commit check](gate.md#what-blocks)
+refuses it, the message stays in place. Review the reported location
+and approved example before retrying.
 
 **Show Worktrees** opens another checkout. **New Worktree** can use an
 existing branch or create one from a chosen base. Removing a worktree

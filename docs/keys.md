@@ -144,18 +144,18 @@ for modifier keys. For workflows, see [editing and Git](editor.md),
 | `task.run` | Run Task...: choose a Make target, package script or build command. See [task input](#text-and-task-input) for the output tab | `cmd+shift+b` |
 | `task.stop` | Stop Task: end the task whose output is showing | |
 | `project.servers` | Show Language Servers...: inspect server status, failures and the folder each serves | |
-| `git.changes` | Show Changes | `ctrl+shift+g` |
+| `git.changes` | Show Changes. Filter paths with Command-F, preview with Up and Down, enter the diff with Right and stage or unstage a file with Space | `ctrl+shift+g` |
 | `git.stage` | Stage: stage the file selected in the list of changes, or with the keyboard in the editor the file in front | |
 | `git.unstage` | Unstage: take that file back out of what is staged, leaving it as it is | |
-| `git.stage_all` | Stage All | |
-| `git.unstage_all` | Unstage All | |
+| `git.stage_all` | Stage All includes files hidden by the filter | |
+| `git.unstage_all` | Unstage All includes files hidden by the filter | |
 | `git.discard` | Discard Changes...: throw away what is not staged of that file, putting it back as the index has it, or deleting it if git does not know it. Asks first, saying what goes: it cannot be undone | |
 | `git.next_change` | Next Change: go to the next run of lines that is not as git's index has it. Those lines are marked in the margin: a bar beside a new or changed line, a short stroke where lines are gone | `f7` |
 | `git.previous_change` | Previous Change | `shift+f7` |
 | `git.stage_change` | Stage Change: stage the marked run at the caret. Declining a requested save cancels the action | |
 | `git.discard_change` | Discard Change...: throw away the change the caret is in, putting its lines back as the index has them. Asks first: it cannot be undone | |
 | `git.file_changes` | Show File Changes | |
-| `git.commit` | Commit: Return submits the message. Option-Return inserts a line break | |
+| `git.commit` | Commit all staged files in the selected repository. Tab moves from the list to the message. Return commits. Option-Return or Shift-Return inserts a line break | |
 | `git.amend` | Amend Last Commit: put what is staged into the last commit, with the message in the changes panel, or the one the commit had if there is none | |
 | `git.switch_branch` | Switch Branch...: check out a local branch or create a tracking branch from a remote. Git refuses if changes would be lost | |
 | `git.new_branch` | New Branch...: ask for a name, make a branch of it where the checkout is, and check it out. Its second row starts the branch elsewhere: it lists every other branch, here and on remotes, to start from | |

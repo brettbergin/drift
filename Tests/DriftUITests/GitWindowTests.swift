@@ -594,6 +594,301 @@ struct GitWindowTests {
         #expect(try folder.read("b.txt") == "b, staged\n")
     }
 
+    @Test("Single click and arrows preview just the chosen side, leaving focus in Changes")
+    func previewChanges() throws {
+        let (controller, _) = try window { folder in
+            try folder.write("a.txt", "in the index\n")
+            try folder.git("add", "a.txt")
+            try folder.write("a.txt", "in the worktree\n")
+        }
+        controller.showChanges(nil)
+        controller.window?.layoutIfNeeded()
+        let list = controller.changesPanel.list
+        list.click(at: CGPoint(x: 47, y: list.lineFrame(1).midY))
+        try settle(controller)
+        let preview = try #require(controller.gitViews.diffView)
+        #expect(preview.window === controller.window)
+        #expect(controller.window?.firstResponder === list)
+        #expect(preview.sheet.selected?.part == .staged)
+        #expect(!preview.sheet.rows.contains { $0.text == "in the worktree" })
+        list.move(by: 1)
+        try settle(controller)
+        #expect(controller.gitViews.diffView === preview)
+        #expect(preview.sheet.selected?.part == .notStaged)
+        #expect(preview.sheet.rows.filter { $0.kind == .heading }.map(\.text) == ["Changes"])
+        #expect(preview.sheet.rows.contains { $0.text == "in the worktree" })
+        #expect(controller.window?.firstResponder === list)
+        list.toggleSelected()
+        try settle(controller)
+        #expect(preview.sheet.selected?.part == .staged)
+        #expect(preview.sheet.rows.contains { $0.text == "in the worktree" })
+        #expect(controller.window?.firstResponder === list)
+    }
+
+    @Test("Rapid browsing coalesces work and dismissed previews stay closed")
+    func rapidChanges() throws {
+        let (controller, _) = try window(severalChanges)
+        controller.showChanges(nil)
+        let list = controller.changesPanel.list
+        for _ in 0..<4 { list.move(by: 1) }
+        #expect(controller.gitAsked.count == 1)
+        try settle(controller)
+        #expect(controller.gitViews.diffView?.sheet.path == "src/c.txt")
+        list.move(by: -1)
+        controller.leaveGit()
+        try settle(controller)
+        #expect(controller.gitViews.surface?.page == nil)
+        #expect(controller.window?.firstResponder === controller.editor)
+    }
+
+    @Test("Commit is unavailable until ready, only submits once, and keeps a newer draft")
+    func commitOnce() throws {
+        let (controller, folder) = try window(severalChanges)
+        controller.showChanges(nil)
+        let panel = controller.changesPanel
+        #expect(!panel.commitButton.isEnabled)
+        panel.setMessage("First draft")
+        #expect(panel.commitButton.isEnabled)
+        controller.commitChanges(nil)
+        controller.commitChanges(nil)
+        #expect(!panel.commitButton.isEnabled)
+        #expect(controller.gitAsked.count == 1)
+        panel.setMessage("Next draft")
+        try settle(controller)
+        #expect(try folder.git("log", "-1", "--format=%s") == "First draft\n")
+        #expect(panel.messageField.stringValue == "Next draft")
+        #expect(!panel.commitButton.isEnabled)
+    }
+
+    @Test("The commit draft wraps to the available width and leaves room for review")
+    func wrappedDraft() throws {
+        let (controller, _) = try window(severalChanges)
+        controller.showChanges(nil)
+        let panel = controller.changesPanel
+        controller.window?.layoutIfNeeded()
+        let height = panel.messageField.frame.height
+        panel.setMessage(String(repeating: "A very long description ", count: 12))
+        controller.window?.layoutIfNeeded()
+        #expect(panel.messageField.frame.height > 2 * height)
+        #expect(panel.list.visibleRect.height > 80)
+        #expect(panel.commitButton.frame.width >= panel.bounds.width - 28)
+    }
+
+    @Test("Filter by path, stage the visible group, and still see the full commit count")
+    func filteredStaging() throws {
+        let (controller, folder) = try window(severalChanges)
+        controller.showChanges(nil)
+        controller.window?.layoutIfNeeded()
+        let panel = controller.changesPanel
+        let list = panel.list
+        controller.showFind(nil)
+        let filter = try #require(panel.subviews.compactMap { $0 as? NSSearchField }.first)
+        #expect(filter.currentEditor() === controller.window?.firstResponder)
+        filter.stringValue = "SRC c.txt"
+        panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: filter))
+        #expect(list.lines == [.heading("Changes", 1), .file(3)])
+        list.click(at: CGPoint(x: list.bounds.width - 24, y: list.lineFrame(0).midY))
+        try settle(controller)
+        #expect(try folder.short() == [" M a.txt", "M  b.txt", "?? new.txt", "M  src/c.txt"])
+        #expect(list.lines == [.heading("Staged", 1), .file(1)])
+        #expect(panel.commitButton.title.contains("2"))
+        list.click(at: CGPoint(x: list.bounds.width - 21, y: list.lineFrame(1).midY))
+        try settle(controller)
+        #expect(try folder.short() == [" M a.txt", "M  b.txt", "?? new.txt", " M src/c.txt"])
+    }
+
+    @Test("Filtering the selected file away keeps the keyboard in search and hides the old preview")
+    func focusFilter() throws {
+        let (controller, _) = try window(severalChanges)
+        controller.showChanges(nil)
+        let panel = controller.changesPanel
+        panel.list.move(by: 1)
+        try settle(controller)
+        controller.showFind(nil)
+        let filter = panel.search
+        let typing = try #require(filter.currentEditor() as? NSTextView)
+        typing.insertText("new", replacementRange: typing.selectedRange())
+        #expect(filter.currentEditor() === typing)
+        #expect(controller.window?.firstResponder === typing)
+        #expect(controller.gitViews.surface?.page == nil)
+        #expect(panel.list.changes.selected == nil)
+        #expect(panel.list.lines == [.heading("Changes", 1), .file(2)])
+        typing.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        try settle(controller)
+        #expect(controller.gitViews.diffView?.sheet.path == "new.txt")
+        #expect(controller.window?.firstResponder === panel.list)
+    }
+
+    @Test("When filtering hides the selection a file command cannot target a background tab")
+    func hiddenTarget() throws {
+        let (controller, _) = try window(severalChanges)
+        controller.openFile("a.txt")
+        try settle(controller)
+        controller.showChanges(nil)
+        let list = controller.changesPanel.list
+        list.move(by: 1)
+        try settle(controller)
+        list.filter("missing")
+        #expect(controller.gitTarget() == nil)
+        controller.stageSelection(nil)
+        #expect(controller.gitAsked.isEmpty)
+    }
+
+    @Test("File commands in a preview apply to that file, not to a different open tab")
+    func previewTarget() throws {
+        let (controller, folder) = try window(severalChanges)
+        controller.openFile("src/c.txt")
+        try settle(controller)
+        controller.showChanges(nil)
+        let list = controller.changesPanel.list
+        list.move(by: 1)
+        list.move(by: 1)
+        try settle(controller)
+        let row = try #require(list.changes.selected)
+        list.onShowChanges?(row)
+        #expect(controller.window?.firstResponder === controller.gitViews.changes)
+        controller.stageSelection(nil)
+        try settle(controller)
+        #expect(try folder.short() == ["M  a.txt", "M  b.txt", "?? new.txt", " M src/c.txt"])
+    }
+
+    @Test("Stage, review and commit the only file without losing the next draft or the message cursor")
+    func commitFocused() throws {
+        let (controller, folder) = try window { folder in try folder.write("a.txt", "change\n") }
+        controller.showChanges(nil)
+        let panel = controller.changesPanel
+        panel.list.move(by: 1)
+        try settle(controller)
+        let surface = try #require(controller.gitViews.surface)
+        controller.window?.layoutIfNeeded()
+        let stage = try #require(surface.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Stage file" })
+        stage.performClick(nil)
+        try settle(controller)
+        #expect(try folder.short() == ["M  a.txt"])
+        #expect(stage.title == "Unstage file")
+        controller.window?.makeFirstResponder(panel.messageField)
+        let writer = try #require(panel.messageField.currentEditor() as? NSTextView)
+        writer.insertText("Record A", replacementRange: writer.selectedRange())
+        panel.commitButton.performClick(nil)
+        writer.insertText(" again", replacementRange: writer.selectedRange())
+        try settle(controller)
+        #expect(panel.messageField.stringValue == "Record A again")
+        #expect(controller.window?.firstResponder === writer)
+        #expect(panel.hint.stringValue.hasPrefix("Committed "))
+        #expect(surface.page == nil)
+        #expect(try folder.git("log", "-1", "--format=%s") == "Record A\n")
+    }
+
+    @Test("Staging controls are accessible, and a stale action cannot stage another file after refresh")
+    func accessibleChanges() throws {
+        let (controller, folder) = try window(severalChanges)
+        controller.showChanges(nil)
+        let list = controller.changesPanel.list
+        let items = try #require(list.accessibilityChildren() as? [AccessibleItem])
+        let stage = try #require(items.first { $0.accessibilityLabel() == "Stage a.txt" })
+        try folder.git("restore", "a.txt")
+        controller.refreshGit()
+        try settle(controller)
+        #expect(!stage.accessibilityPerformPress())
+        try settle(controller)
+        #expect(try folder.short() == ["M  b.txt", "?? new.txt", " M src/c.txt"])
+    }
+
+    @Test("The commit confirmation opens the exact commit in this window")
+    func commitReceipt() throws {
+        let (controller, folder) = try window(severalChanges)
+        controller.showChanges(nil)
+        let panel = controller.changesPanel
+        panel.setMessage("Update b")
+        panel.commitButton.performClick(nil)
+        try settle(controller)
+        let hash = try folder.head()
+        let receipt = try #require(panel.subviews.compactMap { $0 as? NSButton }.first { $0.toolTip == "View commit" })
+        #expect(!receipt.isHidden)
+        receipt.performClick(nil)
+        try settle(controller)
+        #expect(controller.gitViews.surface?.page == .history)
+        #expect(controller.gitViews.shown?.commit.id == hash)
+        #expect(controller.gitViews.diffView?.window === controller.window)
+        #expect(controller.gitViews.diffView?.sheet.path == "b.txt")
+    }
+
+    @Test("Back from History picks up staging changes and Escape returns to the visible editor")
+    func resumeReview() throws {
+        let (controller, _) = try window(severalChanges)
+        controller.showChanges(nil)
+        let list = controller.changesPanel.list
+        list.move(by: 1)
+        try settle(controller)
+        #expect(controller.gitViews.changes?.sheet.selected?.part == .staged)
+        controller.showHistory(nil)
+        try settle(controller)
+        list.toggleSelected()
+        try settle(controller)
+        #expect(controller.gitViews.surface?.page == .history)
+        controller.gitViews.surface?.goBack()
+        try settle(controller)
+        #expect(controller.gitViews.surface?.page == .changes)
+        #expect(controller.gitViews.changes?.sheet.selected?.part == .notStaged)
+        #expect(controller.gitViews.surface?.stageFile.title == "Stage file")
+        controller.gitViews.changes?.onLeave?()
+        #expect(controller.window?.firstResponder === list)
+        list.onLeave?()
+        #expect(controller.gitViews.surface?.page == nil)
+        #expect(controller.window?.firstResponder === controller.editor)
+    }
+
+    @Test("The review lives beside the file list even in a narrow window")
+    func compactChanges() throws {
+        let (controller, _) = try window(severalChanges)
+        let window = try #require(controller.window)
+        window.setContentSize(NSSize(width: 482, height: 365))
+        controller.showChanges(nil)
+        let panel = controller.changesPanel
+        panel.list.move(by: 1)
+        try settle(controller)
+        window.layoutIfNeeded()
+        let surface = try #require(controller.gitViews.surface)
+        #expect(!panel.isHidden)
+        #expect(panel.frame.width >= 160)
+        #expect(surface.frame.width >= 270)
+        #expect(panel.list.visibleRect.height >= ChangesListView.rowHeight * 2)
+        #expect(panel.commitButton.frame.maxY <= panel.bounds.maxY)
+        #expect(!surface.stageFile.isHidden)
+        let view = try #require(controller.gitViews.changes)
+        let hunk = try #require(view.sheet.selected)
+        let row = try #require(view.sheet.row(of: hunk))
+        let actions = view.buttons(of: hunk)
+        let first = try #require(actions.first)
+        let label = view.hunkLabel(in: view.rowFrame(row), before: actions)
+        #expect(label.width > 0)
+        #expect(label.maxX < first.frame.minX)
+        panel.setMessage(String(repeating: "Write a longer commit. ", count: 20))
+        window.layoutIfNeeded()
+        #expect(panel.commitButton.frame.minY >= panel.messageField.frame.maxY)
+        #expect(panel.list.visibleRect.height >= ChangesListView.rowHeight * 2)
+    }
+
+    @Test("Declining a save before group staging leaves every file unstaged")
+    func declineGroupSave() throws {
+        let (controller, folder) = try window { folder in
+            try folder.write("a.txt", "worktree\n")
+            try folder.write("b.txt", "another\n")
+        }
+        controller.openFile("b.txt")
+        controller.editor.insertText("unsaved", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try settle(controller)
+        folder.agree = false
+        controller.showChanges(nil)
+        controller.window?.layoutIfNeeded()
+        let list = controller.changesPanel.list
+        list.click(at: CGPoint(x: list.bounds.width - 24, y: list.lineFrame(0).midY))
+        try settle(controller)
+        #expect(folder.questions.count == 1)
+        #expect(try folder.short() == [" M a.txt", " M b.txt"])
+        #expect(try folder.read("b.txt") == "another\n")
+    }
+
     // MARK: Committing
 
     @Test("Commit takes the message, commits what is staged, clears the message, and says what was made")

@@ -606,8 +606,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let available = window?.contentView?.bounds.width ?? 0
         let right = chatDock.isHidden ? 0 : min(chatWidth, max(330, available - 220))
         chatWidthNow?.constant = right
-        let room = gitViews.surface?.page != nil ? available - right - 320
-            : right > 0 ? available - right - 210 : CGFloat.greatestFiniteMagnitude
+        let review = sideMode == .changes && gitViews.surface?.page == .changes && gitViews.preview != nil
+        let center = available - right
+        // Keep the list and its patch together as the window narrows.
+        let room = review ? max(center - 320, min(200, center - 220))
+            : gitViews.surface?.page != nil ? center - 320
+            : right > 0 ? center - 210 : CGFloat.greatestFiniteMagnitude
         let shows = hasSide && wantsSidebar && room >= 160
         sidebar.isHidden = !(shows && sideMode == .files)
         searchPanel.isHidden = !(shows && sideMode == .search)
