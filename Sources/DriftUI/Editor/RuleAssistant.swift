@@ -77,7 +77,7 @@ final class RuleAssistant: NSObject {
 
     func open() {
         guard let host else { return }
-        host.chatScroll.isHidden = true
+        host.chatView.isHidden = true
         view.isHidden = false
         path.stringValue = host.currentFile() ?? ""
         load()
@@ -90,7 +90,7 @@ final class RuleAssistant: NSObject {
         goal.stringValue = ""
         path.stringValue = ""
         view.isHidden = true
-        host?.chatScroll.isHidden = false
+        host?.chatView.isHidden = false
         host?.focus()
     }
 

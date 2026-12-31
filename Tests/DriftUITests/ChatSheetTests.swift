@@ -154,10 +154,12 @@ struct ChatSheetTests {
             try #require(find(sheet.view)).performClick(nil)
         }
         try click("Rules")
+        #expect(sheet.prompt.isHiddenOrHasHiddenAncestor)
         try await waitOnMain(seconds: 3) { sheet.view.containsButton("Simulate") }
         try click("Simulate")
         try await waitOnMain(seconds: 3) { sheet.view.containsButton("Review in Rules") }
         try click("Back to Chat")
+        #expect(!sheet.prompt.isHiddenOrHasHiddenAncestor)
         #expect(sheet.prompt.string == "unsent")
     }
 
@@ -344,14 +346,10 @@ struct ChatSheetTests {
         #expect(sheet.history.turns.isEmpty)
     }
 
-    @Test("Empty chat wraps inside the viewport and the placeholder follows the typing origin")
-    func emptyLayout() throws {
-        _ = NSApplication.shared
-        let pane = ChatSheet(root: "/tmp", file: "")
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 424, height: 780),
+    private func chatWindow(_ pane: ChatSheet, width: CGFloat, height: CGFloat) throws -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close() }
         let host = try #require(window.contentView)
         host.addSubview(pane.view)
         NSLayoutConstraint.activate([
@@ -362,6 +360,85 @@ struct ChatSheetTests {
         ])
         pane.focus()
         window.layoutIfNeeded()
+        return window
+    }
+
+    @Test("The composer wraps paragraphs, reflows with the sidebar and keeps the insertion point visible")
+    func paragraphComposer() throws {
+        _ = NSApplication.shared
+        let pane = ChatSheet(root: "/tmp", file: "")
+        let window = try chatWindow(pane, width: 330, height: 620)
+        defer { window.close() }
+        let prompt = pane.prompt
+        let scroll = try #require(prompt.enclosingScrollView)
+        let layout = try #require(prompt.layoutManager)
+        let container = try #require(prompt.textContainer)
+        let line = layout.defaultLineHeight(for: try #require(prompt.font))
+        let margins = 2 * prompt.textContainerInset.height
+        func visibleHeight() -> CGFloat {
+            window.layoutIfNeeded()
+            let rect = prompt.firstRect(forCharacterRange: prompt.selectedRange(), actualRange: nil)
+            let caret = prompt.convert(window.convertFromScreen(rect), from: nil)
+            #expect(caret.height > 0)
+            #expect(prompt.visibleRect.contains(CGPoint(x: caret.midX, y: caret.midY)))
+            #expect(prompt.frame.width <= scroll.contentSize.width + 1)
+            #expect(scroll.contentView.bounds.minX == 0)
+            #expect(pane.view.bounds.contains(scroll.convert(scroll.bounds, to: pane.view)))
+            let box = pane.composer
+            #expect(box.bounds.contains(scroll.convert(scroll.bounds, to: box)))
+            return scroll.contentSize.height
+        }
+
+        let initial = visibleHeight()
+        #expect(initial >= 3 * line + margins)
+        let paragraph = String(repeating: "Please explain how the message editor handles long drafts. ", count: 4)
+        prompt.insertText(paragraph, replacementRange: prompt.selectedRange())
+        let narrow = visibleHeight()
+        #expect(narrow > initial)
+        #expect(narrow >= layout.usedRect(for: container).maxY + margins)
+        window.setContentSize(NSSize(width: 610, height: 620))
+        #expect(visibleHeight() < narrow)
+        window.setContentSize(NSSize(width: 330, height: 620))
+        #expect(visibleHeight() == narrow)
+        prompt.insertText("\n", replacementRange: prompt.selectedRange())
+        #expect(visibleHeight() > narrow)
+
+        let long = String(repeating: "veryLongFilename", count: 100) + "\n" + paragraph
+        prompt.insertText(long, replacementRange: prompt.selectedRange())
+        let capped = visibleHeight()
+        #expect(capped > narrow && capped <= 10 * line + margins)
+        #expect(prompt.visibleRect.minY > 0)
+        let top = prompt.visibleRect.minY - prompt.textContainerOrigin.y
+        let first = layout.glyphIndex(for: CGPoint(x: 8, y: top), in: container)
+        #expect(layout.lineFragmentRect(forGlyphAt: first, effectiveRange: nil).minY == top)
+        window.setContentSize(NSSize(width: 610, height: 620))
+        #expect(visibleHeight() == capped)
+        window.setContentSize(NSSize(width: 330, height: 620))
+        #expect(visibleHeight() == capped)
+
+        // Even with Agent options above it the draft and submit button stay on screen.
+        window.setContentSize(NSSize(width: 330, height: 360))
+        let short = visibleHeight()
+        #expect(pane.view.bounds.height == 360)
+        #expect(short <= 120)
+        #expect((short - margins).truncatingRemainder(dividingBy: line) == 0)
+        pane.mode.selectItem(withTitle: "Agent")
+        _ = pane.mode.sendAction(pane.mode.action, to: pane.mode.target)
+        #expect(visibleHeight() == short)
+        let review = try #require(pane.view.enabledButton("Review request"))
+        #expect(pane.view.bounds.contains(review.convert(review.bounds, to: pane.view)))
+        #expect(prompt.string == paragraph + "\n" + long)
+        pane.clear()
+        #expect(visibleHeight() == initial)
+        #expect(!pane.placeholder.isHidden)
+    }
+
+    @Test("Empty chat wraps inside the viewport and the placeholder follows the typing origin")
+    func emptyLayout() throws {
+        _ = NSApplication.shared
+        let pane = ChatSheet(root: "/tmp", file: "")
+        let window = try chatWindow(pane, width: 424, height: 780)
+        defer { window.close() }
         let welcome = pane.welcome
         let hint = pane.placeholder
         let viewport = try #require(pane.transcript.enclosingScrollView?.contentView)
