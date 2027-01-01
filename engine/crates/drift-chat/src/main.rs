@@ -584,7 +584,7 @@ fn session() -> Result<(), &'static str> {
         if !drift_chat::allowed_path(path) {
             return Err(NO_FILE);
         }
-        activity.file("read", "running", path);
+        activity.reading(path);
         let bytes = match repo.read_committed_file(&revision, path, 65536) {
             Ok(bytes) => bytes,
             Err(CommittedFileError::Missing)
@@ -609,7 +609,6 @@ fn session() -> Result<(), &'static str> {
         if source.contains('\0') {
             return Err(NO_FILE);
         }
-        activity.file("read", "done", path);
         if path != input.path.trim() {
             reference.push_str(&format!("\n{path}\n"));
         }
@@ -636,8 +635,11 @@ fn session() -> Result<(), &'static str> {
             serde_json::to_string_pretty(&evidence).map_err(|_| INVALID)?
         };
         if input.include_source {
+            activity.snapshot("read", path, &source);
             selected.push_str("\nSource\n");
             selected.push_str(&source);
+        } else {
+            activity.snapshot("read", path, &selected);
         }
         if editing {
             originals.insert(path.to_owned(), source);
@@ -664,6 +666,7 @@ fn session() -> Result<(), &'static str> {
         {
             return Err("Select text in a permitted project file.");
         }
+        activity.selection(&path, first, last, &text);
         files.push(Context {
             text: format!("Editor selection (may be unsaved) {path}:{first}-{last}\n{text}"),
             path,

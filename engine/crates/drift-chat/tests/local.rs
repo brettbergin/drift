@@ -387,6 +387,28 @@ fn selected_code_is_exact_and_only_available_in_reviewed_ask() {
             && !preview.contains("value = 1")
     );
     assert_eq!(response["reference"], "");
+    let mut inspect = draft.clone();
+    inspect["activity"] = json!({"details":true});
+    let mut session = Session::request(inspect, false);
+    for selection in draft["selections"].as_array().unwrap() {
+        let step = session.read();
+        assert_eq!(step["activity"]["kind"], "selection");
+        assert_eq!(step["activity"]["first"], selection["first"]);
+        assert_eq!(step["activity"]["last"], selection["last"]);
+        assert_eq!(step["activity_detail"], selection["text"]);
+    }
+    // The two fixtures have different checkout paths and may have
+    // different commit timestamps. Compare everything else in the preview.
+    let comparable = |reply: &Value| {
+        reply["preview"]
+            .as_str()
+            .unwrap()
+            .split_once('\n')
+            .unwrap()
+            .1
+            .replace(reply["revision"].as_str().unwrap(), "<revision>")
+    };
+    assert_eq!(comparable(&session.read()), comparable(&response));
     assert!(Session::request(draft.clone(), true).read()["error"].is_string());
     for path in ["../outside", ".env", ".ssh/secret", "/etc/hosts"] {
         draft["selections"][0]["path"] = json!(path);

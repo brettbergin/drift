@@ -89,6 +89,7 @@ extension EditorWindowController {
 
     private func collapseChat() {
         guard !chatDock.isHidden else { return }
+        chat?.inspection.dismiss()
         window?.makeFirstResponder(editor)
         chat?.writing.clear()
         chat?.review.preview.removeFromSuperview()
@@ -113,6 +114,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     let chatView = NSView()
     let chatScroll = NSScrollView()
     let activity = ChatActivityView()
+    let inspection = ActivityPreview()
     var manageRules: () -> Void = {}
     var openPatterns: () -> Void = {}
     var reviewRule: (RulePreview) -> Void = { _ in }
@@ -496,6 +498,16 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         composer.translatesAutoresizingMaskIntoConstraints = false
         chatView.addSubview(composer)
         chatView.addSubview(activity)
+        activity.onPreview = { [weak self] entry, current in self?.inspectActivity(entry, current: current) }
+        activity.onDismiss = { [weak self] in self?.inspection.dismiss() }
+        inspection.onDismiss = { [weak self] in
+            guard let self else { return }
+            if review.active {
+                review.isHidden = false
+                sendButton.isHidden = false
+            }
+            if activity.expanded { view.window?.makeFirstResponder(activity.list) }
+        }
         review.onChange = { [weak self] ready in self?.sendButton.isEnabled = ready }
         let footer = NSStackView(views: [review, selection, controls])
         chatView.addSubview(footer)
@@ -1030,7 +1042,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         task["project_context"] = project.state == .on
         task["rollback"] = undo
         activity.start(theme: codeTheme(), detailed: true)
-        task["activity"] = true
+        task["activity"] = ["details":true]
         task["visual_review"] = true
         task["provider"] = destination.rawValue
         task["model"] = selectedModel ?? ""
@@ -1054,8 +1066,27 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
     }
 
+    private func inspectActivity(_ entry: ChatActivity.Entry, current: Bool) {
+        guard let grid = writing.grid, view.window != nil else { return }
+        // A row in the current proposal navigates the real review. Older
+        // snapshots never leave controls for a different file on screen.
+        if current, let files = review.files.review?.files,
+           let index = files.firstIndex(where: { $0.path == entry.files.first }) {
+            inspection.dismiss()
+            review.files.choose(index)
+            view.window?.makeFirstResponder(review.diff)
+            return
+        }
+        inspection.show(entry, over: grid, theme: codeTheme(), session: session)
+        if review.active {
+            review.isHidden = true
+            sendButton.isHidden = true
+        }
+    }
+
     private func endReview() {
         guard review.active else { return }
+        inspection.dismiss()
         review.clear()
         proposalStart = nil
         for control in suspendedControls { control.isHidden = false }
@@ -1066,6 +1097,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func beginReview(_ value: [String: Any]) {
+        inspection.dismiss()
         guard let parts = value["patches"] as? [[String: Any]], let model = ChatReview(parts) else {
             stop(nil)
             status.stringValue = "Could not review these changes. Nothing applied."
@@ -1218,7 +1250,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         referenceButton.isEnabled = false
         activity.start(theme: codeTheme(), detailed: !canSendDirectly)
         var draft: [String: Any] = [
-            "activity": true,
+            "activity": ["details":true],
             "provider": service,
             "mode": mode.titleOfSelectedItem?.lowercased() ?? "ask", "model": selectedModel ?? "", "path": file.stringValue,
             "project_context": project.state == .on,
@@ -1255,7 +1287,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     func receive(_ value: [String: Any]) {
         if let step = value["activity"] as? [String: Any] {
-            activity.receive(step, theme: codeTheme())
+            activity.receive(step, theme: codeTheme(), detail: value["activity_detail"] as? String)
             return
         }
         welcome.isHidden = true
@@ -1373,7 +1405,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 }
             }
         } else if let error = value["error"] as? String {
-            activity.finish(.failed, activity.model.hasFailure ? "Check failed" : "Task failed")
+            activity.finish(.failed, activity.model.hasFailure ? "Check failed" : "Task failed", error: error)
             if pending != nil {
                 append(replyStart == nil ? "No reply received" : "\nReply interrupted", headingColor: .controlAccentColor)
             }

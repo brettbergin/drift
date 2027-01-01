@@ -120,6 +120,14 @@ public struct DiffSheet: Equatable, Sendable {
         longestLine = note.utf16.count
     }
 
+    /// A provisional excerpt already has line numbers and may omit lines.
+    /// It has no whole hunks or actions.
+    init(path: String, excerpt: [Row]) {
+        self.path = path
+        rows = excerpt
+        longestLine = excerpt.map { $0.text.utf16.count }.max() ?? 0
+    }
+
     /// What is not staged of `path`, and what is.
     public init(path: String, notStaged: Git.FileDiff?, staged: Git.FileDiff?) {
         self.path = path

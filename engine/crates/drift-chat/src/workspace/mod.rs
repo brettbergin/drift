@@ -444,30 +444,14 @@ Task: {}
                 batch.verify(self.repo)
             })??;
         let passed = result["passed"] == true;
-        self.query.activity.checked(passed);
-        let mut log = if passed {
-            "Drift check passed"
-        } else {
-            "Drift check failed"
-        }
-        .to_owned();
-        for finding in result["findings"].as_array().into_iter().flatten() {
-            let _ = write!(
-                log,
-                "\n{}:{}  ·  {}",
-                finding["path"].as_str().unwrap_or("?"),
-                finding["line"],
-                finding["rule"].as_str().unwrap_or("Project rule")
-            );
-            for place in finding["alternatives"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(serde_json::Value::as_str)
-            {
-                let _ = write!(log, "\n  Use {place}");
-            }
-        }
+        let mut log = self.query.activity.checked(
+            &result,
+            if passed {
+                "Drift check passed"
+            } else {
+                "Drift check failed"
+            },
+        );
         if !passed {
             return Ok((false, log));
         }
@@ -516,7 +500,7 @@ Task: {}
                     && (line.contains("is up to date") || line.contains("Nothing to be done"))
             })
         {
-            self.query.activity.command(task, "skipped");
+            self.query.activity.output(task, "skipped", &output);
             let _ = write!(
                 log,
                 "\n{command} · skipped\n{output}\nMake did not run the requested recipe. Check the target and declare .PHONY: {task} for a task that must always run."
@@ -525,7 +509,7 @@ Task: {}
         }
         self.query
             .activity
-            .command(task, if ok { "passed" } else { "failed" });
+            .output(task, if ok { "passed" } else { "failed" }, &output);
         let _ = write!(
             log,
             "\n{command} · {}\n{output}",
@@ -775,11 +759,11 @@ Task: {}
                             "Choose up to eight distinct permitted files from the project list.",
                         );
                     }
-                    q.activity.file("read", "running", &path);
+                    q.activity.reading(&path);
                     let text = self
                         .source(&path)
                         .ok_or("Agent needs regular UTF-8 files up to 64 KiB.")?;
-                    q.activity.file("read", "done", &path);
+                    q.activity.snapshot("read", &path, &text);
                     live::reading(&path, &text);
                     sources.insert(path, text);
                 }

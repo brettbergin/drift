@@ -22,6 +22,7 @@ struct Session {
     progress: Vec<String>,
     frames: Vec<Value>,
     activity: Vec<Value>,
+    details: Vec<(Value, String)>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -39,6 +40,9 @@ impl Session {
             self.out.read_line(&mut s).unwrap();
             let v: Value = serde_json::from_str(&s).unwrap();
             if let Some(event) = v.get("activity") {
+                if let Some(detail) = v["activity_detail"].as_str() {
+                    self.details.push((event.clone(), detail.to_owned()));
+                }
                 self.activity.push(event.clone());
                 continue;
             }
@@ -169,6 +173,7 @@ impl Demo {
             progress: Vec::new(),
             frames: Vec::new(),
             activity: Vec::new(),
+            details: Vec::new(),
         };
         s.send(&draft.to_string());
         s
@@ -430,7 +435,7 @@ fn rules_privacy_and_scope_hold_before_any_write() {
     d.git(&["add", ".drift/flow.toml", "lib.py", ".gitignore"]);
     d.commit();
     let create = |path: &str| json!({"plan":"Write","changes":[{"op":"create","path":path,"text":"print(1)\n"}]});
-    let mut s = d.start(json!({"repair":false}));
+    let mut s = d.start(json!({"repair":false,"activity":{"details":true}}));
     s.expect("send");
     d.model(&mut s, &create("bad.py"));
     let result = s.expect("done");
@@ -438,6 +443,11 @@ fn rules_privacy_and_scope_hold_before_any_write() {
         result.contains("failed") && result.contains("bad.py") && result.contains("lib.py"),
         "{result}"
     );
+    assert!(s.details.iter().any(|(e, text)| e["kind"] == "rules"
+        && e["state"] == "failed"
+        && text.contains("bad.py")
+        && text.contains("lib.py")
+        && text.contains("log")));
     assert!(!d.root.join("bad.py").exists());
     std::os::unix::fs::symlink(&d.home, d.root.join("link")).unwrap();
     for (scope, path) in [
@@ -731,6 +741,10 @@ fn activity_tracks_reads_drafts_rules_and_approved_checks_without_source_or_outp
             &checks(&s.activity)[4..],
             ["command running".to_string(), format!("command {result}")]
         );
+        assert!(
+            s.details.is_empty(),
+            "summary-only hosts must never receive raw details"
+        );
         let trace = json!(s.activity).to_string();
         for private in [
             "count = 1",
@@ -745,6 +759,53 @@ fn activity_tracks_reads_drafts_rules_and_approved_checks_without_source_or_outp
     }
     s.send("stop");
     assert!(!d.root.join("added").exists());
+}
+
+#[test]
+fn activity_details_capture_exact_context_and_check_output_without_an_extra_action() {
+    let d = Demo::new();
+    d.write("README.md", "Tiny example\n");
+    d.write(
+        "Makefile",
+        ".PHONY: test\ntest:\n\t@echo started; echo 'bad value on line 8' >&2; exit 1\n",
+    );
+    d.git(&["add", "README.md", "Makefile"]);
+    d.commit();
+    d.write("a.py", "NO_SHARE from disk\n");
+    let mut s = d.start(
+        json!({"activity":{"details":true},"project_context":true,"task":"test","repair":false}),
+    );
+    s.expect("send");
+    assert!(s.details.iter().any(|(e, t)| e["kind"] == "context"
+        && e["path"] == "README.md"
+        && t.contains("Tiny example")));
+    d.model(&mut s, &read());
+    s.expect("send");
+    assert!(
+        s.details
+            .iter()
+            .any(|(e, t)| e["kind"] == "read" && e["path"] == "a.py" && t == "count = 1\n")
+    );
+    d.model(
+        &mut s,
+        &json!({"plan":"Create","changes":[{"op":"create","path":"added.py","text":"x = 1\n"}]}),
+    );
+    s.expect("run");
+    assert!(
+        s.details
+            .iter()
+            .any(|(e, _)| e["kind"] == "rules" && e["state"] == "passed")
+    );
+    assert!(!s.details.iter().any(|(e, _)| e["kind"] == "command"));
+    s.send("run");
+    s.expect("done");
+    let (result, output) = s.details.last().unwrap();
+    assert_eq!(result["kind"], "command");
+    assert_eq!(result["state"], "failed");
+    assert!(output.contains("started") && output.contains("bad value on line 8"));
+    assert!(!json!(s.details).to_string().contains("NO_SHARE"));
+    assert!(!json!(s.activity).to_string().contains("bad value"));
+    assert!(!d.root.join("added.py").exists());
 }
 
 #[test]

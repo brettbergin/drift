@@ -5,13 +5,52 @@ import Foundation
 public struct ChatActivity {
     public enum Kind { case project, context, read, search, model, draft, rules, command, apply }
     public enum State { case running, waiting, done, proposed, passed, failed, skipped, stopped }
+    public enum Snapshot: Equatable {
+        case source(String)
+        case region(DiffSheet)
+        case proposal(ChatReview.File)
+    }
+
     public struct Entry: Equatable {
+        // Identity survives a step's status updates. A later repair can read
+        // the same path or run the same command without replacing this step.
+        public fileprivate(set) var id = UUID()
         public let kind: Kind
         public fileprivate(set) var state: State
         public fileprivate(set) var label: String
         public fileprivate(set) var detail: String
         public fileprivate(set) var files: [String] = []
         fileprivate var selection: String = ""
+        public fileprivate(set) var snapshot: Snapshot?
+        fileprivate var output: String?
+
+        public var isCheck: Bool { kind == .rules || kind == .command }
+        public var canInspect: Bool { isCheck || snapshot != nil }
+
+        /// Only available in the local inspector. Never part of the row label.
+        public var checkText: String? {
+            guard isCheck else { return nil }
+            var parts: [String] = []
+            if let output, !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                parts.append(output)
+            }
+            if state == .skipped {
+                parts.append("Make skipped the recipe. Check the target and its .PHONY declaration.")
+            } else if parts.isEmpty {
+                let status = switch state {
+                case .waiting: "Waiting for your approval. The command has not run."
+                case .running: "Output will appear when the check finishes."
+                case .stopped: "Stopped before the check finished."
+                case .failed: "Check failed. No additional output was captured."
+                case .passed: "Check passed with no output."
+                default: "No output was captured."
+                }
+                parts.append(status)
+            }
+            if !files.isEmpty { parts.append(files.joined(separator: "\n")) }
+            return parts.joined(separator: "\n\n")
+        }
+
         public var description: String {
             ([label, detail, badge] + (files.count > 0 && kind == .rules ? files : []))
                 .filter { !$0.isEmpty }.joined(separator: " · ")
@@ -73,6 +112,12 @@ public struct ChatActivity {
         entries[entries.count - 1] = last
     }
 
+    private mutating func update(_ entry: Entry) {
+        var updated = entry
+        updated.id = entries[entries.count - 1].id
+        entries[entries.count - 1] = updated
+    }
+
     private mutating func add(_ entry: Entry) {
         settle()
         if entries.count >= 128 { entries.removeFirst() }
@@ -98,8 +143,12 @@ public struct ChatActivity {
         state = .running
     }
 
-    public mutating func finish(_ outcome: State, _ title: String) {
+    public mutating func finish(_ outcome: State, _ title: String, error: String? = nil) {
         guard !finished else { return }
+        if outcome == .failed, let last = entries.last, last.isCheck,
+           last.state == .running || last.state == .waiting {
+            entries[entries.count - 1].output = error
+        }
         settle(outcome)
         if entries.last?.kind == .apply && outcome == .done { entries[entries.count - 1].label = title }
         headline = title
@@ -114,7 +163,8 @@ public struct ChatActivity {
         return path
     }
 
-    /// Coalesce partial replacements. Never retain the frame's source rows.
+    /// Keep only the most recent excerpt for a streaming region. Use the
+    /// helper's exact line numbers, even when it elided a long replacement.
     public mutating func preview(_ frame: [String: Any]) {
         guard !finished, let path = Self.path(frame["path"]), let op = frame["operation"] as? String,
               let label = ["edit":"Drafting edit", "create":"Drafting file", "move":"Planning move",
@@ -122,10 +172,19 @@ public struct ChatActivity {
         var detail = path
         if op == "move", let target = Self.path(frame["to"]) { detail += " → \(target)" }
         if op == "edit", let line = frame["line"] as? Int, line > 0 { detail += ":\(line)" }
-        let entry = Entry(kind: .draft, state: .running, label: label, detail: detail, files: [path])
-        if entries.last == entry { return }
+        var entry = Entry(kind: .draft, state: .running, label: label, detail: detail, files: [path])
+        if let raw = frame["rows"] as? [[Any]], raw.count <= 1024 {
+            let rows = raw.compactMap { row -> DiffSheet.Row? in
+                guard row.count == 3, let number = row[0] as? Int, number > 0,
+                      let sign = row[1] as? String, let text = row[2] as? String,
+                      let kind = ["+":DiffSheet.Kind.added, "-":.removed, " ":.context][sign] else { return nil }
+                return .init(kind: kind, text: text, old: kind == .added ? nil : number,
+                             new: kind == .removed ? nil : number)
+            }
+            if !rows.isEmpty { entry.snapshot = .region(DiffSheet(path: path, excerpt: rows)) }
+        }
         if entries.last?.kind == .draft && entries.last?.files == [path] {
-            entries[entries.count - 1] = entry
+            update(entry)
         } else {
             add(entry)
         }
@@ -136,6 +195,7 @@ public struct ChatActivity {
     public mutating func proposal(_ review: ChatReview, locked: Bool) {
         guard !finished else { return }
         while entries.last?.kind == .draft { entries.removeLast() }
+        let kept = locked ? Dictionary(uniqueKeysWithValues: review.acceptedOnly.files.map { ($0.path, $0) }) : [:]
         for file in review.files {
             let count = file.ids.filter { review.decisions[$0] == .accepted }.count
             let choice: String
@@ -145,26 +205,33 @@ public struct ChatActivity {
             else { choice = "\(count) of \(file.ids.count) kept" }
             let label = ["edit":"Proposed edit", "create":"New file", "move":"Proposed move",
                          "delete":"Proposed deletion"][file.kind] ?? "Proposed change"
-            add(Entry(kind: .draft, state: .proposed, label: label, detail: file.label, files: [file.path], selection: choice))
+            add(Entry(kind: .draft, state: .proposed, label: label, detail: file.label, files: [file.path], selection: choice,
+                      snapshot: .proposal(kept[file.path] ?? file)))
         }
     }
 
-    /// No display strings are taken from provider replies or shell output.
-    public mutating func receive(_ event: [String: Any]) {
+    /// The separate inspector payload cannot set labels, paths or results.
+    public mutating func receive(_ event: [String: Any], detail: String? = nil) {
         guard !finished, let kind = event["kind"] as? String, let phase = event["state"] as? String else { return }
         let target = event["target"] as? String ?? ""
         let validTarget = ["test", "build", "lint"].contains(target)
         switch kind {
         case "project":
             add(Entry(kind: .project, state: .running, label: "Scanning project", detail: ""))
+        case "selection":
+            guard let name = Self.path(event["path"]), let first = event["first"] as? Int,
+                  let last = event["last"] as? Int, first > 0, last >= first, let detail else { return }
+            add(Entry(kind: .context, state: .done, label: "Selection", detail: "\(name):\(first)-\(last)",
+                      files: [name], snapshot: .source(detail)))
         case "context", "read":
             guard let name = Self.path(event["path"]) else { return }
             let read = kind == "read"
             let loading = phase == "running"
             let item = Entry(kind: read ? .read : .context, state: loading ? .running : .done,
-                             label: read ? (loading ? "Reading" : "Read") : "Context", detail: name, files: [name])
-            if read && entries.last?.kind == .read && entries.last?.files == [name] {
-                entries[entries.count - 1] = item
+                             label: read ? (loading ? "Reading" : "Read") : "Context", detail: name, files: [name],
+                             snapshot: loading ? nil : detail.map(Snapshot.source))
+            if read && entries.last?.kind == .read && entries.last?.files == [name] && entries.last?.state == .running {
+                update(item)
             } else { add(item) }
             headline = "Preparing request"
         case "search":
@@ -176,7 +243,7 @@ public struct ChatActivity {
             } else { return }
             let item = Entry(kind: .search, state: phase == "done" ? .done : .running, label: "Search", detail: detail)
             if entries.last?.kind == .search && entries.last?.state == .running {
-                entries[entries.count - 1] = item
+                update(item)
             } else { add(item) }
         case "model":
             guard let turn = event["turn"] as? Int, (1...6).contains(turn) else { return }
@@ -194,15 +261,17 @@ public struct ChatActivity {
             } else if entries.last?.kind == .rules && ["failed", "passed"].contains(phase) {
                 hasFailure = phase == "failed"
                 settle(hasFailure ? .failed : .passed)
+                entries[entries.count - 1].output = detail
                 headline = hasFailure ? "Drift rules failed" : "Drift rules passed"
             }
         case "command" where validTarget:
             let label = "make \(target)"
             guard let outcome: State = ["preparing":.running, "waiting":.waiting, "running":.running,
                                          "passed":.passed, "failed":.failed, "skipped":.skipped][phase] else { return }
-            let item = Entry(kind: .command, state: outcome, label: label, detail: phase == "preparing" ? "Preparing" : "2 of 2")
-            if entries.last?.kind == .command {
-                entries[entries.count - 1] = item
+            let item = Entry(kind: .command, state: outcome, label: label, detail: phase == "preparing" ? "Preparing" : "2 of 2", output: detail)
+            if let last = entries.last, last.kind == .command, last.label == label,
+               last.state == .running || last.state == .waiting {
+                update(item)
             } else { add(item) }
             state = outcome == .waiting ? .waiting : .running
             hasFailure = outcome == .failed || outcome == .skipped
