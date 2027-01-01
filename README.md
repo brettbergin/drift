@@ -39,6 +39,15 @@ confirmation to open [History](docs/editor.md#browse-git-history-on-macos).
 
 ![Drift previews a diff, stages one file, commits it and opens the commit in History](docs/images/git-changes.gif)
 
+## Browse Git history
+
+On macOS, choose **Git > Show History**. Use **Up** and **Down** to browse
+commits. Press **Return** to move to the file list, then use the same
+arrows to preview each diff. Press **Space** to expand a diff or click
+the clock beside a file to follow its history.
+
+![Drift steps through commits, shows the price sorting diff in app.py and shop/catalog.py, then traces the catalog back to its first commit](docs/images/git-history.gif)
+
 ## Explore a call path
 
 Choose **Flow > Find Flows**, expand a result, and press **F9** to follow

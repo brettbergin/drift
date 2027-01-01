@@ -402,6 +402,74 @@ struct ReadmeCaptures {
         try writeGIF(frames, "git-changes.gif", width: Int(Self.demoSize.width))
     }
 
+    @Test("git-history.gif follows a merge across the request handler and the catalog")
+    func historyDemo() throws {
+        let place = try ShopPlace()
+        kept.places.append(place)
+        try place.addPriceHistory()
+        let controller = try window(on: [place.api], git: true)
+        controller.window?.setContentSize(NSSize(width: Self.demoSize.width, height: 640))
+        controller.toggleSidebar(nil)
+        controller.openFile("app.py")
+        var frames: [(CGImage, Double)] = []
+        func frame(_ step: Int, _ label: String, _ key: String, _ seconds: Double) throws {
+            try settleGit(controller)
+            frames.append((try demoFrame(controller, step, label, key), seconds))
+        }
+
+        controller.showHistory(nil)
+        try frame(1, "Browse commits across all branches", "Git > Show History", 2.3)
+        let views = controller.gitViews
+        let browser = try #require(views.history?.browser)
+        let log = browser.log
+        try #require(log.showsGraph && log.columns == 2)
+        try #require(browser.diff.sheet.rows.contains { $0.kind == .added && $0.text == "PAGE_SIZE = 50" })
+
+        func key(_ text: String, _ code: UInt16) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code
+            ))
+        }
+        let down = try key(String(UnicodeScalar(UInt16(NSDownArrowFunctionKey))!), 125)
+        log.keyDown(with: down)
+        try frame(2, "Step back to the price sorting test", "Down", 2.5)
+        try #require(browser.diff.sheet.path == "tests/test_catalog.py")
+        log.keyDown(with: down)
+        try frame(3, "Select the merge that added price sorting", "Down", 1.8)
+        let merge = try #require(views.shown?.commit)
+        try #require(merge.parents.count == 2)
+        try #require(browser.files.files.map(\.path) == ["app.py", "shop/catalog.py"])
+        log.keyDown(with: try key("\r", 36))
+        try frame(4, "Review the new sort option in app.py", "Return", 2.2)
+        try #require(controller.window?.firstResponder === browser.files)
+        try #require(browser.diff.sheet.path == "app.py")
+        try #require(browser.diff.sheet.rows.contains { $0.kind == .added && $0.text.contains("request.args.get(\"sort\"") })
+        browser.files.keyDown(with: down)
+        try frame(5, "Switch to the sorting logic in shop/catalog.py", "Down", 2.6)
+        try #require(browser.diff.sheet.path == "shop/catalog.py")
+        try #require(browser.diff.sheet.rows.contains { $0.kind == .added && $0.text.contains("row[\"price\"]") })
+        browser.files.keyDown(with: try key(" ", 49))
+        try frame(6, "Expand the diff for a closer look", "Space", 2.8)
+        try #require(browser.expanded)
+        browser.diff.keyDown(with: try key("\u{1b}", 53))
+        try #require(!browser.expanded)
+        browser.fileHistory.performClick(nil)
+        try frame(7, "Follow the history of shop/catalog.py", "Esc, then click the clock", 2.4)
+        try #require(views.history?.scope == .file("shop/catalog.py"))
+        let fileLog = try #require(views.logView)
+        fileLog.keyDown(with: down)
+        try frame(8, "See how the original code put best sellers first", "Down", 2.3)
+        try #require(views.shown?.commit.subject == "Search the catalog by name")
+        let original = try #require(views.diffView?.sheet)
+        try #require(original.path == "shop/catalog.py")
+        try #require(original.rows.contains { $0.kind == .added && $0.text.contains("row[\"sold\"]") })
+        views.surface?.goBack()
+        try frame(9, "Return to the same file in the merge", "Back", 2.0)
+        try #require(views.shown?.commit.id == merge.id && views.diffView?.sheet.path == "shop/catalog.py")
+        try writeGIF(frames, "git-history.gif", width: Int(Self.demoSize.width))
+    }
+
     @Test("demo.gif follows a request parameter through three files")
     func demo() throws {
         let place = try ShopPlace()
@@ -819,6 +887,51 @@ final class ShopPlace {
         let url = top.appendingPathComponent(file)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: url)
+    }
+
+    func addPriceHistory() throws {
+        try commit("Show the API version in health checks", at: "2026-11-08T12:00:00+00:00")
+        try git("switch", "-q", "-c", "price-sort", "HEAD^", in: api)
+        try write("shop-api/app.py", Self.app.replacingOccurrences(
+            of: "    return jsonify(catalog.search(term, PAGE_SIZE))",
+            with: "    sort = request.args.get(\"sort\", \"popular\")\n    return jsonify(catalog.search(term, PAGE_SIZE, sort))"
+        ))
+        try write("shop-api/shop/catalog.py", """
+        from shop import store
+
+
+        def search(term, limit, sort="popular"):
+            \"\"\"Products whose name matches term.\"\"\"
+            rows = store.find_products(term)
+            if sort == "price":
+                rows.sort(key=lambda row: row["price"])
+            else:
+                rows.sort(key=lambda row: row["sold"], reverse=True)
+            return rows[:limit]
+
+        """)
+        try commit("Sort products by price", at: "2026-11-07T12:00:00+00:00")
+        try git("switch", "-q", "main", in: api)
+        try git("merge", "-q", "--no-ff", "-m", "Merge price sorting into search", "price-sort",
+                in: api, date: "2026-11-09T12:00:00+00:00")
+
+        try write("shop-api/tests/test_catalog.py", """
+        from unittest.mock import patch
+
+        from shop.catalog import search
+
+
+        @patch("shop.store.find_products")
+        def test_price_sort(find):
+            find.return_value = [{"price": 12}, {"price": 8}]
+            results = search("mug", 2, sort="price")
+            assert results[0]["price"] == 8
+
+        """)
+        try commit("Test lowest price first", at: "2026-11-10T12:00:00+00:00")
+        let merged = try String(contentsOf: top.appendingPathComponent("shop-api/app.py"), encoding: .utf8)
+        try write("shop-api/app.py", merged.replacingOccurrences(of: "PAGE_SIZE = 20", with: "PAGE_SIZE = 50"))
+        try commit("Show 50 products per page", at: "2026-11-11T12:00:00+00:00")
     }
 
     private func commit(_ message: String, at date: String) throws {
