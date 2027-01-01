@@ -49,10 +49,14 @@ parameter can reach the database query.
 
 ## Try the checker
 
+The sample app must read configuration through `settings.read`. On macOS,
+hover over the flagged `os.getenv` call to see the suggested fix. Save the
+edit and choose **Check Again** from the header.
+
+![Drift flags os.getenv in feature.py, suggests settings.read, and shows a passing check after the edit](docs/images/checker.gif)
+
 Run `drift check --demo` with the desktop launcher or `drift-check --demo`
-with the [standalone checker](docs/standalone.md). In a temporary project,
-Drift flags a direct call to `os.getenv`, suggests `settings.read`, and
-checks the fix.
+with the [standalone checker](docs/standalone.md). Both use a temporary project.
 [Walk through the example](docs/demo/README.md#run-the-trial-by-hand) or [set up a project rule](docs/capabilities.md).
 
 <a name="check-pull-requests"></a>

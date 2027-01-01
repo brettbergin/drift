@@ -265,6 +265,94 @@ struct ReadmeCaptures {
         return wrapper
     }
 
+    @Test("checker.gif follows a configuration read from refusal to a passing check")
+    func checkerDemo() throws {
+        let place = try ShopPlace()
+        kept.places.append(place)
+        try place.write("shop-api/app.py", ShopPlace.app)
+        try place.write("shop-api/settings.py", "import os\n\ndef read(key):\n    return os.getenv(key)\n")
+        try place.git("add", "settings.py", in: place.api)
+        try place.git("commit", "-qm", "Read configuration through settings", in: place.api)
+        let gate = Assertions.GateHelper(
+            program: Self.root.appendingPathComponent("engine/target/debug/drift-check").path, environment: place.environment
+        )
+        let setup = gate.run(["gate", "init", "--capability", "config=settings.py::read"], in: place.api)
+        try #require(setup.exit == 0, "\(setup.why)")
+        try place.git("add", ".drift", in: place.api)
+        try place.git("commit", "-qm", "Require settings.read for configuration", in: place.api)
+        try place.write("shop-api/feature.py", "")
+        let controller = try window(on: [place.api], git: true)
+        controller.gateHelper = gate
+        let size = NSSize(width: Self.demoSize.width, height: 384)
+        controller.window?.setContentSize(size)
+        controller.window?.center()
+        controller.theme = .standard.withFontSize(18)
+        controller.sidebarHandle.onBegin?()
+        controller.sidebarHandle.onDrag?(-60)
+        controller.openFile("settings.py")
+        controller.goTo(line: 2)
+        controller.checkGate()
+        controller.finishCheckingGate()
+        try #require(controller.gateChecked == .passes)
+
+        var frames: [(CGImage, Double)] = []
+        func frame(_ step: Int, _ label: String, _ key: String?, _ seconds: Double) throws {
+            settle(controller)
+            let light = controller.gateChecked.light
+            let color = key == nil ? HeaderBarView.color(light.tone) : nil
+            frames.append((try demoFrame(controller, step, label, key ?? light.label, accent: color), seconds))
+        }
+        func type(_ text: String) {
+            controller.editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+        func saveAndCheck() throws {
+            try #require(controller.save())
+            controller.checkArchitectureIfDue(at: .distantFuture)
+            try controller.finishCheckingArchitecture()
+            controller.checkGateAgain(nil)
+            try settleGit(controller)
+            controller.finishCheckingGate()
+        }
+
+        try frame(1, "Configuration reads go through settings.read", "Project rule", 2.4)
+        controller.openFile("feature.py")
+        type("import os\nregion = ")
+        try frame(2, "A new feature reads REGION directly", "feature.py", 0.5)
+        type("os.getenv(\"REGION\")\n")
+        try frame(2, "Save the direct call to os.getenv", "Cmd + S", 1.1)
+        try saveAndCheck()
+        let reasons = controller.gateChecked.reasons
+        try #require(reasons.count == 1 && reasons.first?.file == "feature.py" && reasons.first?.line == 2, "\(controller.gateChecked)")
+        let reason = try #require(controller.gateMenu().items.first { $0.title.hasPrefix("feature.py:2") })
+        controller.goToGateReason(reason)
+        try frame(3, "Drift flags the rule violation on line 2", nil, 2.1)
+        controller.showHover(nil)
+        let tip = try #require(controller.tipText)
+        // Drift pads the labels so the explanations line up.
+        let suggestion = tip.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        try #require(suggestion.contains("use: settings.read"))
+        try #require(suggestion.contains("os.getenv") && suggestion.contains("defined at settings.py:3"))
+        try frame(4, "Hover to see why Drift suggests settings.read", "Cmd + Shift + I", 4)
+        controller.closeAssist()
+
+        controller.editor.selectAll(nil)
+        try frame(5, "Replace the direct call with the suggested helper", "settings.read", 1.1)
+        let newImport = "from settings import read\n"
+        let newRead = "region = read(\"REGION\")\n"
+        type(newImport)
+        try frame(5, "Import read from settings", "settings.read", 0.95)
+        type(newRead)
+        try saveAndCheck()
+        let saved = try String(contentsOfFile: place.api + "/feature.py", encoding: .utf8)
+        try #require(saved == newImport + newRead)
+        try #require(controller.gateChecked == .passes)
+        try #require(!controller.hasProblemsHere)
+        try #require(try place.git("diff", "HEAD", "--", ".drift", in: place.api).isEmpty)
+        controller.goTo(line: 1)
+        try frame(6, "The same check passes after saving the fix", nil, 3.45)
+        try writeGIF(frames, "checker.gif", width: Int(size.width))
+    }
+
     @Test("git-changes.gif follows one edit from the working tree into History")
     func changesDemo() throws {
         let place = try ShopPlace()
@@ -347,7 +435,9 @@ struct ReadmeCaptures {
     // Leave the app itself unannotated. The strip below names the current action.
     private static let demoSize = NSSize(width: 1060, height: 480)
 
-    private func demoFrame(_ controller: EditorWindowController, _ step: Int, _ label: String, _ key: String) throws -> CGImage {
+    private func demoFrame(
+        _ controller: EditorWindowController, _ step: Int, _ label: String, _ key: String, accent: NSColor? = nil
+    ) throws -> CGImage {
         let picture = try image(of: controller.window?.contentView, scale: 2)
         let w = CGFloat(picture.width) / 2
         let strip: CGFloat = 52
@@ -358,12 +448,27 @@ struct ReadmeCaptures {
         ))
         context.scaleBy(x: 2, y: 2)
         context.draw(picture, in: CGRect(x: 0, y: strip, width: w, height: CGFloat(picture.height) / 2))
+        // The diagnostic is a child panel, outside the window's content view.
+        if let window = controller.window, let tip = controller.tip.frame {
+            let panel = try #require(window.childWindows?.first { $0.frame == tip })
+            let content = try #require(panel.contentView)
+            let fill = Fill(frame: content.bounds)
+            content.addSubview(fill, positioned: .below, relativeTo: nil)
+            defer { fill.removeFromSuperview() }
+            let rect = window.convertFromScreen(tip).offsetBy(dx: 0, dy: strip)
+            try #require(CGRect(x: 0, y: strip, width: w, height: CGFloat(picture.height) / 2).contains(rect))
+            context.saveGState()
+            context.addPath(CGPath(roundedRect: rect, cornerWidth: 7, cornerHeight: 7, transform: nil))
+            context.clip()
+            context.draw(try image(of: content, scale: 2), in: rect)
+            context.restoreGState()
+        }
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
         NSColor(srgbRed: 0.09, green: 0.11, blue: 0.16, alpha: 1).setFill()
         NSRect(x: 0, y: 0, width: w, height: strip).fill()
-        let accent = NSColor(srgbRed: 0.59, green: 0.79, blue: 1, alpha: 1)
+        let accent = accent ?? NSColor(srgbRed: 0.59, green: 0.79, blue: 1, alpha: 1)
         let text = NSAttributedString(string: "\(step)   /   \(label)", attributes: [
             .font: NSFont.systemFont(ofSize: 18, weight: .semibold), .foregroundColor: NSColor.white,
         ])
