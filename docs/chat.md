@@ -220,15 +220,26 @@ step visible. The timer pauses for approvals. The list stays available
 until you start another request or switch chats. It is kept in memory
 and left out of saved chat history.
 
-- **Context** lists project excerpts included in the request. **Read**
-  shows files Drift opened locally. **Search** shows how many files
-  were scanned and how many matched.
-- **Drafting edit** follows the file and line as changes arrive.
-  After you choose **Check**, the list shows which changes you kept,
-  including partial files.
-- **Drift rules** runs first. If you chose a project command, the next
-  row shows when it needs approval, runs and finishes. A failed check
-  stays visible in the list while you review a revision.
+- Click **Read**, **Context** or **Selection** to see the file, excerpt
+  or selection Drift used at that step. The preview stays the same if
+  the file changes on disk. For a rules-only attachment it shows the
+  rule evidence. **Search** reports files scanned and matches.
+- Click a draft to inspect the current excerpt. During review, clicking
+  a proposed file takes you to its diff without changing your decisions.
+  After **Check**, the diff shows just the hunks you kept. A file you
+  excluded entirely keeps its original proposal marked **Excluded**.
+  Earlier proposals open read-only.
+- Expand **Drift rules** to see the checked paths, findings and any
+  approved alternatives. For a project command, expand its row to see
+  the approval and run status. After it finishes, you can inspect the
+  captured output (up to the last 8 KiB each of stdout and stderr),
+  **Copy Output** or use the diagonal arrows to read it in the editor.
+  You can revisit an earlier failure while reviewing a revision.
+
+With the activity list focused, use Up and Down to select a step.
+Return or Space opens a file or toggles a check. Right enters expanded
+output. Escape closes a snapshot or returns from the output to the list.
+Inspecting a step never approves or reruns it.
 
 In Edit and Agent the center editor follows the file and lines being
 worked on. A minus marks old lines, a plus marks incoming lines and

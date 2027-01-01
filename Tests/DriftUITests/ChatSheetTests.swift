@@ -56,6 +56,10 @@ struct ChatSheetTests {
         pane.send()
         let draft = try #require(panel.model.entries.last { $0.kind == .draft })
         #expect(draft.description.contains("1 of 2 kept"))
+        guard case .proposal(let checked) = draft.snapshot else { Issue.record("Missing locked changes"); return }
+        #expect(checked.ids == [1])
+        #expect(checked.sheet.rows.contains { $0.text == "A" })
+        #expect(!checked.sheet.rows.contains { $0.text == "B" })
         #expect(!draft.description.contains(":8"))
         pane.receive(["activity":["kind":"rules","state":"running","files":["src/app.py"],"target":"test"]])
         #expect(panel.model.summary.contains("1 of 2"))
@@ -143,11 +147,159 @@ struct ChatSheetTests {
         #expect(activity.entries.last?.state == .stopped && activity.summary == "Stopped")
     }
 
-    @Test("Workspace command progress is tied to the exact files checked by the real helper")
-    func activityCommand() async throws {
+    @Test("Activity opens the recorded source and navigates the current review without deciding")
+    func activityInspectFile() throws {
+        let folder = try TestFolder(["one.py": "changed_on_disk = True\n"])
+        let session = try EngineSession()
+        let host = EditorWindowController(document: try EditorDocument.untitled(in: session),
+                                          contentSize: NSSize(width: 1090, height: 660))
+        let window = try #require(host.window)
+        defer { window.close() }
+        host.openFolder(try Workspace.open(path: folder.path, in: session))
+        host.showChat(nil)
+        let pane = try #require(host.chat)
+        pane.mode.selectItem(withTitle: "Agent")
+        pane.transcript.string = "Original chat"
+        let panel = pane.activity
+        let parent = try #require(host.grid.superview)
+        let source = "x = 1\n# committed snapshot\n"
+        pane.receive(["activity":["kind":"read","state":"done","path":"one.py"],"activity_detail":source])
+        window.layoutIfNeeded()
+        let list = panel.list
+        let point = list.convert(NSPoint(x: 50, y: list.rowFrame(0).midY), to: nil)
+        let click = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        list.mouseDown(with: click)
+        window.layoutIfNeeded()
+        try #require(parent.containsButton("Close Preview"))
+        let close = try #require(parent.enabledButton("Close Preview"))
+        #expect(close.frame.width < 130)
+        #expect(pane.inspection.source.string == source && !pane.inspection.source.isEditable)
+        #expect(pane.inspection.view.frame == host.grid.frame)
+        #expect(!list.describe(0).label.contains("committed snapshot"))
+        #expect(pane.transcript.string == "Original chat")
+        #expect(!pane.sendButton.isEnabled)
+        host.showChat(nil)
+        #expect(!parent.containsButton("Close Preview"))
+        #expect(window.firstResponder === host.editor)
+        host.showChat(nil)
+        pane.receive(["action":"select","workspace":"Changes","patches":[
+            ["id":1,"kind":"edit","path":"one.py","line":1,"old":"x = 1\n","new":"x = 2\n"],
+            ["id":2,"kind":"create","path":"two.py","line":1,"old":"","new":"y = 3\n"]]])
+        if !panel.expanded { panel.disclosure.performClick(nil) }
+        panel.list.choose(2)
+        #expect(pane.review.diff.sheet.path == "two.py")
+        #expect(!pane.sendButton.isEnabled && pane.review.approval.isEmpty)
+        pane.review.acceptFile.performClick(nil)
+        panel.list.choose(0)
+        #expect(pane.review.isHidden)
+        try #require(parent.enabledButton("Close Preview")).performClick(nil)
+        #expect(!pane.review.isHidden && pane.review.approval == "2")
+        pane.send()
+        pane.receive(["activity":["kind":"rules","state":"running","files":["two.py"]]])
+        pane.receive(["activity":["kind":"rules","state":"passed"],"activity_detail":"Drift check passed"])
+        pane.receive(["action":"apply","workspace":"Save two.py"])
+        panel.list.choose(3)
+        window.setContentSize(NSSize(width: 620, height: 380))
+        host.windowDidResize(Notification(name: NSWindow.didResizeNotification))
+        window.layoutIfNeeded()
+        #expect(panel.check.text.string.contains("two.py") && !panel.check.text.string.contains("one.py"))
+        #expect(panel.check.frame.maxY <= panel.bounds.maxY && panel.check.text.visibleRect.height > 20)
+        #expect(pane.chatScroll.frame.height > 0)
+        #expect(pane.sendButton.isEnabled && !pane.sendButton.isHiddenOrHasHiddenAncestor)
+        try #require(panel.enabledButton("Expand Output")).performClick(nil)
+        window.layoutIfNeeded()
+        #expect(pane.inspection.view.frame == host.grid.frame)
+        #expect(!pane.inspection.source.isEditable && pane.inspection.source.string == panel.check.text.string)
+        #expect(pane.review.isHidden && pane.sendButton.isHidden)
+        try #require(parent.enabledButton("Close Preview")).performClick(nil)
+        #expect(!pane.review.isHidden && !pane.sendButton.isHidden && !panel.check.isHidden)
+        panel.list.choose(3)
+        pane.stop(nil)
+        if !panel.expanded { panel.disclosure.performClick(nil) }
+        panel.list.choose(2)
+        try #require(parent.containsButton("Close Preview"))
+        #expect(pane.inspection.diff.sheet.path == "two.py")
+        #expect(pane.inspection.diff.sheet.rows.contains { $0.text == "y = 3" })
+        #expect(pane.inspection.diff.onAction == nil)
+        #expect(pane.inspection.view.frame == host.grid.frame)
+        pane.clear()
+        #expect(!parent.containsButton("Close Preview"))
+        #expect(try !host.editorDocument.info().dirty)
+    }
+
+    @Test("Expanding a check preserves approval and keeps the matching output through revisions")
+    func activityInspectCheck() throws {
+        let pane = ChatSheet(root: "/tmp", file: "")
+        pane.mode.selectItem(withTitle: "Agent")
+        let panel = pane.activity
+        let list = panel.list
+        pane.receive(["activity":["kind":"rules","state":"running","files":["a.py"],"target":"test"]])
+        pane.receive(["activity":["kind":"rules","state":"passed"],"activity_detail":"Drift check passed"])
+        pane.receive(["activity":["kind":"command","state":"waiting","target":"test"]])
+        pane.receive(["action":"run","target":"test","workspace":"Review permission"])
+        list.choose(1)
+        #expect(pane.sendButton.isEnabled && panel.model.entries.last?.state == .waiting)
+        pane.send()
+        pane.receive(["activity":["kind":"command","state":"running","target":"test"]])
+        let problem = "one.py:10: AssertionError\nExpected 4, got 7"
+        pane.receive(["activity":["kind":"command","state":"failed","target":"test"],"activity_detail":problem])
+        try #require(panel.containsButton("Copy Output"))
+        #expect(panel.check.text.string == problem)
+        #expect(!panel.check.text.isEditable)
+        #expect(!list.describe(1).label.contains("AssertionError"))
+        pane.receive(["action":"send","workspace":"Request a revision","repair_attempt":1])
+        #expect(!pane.transcript.string.contains(problem))
+        list.choose(1)
+        #expect(!panel.containsButton("Copy Output"))
+        pane.receive(["activity":["kind":"model","state":"running","turn":2]])
+        pane.receive(["activity":["kind":"rules","state":"running","files":["b.py"]]])
+        pane.receive(["activity":["kind":"rules","state":"passed"],"activity_detail":"Checked b.py"])
+        func key(_ text: String, _ code: UInt16) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                         windowNumber: 0, context: nil, characters: text,
+                                         charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+        }
+        list.keyDown(with: try key("\r", 36))
+        #expect(panel.containsButton("Copy Output"))
+        #expect(panel.check.text.string == problem)
+        list.choose(3)
+        #expect(panel.check.text.string.contains("Checked b.py"))
+        panel.check.text.keyDown(with: try key("\u{1b}", 53))
+        #expect(panel.check.isHidden)
+        pane.clear()
+        #expect(!panel.containsButton("Copy Output"))
+    }
+
+    @Test("A failed check stays available, including a check that could not start")
+    func activityCheckError() {
+        let pane = ChatSheet(root: "/tmp", file: "")
+        pane.mode.selectItem(withTitle: "Agent")
+        let panel = pane.activity
+        pane.receive(["activity":["kind":"rules","state":"running","files":["src/book.py"]]])
+        pane.receive(["error":"Check unavailable or incomplete. Nothing applied."])
+        #expect(panel.expanded && panel.model.state == .failed)
+        panel.list.choose(0)
+        #expect(panel.check.text.string.contains("Check unavailable or incomplete."))
+        #expect(panel.check.text.string.contains("src/book.py"))
+        panel.list.choose(0)
+        #expect(panel.expanded && panel.check.isHidden)
+        panel.start(theme: .standard, detailed: true)
+        #expect(panel.check.text.string.isEmpty && panel.model.entries.isEmpty)
+        pane.receive(["activity":["kind":"command","state":"running","target":"test"]])
+        pane.receive(["activity":["kind":"command","state":"skipped","target":"test"],
+                      "activity_detail":"make: 'test' is up to date."])
+        panel.list.choose(0)
+        #expect(panel.check.text.string.contains("up to date") && panel.check.text.string.contains(".PHONY"))
+        pane.clear()
+    }
+
+    @Test("Workspace command progress is tied to the exact files checked by the real helper", arguments: [false, true])
+    func activityCommand(failing: Bool) async throws {
         let place = try ShopPlace()
         try place.write("shop-api/app.py", ShopPlace.app)
-        try place.write("shop-api/Makefile", ".PHONY: test\ntest:\n\t@test -f first.py && test ! -f second.py\n")
+        let result = failing ? "@echo 'first.py:1: unexpected value' >&2; exit 1" : "@echo 'one file checked'"
+        try place.write("shop-api/Makefile", ".PHONY: test\ntest:\n\t@test -f first.py && test ! -f second.py\n\t\(result)\n")
         try place.git("add", "Makefile", in: place.api)
         try place.git("commit", "-qm", "Check only first", in: place.api)
         let chat = ChatSheet(root: place.api, file: "", helper: try place.demoHelper())
@@ -177,8 +329,19 @@ struct ChatSheetTests {
         #expect(activity.model.entries.last { $0.kind == .rules }?.files == ["first.py"])
         #expect(activity.model.entries.last?.state == .waiting)
         #expect(activity.model.entries.last { $0.files == ["second.py"] }?.description.contains("Excluded") == true)
+        let command = try #require(activity.list.entries.lastIndex { $0.kind == .command })
+        activity.list.choose(command)
+        #expect(activity.check.text.string.contains("approval") && !activity.check.copy.isEnabled)
         chat.send()
+        if failing {
+            try await ready("Send for revision")
+            #expect(activity.check.text.string.contains("first.py:1: unexpected value"))
+            #expect(activity.model.entries.last?.state == .failed)
+            #expect(!FileManager.default.fileExists(atPath: place.api + "/first.py"))
+            return
+        }
         try await ready("Apply to Disk")
+        #expect(activity.check.text.string.contains("one file checked"))
         #expect(activity.model.entries.filter { $0.state == .passed }.map(\.kind) == [.rules, .command])
         #expect(activity.elapsed.isHidden && activity.expanded)
         #expect(activity.summary.stringValue.contains("Checks passed"))

@@ -234,7 +234,6 @@ pub(super) fn review(
     let report = drift_gate::agent::verify_edits(repo, revision, &edits)
         .map_err(|_| "Check unavailable or incomplete. Nothing applied.")?;
     active()?;
-    activity.checked(report["passed"] == true);
     if report["passed"] != true {
         let mut feedback = String::from(
             "Blocked. No changes applied. Use the approved implementation and check the revised edits again.\n",
@@ -246,6 +245,7 @@ pub(super) fn review(
                 item["path"], item["line"], item["rule"], item["status"], item["alternatives"]
             );
         }
+        activity.checked(&report, "Drift check failed");
         let accepted = selection(&hunks, selected)?
             .into_iter()
             .map(|(_, _, i)| &hunks[i].patch)
@@ -254,6 +254,7 @@ pub(super) fn review(
     }
     let mut checked =
         String::from("The selected changes passed Drift rules against the latest commit.");
+    activity.checked(&report, &checked);
     if let Some(findings) = report["findings"].as_array().filter(|v| !v.is_empty()) {
         let _ = write!(
             checked,

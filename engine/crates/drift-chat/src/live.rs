@@ -3,41 +3,103 @@
 use crate::emit;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-/// Optional host-only progress. Never forward a prompt, a source excerpt,
-/// a model's narration or command output to the activity list.
-#[derive(Default, Clone, Copy, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct Activity(bool);
+/// Summary-only clients receive metadata. A host can opt into a separate,
+/// local display field with the snapshot or output already held by this task.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(crate) enum Activity {
+    Summary(bool),
+    Inspect { details: bool },
+}
+
+impl Default for Activity {
+    fn default() -> Self {
+        Self::Summary(false)
+    }
+}
 
 impl Activity {
     pub fn send(self, event: Value) {
-        if self.0 {
+        if !matches!(self, Self::Summary(false)) {
             emit(&json!({"activity":event}));
+        }
+    }
+
+    fn detail(self, event: Value, text: &str) {
+        if matches!(self, Self::Inspect { details: true }) {
+            emit(&json!({"activity":event,"activity_detail":text}));
+        } else {
+            self.send(event);
         }
     }
 
     pub fn context(self, files: &[drift_chat::Context]) {
         for file in files {
-            self.file("context", "done", &file.path);
+            self.snapshot("context", &file.path, &file.text);
         }
     }
 
-    pub fn file(self, kind: &str, state: &str, path: &str) {
-        self.send(json!({"kind":kind,"state":state,"path":path}));
+    pub fn reading(self, path: &str) {
+        self.send(json!({"kind":"read","state":"running","path":path}));
+    }
+
+    pub fn snapshot(self, kind: &str, path: &str, text: &str) {
+        self.detail(json!({"kind":kind,"state":"done","path":path}), text);
+    }
+
+    pub fn selection(self, path: &str, first: usize, last: usize, text: &str) {
+        if matches!(self, Self::Inspect { details: true }) {
+            self.detail(
+                json!({"kind":"selection","path":path,"state":"done","first":first,"last":last}),
+                text,
+            );
+        }
     }
 
     pub fn rules<'a>(self, files: impl Iterator<Item = &'a String>, target: &str) {
         self.send(json!({"kind":"rules","state":"running","files":files.collect::<Vec<_>>(),"target":target}));
     }
 
-    pub fn checked(self, passed: bool) {
-        self.send(json!({"kind":"rules","state":if passed {"passed"} else {"failed"}}));
+    /// Use the same locations and approved alternatives for both kinds
+    /// of review. Workspace tasks also use this log in their confirmation.
+    pub fn checked(self, result: &Value, summary: &str) -> String {
+        let mut log = summary.to_owned();
+        for finding in result["findings"].as_array().into_iter().flatten() {
+            let _ = write!(
+                log,
+                "\n{}:{}  ·  {}",
+                finding["path"].as_str().unwrap_or("?"),
+                finding["line"],
+                finding["rule"].as_str().unwrap_or("Project rule")
+            );
+            for place in finding["alternatives"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+            {
+                let _ = write!(log, "\n  Use {place}");
+            }
+        }
+        self.detail(
+            json!({"kind":"rules","state":if result["passed"] == true {"passed"} else {"failed"}}),
+            &log,
+        );
+        log
     }
 
     pub fn command(self, target: &str, state: &str) {
         self.send(json!({"kind":"command","state":state,"target":target}));
+    }
+
+    pub fn output(self, target: &str, state: &str, output: &str) {
+        self.detail(
+            json!({"kind":"command","state":state,"target":target}),
+            output,
+        );
     }
 }
 

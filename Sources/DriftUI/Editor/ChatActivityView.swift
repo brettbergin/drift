@@ -10,6 +10,11 @@ final class ChatActivityView: NSView {
     let summary = NSTextField(labelWithString: "")
     let elapsed = NSTextField(labelWithString: "")
     let list = ActivityRows(theme: .standard)
+    let check = ActivityCheckView()
+    var onPreview: ((ChatActivity.Entry, Bool) -> Void)?
+    var onDismiss: (() -> Void)?
+    private var proposalIDs: Set<UUID> = []
+    private lazy var checkHeight = check.heightAnchor.constraint(equalToConstant: 80)
     private let scroll = NSScrollView()
     private let spinner = NSProgressIndicator()
     private lazy var height = heightAnchor.constraint(equalToConstant: 0)
@@ -57,7 +62,12 @@ final class ChatActivityView: NSView {
         list.setAccessibilityLabel("Task activity")
         scroll.documentView = list
         addSubview(scroll)
+        addSubview(check)
         NSLayoutConstraint.activate([
+            checkHeight,
+            check.leadingAnchor.constraint(equalTo: leadingAnchor),
+            check.trailingAnchor.constraint(equalTo: trailingAnchor),
+            check.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 3),
             height,
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -68,7 +78,21 @@ final class ChatActivityView: NSView {
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
             bodyHeight,
         ])
-        list.onLeave = { [weak self] in self?.window?.makeFirstResponder(self?.disclosure) }
+        list.onOpen = { [weak self] entry in self?.inspect(entry) }
+        list.onLeave = { [weak self] in
+            guard let self else { return }
+            if check.step != nil { closeCheck() }
+            else { onDismiss?(); window?.makeFirstResponder(disclosure) }
+        }
+        list.onFocusOutput = { [weak self] in
+            guard let self, !check.isHidden else { return }
+            window?.makeFirstResponder(check.text)
+        }
+        check.onClose = { [weak self] in self?.closeCheck() }
+        check.onExpand = { [weak self] in
+            guard let self, let entry = model.entries.first(where: { $0.id == check.step }) else { return }
+            onPreview?(entry, false)
+        }
     }
 
     @available(*, unavailable)
@@ -85,23 +109,29 @@ final class ChatActivityView: NSView {
     }
 
     func clear() {
+        onDismiss?()
+        check.clear()
+        list.expandedID = nil
+        proposalIDs.removeAll()
         timer?.cancel()
         timer = nil
         preference = nil
         reviewing = false
         model = ChatActivity()
         list.entries = []
+        list.toolTip = nil
         list.selection = nil
         height.constant = 0
         summary.stringValue = ""
+        summary.toolTip = nil
         elapsed.stringValue = ""
         spinner.stopAnimation(nil)
         isHidden = true
     }
 
-    func receive(_ event: [String: Any], theme: EditorTheme) {
+    func receive(_ event: [String: Any], theme: EditorTheme, detail: String? = nil) {
         if isHidden { start(theme: theme, detailed: true) }
-        model.receive(event)
+        model.receive(event, detail: detail)
         refresh()
     }
 
@@ -116,6 +146,7 @@ final class ChatActivityView: NSView {
         guard !isHidden, !model.finished else { return }
         reviewing = !locked
         model.proposal(review, locked: locked)
+        proposalIDs = Set(model.entries.suffix(review.files.count).map(\.id))
     }
 
     func waiting(_ message: String) {
@@ -135,15 +166,46 @@ final class ChatActivityView: NSView {
         refresh()
     }
 
-    func finish(_ outcome: ChatActivity.State, _ message: String) {
+    func finish(_ outcome: ChatActivity.State, _ message: String, error: String? = nil) {
         guard !isHidden, !model.finished else { return }
-        model.finish(outcome, message)
+        model.finish(outcome, message, error: error)
         refresh()
     }
 
     @objc private func toggle() {
         preference = !expanded
+        if expanded {
+            onDismiss?()
+            check.clear()
+            list.expandedID = nil
+        }
         layoutRows()
+    }
+
+    private func inspect(_ entry: ChatActivity.Entry) {
+        guard entry.canInspect else { return }
+        if check.step == entry.id { closeCheck(); return }
+        if entry.isCheck {
+            preference = true
+            onDismiss?()
+            check.show(entry, theme: list.theme)
+            list.expandedID = entry.id
+        } else {
+            check.clear()
+            list.expandedID = nil
+            onPreview?(entry, proposalIDs.contains(entry.id))
+        }
+        layoutRows(follow: false)
+        layoutSubtreeIfNeeded()
+        if let row = list.selection { list.reveal(row) }
+    }
+
+    private func closeCheck() {
+        onDismiss?()
+        list.expandedID = nil
+        check.clear()
+        layoutRows(follow: false)
+        window?.makeFirstResponder(list)
     }
 
     private var followsLatest: Bool {
@@ -151,11 +213,23 @@ final class ChatActivityView: NSView {
     }
 
     private func refresh() {
-        let follow = followsLatest
+        let follow = followsLatest && check.step == nil
         let timing = model.state == .running
         let last = model.entries.last
         let changedStep = last?.kind != list.entries.last?.kind || last?.files != list.entries.last?.files
+        if let row = list.selection, list.entries.indices.contains(row) {
+            let id = list.entries[row].id
+            list.selection = model.entries.firstIndex { $0.id == id }
+        }
         list.entries = model.entries
+        if let id = check.step {
+            if let item = model.entries.first(where: { $0.id == id }) {
+                check.show(item, theme: list.theme)
+            } else {
+                check.clear()
+                list.expandedID = nil
+            }
+        }
         list.fit()
         summary.textColor = switch model.state {
         case .failed: .systemRed
@@ -194,7 +268,8 @@ final class ChatActivityView: NSView {
 
     private func layoutRows(follow: Bool = true) {
         guard !isHidden else { return }
-        let automatic = detailed && !model.finished && !reviewing
+        let failedCheck = model.state == .failed && list.entries.contains { $0.isCheck && ($0.state == .failed || $0.state == .skipped) }
+        let automatic = detailed && (!model.finished || failedCheck) && !reviewing
         let open = (preference ?? automatic) && !list.entries.isEmpty
         summary.stringValue = open ? model.expandedSummary : model.summary
         summary.toolTip = model.summary
@@ -204,11 +279,13 @@ final class ChatActivityView: NSView {
         disclosure.toolTip = open ? "Hide task activity" : "Show task activity"
         disclosure.setAccessibilityLabel(disclosure.toolTip)
         disclosure.setAccessibilityExpanded(open)
-        let count = min(list.entries.count, compact ? 2 : 4)
+        let inspecting = open && check.step != nil
+        let count = min(list.entries.count, inspecting ? (compact ? 1 : 2) : (compact ? 2 : 4))
         let body = open ? 2 * list.top + CGFloat(count) * list.rowHeight : 0
         scroll.isHidden = !open
         bodyHeight.constant = body
-        height.constant = 30 + body
+        checkHeight.constant = compact ? 72 : 110
+        height.constant = 30 + body + (inspecting ? 3 + checkHeight.constant : 0)
         if open && follow {
             layoutSubtreeIfNeeded()
             list.fit()
@@ -220,14 +297,26 @@ final class ChatActivityView: NSView {
 @MainActor
 final class ActivityRows: GitReviewRows {
     var entries: [ChatActivity.Entry] = []
+    var expandedID: UUID? { didSet { needsDisplay = true } }
+    var onOpen: ((ChatActivity.Entry) -> Void)?
+    var onFocusOutput: (() -> Void)?
     override var rowCount: Int { entries.count }
     override var rowHeight: CGFloat { theme.scaled(25) }
 
     override func describe(_ index: Int) -> (key: String, label: String) {
-        ("step-\(index)", entries[index].description)
+        let entry = entries[index]
+        let hint = entry.isCheck ? (entry.id == expandedID ? "Collapse output" : "Expand output")
+            : entry.canInspect ? "View snapshot" : ""
+        return (entry.id.uuidString, [entry.description, hint].filter { !$0.isEmpty }.joined(separator: " · "))
     }
 
     override func choose(_ index: Int) {
+        guard entries.indices.contains(index) else { return }
+        highlight(index)
+        onOpen?(entries[index])
+    }
+
+    private func highlight(_ index: Int) {
         guard entries.indices.contains(index) else { return }
         selection = index
         reveal(index)
@@ -240,11 +329,19 @@ final class ActivityRows: GitReviewRows {
 
     override func keyDown(with event: NSEvent) {
         switch event.specialKey {
-        case .upArrow: choose((selection ?? entries.count) - 1)
-        case .downArrow: choose((selection ?? -1) + 1)
-        case .home: choose(0)
-        case .end: choose(entries.count - 1)
-        default: if !tookKey(event) { super.keyDown(with: event) }
+        case .upArrow: highlight((selection ?? entries.count) - 1)
+        case .downArrow: highlight((selection ?? -1) + 1)
+        case .home: highlight(0)
+        case .end: highlight(entries.count - 1)
+        case .leftArrow: onLeave?()
+        case .rightArrow, .enter, .carriageReturn:
+            if let selection, entries.indices.contains(selection) {
+                if event.specialKey == .rightArrow && entries[selection].id == expandedID { onFocusOutput?() }
+                else { choose(selection) }
+            }
+        default:
+            if event.charactersIgnoringModifiers == " ", let selection { choose(selection) }
+            else if !tookKey(event) { super.keyDown(with: event) }
         }
     }
 
@@ -285,7 +382,18 @@ final class ActivityRows: GitReviewRows {
         }
         let font = NSFont.systemFont(ofSize: theme.scaled(12), weight: .medium)
         let badge = item.badge
-        let right = bounds.width - theme.scaled(12)
+        var right = bounds.width - theme.scaled(12)
+        if item.canInspect {
+            let glyph = item.isCheck ? (expandedID == item.id ? "chevron.down" : "chevron.right") : "arrow.up.left.square"
+            let config = NSImage.SymbolConfiguration(pointSize: theme.scaled(11), weight: .medium)
+                .applying(.init(paletteColors: [item.id == expandedID ? tint : theme.statusText]))
+            if let icon = NSImage(systemSymbolName: glyph, accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+                icon.draw(in: CGRect(x: right - icon.size.width, y: frame.midY - icon.size.height / 2,
+                                     width: icon.size.width, height: icon.size.height), from: .zero,
+                          operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
+            right -= theme.scaled(22)
+        }
         let badgeWidth = badge.isEmpty ? 0 : ceil((badge as NSString).size(withAttributes: [.font: font]).width) + 2
         let x = theme.scaled(33)
         let labelWidth = ceil((item.label as NSString).size(withAttributes: [.font: font]).width) + 2

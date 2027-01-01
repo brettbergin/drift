@@ -5,7 +5,7 @@ import Foundation
 public struct ChatReview {
     public enum Decision: String { case pending = "Pending", accepted = "Accepted", rejected = "Rejected" }
 
-    public struct File {
+    public struct File: Equatable {
         public let path: String
         public let kind: String
         public let destination: String?
