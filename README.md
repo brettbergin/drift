@@ -19,6 +19,17 @@ Pick your platform under **Assets** on the release page.
 Open a project folder. Find files with **Cmd+P** on Mac or **Ctrl+P** on
 Linux and Windows. Add **Shift** to open the command palette.
 
+## Ask about your code and review an edit
+
+Open **Flow > Ask Drift** in a Git project and [choose a model](docs/chat.md#choosing-a-model).
+Use **Ask** to trace a setting across files. Attach the file you want to
+change with **+ Files**, switch to **Agent**, and describe the edit.
+Review the diff, enter the hunk number, then click **Check** and **Apply**.
+
+![Ask Drift finds the 20-product limit in app.py. Agent proposes 50 and the user reviews, checks and applies the edit.](docs/images/ask-drift.gif)
+
+*The demo uses scripted replies in a sample project.*
+
 ## Review and commit changes
 
 On macOS, open [Changes](docs/editor.md#review-and-commit-changes) with **Ctrl+Shift+G**.
