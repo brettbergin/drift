@@ -151,6 +151,120 @@ struct ReadmeCaptures {
         try write(controller.window?.contentView?.superview, "markdown.png")
     }
 
+    @Test("ask-drift.gif follows a product limit from Ask through Agent review and Apply")
+    func aiDemo() async throws {
+        let place = try ShopPlace()
+        kept.places.append(place)
+        try place.write("shop-api/app.py", ShopPlace.app)
+        let controller = try window(on: [place.api], git: true)
+        controller.window?.setContentSize(NSSize(width: Self.demoSize.width, height: 552))
+        controller.toggleSidebar(nil)
+        controller.openFile("shop/catalog.py")
+        controller.goTo(line: 7)
+        try settleGit(controller)
+
+        let root = try #require(controller.workspace?.root)
+        let chat = ChatSheet(root: root, file: "", helper: try demoHelper(place))
+        chat.session = controller.editorDocument.session
+        chat.writing.grid = controller.grid
+        chat.didApply = { [weak controller] in controller?.engineWasAskedFromOutside() }
+        controller.chat = chat
+        controller.chatWidth = 432
+        controller.showChat(nil)
+        chat.loadModels()
+        try await waitOnMain(seconds: 10) { chat.provider.isEnabled }
+        try #require(chat.model.itemTitles.contains("demo"), "\(chat.status.stringValue)")
+        chat.model.selectItem(withTitle: "demo")
+        _ = chat.model.sendAction(chat.model.action, to: chat.model.target)
+        chat.clear()
+
+        var frames: [(CGImage, Double)] = []
+        func frame(_ step: Int, _ label: String, _ key: String, _ seconds: Double) throws {
+            try settleGit(controller)
+            frames.append((try demoFrame(controller, step, label, key), seconds))
+        }
+        func reviewRequest() async throws {
+            chat.submit()
+            try await waitOnMain(seconds: 10) { chat.sendButton.isEnabled || chat.provider.isEnabled }
+            try #require(chat.sendButton.isEnabled, "\(chat.status.stringValue)")
+            try #require(chat.details.string.contains("PAGE_SIZE = 20"))
+            chat.sendButton.performClick(nil)
+        }
+
+        chat.prompt.insertText("Why does search stop at 20 products?", replacementRange: chat.prompt.selectedRange())
+        try frame(1, "Ask why search stops at 20 products", "Ask", 2.3)
+        try await reviewRequest()
+        try await waitOnMain(seconds: 10) { chat.provider.isEnabled }
+        try #require(chat.transcript.string.contains("PAGE_SIZE"), "\(chat.status.stringValue)")
+        controller.openFile("app.py")
+        try controller.editorDocument.fold(at: 17) // Keep the unrelated reports handler collapsed.
+        controller.goTo(line: 7)
+        try frame(2, "Follow the answer to app.py", "PAGE_SIZE = 20", 3.2)
+
+        chat.setup.performClick(nil)
+        chat.attach("app.py")
+        chat.mode.selectItem(withTitle: "Agent")
+        _ = chat.mode.sendAction(chat.mode.action, to: chat.mode.target)
+        try frame(3, "Attach app.py and switch to Agent", "+ Files", 2)
+        chat.setup.performClick(nil)
+        chat.focus()
+        for part in ["Raise the ", "search limit ", "to 50 products."] {
+            chat.prompt.insertText(part, replacementRange: chat.prompt.selectedRange())
+            try frame(4, "Ask Agent to raise the limit", "Review", part.hasSuffix(".") ? 1.8 : 0.3)
+        }
+        try await reviewRequest()
+        try await waitOnMain(seconds: 10) { chat.sendButton.title == "Check" || chat.provider.isEnabled }
+        try #require(chat.transcript.string.contains("- PAGE_SIZE = 20"))
+        try #require(chat.transcript.string.contains("+ PAGE_SIZE = 50"), "\(chat.status.stringValue)")
+        // cacheDisplay skips the opaque backing layer behind the diff header.
+        // Keep the covered document from showing through its title.
+        controller.grid.isHidden = true
+        try frame(5, "Review the proposed change from 20 to 50", "Hunk 1", 2.5)
+        chat.selection.stringValue = "1"
+        try frame(6, "Enter 1 to check just this hunk", "Check", 1.9)
+        chat.sendButton.performClick(nil)
+        try await waitOnMain(seconds: 10) { chat.sendButton.title == "Apply" || chat.provider.isEnabled }
+        try #require(chat.sendButton.title == "Apply", "\(chat.status.stringValue)")
+        try #require(try !controller.editorDocument.info().dirty)
+        try frame(7, "Apply the checked edit to the open file", "Apply", 2.3)
+        controller.grid.isHidden = false
+        chat.sendButton.performClick(nil)
+        try await waitOnMain(seconds: 10) { chat.provider.isEnabled }
+        let doc = controller.editorDocument
+        try #require(try doc.info().dirty, "\(chat.status.stringValue)")
+        controller.showChat(nil)
+        controller.toggleSidebar(nil)
+        try doc.fold(at: 17)
+        _ = try doc.selectLine(at: TextPosition(line: 7, column: 0))
+        try #require(try doc.selectedText().first?.trimmingCharacters(in: .whitespacesAndNewlines) == "PAGE_SIZE = 50")
+        try #require(try String(contentsOfFile: place.api + "/app.py", encoding: .utf8) == ShopPlace.app)
+        controller.editor.scrollOffset = .zero
+        try frame(8, "Review the result before saving", "PAGE_SIZE = 50", 2.4)
+        try #require(controller.editor.topLine == 0)
+        try writeGIF(frames, "ask-drift.gif", width: Int(Self.demoSize.width))
+    }
+
+    /// The debug helper from 'make build' runs with a temporary home and the
+    /// offline Copilot fixture. Only the model replies are scripted.
+    private func demoHelper(_ place: ShopPlace) throws -> URL {
+        let files = FileManager.default
+        let runtime = place.top.appendingPathComponent("copilot-runtime")
+        try files.copyItem(at: Self.root.appendingPathComponent("engine/target/debug/drift-chat"),
+                           to: place.top.appendingPathComponent("drift-chat"))
+        try files.copyItem(at: Self.root.appendingPathComponent("engine/crates/drift-chat/tests/fixtures/copilot-runtime.py"),
+                           to: runtime)
+        try place.write("home/mode", "shop")
+        try files.createSymbolicLink(at: place.top.appendingPathComponent("checkout"), withDestinationURL: Self.root)
+        try place.write("chat", """
+        #!/bin/sh
+        exec /usr/bin/env -i HOME="$PWD/../home" PATH=/usr/bin:/bin TMPDIR="$TMPDIR" GIT_CONFIG_NOSYSTEM=1 \
+            DRIFT_PACKS="$PWD/../checkout/packs" DRIFT_GRAMMARS="$PWD/../checkout/build/grammars" "$PWD/../drift-chat"
+        """)
+        let wrapper = place.top.appendingPathComponent("chat")
+        for file in [wrapper, runtime] { try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path) }
+        return wrapper
+    }
+
     @Test("git-changes.gif follows one edit from the working tree into History")
     func changesDemo() throws {
         let place = try ShopPlace()

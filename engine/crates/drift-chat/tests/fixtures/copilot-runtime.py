@@ -10,6 +10,7 @@ home = pathlib.Path.home()
 assert pathlib.Path.cwd() != home and "GH_TOKEN" not in os.environ
 assert "--stdio" in sys.argv and "--no-auto-update" in sys.argv
 mode = (home / "mode").read_text() if (home / "mode").exists() else ""
+model = "demo" if mode == "shop" else "fixture"
 account = dict(accountId="one", login="octo", kind="gitHub", supportsInference=True)
 flow = {"flowId": "secret"}
 opened = False
@@ -28,7 +29,7 @@ while line := sys.stdin.buffer.readline():
     if method == "connect":
         result = dict(ok=True, protocolVersion=4, version="1.0.129")
     elif method == "auth.getStatus":
-        result = dict(isAuthenticated=mode == "rules", authType="user")
+        result = dict(isAuthenticated=mode in ("rules", "shop"), authType="user")
     elif method == "account.list":
         result = [account] if (home / "saved").exists() or mode == "edit" else []
     elif method == "account.authenticate.begin":
@@ -65,15 +66,24 @@ while line := sys.stdin.buffer.readline():
         active = True
         result = None
     elif method == "session.model.list":
-        assert params == {"sessionId":"test"} and (active or mode == "rules")
-        result = {"list":[{"id":"fixture"},{"id":"blocked","policy":{"state":"disabled"}}]}
+        assert params == {"sessionId":"test"} and (active or mode in ("rules", "shop"))
+        result = {"list":[{"id":model},{"id":"blocked","policy":{"state":"disabled"}}]}
     elif method == "session.model.switchTo":
-        assert params["sessionId"] == "test" and params["modelId"] == "fixture"
-        result = {"modelId":"fixture"}
+        assert params["sessionId"] == "test" and params["modelId"] == model
+        result = {"modelId":model}
     elif method == "session.sendAndWait":
         assert params["sessionId"] == "test"
         prompt = params["prompt"]
-        if mode == "edit":
+        if mode == "shop":
+            assert "PAGE_SIZE = 20" in prompt and "app.py" in prompt
+            if "Why does search stop at 20 products?" in prompt:
+                assert "rows[:limit]" in prompt
+                content = ("`app.py` passes `PAGE_SIZE = 20` to `catalog.search`. "
+                           "`rows[:limit]` keeps the first 20 matches.")
+            else:
+                assert "Raise the search limit to 50 products." in prompt
+                content = json.dumps([{"path":"app.py","old":"PAGE_SIZE = 20","new":"PAGE_SIZE = 50"}])
+        elif mode == "edit":
             repair = "agent-repair" in prompt and "Repair request" in prompt
             content = json.dumps([
                 {"path":"one.py","old":"pass","new":"x=1"},
