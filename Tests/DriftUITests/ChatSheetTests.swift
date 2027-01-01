@@ -6,6 +6,178 @@ import DriftCore
 @MainActor
 @Suite("Chat review and cancellation")
 struct ChatSheetTests {
+    @Test("Review starts with no implicit approvals and accepts hunks or files without typing IDs")
+    func visualReview() throws {
+        let pane = ChatSheet(root: "/tmp", file: "")
+        pane.receive(["review": "Proposed replacements", "patches": [
+            ["id":1, "path":"one.py", "kind":"edit", "line":1, "old":"a\n", "new":"A\n"],
+            ["id":2, "path":"one.py", "kind":"edit", "line":8, "old":"b\n", "new":"B\n"],
+            ["id":3, "path":"two.py", "kind":"edit", "line":2, "old":"c\n", "new":"C\n"],
+        ]])
+        #expect(pane.sendButton.title == "Check")
+        try #require(!pane.sendButton.isEnabled)
+        #expect(pane.view.containsButton("Accept All") && pane.view.containsButton("Reject All"))
+        let review = pane.review
+        #expect(pane.selection.isHidden && pane.composer.isHidden)
+        #expect(review.diff.sheet.path == "one.py")
+        #expect(review.diff.sheet.hunks.count == 2)
+        #expect(review.diff.sheet.rows.contains { $0.kind == .added && $0.text == "B" && $0.new == 8 })
+        review.acceptFile.performClick(nil)
+        #expect(review.approval == "1 2")
+        let second = try #require(review.diff.sheet.hunks.last)
+        let row = try #require(review.diff.sheet.row(of: second))
+        review.diff.click(at: CGPoint(x: 10, y: review.diff.rowFrame(row).midY))
+        review.reject.performClick(nil)
+        #expect(review.approval == "1" && pane.sendButton.isEnabled)
+        review.files.choose(1)
+        #expect(review.diff.sheet.path == "two.py")
+        review.accept.performClick(nil)
+        #expect(review.approval == "1 3")
+        review.rejectFile.performClick(nil)
+        #expect(review.approval == "1")
+        pane.view.enabledButton("Accept All")?.performClick(nil)
+        #expect(review.approval == "1 2 3")
+        pane.view.enabledButton("Reject All")?.performClick(nil)
+        #expect(review.approval.isEmpty && !pane.sendButton.isEnabled)
+        review.files.choose(0)
+        review.accept.performClick(nil)
+        pane.send()
+        #expect(review.locked && review.approval == "1")
+        #expect(review.files.rowCount == 1 && review.diff.sheet.hunks.count == 1)
+        #expect(!review.diff.sheet.rows.contains { $0.text == "B" })
+        #expect(!review.reject.isEnabled && !pane.sendButton.isEnabled)
+        pane.receive(["checked": "Passed"])
+        #expect(pane.sendButton.isEnabled && pane.sendButton.title == "Apply")
+        pane.stop(nil)
+        #expect(!review.active && !pane.composer.isHidden && !pane.sendButton.isEnabled)
+    }
+
+    @Test("Line numbers follow insertions until the user excludes them from Check")
+    func visualReviewLineNumbers() throws {
+        var review = try #require(ChatReview([
+            ["id":1, "path":"app.py", "kind":"edit", "line":9, "old":"x\n", "new":"y\n"],
+            ["id":2, "path":"app.py", "kind":"edit", "line":2, "old":"", "new":"first\nsecond\n"],
+        ]))
+        let proposed = try #require(review.files.first?.sheet)
+        #expect(proposed.rows.contains { $0.kind == .added && $0.text == "y" && $0.new == 11 })
+        review.decide(.rejected, ids: [2])
+        review.decide(.accepted, ids: [1])
+        let accepted = try #require(review.acceptedOnly.files.first?.sheet)
+        #expect(accepted.rows.contains { $0.kind == .added && $0.text == "y" && $0.new == 9 })
+    }
+
+    @Test("Nearby changes never appear as unchanged context in one another")
+    func visualReviewAdjacent() throws {
+        let review = try #require(ChatReview([
+            ["id":1, "path":"app.py", "kind":"edit", "line":1, "old":"a\n", "new":"A\n", "trailing":"b\nc\n"],
+            ["id":2, "path":"app.py", "kind":"edit", "line":2, "old":"b\n", "new":"B\n", "leading":"a\n", "trailing":"c\n"],
+        ]))
+        let rows = try #require(review.files.first?.sheet.rows)
+        #expect(rows.filter { $0.kind == .context }.map(\.text) == ["c"])
+    }
+
+    @Test("A workspace selection survives hiding chat, locks before checks and resets for repair")
+    func visualWorkspaceReview() throws {
+        let folder = try TestFolder(["one.py": "x=1"])
+        let session = try EngineSession()
+        let host = EditorWindowController(document: try EditorDocument.untitled(in: session),
+                                          contentSize: NSSize(width: 1080, height: 640))
+        let window = try #require(host.window)
+        defer { window.close() }
+        host.openFolder(try Workspace.open(path: folder.path, in: session))
+        host.showChat(nil)
+        let pane = try #require(host.chat)
+        let review = pane.review
+        pane.mode.selectItem(withTitle: "Agent")
+        let proposal: [String: Any] = ["action":"select", "workspace":"Two files", "patches":[
+            ["id":1,"kind":"move","path":"a.py","line":1,"old":"","new":"","to":"src/a.py"],
+            ["id":2,"kind":"edit","path":"one.py","line":1,"old":"x=1\n","new":"x=2\n"],
+            ["id":3,"kind":"edit","path":"one.py","line":5,"old":"a\n","new":"b"],
+        ]]
+        pane.receive(proposal)
+        window.layoutIfNeeded()
+        #expect(review.preview.frame == host.grid.frame && review.preview.window === window)
+        #expect(review.diff.sheet.rows.contains { $0.text.contains("src/a.py") })
+        #expect(!pane.sendButton.isEnabled)
+        func key(_ text: String, _ code: UInt16) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                          windowNumber: 0, context: nil, characters: text,
+                                          charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+        }
+        let space = try key(" ", 49)
+        let down = try key(String(UnicodeScalar(UInt16(NSDownArrowFunctionKey))!), 125)
+        review.files.keyDown(with: space)
+        review.files.keyDown(with: down)
+        review.files.keyDown(with: try key("\r", 36))
+        #expect(window.firstResponder === review.diff)
+        review.diff.keyDown(with: down)
+        review.diff.keyDown(with: space)
+        #expect(review.approval == "1 3")
+        #expect(review.diff.sheet.rows.contains { $0.text.contains("No newline") })
+        review.diff.keyDown(with: try key("\u{1b}", 53))
+        #expect(window.firstResponder === review.files)
+        host.showChat(nil)
+        #expect(review.preview.superview == nil)
+        host.showChat(nil)
+        #expect(review.preview.window === window && review.approval == "1 3")
+        window.setContentSize(NSSize(width: 620, height: 380))
+        host.windowDidResize(Notification(name: NSWindow.didResizeNotification))
+        window.layoutIfNeeded()
+        #expect(review.preview.frame == host.grid.frame)
+        #expect(review.accept.window === window && !review.accept.isHiddenOrHasHiddenAncestor)
+        #expect(review.reject.convert(review.reject.bounds, to: review.preview).maxX <= review.preview.bounds.maxX)
+        pane.send()
+        pane.receive(["action":"check","workspace":"Project approval"])
+        #expect(pane.sendButton.isEnabled && review.locked)
+        review.files.keyDown(with: space)
+        #expect(review.approval == "1 3")
+        pane.receive(["action":"send","workspace":"Retry","repair_attempt":1])
+        #expect(!review.active && review.preview.superview == nil)
+        pane.receive(proposal)
+        #expect(!review.locked && review.approval.isEmpty && !pane.sendButton.isEnabled)
+        pane.configure(.local, port: 8080)
+        #expect(!review.active && review.preview.superview == nil)
+    }
+
+    @Test("Workspace Agent writes just the accepted file after review, check and explicit disk approval")
+    func visualWorkspaceApply() async throws {
+        let place = try ShopPlace()
+        try place.write("shop-api/app.py", ShopPlace.app)
+        let chat = ChatSheet(root: place.api, file: "", helper: try place.demoHelper())
+        let session = try EngineSession()
+        chat.session = session
+        chat.setModels(["demo"])
+        chat.model.selectItem(withTitle: "demo")
+        chat.mode.selectItem(withTitle: "Agent")
+        _ = chat.mode.sendAction(chat.mode.action, to: chat.mode.target)
+        chat.prompt.string = "Create two modules."
+        chat.preview()
+        defer { chat.stop(nil) }
+        func ready(_ title: String) async throws {
+            try await waitOnMain(seconds: 15) { chat.provider.isEnabled || chat.sendButton.isEnabled }
+            try #require(chat.sendButton.title == title && chat.sendButton.isEnabled, "\(chat.status.stringValue)")
+        }
+        try await ready("Send")
+        chat.send()
+        try await waitOnMain(seconds: 15) { chat.review.active || chat.provider.isEnabled || chat.sendButton.isEnabled }
+        try #require(chat.review.files.rowCount == 2, "\(chat.status.stringValue)")
+        #expect(!chat.sendButton.isEnabled)
+        chat.review.acceptFile.performClick(nil)
+        chat.review.files.choose(1)
+        chat.review.rejectFile.performClick(nil)
+        chat.send()
+        try await ready("Apply to Disk")
+        #expect(chat.review.locked && chat.review.files.rowCount == 1)
+        let accepted = place.api + "/first.py"
+        #expect(!FileManager.default.fileExists(atPath: accepted))
+        chat.send()
+        try await waitOnMain(seconds: 15) { chat.provider.isEnabled }
+        #expect(!chat.review.active)
+        #expect(try String(contentsOfFile: accepted, encoding: .utf8) == "x = 1\n")
+        #expect(!FileManager.default.fileExists(atPath: place.api + "/second.py"))
+        #expect(try place.git("diff", "--cached", "--name-only", in: place.api).isEmpty)
+    }
+
     @Test("Workspace options disclose one group and keep choices until a new chat")
     func workspaceOptions() throws {
         _ = NSApplication.shared

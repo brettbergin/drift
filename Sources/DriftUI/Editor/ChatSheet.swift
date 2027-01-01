@@ -83,6 +83,7 @@ extension EditorWindowController {
             chat.view.topAnchor.constraint(equalTo: chatDock.topAnchor),
             chat.view.bottomAnchor.constraint(equalTo: chatDock.bottomAnchor),
         ])
+        chat.review.attach(to: grid)
         chat.focus()
     }
 
@@ -90,6 +91,7 @@ extension EditorWindowController {
         guard !chatDock.isHidden else { return }
         window?.makeFirstResponder(editor)
         chat?.writing.clear()
+        chat?.review.preview.removeFromSuperview()
         chat?.view.removeFromSuperview()
         chatDock.isHidden = true
         chatHandle.isHidden = true
@@ -205,6 +207,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     var session: EngineSession?
     var didApply: () -> Void = {}
     private var buffers: ChatBuffers?
+    let review = ChatReviewView(frame: .zero)
+    private var reviewControls: [NSView] = []
+    private var suspendedControls: [NSView] = []
+    private var proposalStart: Int?
+    // Text-only helpers do not send structured patch data.
     let selection = NSTextField()
     var active: () -> Bool = { true }
     private var exchange: ChatExchange?
@@ -484,9 +491,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         // Keep the draft and its actions visible even when the options above
         // the composer are taller than the sidebar.
         let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, agentOptions, paths, attached, choices, file, fileActions, inspector, status, copilotSetup, attachText, refreshGit])
+        reviewControls = [agentOptions, paths, attached, choices, file, fileActions]
         composer.translatesAutoresizingMaskIntoConstraints = false
         chatView.addSubview(composer)
-        let footer = NSStackView(views: [selection, controls])
+        review.onChange = { [weak self] ready in self?.sendButton.isEnabled = ready }
+        let footer = NSStackView(views: [review, selection, controls])
         chatView.addSubview(footer)
         for column in [stack, footer] {
             column.orientation = .vertical
@@ -572,6 +581,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func sizeComposer() {
+        if review.active {
+            composer.height = 0
+            return
+        }
         guard let layout = prompt.layoutManager, let container = prompt.textContainer, let font = prompt.font else { return }
         let line = layout.defaultLineHeight(for: font)
         layout.ensureLayout(for: container)
@@ -599,7 +612,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         let keyboardHelp = workspaceTask ? "Agent task. Return to review the request, Shift Return for a new line." :
             "Message Drift. Return to send, Shift Return for a new line."
         if prompt.accessibilityLabel() != keyboardHelp { prompt.setAccessibilityLabel(keyboardHelp) }
-        hint.isHidden = workspaceTask
+        hint.isHidden = workspaceTask || review.active
         if inspect.image != nil {
             inspectIconWidth.isActive = !workspaceTask
             inspect.imagePosition = workspaceTask ? .imageLeading : .imageOnly
@@ -683,6 +696,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         if let taskGoal { prompt.string = taskGoal }
         taskGoal = nil
         writing.clear()
+        endReview()
         taskAction = nil
         taskPaths = []
         if let previousText { transcript.textStorage?.setAttributedString(previousText) }
@@ -1008,6 +1022,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         task["goal"] = prompt.string
         task["project_context"] = project.state == .on
         task["rollback"] = undo
+        task["visual_review"] = true
         task["provider"] = destination.rawValue
         task["model"] = selectedModel ?? ""
         if destination == .local { task["port"] = String(localPort) }
@@ -1030,9 +1045,79 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
     }
 
+    private func endReview() {
+        guard review.active else { return }
+        review.clear()
+        proposalStart = nil
+        for control in suspendedControls { control.isHidden = false }
+        suspendedControls = []
+        composer.isHidden = false
+        hint.isHidden = workspaceTask
+        sizeComposer()
+    }
+
+    private func beginReview(_ value: [String: Any]) {
+        guard let parts = value["patches"] as? [[String: Any]], let model = ChatReview(parts) else {
+            stop(nil)
+            status.stringValue = "Could not review these changes. Nothing applied."
+            return
+        }
+        endReview()
+        if value["review"] != nil {
+            if !prompt.string.isEmpty { showQuestion(prompt.string, references: mode.titleOfSelectedItem ?? "") }
+            proposalStart = transcript.textStorage?.length
+            append("\nDrift  ·  Proposed changes\n", headingColor: Self.driftColor)
+            // A short plain text copy remains available for selection and
+            // assistive technologies. The patch view owns the decisions.
+            for file in model.files {
+                append("\(file.label)   +\(file.added)  −\(file.removed)\n", headingColor: .secondaryLabelColor)
+                if model.files.count == 1 && file.added + file.removed <= 8 {
+                    for row in file.sheet.rows where row.kind == .added || row.kind == .removed {
+                        let sign = row.kind == .added ? "+" : "-"
+                        append("\(sign) \(row.text.prefix(120))\n")
+                    }
+                }
+            }
+        }
+        writing.clear()
+        suspendedControls = reviewControls.filter { !$0.isHidden }
+        for control in suspendedControls { control.isHidden = true }
+        selection.isHidden = true
+        sendButton.title = "Check"
+        referenceButton.isEnabled = false
+        hint.isHidden = true
+        composer.isHidden = true
+        status.stringValue = "Only accepted changes will be checked. Stop discards the proposal."
+        review.start(model, theme: codeTheme()) { [weak self] sheet in
+            guard let session = self?.session else { return sheet }
+            var result = sheet
+            result.color { text in
+                text.utf16.count > 400_000 ? [] : ((try? session.syntaxRoles(of: text, like: sheet.path)) ?? [])
+            }
+            return result
+        }
+        sizeComposer()
+        if view.superview != nil {
+            review.attach(to: writing.grid)
+            if let focus = view.window?.firstResponder as? NSView, focus.isDescendant(of: view) {
+                view.window?.makeFirstResponder(review.files)
+            }
+        }
+    }
+
     private func taskPage(_ action: String, _ text: String, _ message: [String: Any]) {
         refreshGit.isHidden = true
         let title = message["title"] as? String ?? "Agent"
+        if action == "send" { endReview() }
+        if action == "select" {
+            stopProgress()
+            taskAction = nil
+            taskPaths = []
+            transcript.string = text
+            details.enclosingScrollView?.isHidden = true
+            beginReview(message)
+            return
+        }
         if action == "working", message["progress"] as? Bool == true {
             progress(title)
             sendButton.isEnabled = false
@@ -1160,6 +1245,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         } else if let result = value["log"] as? [String: Any] {
             displayLog(result)
         } else if let review = value["review"] as? String {
+            if value["patches"] != nil {
+                beginReview(value)
+                return
+            }
             if mode.titleOfSelectedItem == "Agent" { append("\n" + review + "\n") }
             else { transcript.string = review }
             selection.stringValue = ""
@@ -1173,10 +1262,15 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             sendButton.isEnabled = true
             status.stringValue = "Enter file or hunk IDs to allow a local gate check. Stop rejects all."
         } else if let checked = value["checked"] as? String {
-            append("\n\(checked)\n")
+            if let start = proposalStart, let text = transcript.textStorage, start <= text.length {
+                text.deleteCharacters(in: NSRange(location: start, length: text.length - start))
+                proposalStart = nil
+                append("\nDrift  ·  Project checks passed\n", headingColor: Self.driftColor)
+            }
+            append(checked + "\n")
             sendButton.title = "Apply"
             sendButton.isEnabled = true
-            status.stringValue = "Apply selected changes to open buffers? Undo in each tab."
+            status.stringValue = "Apply edits to the open tabs. Save separately or undo in each tab."
         } else if let edits = value["edits"] as? [[String: String]] {
             if let changed = try? buffers?.apply(edits) {
                 didApply()
@@ -1202,6 +1296,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             status.stringValue = "Plan approved locally. Preview again before sharing."
             idle()
         } else if let preview = value["preview"] as? String {
+            endReview()
             selection.isHidden = true
             sendButton.title = "Send"
             ruleReference = value["rule_reference"] as? String
@@ -1416,6 +1511,14 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             return
         }
         if sendButton.title == "Check" {
+            if review.active {
+                let approved = review.approval
+                guard !review.locked, !approved.isEmpty else { return }
+                review.lock()
+                status.stringValue = "Checking accepted changes against the latest commit…"
+                exchange?.approve(approved)
+                return
+            }
             // Read before it is turned off: that drops what is being typed.
             let chosen = selection.stringValue
             selection.isEnabled = false
@@ -1656,7 +1759,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     func focus() {
         if !rules.view.isHidden { view.window?.makeFirstResponder(rules.goal); return }
-        if prompt.isEditable { view.window?.makeFirstResponder(prompt) }
+        if review.active { view.window?.makeFirstResponder(review.files) }
+        else if prompt.isEditable { view.window?.makeFirstResponder(prompt) }
         else if !selection.isHidden && selection.isEnabled { view.window?.makeFirstResponder(selection) }
         else { view.window?.makeFirstResponder(transcript) }
     }

@@ -164,7 +164,7 @@ struct ReadmeCaptures {
         try settleGit(controller)
 
         let root = try #require(controller.workspace?.root)
-        let chat = ChatSheet(root: root, file: "", helper: try demoHelper(place))
+        let chat = ChatSheet(root: root, file: "", helper: try place.demoHelper())
         chat.session = controller.editorDocument.session
         chat.writing.grid = controller.grid
         chat.didApply = { [weak controller] in controller?.engineWasAskedFromOutside() }
@@ -216,18 +216,21 @@ struct ReadmeCaptures {
         try await waitOnMain(seconds: 10) { chat.sendButton.title == "Check" || chat.provider.isEnabled }
         try #require(chat.transcript.string.contains("- PAGE_SIZE = 20"))
         try #require(chat.transcript.string.contains("+ PAGE_SIZE = 50"), "\(chat.status.stringValue)")
-        // cacheDisplay skips the opaque backing layer behind the diff header.
-        // Keep the covered document from showing through its title.
-        controller.grid.isHidden = true
-        try frame(5, "Review the proposed change from 20 to 50", "Hunk 1", 2.5)
-        chat.selection.stringValue = "1"
-        try frame(6, "Enter 1 to check just this hunk", "Check", 1.9)
+        try #require(chat.review.active && !chat.sendButton.isEnabled)
+        try #require(chat.review.diff.sheet.hunks.count == 2)
+        try frame(5, "Review both proposed changes", "Review", 2.5)
+        chat.review.accept.performClick(nil)
+        try frame(6, "Accept the new page size", "Accept", 1.8)
+        chat.review.next.performClick(nil)
+        chat.review.reject.performClick(nil)
+        try #require(chat.sendButton.isEnabled && chat.review.approval == "1")
+        try frame(7, "Reject the unrelated change and check the rest", "Reject · Check", 2.5)
         chat.sendButton.performClick(nil)
         try await waitOnMain(seconds: 10) { chat.sendButton.title == "Apply" || chat.provider.isEnabled }
         try #require(chat.sendButton.title == "Apply", "\(chat.status.stringValue)")
         try #require(try !controller.editorDocument.info().dirty)
-        try frame(7, "Apply the checked edit to the open file", "Apply", 2.3)
-        controller.grid.isHidden = false
+        try #require(chat.review.diff.sheet.hunks.count == 1)
+        try frame(8, "Apply the checked edit to the open file", "Apply", 2.3)
         chat.sendButton.performClick(nil)
         try await waitOnMain(seconds: 10) { chat.provider.isEnabled }
         let doc = controller.editorDocument
@@ -239,30 +242,11 @@ struct ReadmeCaptures {
         try #require(try doc.selectedText().first?.trimmingCharacters(in: .whitespacesAndNewlines) == "PAGE_SIZE = 50")
         try #require(try String(contentsOfFile: place.api + "/app.py", encoding: .utf8) == ShopPlace.app)
         controller.editor.scrollOffset = .zero
-        try frame(8, "Review the result before saving", "PAGE_SIZE = 50", 2.4)
+        let applied = try doc.text(in: TextRange(start: 0, end: doc.info().length))
+        try #require(applied == ShopPlace.app.replacingOccurrences(of: "PAGE_SIZE = 20", with: "PAGE_SIZE = 50"))
+        try frame(9, "Review the result before saving", "PAGE_SIZE = 50", 2.4)
         try #require(controller.editor.topLine == 0)
         try writeGIF(frames, "ask-drift.gif", width: Int(Self.demoSize.width))
-    }
-
-    /// The debug helper from 'make build' runs with a temporary home and the
-    /// offline Copilot fixture. Only the model replies are scripted.
-    private func demoHelper(_ place: ShopPlace) throws -> URL {
-        let files = FileManager.default
-        let runtime = place.top.appendingPathComponent("copilot-runtime")
-        try files.copyItem(at: Self.root.appendingPathComponent("engine/target/debug/drift-chat"),
-                           to: place.top.appendingPathComponent("drift-chat"))
-        try files.copyItem(at: Self.root.appendingPathComponent("engine/crates/drift-chat/tests/fixtures/copilot-runtime.py"),
-                           to: runtime)
-        try place.write("home/mode", "shop")
-        try files.createSymbolicLink(at: place.top.appendingPathComponent("checkout"), withDestinationURL: Self.root)
-        try place.write("chat", """
-        #!/bin/sh
-        exec /usr/bin/env -i HOME="$PWD/../home" PATH=/usr/bin:/bin TMPDIR="$TMPDIR" GIT_CONFIG_NOSYSTEM=1 \
-            DRIFT_PACKS="$PWD/../checkout/packs" DRIFT_GRAMMARS="$PWD/../checkout/build/grammars" "$PWD/../drift-chat"
-        """)
-        let wrapper = place.top.appendingPathComponent("chat")
-        for file in [wrapper, runtime] { try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path) }
-        return wrapper
     }
 
     @Test("checker.gif follows a configuration read from refusal to a passing check")
@@ -887,6 +871,29 @@ final class ShopPlace {
         let url = top.appendingPathComponent(file)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: url)
+    }
+
+    /// The debug helper from 'make build' runs with a temporary home and the
+    /// offline Copilot fixture. Only the model replies are scripted.
+    func demoHelper() throws -> URL {
+        let checkout = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let files = FileManager.default
+        let runtime = top.appendingPathComponent("copilot-runtime")
+        try files.copyItem(at: checkout.appendingPathComponent("engine/target/debug/drift-chat"),
+                           to: top.appendingPathComponent("drift-chat"))
+        try files.copyItem(at: checkout.appendingPathComponent("engine/crates/drift-chat/tests/fixtures/copilot-runtime.py"),
+                           to: runtime)
+        try write("home/mode", "shop")
+        try files.createSymbolicLink(at: top.appendingPathComponent("checkout"), withDestinationURL: checkout)
+        try write("chat", """
+        #!/bin/sh
+        exec /usr/bin/env -i HOME="$PWD/../home" PATH=/usr/bin:/bin TMPDIR="$TMPDIR" GIT_CONFIG_NOSYSTEM=1 \
+            DRIFT_PACKS="$PWD/../checkout/packs" DRIFT_GRAMMARS="$PWD/../checkout/build/grammars" "$PWD/../drift-chat"
+        """)
+        let wrapper = top.appendingPathComponent("chat")
+        for file in [wrapper, runtime] { try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path) }
+        return wrapper
     }
 
     func addPriceHistory() throws {

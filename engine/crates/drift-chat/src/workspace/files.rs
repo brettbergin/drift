@@ -348,6 +348,94 @@ impl Batch {
         Ok(batch)
     }
 
+    /// Only these IDs cross back from the editor. File names, images, modes
+    /// and the pairing of a move always come from the validated proposal.
+    pub(super) fn patches(&self) -> Vec<crate::review::Part> {
+        let mut patches = Vec::new();
+        for (path, pair) in &self.files {
+            if self.moves.values().any(|to| to == path) {
+                continue;
+            }
+            let to = self.moves.get(path);
+            let kind = match (&pair.before, &pair.after) {
+                _ if to.is_some() => "move",
+                (None, _) => "create",
+                (_, None) => "delete",
+                _ => "edit",
+            };
+            let before = pair.before.as_ref().map_or("", |i| i.text.as_str());
+            let after = pair.after.as_ref().map_or("", |i| i.text.as_str());
+            if kind != "edit" {
+                let old = if to.is_some() { "" } else { before };
+                let mut part =
+                    crate::review::Part::new(patches.len() + 1, path, old, 0..old.len(), after, 1);
+                part.kind = kind;
+                part.to = to.cloned();
+                patches.push(part);
+                continue;
+            }
+            let old: Vec<_> = before.split_inclusive('\n').collect();
+            let new: Vec<_> = after.split_inclusive('\n').collect();
+            let mut offsets = vec![0];
+            for line in &old {
+                offsets.push(offsets.last().unwrap() + line.len());
+            }
+            for (left, right) in crate::review::ranges(&old, &new) {
+                patches.push(crate::review::Part::new(
+                    patches.len() + 1,
+                    path,
+                    before,
+                    offsets[left.start]..offsets[left.end],
+                    &new[right].concat(),
+                    left.start + 1,
+                ));
+            }
+        }
+        patches
+    }
+
+    pub(super) fn select(&mut self, patches: &[crate::review::Part], choice: &str) -> Result<()> {
+        let mut accepted = BTreeSet::new();
+        for token in choice.split_whitespace() {
+            let id: usize = token.parse().map_err(|_| BAD)?;
+            if !(1..=patches.len()).contains(&id) || !accepted.insert(id) {
+                return Err(BAD);
+            }
+        }
+        if accepted.is_empty() {
+            return Err(super::STOP);
+        }
+        let mut keep = BTreeSet::new();
+        // Apply accepted ranges back to front against the exact original.
+        for part in patches.iter().rev().filter(|p| accepted.contains(&p.id)) {
+            let first = keep.insert(part.path.as_str());
+            if let Some(to) = &part.to {
+                keep.insert(to.as_str());
+            }
+            if part.kind == "edit" {
+                let pair = self.files.get_mut(&part.path).ok_or(BAD)?;
+                let after = &mut pair.after.as_mut().ok_or(BAD)?.text;
+                if first {
+                    after.clone_from(&pair.before.as_ref().ok_or(BAD)?.text);
+                }
+                after.replace_range(part.range.clone(), &part.new);
+            }
+        }
+        self.files.retain(|path, _| keep.contains(path.as_str()));
+        self.moves.retain(|path, _| keep.contains(path.as_str()));
+        self.dirs.retain(|dir| {
+            self.files
+                .keys()
+                .any(|path| Path::new(path).starts_with(dir))
+        });
+        if self.files.values().any(|pair| {
+            pair.before == pair.after || pair.after.as_ref().is_some_and(|i| i.text.len() > 65536)
+        }) {
+            return Err(BAD);
+        }
+        Ok(())
+    }
+
     pub fn validate(&self, repo: &Repo) -> Result<()> {
         if repo.commit_of("HEAD").as_deref() != Ok(&self.revision) {
             return Err(STALE);

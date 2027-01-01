@@ -74,7 +74,11 @@ while line := sys.stdin.buffer.readline():
     elif method == "session.sendAndWait":
         assert params["sessionId"] == "test"
         prompt = params["prompt"]
-        if mode == "shop":
+        if mode == "shop" and "Create two modules." in prompt:
+            content = json.dumps({"plan":"Create modules", "changes":[
+                {"op":"create","path":"first.py","text":"x = 1\n"},
+                {"op":"create","path":"second.py","text":"y = 2\n"}]})
+        elif mode == "shop":
             assert "PAGE_SIZE = 20" in prompt and "app.py" in prompt
             if "Why does search stop at 20 products?" in prompt:
                 assert "rows[:limit]" in prompt
@@ -82,7 +86,10 @@ while line := sys.stdin.buffer.readline():
                            "`rows[:limit]` keeps the first 20 matches.")
             else:
                 assert "Raise the search limit to 50 products." in prompt
-                content = json.dumps([{"path":"app.py","old":"PAGE_SIZE = 20","new":"PAGE_SIZE = 50"}])
+                content = json.dumps([
+                    {"path":"app.py","old":"PAGE_SIZE = 20","new":"PAGE_SIZE = 50"},
+                    {"path":"app.py","old":'term = request.args.get("q", "")',
+                     "new":'term = request.args.get("q", "").strip()'}])
         elif mode == "edit":
             repair = "agent-repair" in prompt and "Repair request" in prompt
             content = json.dumps([

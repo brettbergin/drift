@@ -644,6 +644,125 @@ fn large_catalog_shows_limits_and_stopping_a_preview_preserves_disk() {
 }
 
 #[test]
+fn visual_review_checks_writes_and_undoes_only_selected_hunks_and_files() {
+    let d = Demo::new();
+    d.write("a.py", "a\nb\nc\nd\n");
+    d.git(&["add", "a.py"]);
+    d.commit();
+    let mut s = d.start(json!({"visual_review":true,"task":"test"}));
+    s.expect("send");
+    d.model(&mut s, &read());
+    s.expect("send");
+    let mut proposal = edit("correct\n");
+    proposal["changes"][0] =
+        json!({"op":"edit","path":"a.py","old":"a\nb\nc\nd\n","new":"A\nb\nc\nd"});
+    d.model(&mut s, &proposal);
+    let review = s.next();
+    assert_eq!(review["action"], "select", "{review}");
+    let patches = review["patches"].as_array().unwrap();
+    assert_eq!(patches.len(), 5);
+    assert_eq!(patches[0]["path"], "a.py");
+    assert_eq!(patches[0]["old"], "a\n");
+    assert_eq!(patches[1]["line"], 4);
+    assert_eq!(patches[1]["new"], "d");
+    let id = |path| {
+        patches.iter().find(|h| h["path"] == path).unwrap()["id"]
+            .as_u64()
+            .unwrap()
+    };
+    assert!(
+        patches
+            .iter()
+            .any(|h| h["kind"] == "move" && h["to"] == "added/moved.py")
+    );
+    s.send(&json!({"approve":format!("2 {} {}", id("added/test.py"), id("old.py"))}).to_string());
+    let run = s.expect("run");
+    assert!(!run.contains("Delete  obsolete.py"));
+    s.send("run");
+    let apply = s.next();
+    assert_eq!(apply["action"], "apply", "{apply}");
+    assert_eq!(apply["paths"].as_array().unwrap().len(), 4);
+    let summary = apply["workspace"].as_str().unwrap();
+    assert!(summary.contains("Edit  a.py  (+1 -1)") && !summary.contains("obsolete.py"));
+    // The checked diff stays in the editor. Keep the sidebar focused on
+    // the approval and avoid repeating the model's unfiltered plan.
+    assert!(summary.contains("Accepted changes") && !summary.contains("@@ -"));
+    assert!(!summary.contains("Change files"));
+    assert_eq!(
+        fs::read_to_string(d.root.join("a.py")).unwrap(),
+        "a\nb\nc\nd\n"
+    );
+    s.send("apply");
+    s.expect("done");
+    assert_eq!(
+        fs::read_to_string(d.root.join("a.py")).unwrap(),
+        "a\nb\nc\nd"
+    );
+    assert!(d.root.join("obsolete.py").exists() && !d.root.join("old.py").exists());
+    assert_eq!(
+        fs::read_to_string(d.root.join("added/moved.py")).unwrap(),
+        "old\n"
+    );
+    d.write("obsolete.py", "user edit\n");
+    let mut undo = d.start(json!({"visual_review":true,"rollback":true}));
+    undo.expect("restore");
+    undo.send("restore");
+    undo.expect("done");
+    assert_eq!(
+        fs::read_to_string(d.root.join("a.py")).unwrap(),
+        "a\nb\nc\nd\n"
+    );
+    assert_eq!(
+        fs::read_to_string(d.root.join("obsolete.py")).unwrap(),
+        "user edit\n"
+    );
+    assert!(d.root.join("old.py").exists() && !d.root.join("added").exists());
+}
+
+#[test]
+fn visual_review_repair_does_not_copy_a_rejected_edit_into_feedback() {
+    let d = Demo::new();
+    let mut s = d.start(json!({"visual_review":true, "task":"test"}));
+    s.expect("send");
+    d.model(
+        &mut s,
+        &json!({"plan":"Try", "changes":[
+            {"op":"create","path":"added/test.py","text":"wrong\n"},
+            {"op":"create","path":"rejected.py","text":"discarded_change\n"}
+        ]}),
+    );
+    s.expect("select");
+    s.send(r#"{"approve":"1"}"#);
+    s.expect("run");
+    s.send("run");
+    let retry = s.next();
+    assert_eq!(retry["action"], "send", "{retry}");
+    let details = retry["details"].as_str().unwrap();
+    assert!(details.contains("wrong"));
+    assert!(!details.contains("discarded_change"));
+    d.model(&mut s, &json!({"plan":"Fix","changes":[{"op":"create","path":"added/test.py","text":"correct\n"}]}));
+    s.expect("select");
+    s.send("stop");
+    assert!(!d.root.join("added").exists());
+}
+
+#[test]
+fn visual_review_never_treats_empty_or_unknown_choices_as_approval() {
+    let d = Demo::new();
+    for choice in ["", "1 999", "apply", "0"] {
+        let mut s = d.start(json!({"visual_review":true}));
+        s.expect("send");
+        d.model(&mut s, &read());
+        s.expect("send");
+        d.model(&mut s, &edit("yes"));
+        s.expect("select");
+        s.send(&json!({"approve":choice}).to_string());
+        assert!(s.next()["error"].is_string());
+        assert!(d.root.join("old.py").exists() && !d.root.join("added").exists());
+    }
+}
+
+#[test]
 fn separated_hunks_count_changes_and_preserve_final_newlines() {
     let d = Demo::new();
     d.write("a.py", "a\nb\nc\nd\n");

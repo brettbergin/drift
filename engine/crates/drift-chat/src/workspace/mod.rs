@@ -35,6 +35,8 @@ enum Access {
 pub(super) struct Query {
     #[serde(default)]
     project_context: bool,
+    #[serde(default)]
+    visual_review: bool,
     goal: String,
     scope: String,
     access: Access,
@@ -109,40 +111,9 @@ fn render(batch: &Batch) -> (String, String) {
         };
         let before = lines(&pair.before);
         let after = lines(&pair.after);
-        let (mut left, mut right) = (0, 0);
-        while left < before.len() || right < after.len() {
-            if before.get(left) == after.get(right) {
-                left += 1;
-                right += 1;
-                continue;
-            }
-            let (start, end) = (left, right);
-            // Align nearby insertions/deletions without a quadratic diff
-            // table for large replies. Always consume at least one line.
-            while left < before.len() && right < after.len() && before[left] != after[right] {
-                let skip_left = before[left..]
-                    .iter()
-                    .take(64)
-                    .position(|s| s == &after[right]);
-                let skip_right = after[right..]
-                    .iter()
-                    .take(64)
-                    .position(|s| s == &before[left]);
-                match (skip_left, skip_right) {
-                    (Some(n), None) => left += n,
-                    (None, Some(n)) => right += n,
-                    (Some(a), Some(b)) if a < b => left += a,
-                    (Some(_), Some(b)) => right += b,
-                    _ => {
-                        left += 1;
-                        right += 1;
-                    }
-                }
-            }
-            if left == before.len() || right == after.len() {
-                left = before.len();
-                right = after.len();
-            }
+        for (old, new) in crate::review::ranges(&before, &after) {
+            let (start, left) = (old.start, old.end);
+            let (end, right) = (new.start, new.end);
             removed += left - start;
             added += right - end;
             let _ = writeln!(
@@ -796,7 +767,7 @@ Task: {}
             if q.access == Access::Read {
                 return Err("This task is read-only.");
             }
-            let batch = Batch::prepare(
+            let mut batch = Batch::prepare(
                 self.repo,
                 self.rev,
                 &q.scope,
@@ -804,6 +775,17 @@ Task: {}
                 &sources,
                 reply.changes,
             )?;
+            if q.visual_review {
+                self.current()?;
+                let patches = batch.patches();
+                emit(&json!({"action":"select","title":"Review proposed changes",
+                    "workspace":reply.plan,"patches":patches}));
+                let decision: serde_json::Value =
+                    serde_json::from_str(&self.rx.recv().map_err(|_| STOP)?).map_err(|_| STOP)?;
+                self.current()?;
+                batch.select(&patches, decision["approve"].as_str().ok_or(STOP)?)?;
+                batch.validate(self.repo)?;
+            }
             if let Some((_, log)) = failed.iter().find(|(old, _)| old.files == batch.files) {
                 page(
                     "done",
@@ -815,11 +797,20 @@ Task: {}
                 return Ok(());
             }
             let (overview, diff) = render(&batch);
-            let summary = format!(
-                "{}\n\nRead {} committed files\nProposed changes\n{overview}{diff}",
-                reply.plan,
-                sources.len()
-            );
+            let summary = if q.visual_review {
+                // The editor keeps the checked hunks in view. The initial
+                // plan can describe operations the user has since rejected.
+                format!(
+                    "Read {} committed files\n\nAccepted changes\n{overview}",
+                    sources.len()
+                )
+            } else {
+                format!(
+                    "{}\n\nRead {} committed files\nProposed changes\n{overview}{diff}",
+                    reply.plan,
+                    sources.len()
+                )
+            };
             let (passed, log) = self.check(&batch, &summary)?;
             self.current()?;
             if passed {
@@ -835,7 +826,11 @@ Task: {}
             );
             feedback.prompt = format!(
                 "Checks failed. Repair against the original files and return a complete proposal. Includes the previous proposal and command output.\n\n{log}\nPrevious proposal:\n{}",
-                json!(raw)
+                if q.visual_review {
+                    json!(format!("{overview}{diff}"))
+                } else {
+                    json!(raw)
+                }
             );
             failed.push((batch, log));
         }
