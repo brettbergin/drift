@@ -164,6 +164,7 @@ pub(super) fn review(
     response: &str,
     rx: &Receiver<String>,
     stop: &AtomicBool,
+    activity: crate::live::Activity,
 ) -> Result<Outcome, String> {
     let (hunks, diff) = parse(files, response)?;
     let patches = hunks
@@ -229,9 +230,11 @@ pub(super) fn review(
         changes.push(json!({"path":repo.root().join(path),"before":before,"after":after}));
     }
     active()?;
+    activity.rules(output.keys(), "");
     let report = drift_gate::agent::verify_edits(repo, revision, &edits)
         .map_err(|_| "Check unavailable or incomplete. Nothing applied.")?;
     active()?;
+    activity.checked(report["passed"] == true);
     if report["passed"] != true {
         let mut feedback = String::from(
             "Blocked. No changes applied. Use the approved implementation and check the revised edits again.\n",

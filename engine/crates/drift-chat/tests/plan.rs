@@ -158,11 +158,20 @@ fn planned(files: &[(&str, &str)], path: &str, goal: &str, source: bool) -> Stri
         .spawn()
         .unwrap();
     let mut input = process.stdin.take().unwrap();
-    writeln!(input, "{}", json!({"mode":"plan","provider":"","model":"","path":path,"include_source":source,"prompt":goal})).unwrap();
+    writeln!(input, "{}", json!({"mode":"plan","activity":true,"provider":"","model":"","path":path,"include_source":source,"prompt":goal})).unwrap();
     let mut line = String::new();
     // Held until it stops, or it has nobody to say so to.
     let mut read = BufReader::new(process.stdout.take().unwrap());
     read.read_line(&mut line).unwrap();
+    if source {
+        let event: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            event["activity"],
+            json!({"kind":"read","state":"done","path":path})
+        );
+        line.clear();
+        read.read_line(&mut line).unwrap();
+    }
     writeln!(input, "stop").unwrap();
     drop(input);
     process.wait().unwrap();

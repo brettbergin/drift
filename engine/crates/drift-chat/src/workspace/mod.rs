@@ -34,6 +34,8 @@ enum Access {
 #[serde(deny_unknown_fields)]
 pub(super) struct Query {
     #[serde(default)]
+    activity: live::Activity,
+    #[serde(default)]
     project_context: bool,
     #[serde(default)]
     visual_review: bool,
@@ -77,6 +79,10 @@ struct Feedback {
 
 fn page(action: &str, title: &str, text: &str) {
     emit(&json!({"action":action,"title":title,"workspace":text}));
+}
+
+fn unresolved(title: &str, text: &str) {
+    emit(&json!({"action":"done","title":title,"workspace":text,"unresolved":true}));
 }
 
 fn render(batch: &Batch) -> (String, String) {
@@ -238,6 +244,9 @@ Task: {}
                 .collect(),
         };
         super::project::fit(&mut request);
+        if turn == 1 {
+            q.activity.context(&request.project);
+        }
         let preview =
             drift_chat::review(&provider.capabilities(), &request).map_err(|e| e.message())?;
         let bytes = serde_json::to_vec(&request).map_err(|_| INVALID)?;
@@ -301,6 +310,8 @@ Task: {}
             "repair_attempt":repair_attempt
         }));
         self.wait_for("send")?;
+        q.activity
+            .send(json!({"kind":"model","state":"running","turn":turn}));
         emit(
             &json!({"action":"working","title":format!("Waiting for {}",q.model),"workspace":q.goal,"progress":true}),
         );
@@ -315,6 +326,9 @@ Task: {}
                 self.stop,
                 |event| {
                     if let drift_chat::Event::Text(part) = event {
+                        if response.is_empty() && !part.is_empty() {
+                            q.activity.send(json!({"kind":"model","state":"streaming","turn":turn}));
+                        }
                         response.push_str(&part);
                         if !part.is_empty() && last_progress.is_none_or(|at| at.elapsed().as_millis() >= 500) {
                             emit(&json!({"action":"working","title":format!("Receiving response · {} bytes",response.len()),"workspace":"","progress":true}));
@@ -366,9 +380,15 @@ Task: {}
         page("working", "Searching committed files…", literal);
         let mut matches = Vec::new();
         let mut scanned = 0;
-        for path in catalog.iter().take(64) {
+        let total = catalog.len().min(64);
+        for (index, path) in catalog.iter().take(total).enumerate() {
             if self.stop.load(Ordering::Acquire) {
                 return Err(STOP);
+            }
+            if index % 8 == 0 {
+                self.query
+                    .activity
+                    .send(json!({"kind":"search","state":"running","index":index,"total":total}));
             }
             let Some(text) = self.source(path) else {
                 continue;
@@ -382,6 +402,9 @@ Task: {}
             }
         }
         let count = matches.len();
+        self.query
+            .activity
+            .send(json!({"kind":"search","state":"done","scanned":scanned,"matches":count}));
         matches.truncate(8);
         Ok(format!(
             "Literal search {} · scanned {scanned} of {} listed files (first 64, UTF-8 up to 64 KiB). {count} matching files, first 8 shown at most. First match per file: {}",
@@ -415,9 +438,13 @@ Task: {}
         page("working", "Checking the proposed files…", summary);
         let result =
             permissions::execute(self.repo.root(), &profile, &op, approval.confirm(), || {
+                self.query
+                    .activity
+                    .rules(batch.files.keys(), &self.query.task);
                 batch.verify(self.repo)
             })??;
         let passed = result["passed"] == true;
+        self.query.activity.checked(passed);
         let mut log = if passed {
             "Drift check passed"
         } else {
@@ -448,6 +475,7 @@ Task: {}
         if task.is_empty() {
             return Ok((true, log));
         }
+        self.query.activity.command(task, "preparing");
         let tree = agent::command_copy(self.repo, self.rev, || self.stop.load(Ordering::Acquire))?;
         batch.stage(tree.root())?;
         let home = drift_gate::seal::Private::new().map_err(|_| BAD)?;
@@ -461,6 +489,7 @@ Task: {}
             ],
             &payload,
         )?;
+        self.query.activity.command(task, "waiting");
         self.confirm(
             "run",
             &format!("Run make {task}?"),
@@ -474,6 +503,7 @@ Task: {}
         )?;
         page("working", &format!("Running make {task}…"), summary);
         self.validate_reviews(reviews, &payload)?;
+        self.query.activity.command(task, "running");
         let (ok, output) = drift_lsp::client::verify_target(tree.root(), home.root(), task, || {
             self.stop.load(Ordering::Acquire)
         })
@@ -486,12 +516,16 @@ Task: {}
                     && (line.contains("is up to date") || line.contains("Nothing to be done"))
             })
         {
+            self.query.activity.command(task, "skipped");
             let _ = write!(
                 log,
                 "\n{command} · skipped\n{output}\nMake did not run the requested recipe. Check the target and declare .PHONY: {task} for a task that must always run."
             );
             return Ok((false, log));
         }
+        self.query
+            .activity
+            .command(task, if ok { "passed" } else { "failed" });
         let _ = write!(
             log,
             "\n{command} · {}\n{output}",
@@ -671,6 +705,7 @@ Task: {}
         if !(q.scope.is_empty() || files::safe(&q.scope)) {
             return Err("Choose a permitted project-relative file or folder.");
         }
+        q.activity.send(json!({"kind":"project","state":"running"}));
         let mut catalog = agent::scoped_catalog(self.repo, self.rev, &q.scope)
             .map_err(|reason| {
                 if reason == "limit_exceeded" {
@@ -740,9 +775,11 @@ Task: {}
                             "Choose up to eight distinct permitted files from the project list.",
                         );
                     }
+                    q.activity.file("read", "running", &path);
                     let text = self
                         .source(&path)
                         .ok_or("Agent needs regular UTF-8 files up to 64 KiB.")?;
+                    q.activity.file("read", "done", &path);
                     live::reading(&path, &text);
                     sources.insert(path, text);
                 }
@@ -752,16 +789,13 @@ Task: {}
                 continue;
             }
             if reply.changes.is_empty() {
-                let title = if feedback.attempt == 0 {
-                    "Agent summary"
-                } else {
-                    "Checks unresolved · No changes applied"
-                };
                 let mut plan = reply.plan;
                 if let Some((_, log)) = failed.last() {
                     let _ = write!(plan, "\n\n{log}");
+                    unresolved("Checks unresolved · No changes applied", &plan);
+                } else {
+                    page("done", "Agent summary", &plan);
                 }
-                page("done", title, &plan);
                 return Ok(());
             }
             if q.access == Access::Read {
@@ -787,8 +821,7 @@ Task: {}
                 batch.validate(self.repo)?;
             }
             if let Some((_, log)) = failed.iter().find(|(old, _)| old.files == batch.files) {
-                page(
-                    "done",
+                unresolved(
                     "Revision stopped",
                     &format!(
                         "Agent proposed the same changes that failed earlier. No changes applied.\nReview the findings and give Agent a different approach or a more specific scope.\n\n{log}"
@@ -817,7 +850,7 @@ Task: {}
                 return self.apply(&batch, &format!("{log}\n\n{summary}"), &overview, false);
             }
             if !q.repair || feedback.attempt >= 2 || turn == 6 {
-                page("done", "Checks failed · No changes applied", &log);
+                unresolved("Checks failed · No changes applied", &log);
                 return Ok(());
             }
             feedback.attempt += 1;

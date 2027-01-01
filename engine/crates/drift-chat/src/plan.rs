@@ -104,6 +104,9 @@ pub(super) fn create(
             .then(|| repo.committed_file(revision, path, 256 * 1024))
             .flatten()
             .and_then(|bytes| String::from_utf8(bytes).ok());
+        if draft.mode == super::Mode::Plan && source.is_some() {
+            draft.activity.file("read", "done", path);
+        }
         let _ = writeln!(
             plan,
             "{}. {path} - {}",

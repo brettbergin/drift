@@ -212,25 +212,38 @@ struct ReadmeCaptures {
             chat.prompt.insertText(part, replacementRange: chat.prompt.selectedRange())
             try frame(4, "Ask Agent to raise the limit", "Review", part.hasSuffix(".") ? 1.8 : 0.3)
         }
+        // Pause the scripted provider after its first streamed region.
+        // Capture the real progress UI before review becomes available.
+        try place.write("home/hold-preview", "")
         try await reviewRequest()
+        try await waitOnMain(seconds: 10) {
+            chat.activity.model.entries.last?.kind == .draft || chat.sendButton.isEnabled || chat.provider.isEnabled
+        }
+        try #require(!chat.sendButton.isEnabled && chat.activity.expanded)
+        try #require(chat.activity.model.entries.contains { $0.kind == .read && $0.files == ["app.py"] })
+        try #require(chat.activity.model.entries.last?.kind == .draft)
+        try frame(5, "Follow the edit as Agent drafts it", "Activity", 2.4)
+        try FileManager.default.removeItem(at: place.top.appendingPathComponent("home/hold-preview"))
         try await waitOnMain(seconds: 10) { chat.sendButton.title == "Check" || chat.provider.isEnabled }
         try #require(chat.transcript.string.contains("- PAGE_SIZE = 20"))
         try #require(chat.transcript.string.contains("+ PAGE_SIZE = 50"), "\(chat.status.stringValue)")
         try #require(chat.review.active && !chat.sendButton.isEnabled)
         try #require(chat.review.diff.sheet.hunks.count == 2)
-        try frame(5, "Review both proposed changes", "Review", 2.5)
+        try frame(6, "Review both proposed changes", "Review", 2.5)
         chat.review.accept.performClick(nil)
-        try frame(6, "Accept the new page size", "Accept", 1.8)
+        try frame(7, "Accept the new page size", "Accept", 1.8)
         chat.review.next.performClick(nil)
         chat.review.reject.performClick(nil)
         try #require(chat.sendButton.isEnabled && chat.review.approval == "1")
-        try frame(7, "Reject the unrelated change and check the rest", "Reject · Check", 2.5)
+        try frame(8, "Reject the unrelated change and check the rest", "Reject · Check", 2.5)
         chat.sendButton.performClick(nil)
         try await waitOnMain(seconds: 10) { chat.sendButton.title == "Apply" || chat.provider.isEnabled }
         try #require(chat.sendButton.title == "Apply", "\(chat.status.stringValue)")
         try #require(try !controller.editorDocument.info().dirty)
         try #require(chat.review.diff.sheet.hunks.count == 1)
-        try frame(8, "Apply the checked edit to the open file", "Apply", 2.3)
+        try #require(chat.activity.model.entries.last?.state == .passed)
+        try #require(chat.activity.model.entries.contains { $0.badge == "1 of 2 kept" })
+        try frame(9, "Apply the checked edit to the open file", "Apply", 2.3)
         chat.sendButton.performClick(nil)
         try await waitOnMain(seconds: 10) { chat.provider.isEnabled }
         let doc = controller.editorDocument
@@ -244,7 +257,7 @@ struct ReadmeCaptures {
         controller.editor.scrollOffset = .zero
         let applied = try doc.text(in: TextRange(start: 0, end: doc.info().length))
         try #require(applied == ShopPlace.app.replacingOccurrences(of: "PAGE_SIZE = 20", with: "PAGE_SIZE = 50"))
-        try frame(9, "Review the result before saving", "PAGE_SIZE = 50", 2.4)
+        try frame(10, "Review the result before saving", "PAGE_SIZE = 50", 2.4)
         try #require(controller.editor.topLine == 0)
         try writeGIF(frames, "ask-drift.gif", width: Int(Self.demoSize.width))
     }

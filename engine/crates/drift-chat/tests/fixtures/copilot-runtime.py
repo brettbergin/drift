@@ -101,7 +101,18 @@ while line := sys.stdin.buffer.readline():
             content = json.dumps({"choice":choice,"reason":"Prefer the shared wrapper."})
         else:
             raise AssertionError("sent a prompt without consent")
-        delta = dict(type="assistant.message_delta",data={"deltaContent":content})
+        remaining = content
+        hold = home / "hold-preview"
+        if mode == "shop" and hold.exists():
+            # In the walkthrough let AppKit capture one real streaming frame.
+            first, rest = content.split("}, {", 1)
+            delta = dict(type="assistant.message_delta",data={"deltaContent":first + "}"})
+            send(dict(method="session.event",params={"sessionId":"test","event":delta}))
+            deadline = time.monotonic() + 15
+            while hold.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            remaining = ", {" + rest
+        delta = dict(type="assistant.message_delta",data={"deltaContent":remaining})
         send(dict(method="session.event",params={"sessionId":"test","event":delta}))
         result = dict(aborted="agent-interrupt" in prompt,
                       response=dict(type="assistant.message",data={"content":content}))

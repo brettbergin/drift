@@ -213,6 +213,23 @@ Working changes and unsaved buffers are outside this committed snapshot.
 
 ## Watching an edit take shape
 
+On macOS, open **Activity** above the message box to follow the current
+request. It opens automatically as Edit or Agent works. Scroll back to
+inspect earlier steps, or collapse the list to keep just the current
+step visible. The timer pauses for approvals. The list stays available
+until you start another request or switch chats. It is kept in memory
+and left out of saved chat history.
+
+- **Context** lists project excerpts included in the request. **Read**
+  shows files Drift opened locally. **Search** shows how many files
+  were scanned and how many matched.
+- **Drafting edit** follows the file and line as changes arrive.
+  After you choose **Check**, the list shows which changes you kept,
+  including partial files.
+- **Drift rules** runs first. If you chose a project command, the next
+  row shows when it needs approval, runs and finishes. A failed check
+  stays visible in the list while you review a revision.
+
 In Edit and Agent the center editor follows the file and lines being
 worked on. A minus marks old lines, a plus marks incoming lines and
 the highlight follows the current line. These are provisional excerpts
