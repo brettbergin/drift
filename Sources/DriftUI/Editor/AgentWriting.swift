@@ -93,9 +93,11 @@ final class AgentWriting {
         note.stringValue = frame["note"] as? String ?? ""
         note.isHidden = note.stringValue.isEmpty
         note.textColor = theme.text
-        code.backgroundColor = theme.background
-        scroll.backgroundColor = theme.background
-        view.layer?.backgroundColor = theme.currentLine.cgColor
+        // Cover the original document, including behind the preview header.
+        let background = theme.background.withAlphaComponent(1)
+        code.backgroundColor = background
+        scroll.backgroundColor = background
+        view.layer?.backgroundColor = background.cgColor
         let lines = NSMutableAttributedString()
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 3

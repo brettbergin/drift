@@ -57,6 +57,8 @@ struct Selection {
 #[serde(deny_unknown_fields)]
 struct Draft {
     #[serde(default)]
+    activity: live::Activity,
+    #[serde(default)]
     project_context: bool,
     #[serde(default)]
     live: bool,
@@ -456,6 +458,7 @@ fn session() -> Result<(), &'static str> {
     {
         return Err(INVALID);
     }
+    let activity = input.activity;
     // Explicit excerpts, rules-only questions, history searches and
     // approved plans each have a narrower sharing contract.
     let project = if input.project_context
@@ -465,12 +468,14 @@ fn session() -> Result<(), &'static str> {
         && (input.path.trim().is_empty() || input.include_source)
         && !(input.mode == Mode::Ask && rules::requested(&input.prompt).is_some())
     {
+        activity.send(json!({"kind":"project","state":"running"}));
         let scope = paths.scope("").ok_or(INVALID)?;
         project::discover(&repo, &revision, &scope, &input.prompt, &input.path)
     } else {
         Vec::new()
     };
     if input.mode == Mode::Plan {
+        activity.context(&project);
         return plan::run(&repo, &revision, input, &project);
     }
     let local_port = port_for(&input.provider, input.port.as_deref())?;
@@ -579,6 +584,7 @@ fn session() -> Result<(), &'static str> {
         if !drift_chat::allowed_path(path) {
             return Err(NO_FILE);
         }
+        activity.file("read", "running", path);
         let bytes = match repo.read_committed_file(&revision, path, 65536) {
             Ok(bytes) => bytes,
             Err(CommittedFileError::Missing)
@@ -603,6 +609,7 @@ fn session() -> Result<(), &'static str> {
         if source.contains('\0') {
             return Err(NO_FILE);
         }
+        activity.file("read", "done", path);
         if path != input.path.trim() {
             reference.push_str(&format!("\n{path}\n"));
         }
@@ -680,6 +687,9 @@ fn session() -> Result<(), &'static str> {
             return Err("Task stopped.");
         }
         project::fit(&mut request);
+        if attempt == 1 {
+            activity.context(&request.project);
+        }
         let project_reference = project::label(&request.project);
         if input.save_chat
             && let Some(label) = &project_reference
@@ -762,6 +772,7 @@ fn session() -> Result<(), &'static str> {
                 .touch(&used)
                 .map_err(|_| LOG_ERROR)?;
         }
+        activity.send(json!({"kind":"model","state":"running","turn":attempt}));
         let mut response = String::new();
         let mut live = live::Stream::default();
         let result = permissions::execute(root, &profile, &operation, permission.confirm(), || {
@@ -774,6 +785,10 @@ fn session() -> Result<(), &'static str> {
                     if (editing || input.save_chat)
                         && let drift_chat::Event::Text(delta) = &event
                     {
+                        if response.is_empty() && !delta.is_empty() {
+                            activity
+                                .send(json!({"kind":"model","state":"streaming","turn":attempt}));
+                        }
                         response.push_str(delta);
                         if editing && input.live {
                             live.update(&response, &originals, false);
@@ -811,7 +826,9 @@ fn session() -> Result<(), &'static str> {
         if previous.as_ref() == Some(&response) {
             return Err("Repeated proposal. Unresolved task stopped.");
         }
-        match edit::review(&repo, &revision, &originals, &response, &rx, &stop) {
+        match edit::review(
+            &repo, &revision, &originals, &response, &rx, &stop, activity,
+        ) {
             Ok(edit::Outcome::Applied) => return Ok(()),
             Ok(edit::Outcome::Blocked(problem, accepted)) if agent && attempt == 1 => {
                 // Build a new preview. No retry reuses the prior send decision.

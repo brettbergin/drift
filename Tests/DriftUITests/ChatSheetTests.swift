@@ -6,6 +6,186 @@ import DriftCore
 @MainActor
 @Suite("Chat review and cancellation")
 struct ChatSheetTests {
+    @Test("Live task activity is a separate disclosure and never replaces the conversation or enables approval")
+    func activityDisclosure() throws {
+        let pane = ChatSheet(root: "/tmp", file: "")
+        pane.mode.selectItem(withTitle: "Agent")
+        pane.transcript.string = "Original question"
+        #expect(!pane.view.containsButton("Activity"))
+        pane.receive(["activity":["kind":"read", "state":"running","path":"src/app.py"]])
+        try #require(pane.view.containsButton("Activity"))
+        #expect(pane.transcript.string == "Original question")
+        #expect(!pane.sendButton.isEnabled)
+        pane.stop(nil)
+        pane.clear()
+        #expect(!pane.view.containsButton("Activity"))
+    }
+
+    @Test("Activity keeps reads visible across approvals and relates partial approval to the correct file")
+    func activityTimeline() throws {
+        let pane = ChatSheet(root: "/tmp", file: "")
+        pane.mode.selectItem(withTitle: "Agent")
+        let panel = pane.activity
+        pane.receive(["activity":["kind":"context","state":"done","path":"README.md"]])
+        pane.receive(["activity":["kind":"model","state":"running","turn":1]])
+        pane.receive(["activity":["kind":"read","state":"running","path":"src/app.py"]])
+        pane.receive(["activity":["kind":"read","state":"done","path":"src/app.py"]])
+        pane.receive(["action":"send","workspace":"Approve read"])
+        #expect(panel.expanded && panel.elapsed.isHidden)
+        #expect(panel.model.entries.filter { $0.kind == .read }.count == 1)
+        panel.disclosure.performClick(nil)
+        #expect(!panel.expanded)
+        pane.receive(["activity":["kind":"model","state":"running","turn":2]])
+        pane.receive(["activity":["kind":"model","state":"streaming","turn":2]])
+        for line in [1, 1, 8, 8] {
+            pane.receive(["live":["operation":"edit", "path":"src/app.py","line":line, "rows":[[line,"+","untrusted"]]] as [String:Any]])
+        }
+        #expect(!panel.expanded)
+        #expect(panel.summary.stringValue.contains("src/app.py:8"))
+        #expect(panel.model.entries.last { $0.kind == .model }?.label != "Reply received")
+        pane.receive(["action":"working","workspace":"","title":"Receiving response","progress":true])
+        #expect(!pane.status.stringValue.contains("elapsed"))
+        panel.disclosure.performClick(nil)
+        #expect(!panel.elapsed.isHidden && panel.model.entries.filter { $0.kind == .draft }.count == 1)
+        #expect(panel.summary.stringValue == "1 file read · 1 draft")
+        pane.receive(["action":"select","workspace":"Changes","patches":[
+            ["id":1, "path":"src/app.py", "kind":"edit", "line":1, "old":"a\n", "new":"A\n"],
+            ["id":2, "path":"src/app.py", "kind":"edit", "line":8, "old":"b\n", "new":"B\n"],
+        ]])
+        pane.review.accept.performClick(nil)
+        pane.send()
+        let draft = try #require(panel.model.entries.last { $0.kind == .draft })
+        #expect(draft.description.contains("1 of 2 kept"))
+        #expect(!draft.description.contains(":8"))
+        pane.receive(["activity":["kind":"rules","state":"running","files":["src/app.py"],"target":"test"]])
+        #expect(panel.model.summary.contains("1 of 2"))
+        pane.receive(["activity":["kind":"rules","state":"passed"]])
+        pane.receive(["activity":["kind":"command","state":"waiting","target":"test"]])
+        pane.receive(["action":"run","target":"test","workspace":"Confirm test"])
+        #expect(panel.model.entries.last?.state == .waiting && panel.elapsed.isHidden)
+        #expect(panel.summary.stringValue.contains("make test"))
+        pane.send()
+        pane.receive(["activity":["kind":"command","state":"running","target":"test"]])
+        #expect(panel.model.summary.contains("make test") && !panel.elapsed.isHidden)
+        pane.receive(["activity":["kind":"command","state":"failed","target":"test"]])
+        pane.receive(["action":"send","workspace":"Try again","repair_attempt":1])
+        #expect(panel.model.entries.last?.state == .failed && panel.elapsed.isHidden)
+        #expect(panel.model.entries.filter { $0.kind == .command }.count == 1)
+        #expect(!panel.model.entries.contains { $0.description.contains("untrusted") })
+        pane.send()
+        pane.receive(["activity":["kind":"model","state":"running","turn":3]])
+        pane.stop(nil)
+        #expect(panel.model.state == .stopped && panel.elapsed.isHidden)
+        #expect(panel.model.entries.last?.state == .stopped)
+        pane.clear()
+        #expect(panel.model.entries.isEmpty)
+    }
+
+    @Test("Live updates follow the latest file, respect scrollback and fit in a small window")
+    func activityLayout() throws {
+        let folder = try TestFolder(["one.py": "x=1"])
+        let session = try EngineSession()
+        let host = EditorWindowController(document: try EditorDocument.untitled(in: session),
+                                          contentSize: NSSize(width: 1080, height: 640))
+        let window = try #require(host.window)
+        defer { window.close() }
+        host.openFolder(try Workspace.open(path: folder.path, in: session))
+        host.showChat(nil)
+        let pane = try #require(host.chat)
+        pane.mode.selectItem(withTitle: "Agent")
+        let panel = pane.activity
+        let list = panel.list
+        func read(_ index: Int) {
+            pane.receive(["activity":["kind":"read","state":"done","path":"src/file\(index).py"]])
+            window.layoutIfNeeded()
+        }
+        for index in 1...20 { read(index) }
+        #expect(panel.expanded && list.visibleRect.maxY >= list.bounds.height - list.top)
+        list.scroll(.zero)
+        read(21)
+        #expect(list.visibleRect.minY == 0)
+        let large = panel.frame.height
+        window.setContentSize(NSSize(width: 620, height: 380))
+        host.windowDidResize(Notification(name: NSWindow.didResizeNotification))
+        window.layoutIfNeeded()
+        #expect(panel.frame.height < large)
+        #expect(panel.frame.minY >= 0 && panel.frame.maxY <= pane.chatView.bounds.height)
+        #expect(pane.chatScroll.frame.height > 0)
+        let gridParent = try #require(host.grid.superview)
+        let previous = gridParent.subviews
+        pane.writing.grid = host.grid
+        pane.receive(["live":["operation":"edit","kind":"Editing","path":"one.py","line":1,
+                               "rows":[[1,"+","x=2"]]] as [String: Any]])
+        window.layoutIfNeeded()
+        let overlay = try #require(gridParent.subviews.first { !previous.contains($0) })
+        #expect(overlay.layer?.backgroundColor?.alpha == 1)
+        #expect(pane.status.stringValue.contains("Draft"))
+        pane.stop(nil)
+        #expect(!panel.expanded)
+        panel.disclosure.performClick(nil)
+        #expect(panel.expanded && panel.model.state == .stopped)
+    }
+
+    @Test("Activity bounds long tasks and never infers check results from a provider preview")
+    func activityLimits() {
+        var activity = ChatActivity()
+        for index in 1...165 {
+            activity.receive(["kind":"read","state":"done","path":"src/file\(index).py"])
+        }
+        #expect(activity.entries.count == 128)
+        activity.preview(["operation":"edit","path":"../outside","line":2])
+        activity.preview(["operation":"move","path":"src/old.py","to":"src/new.py","kind":"Checks passed"])
+        #expect(activity.entries.count == 128)
+        #expect(activity.entries.last?.detail == "src/old.py → src/new.py")
+        #expect(!activity.entries.contains { $0.state == .passed || $0.description.contains("outside") })
+        activity.finish(.stopped, "Stopped")
+        activity.receive(["kind":"rules","state":"passed"])
+        #expect(activity.entries.last?.state == .stopped && activity.summary == "Stopped")
+    }
+
+    @Test("Workspace command progress is tied to the exact files checked by the real helper")
+    func activityCommand() async throws {
+        let place = try ShopPlace()
+        try place.write("shop-api/app.py", ShopPlace.app)
+        try place.write("shop-api/Makefile", ".PHONY: test\ntest:\n\t@test -f first.py && test ! -f second.py\n")
+        try place.git("add", "Makefile", in: place.api)
+        try place.git("commit", "-qm", "Check only first", in: place.api)
+        let chat = ChatSheet(root: place.api, file: "", helper: try place.demoHelper())
+        chat.session = try EngineSession()
+        chat.setModels(["demo"])
+        chat.model.selectItem(withTitle: "demo")
+        chat.mode.selectItem(withTitle: "Agent")
+        _ = chat.mode.sendAction(chat.mode.action, to: chat.mode.target)
+        let target = chat.agentOptions.target
+        target.selectItem(withTitle: "make test")
+        _ = target.sendAction(target.action, to: target.target)
+        chat.prompt.string = "Create two modules."
+        chat.preview()
+        defer { chat.stop(nil) }
+        func ready(_ title: String) async throws {
+            try await waitOnMain(seconds: 15) { chat.provider.isEnabled || chat.sendButton.isEnabled }
+            try #require(chat.sendButton.title == title && chat.sendButton.isEnabled, "\(chat.status.stringValue)")
+        }
+        try await ready("Send")
+        chat.send()
+        try await waitOnMain(seconds: 15) { chat.review.active || chat.provider.isEnabled }
+        try #require(chat.review.active)
+        chat.review.acceptFile.performClick(nil)
+        chat.send()
+        try await ready("Run make test")
+        let activity = chat.activity
+        #expect(activity.model.entries.last { $0.kind == .rules }?.files == ["first.py"])
+        #expect(activity.model.entries.last?.state == .waiting)
+        #expect(activity.model.entries.last { $0.files == ["second.py"] }?.description.contains("Excluded") == true)
+        chat.send()
+        try await ready("Apply to Disk")
+        #expect(activity.model.entries.filter { $0.state == .passed }.map(\.kind) == [.rules, .command])
+        #expect(activity.elapsed.isHidden && activity.expanded)
+        #expect(activity.summary.stringValue.contains("Checks passed"))
+        chat.stop(nil)
+        #expect(!FileManager.default.fileExists(atPath: place.api + "/first.py"))
+    }
+
     @Test("Review starts with no implicit approvals and accepts hunks or files without typing IDs")
     func visualReview() throws {
         let pane = ChatSheet(root: "/tmp", file: "")

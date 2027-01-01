@@ -21,6 +21,7 @@ struct Session {
     out: BufReader<ChildStdout>,
     progress: Vec<String>,
     frames: Vec<Value>,
+    activity: Vec<Value>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -37,6 +38,10 @@ impl Session {
             let mut s = String::new();
             self.out.read_line(&mut s).unwrap();
             let v: Value = serde_json::from_str(&s).unwrap();
+            if let Some(event) = v.get("activity") {
+                self.activity.push(event.clone());
+                continue;
+            }
             if v["action"] == "working" {
                 self.progress.push(v["title"].as_str().unwrap().to_string());
             }
@@ -163,6 +168,7 @@ impl Demo {
             out,
             progress: Vec::new(),
             frames: Vec::new(),
+            activity: Vec::new(),
         };
         s.send(&draft.to_string());
         s
@@ -243,6 +249,7 @@ fn discover_check_repair_apply_and_restore() {
             .iter()
             .any(|s| s.contains("Reading the proposal"))
     );
+    assert!(s.activity.is_empty());
     for val in ["wrong", "correct"] {
         d.model(&mut s, &edit(val));
         let check = s.expect("check");
@@ -641,6 +648,122 @@ fn large_catalog_shows_limits_and_stopping_a_preview_preserves_disk() {
     s.send("stop");
     drop(s);
     assert!(!d.root.join("proposal.py").exists());
+}
+
+#[test]
+fn activity_tracks_reads_drafts_rules_and_approved_checks_without_source_or_output() {
+    let d = Demo::new();
+    d.write("README.md", "Example project");
+    d.git(&["add", "README.md"]);
+    d.commit();
+    let mut s = d.start(
+        json!({"activity":true, "project_context":true, "visual_review":true, "task":"test"}),
+    );
+    s.expect("send");
+    assert!(
+        s.activity
+            .iter()
+            .any(|a| a["kind"] == "context" && a["path"] == "README.md")
+    );
+    d.model(&mut s, &json!({"plan":"Find","search":"count = 1"}));
+    s.expect("send");
+    assert!(
+        s.activity
+            .iter()
+            .any(|a| a["kind"] == "search" && a["state"] == "done" && a["matches"] == 1)
+    );
+    d.model(&mut s, &read());
+    s.expect("send");
+    let read = s
+        .activity
+        .iter()
+        .filter(|a| a["kind"] == "read" && a["state"] == "done")
+        .map(|a| a["path"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(read, ["a.py", "old.py", "obsolete.py"]);
+    for (value, result) in [("wrong", "failed"), ("correct", "passed")] {
+        d.model(&mut s, &edit(value));
+        let proposal = s.next();
+        assert_eq!(proposal["action"], "select", "{proposal}");
+        assert!(
+            s.frames
+                .iter()
+                .any(|f| f["operation"] == "create" && f["path"] == "added/test.py")
+        );
+        let id = proposal["patches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["path"] == "added/test.py")
+            .unwrap()["id"]
+            .clone();
+        assert!(!s.activity.iter().any(|a| a["kind"] == "rules"));
+        s.send(&json!({"approve":id.to_string()}).to_string());
+        s.expect("run");
+        let checks = |events: &[Value]| {
+            events
+                .iter()
+                .filter(|a| a["kind"] == "rules" || a["kind"] == "command")
+                .map(|a| {
+                    format!(
+                        "{} {}",
+                        a["kind"].as_str().unwrap(),
+                        a["state"].as_str().unwrap()
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            checks(&s.activity),
+            [
+                "rules running",
+                "rules passed",
+                "command preparing",
+                "command waiting"
+            ]
+        );
+        let rules = s.activity.iter().find(|a| a["kind"] == "rules").unwrap();
+        assert_eq!(rules["target"], "test");
+        assert_eq!(rules["files"], json!(["added/test.py"]));
+        s.send("run");
+        s.expect(if result == "failed" { "send" } else { "apply" });
+        assert_eq!(
+            &checks(&s.activity)[4..],
+            ["command running".to_string(), format!("command {result}")]
+        );
+        let trace = json!(s.activity).to_string();
+        for private in [
+            "count = 1",
+            "Example project",
+            "missing_value",
+            "NO_SHARE",
+            "wrong",
+        ] {
+            assert!(!trace.contains(private), "{trace}");
+        }
+        s.activity.clear();
+    }
+    s.send("stop");
+    assert!(!d.root.join("added").exists());
+}
+
+#[test]
+fn activity_reports_unresolved_when_a_revision_returns_no_changes() {
+    let d = Demo::new();
+    let mut s = d.start(json!({"activity":true,"task":"test"}));
+    s.expect("send");
+    d.model(
+        &mut s,
+        &json!({"plan":"Add","changes":[{"op":"create","path":"added/test.py","text":"wrong"}]}),
+    );
+    s.expect("run");
+    s.send("run");
+    s.expect("send");
+    d.model(&mut s, &json!({"plan":"Cannot repair","changes":[]}));
+    let end = s.next();
+    assert_eq!(end["action"], "done");
+    assert_eq!(end["unresolved"], true);
+    assert!(!d.root.join("added").exists());
 }
 
 #[test]

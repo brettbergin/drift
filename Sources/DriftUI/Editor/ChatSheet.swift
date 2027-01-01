@@ -112,6 +112,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     let view = NSView()
     let chatView = NSView()
     let chatScroll = NSScrollView()
+    let activity = ChatActivityView()
     var manageRules: () -> Void = {}
     var openPatterns: () -> Void = {}
     var reviewRule: (RulePreview) -> Void = { _ in }
@@ -494,6 +495,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         reviewControls = [agentOptions, paths, attached, choices, file, fileActions]
         composer.translatesAutoresizingMaskIntoConstraints = false
         chatView.addSubview(composer)
+        chatView.addSubview(activity)
         review.onChange = { [weak self] ready in self?.sendButton.isEnabled = ready }
         let footer = NSStackView(views: [review, selection, controls])
         chatView.addSubview(footer)
@@ -516,7 +518,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             chatScroll.topAnchor.constraint(equalTo: chatView.topAnchor),
             chatScroll.leadingAnchor.constraint(equalTo: chatView.leadingAnchor),
             chatScroll.trailingAnchor.constraint(equalTo: chatView.trailingAnchor),
-            chatScroll.bottomAnchor.constraint(equalTo: composer.topAnchor),
+            chatScroll.bottomAnchor.constraint(equalTo: activity.topAnchor),
+            activity.leadingAnchor.constraint(equalTo: composer.leadingAnchor),
+            activity.trailingAnchor.constraint(equalTo: composer.trailingAnchor),
+            activity.bottomAnchor.constraint(equalTo: composer.topAnchor),
             composer.leadingAnchor.constraint(equalTo: chatView.leadingAnchor, constant: 12),
             composer.trailingAnchor.constraint(equalTo: chatView.trailingAnchor, constant: -12),
             composer.bottomAnchor.constraint(equalTo: footer.topAnchor),
@@ -574,6 +579,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc private func composerResized() {
+        activity.compact = chatView.bounds.height < 490
         sizeComposer()
         if prompt.window?.firstResponder === prompt {
             prompt.scrollRangeToVisible(prompt.selectedRange())
@@ -692,6 +698,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func idle() {
+        activity.finish(.failed, "Task interrupted")
         stopProgress()
         if let taskGoal { prompt.string = taskGoal }
         taskGoal = nil
@@ -1022,6 +1029,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         task["goal"] = prompt.string
         task["project_context"] = project.state == .on
         task["rollback"] = undo
+        activity.start(theme: codeTheme(), detailed: true)
+        task["activity"] = true
         task["visual_review"] = true
         task["provider"] = destination.rawValue
         task["model"] = selectedModel ?? ""
@@ -1087,6 +1096,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         referenceButton.isEnabled = false
         hint.isHidden = true
         composer.isHidden = true
+        activity.proposal(model, locked: false)
+        activity.waiting("Review changes")
         status.stringValue = "Only accepted changes will be checked. Stop discards the proposal."
         review.start(model, theme: codeTheme()) { [weak self] sheet in
             guard let session = self?.session else { return sheet }
@@ -1108,7 +1119,13 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private func taskPage(_ action: String, _ text: String, _ message: [String: Any]) {
         refreshGit.isHidden = true
         let title = message["title"] as? String ?? "Agent"
-        if action == "send" { endReview() }
+        if action == "send" {
+            endReview()
+            activity.waiting((message["repair_attempt"] as? Int ?? 0) > 0 ? "Review revision request" : "Review request")
+        } else if action == "check" { activity.waiting("Approve Drift rules") }
+        else if action == "run" { activity.waiting("Approve project command") }
+        else if action == "apply" { activity.readyToApply() }
+        else if action == "restore" || action == "retire" { activity.waiting("Review recovery") }
         if action == "select" {
             stopProgress()
             taskAction = nil
@@ -1119,7 +1136,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             return
         }
         if action == "working", message["progress"] as? Bool == true {
-            progress(title)
+            if activity.isHidden {
+                progress(title)
+            } else {
+                status.stringValue = title
+            }
             sendButton.isEnabled = false
             if !text.isEmpty { transcript.string = text }
             return
@@ -1127,6 +1148,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         stopProgress()
         status.stringValue = title
         if action == "done" {
+            let failed = activity.model.hasFailure || message["unresolved"] as? Bool == true
+            activity.finish(failed ? .failed : .done, failed ? "Checks unresolved" : title)
             let affected = taskPaths
             let goal = taskGoal ?? prompt.string
             idle()
@@ -1193,7 +1216,9 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         let run = ChatExchange()
         exchange = run
         referenceButton.isEnabled = false
+        activity.start(theme: codeTheme(), detailed: !canSendDirectly)
         var draft: [String: Any] = [
+            "activity": true,
             "provider": service,
             "mode": mode.titleOfSelectedItem?.lowercased() ?? "ask", "model": selectedModel ?? "", "path": file.stringValue,
             "project_context": project.state == .on,
@@ -1229,6 +1254,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     func receive(_ value: [String: Any]) {
+        if let step = value["activity"] as? [String: Any] {
+            activity.receive(step, theme: codeTheme())
+            return
+        }
         welcome.isHidden = true
         if let repository = value["repository"] as? String {
             refreshGit.isHidden = repository == "ready"
@@ -1239,6 +1268,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             }
         }
         if let frame = value["live"] as? [String: Any] {
+            activity.preview(frame)
+            if activity.model.entries.last?.kind == .draft {
+                status.stringValue = "Draft only. Review changes before applying."
+            }
             if view.superview != nil { writing.render(frame, theme: codeTheme(), session: session) }
         } else if let action = value["action"] as? String, let content = value["workspace"] as? String {
             taskPage(action, content, value)
@@ -1262,6 +1295,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             sendButton.isEnabled = true
             status.stringValue = "Enter file or hunk IDs to allow a local gate check. Stop rejects all."
         } else if let checked = value["checked"] as? String {
+            activity.readyToApply()
             if let start = proposalStart, let text = transcript.textStorage, start <= text.length {
                 text.deleteCharacters(in: NSRange(location: start, length: text.length - start))
                 proposalStart = nil
@@ -1273,20 +1307,24 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             status.stringValue = "Apply edits to the open tabs. Save separately or undo in each tab."
         } else if let edits = value["edits"] as? [[String: String]] {
             if let changed = try? buffers?.apply(edits) {
+                activity.finish(.done, changed.count == 1 ? "Applied to one tab" : "Applied to \(changed.count) tabs")
                 didApply()
                 append("\nChanged buffers\n\(changed.joined(separator: "\n"))\n")
                 status.stringValue = "Applied to \(changed.count) buffers. Review before saving."
             } else {
+                activity.finish(.failed, "Nothing applied")
                 status.stringValue = "Files changed or unavailable. Nothing applied."
             }
             idle()
         } else if let plan = value["plan"] as? String {
+            activity.waiting("Review plan")
             transcript.string = plan
             transcript.isEditable = true
             sendButton.isEnabled = true
             sendButton.title = "Approve"
             status.stringValue = "Local plan. Edit the steps, then approve for review or stop to reject."
         } else if let text = value["handoff"] as? String {
+            activity.finish(.done, "Plan approved")
             handoff = value
             transcript.string = text
             mode.selectItem(withTitle: "Ask")
@@ -1296,6 +1334,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             status.stringValue = "Plan approved locally. Preview again before sharing."
             idle()
         } else if let preview = value["preview"] as? String {
+            activity.waiting(activity.model.hasFailure ? "Review revision request" : "Review request")
             endReview()
             selection.isHidden = true
             sendButton.title = "Send"
@@ -1334,6 +1373,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 }
             }
         } else if let error = value["error"] as? String {
+            activity.finish(.failed, activity.model.hasFailure ? "Check failed" : "Task failed")
             if pending != nil {
                 append(replyStart == nil ? "No reply received" : "\nReply interrupted", headingColor: .controlAccentColor)
             }
@@ -1364,6 +1404,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         } else if value["event"] as? String == "done" {
             if let pending {
                 guard replyStart != nil else {
+                    activity.finish(.failed, "No reply")
                     status.stringValue = "The model returned no text. Try again or choose another model."
                     idle()
                     return
@@ -1380,6 +1421,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 prompt.string = ""
                 handoff = nil
             }
+            if value["truncated"] as? Bool == true { activity.finish(.stopped, "Reply interrupted") }
+            else { activity.finish(.done, "Reply received") }
             let count = history.turns.count
             status.stringValue = count == 0 ? "Ready for your next question."
                 : "Next Ask includes \(count) recent \(count == 1 ? "turn" : "turns")."
@@ -1507,6 +1550,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             if ["apply", "restore"].contains(taskAction) { cancel.isEnabled = false }
             details.enclosingScrollView?.isHidden = true
             status.stringValue = ["send":"Waiting for the model…","apply":"Writing the approved files…","restore":"Restoring the checkpoint…","check":"Checking proposed changes…","run":"Starting verification…"][taskAction] ?? "Working…"
+            let writingFiles = taskAction == "apply" || taskAction == "restore"
+            activity.resume(status.stringValue, applying: writingFiles)
             exchange?.taskDecision(taskAction)
             return
         }
@@ -1514,8 +1559,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             if review.active {
                 let approved = review.approval
                 guard !review.locked, !approved.isEmpty else { return }
+                if let proposal = review.files.review { activity.proposal(proposal, locked: true) }
                 review.lock()
                 status.stringValue = "Checking accepted changes against the latest commit…"
+                activity.resume("Preparing checks")
                 exchange?.approve(approved)
                 return
             }
@@ -1523,17 +1570,20 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             let chosen = selection.stringValue
             selection.isEnabled = false
             status.stringValue = "Checking selected edits against HEAD..."
+            activity.resume("Preparing checks")
             exchange?.approve(chosen)
             return
         }
         if sendButton.title == "Apply" {
             status.stringValue = "Rechecking permissions and buffers..."
+            activity.resume("Applying to tabs", applying: true)
             exchange?.apply()
             return
         }
         if transcript.isEditable {
             transcript.isEditable = false
             status.stringValue = "Checking the plan revision..."
+            activity.resume("Verifying plan")
             exchange?.approve(transcript.string)
             return
         }
@@ -1560,6 +1610,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             replyLanguage = path.map { ($0.trimmingCharacters(in: .whitespaces) as NSString).pathExtension }
             lastRender = 0
         }
+        activity.resume("Waiting for model")
         exchange?.send()
     }
 
@@ -1638,6 +1689,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc func stop(_ sender: Any?) {
+        activity.finish(.stopped, "Stopped")
         logView.recall.state = .off
         if pending != nil { append(replyStart == nil ? "Stopped" : "\nStopped", headingColor: .controlAccentColor) }
         exchange?.stop()
@@ -1659,6 +1711,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc func clear() {
+        activity.clear()
         copilotSetup.isHidden = true
         agentOptions.reset()
         if !rules.view.isHidden { rules.close() }

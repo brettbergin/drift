@@ -5,6 +5,42 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+/// Optional host-only progress. Never forward a prompt, a source excerpt,
+/// a model's narration or command output to the activity list.
+#[derive(Default, Clone, Copy, serde::Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Activity(bool);
+
+impl Activity {
+    pub fn send(self, event: Value) {
+        if self.0 {
+            emit(&json!({"activity":event}));
+        }
+    }
+
+    pub fn context(self, files: &[drift_chat::Context]) {
+        for file in files {
+            self.file("context", "done", &file.path);
+        }
+    }
+
+    pub fn file(self, kind: &str, state: &str, path: &str) {
+        self.send(json!({"kind":kind,"state":state,"path":path}));
+    }
+
+    pub fn rules<'a>(self, files: impl Iterator<Item = &'a String>, target: &str) {
+        self.send(json!({"kind":"rules","state":"running","files":files.collect::<Vec<_>>(),"target":target}));
+    }
+
+    pub fn checked(self, passed: bool) {
+        self.send(json!({"kind":"rules","state":if passed {"passed"} else {"failed"}}));
+    }
+
+    pub fn command(self, target: &str, state: &str) {
+        self.send(json!({"kind":"command","state":state,"target":target}));
+    }
+}
+
 pub fn frame(path: &str, original: &str, old: &str, new: &str, kind: &str) -> Option<Value> {
     let at = if old.is_empty() {
         0
@@ -98,7 +134,12 @@ impl Stream {
             if let Some(mut v) = region(op, sources) {
                 // A partial array has no reliable total. Use the ordinal and
                 // original source location, never a percentage or save claim.
-                v["note"] = json!(note(op["op"].as_str().unwrap_or("edit")));
+                let operation = op["op"].as_str().unwrap_or("edit");
+                v["operation"] = json!(operation);
+                if operation == "move" {
+                    v["to"] = op["to"].clone();
+                }
+                v["note"] = json!(note(operation));
                 let line = v["line"]
                     .as_u64()
                     .map(|n| format!(" · L{n}"))
