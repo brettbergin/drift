@@ -120,6 +120,16 @@ fn review_selected_hunks_and_check_the_combined_result() {
                     && v.contains("+ x=1")),
             "{reply}"
         );
+        let patches = reply["patches"]
+            .as_array()
+            .expect("structured diff for review");
+        assert_eq!(patches.len(), 3);
+        assert_eq!(patches[0]["path"], "one.py");
+        assert_eq!(patches[0]["old"], "pass\n");
+        assert_eq!(patches[0]["new"], "x=1\n");
+        assert_eq!(patches[1]["id"], 2);
+        assert_eq!(patches[1]["line"], 2);
+        assert_eq!(patches[2]["path"], "two.py");
         if action == "agent-check-fail" {
             fs::write(&profile, "check='deny'\n").unwrap();
             writeln!(input, "{}", json!({"approve":"1"})).unwrap();

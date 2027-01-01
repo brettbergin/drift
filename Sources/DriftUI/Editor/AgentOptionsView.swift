@@ -151,7 +151,7 @@ final class AgentOptionsView: NSStackView {
         add(separator, to: group)
         add(checks, to: group)
         add(checkPanel, to: group)
-        note("Drift rules must pass before applying. Drift checks the whole proposal against project rules on the latest commit. Policy may require approval first.", in: checkPanel)
+        note("Drift checks accepted changes against project rules on the latest commit. Checks must pass before applying. Policy may require approval first.", in: checkPanel)
         target.addItems(withTitles: AgentOptions.Target.allCases.map(\.title))
         target.setAccessibilityLabel("After Drift passes")
         target.target = self

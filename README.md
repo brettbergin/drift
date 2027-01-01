@@ -24,9 +24,10 @@ Linux and Windows. Add **Shift** to open the command palette.
 Open **Flow > Ask Drift** in a Git project and [choose a model](docs/chat.md#choosing-a-model).
 Use **Ask** to trace a setting across files. Attach the file you want to
 change with **+ Files**, switch to **Agent**, and describe the edit.
-Review the diff, enter the hunk number, then click **Check** and **Apply**.
+On macOS, [review the diff](docs/chat.md#reviewing-changes-on-macos) by file or hunk.
+Accept the edits you want, then click **Check** and **Apply**.
 
-![Ask Drift finds the 20-product limit in app.py. Agent proposes 50 and the user reviews, checks and applies the edit.](docs/images/ask-drift.gif)
+![Ask Drift finds the 20-product limit in app.py. The user accepts the change to 50, rejects an unrelated edit and checks and applies the result.](docs/images/ask-drift.gif)
 
 *The demo uses scripted replies in a sample project.*
 

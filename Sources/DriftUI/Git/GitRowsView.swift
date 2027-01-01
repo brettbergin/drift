@@ -186,6 +186,12 @@ public final class DiffView: GitRowsView {
     /// Open the file at a hunk.
     var onOpen: ((DiffSheet.HunkID) -> Void)?
 
+    // Proposal review shares the patch surface but only acts on whole
+    // hunks. Never route a proposal key or mouse action to Git.
+    var reviewDecision: ((Int) -> ChatReview.Decision)?
+    var onReviewKey: ((NSEvent) -> Bool)?
+    var onReviewSelection: (() -> Void)?
+
     override var rowCount: Int { sheet.rows.count }
 
     override var wantedWidth: CGFloat {
@@ -254,6 +260,11 @@ public final class DiffView: GitRowsView {
     /// with `extending` every line from the one chosen first to it.
     func click(at point: CGPoint, extending: Bool = false) {
         guard let index = row(at: point), let hunk = sheet.rows[index].hunk else { return }
+        if reviewDecision != nil {
+            sheet.select(hunk)
+            onReviewSelection?()
+            return
+        }
         if sheet.rows[index].kind == .hunk {
             if let button = buttons(of: hunk).first(where: { $0.frame.contains(point) }) {
                 sheet.select(hunk)
@@ -314,6 +325,10 @@ public final class DiffView: GitRowsView {
     }
 
     override public func keyDown(with event: NSEvent) {
+        if let onReviewKey {
+            if !onReviewKey(event) { super.keyDown(with: event) }
+            return
+        }
         let shift = event.modifierFlags.contains(.shift)
         switch event.specialKey {
         case .upArrow: if sheet.lines != nil || shift { moveLine(by: -1, extending: shift) } else { move(by: -1) }
@@ -352,7 +367,19 @@ public final class DiffView: GitRowsView {
                 frame.insetBy(dx: 0, dy: 1).fill()
             }
             let actions = row.hunk.map { buttons(of: $0) } ?? []
-            let room = hunkLabel(in: frame, before: actions)
+            var room = hunkLabel(in: frame, before: actions)
+            if let id = row.hunk, let decision = reviewDecision?(id.index) {
+                let color = switch decision {
+                case .accepted: added
+                case .rejected: removed
+                case .pending: theme.statusText
+                }
+                let statusWidth = width(of: 10)
+                let badge = CGRect(x: visibleRect.maxX - statusWidth, y: frame.minY,
+                                   width: statusWidth, height: frame.height)
+                room.size.width = max(0, badge.minX - room.minX)
+                write(decision.rawValue, in: badge, color: color, font: theme.mono(11, weight: .semibold))
+            }
             write(row.text, in: room, color: theme.statusText, cut: .byTruncatingTail)
             if let hunk = row.hunk {
                 for button in actions {

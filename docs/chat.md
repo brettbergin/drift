@@ -221,6 +221,27 @@ show a whole change at once. Read the complete proposal before applying.
 Scroll to inspect a region. Hide returns to the underlying document
 without cancelling the task. Stop discards a pending proposal.
 
+## Reviewing changes on macOS
+
+When Edit or Agent finishes a proposal, the chat sidebar lists the files
+and the editor shows the selected diff. Green lines are additions and red
+lines are removals. Nothing starts accepted.
+
+* Click a change (a hunk) and choose **Accept** or **Reject**. Use the
+  arrows above the diff to move between changes.
+* Use **Accept File** or **Reject File** to decide on the entire file.
+  For multiple files, **Accept All** and **Reject All** set every choice.
+  You can change individual decisions before checking.
+* With the file list focused, use Up and Down to select a file and Right
+  to enter its diff. Up and Down then select a hunk. Space toggles the
+  selected file or hunk. Escape in the diff returns to the list.
+
+Choose **Check** to lock in the accepted changes. Pending and rejected
+changes drop out of the preview and the check. **Stop** discards the
+proposal. A revised proposal starts with fresh decisions. After checks
+pass, **Apply** changes open tabs and **Apply to Disk** writes a workspace
+task. Neither stages anything.
+
 ## Editing buffers
 
 Open the files in the editor first. Choose Edit, select up to eight
@@ -231,11 +252,11 @@ missing files and stale documents stop the batch. Unsupported encodings
 stay untouched. Drift never converts a file for chat.
 
 Review and Send request exact text replacements. Only a completed
-response can reach review. The transcript shows file and hunk IDs,
-line numbers, byte offsets and escaped old and new text. An empty
-selection accepts nothing. For example, enter `1 3 F2` to include
-hunks 1 and 3 and every hunk of file F2. Stop rejects the change.
-Check authorizes a local gate run on those changes together over HEAD.
+response can reach review. On macOS, use the [visual review](#reviewing-changes-on-macos).
+In the text interface, enter the IDs shown in the transcript. For example,
+`1 3 F2` includes hunks 1 and 3 and every hunk of file F2. An empty
+selection accepts nothing. Check runs the local gate on the selected
+changes together over HEAD.
 Review remaining findings before choosing Apply. The helper rechecks
 the edit permission and disk contents. The editor independently checks
 all document IDs, revisions, file identities and contents before any
@@ -253,8 +274,8 @@ to Agent. Review the plan and follow the [Edit workflow](#editing-buffers).
 These tasks cannot run commands, stage files, save or grant exceptions.
 
 An unsuccessful gate run with blocking findings can prepare one repair
-preview. Inspect the proposed context carefully. It includes the refused
-proposal and diagnostic references, which can name other paths. Send
+preview. Inspect the proposed context carefully. It includes the selected
+edits and diagnostic references, which can name other paths. Send
 requires a new decision. Repeated output, another refusal, a failed
 check, stale data or an interrupted reply ends the task unresolved.
 Review the partial transcript before closing. Stop discards pending
@@ -292,9 +313,11 @@ Opening a match for the model requires a separate source review.
 
 The live preview numbers operations in response order and follows their
 source lines. Each says it is a proposal: the open tabs and the project
-tree stay as they are until it is applied. Review shows additions and removals for each file and pairs
-the paths of a move. Counts follow the displayed hunks, including changes
-to a final newline. Only **Apply to Disk** writes the proposal. The saved
+tree stay as they are until it is applied. On macOS, use the
+[visual review](#reviewing-changes-on-macos) to choose edits by hunk.
+Decide on creations, deletions and moves as whole files. A move includes
+both paths. Counts include changes to a final newline.
+Only **Apply to Disk** writes the checked changes. The saved
 summary keeps the file list and counts. If a revision repeats failed
 file contents, Drift stops and shows the earlier findings.
 
@@ -318,13 +341,13 @@ apply even when the task allows more.
 ### Checks
 
 The **Drift rules** check must pass before applying changes. It tests
-the proposal against the latest commit, excluding other local edits
+the changes you accepted against the latest commit, excluding other local edits
 and unsaved buffers. Policy may require approval for **Check**.
 
 **After Drift passes** defaults to **No command**. Choose build, test or
 lint from the root Makefile to require an additional check. Approve each
 run separately. For example, **Run make test** runs `make -f Makefile test`
-in a temporary copy of the commit with the proposed files.
+in a temporary copy of the commit with the checked changes.
 
 This runs project code with your permissions, including access to your
 computer and network.

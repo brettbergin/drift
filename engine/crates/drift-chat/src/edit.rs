@@ -22,7 +22,7 @@ const DENIED: &str = "Edit or check permission changed or denied.";
 const STALE: &str = "File or revision changed. Preview again.";
 type Files = BTreeMap<String, String>;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Patch {
     path: String,
@@ -41,7 +41,7 @@ fn parse(files: &Files, response: &str) -> Result<(Vec<Hunk>, String), String> {
     if !(1..=64).contains(&patches.len()) {
         return Err(BAD.into());
     }
-    let mut hunks: Vec<Hunk> = Vec::new();
+    let mut verified: Vec<Hunk> = Vec::new();
     let mut diff = String::new();
     for patch in patches {
         let text = files.get(&patch.path).ok_or(BAD)?;
@@ -53,49 +53,93 @@ fn parse(files: &Files, response: &str) -> Result<(Vec<Hunk>, String), String> {
             || text.rfind(&patch.old) != Some(start)
             || patch.new.contains(['\r', '\0'])
             || text.contains('\r')
-            || hunks
+            || verified
                 .iter()
                 .any(|h| h.file == file && h.start < end && start < h.start + h.patch.old.len())
         {
             return Err(BAD.into());
         }
-        let line = text[..start].bytes().filter(|&c| c == b'\n').count() + 1;
+        verified.push(Hunk { file, start, patch });
+    }
+    // Validate uniqueness and overlap on the original matches. A model
+    // may return a whole function for two independent line changes.
+    let mut hunks = Vec::new();
+    for h in verified {
+        let old: Vec<_> = h.patch.old.split_inclusive('\n').collect();
+        let new: Vec<_> = h.patch.new.split_inclusive('\n').collect();
+        let ranges = crate::review::ranges(&old, &new);
+        if ranges.len() < 2 {
+            hunks.push(h);
+            continue;
+        }
+        for (before, after) in ranges {
+            let start = h.start + old[..before.start].iter().map(|s| s.len()).sum::<usize>();
+            hunks.push(Hunk {
+                file: h.file,
+                start,
+                patch: Patch {
+                    path: h.patch.path.clone(),
+                    old: old[before].concat(),
+                    new: new[after].concat(),
+                },
+            });
+        }
+    }
+    for (index, Hunk { file, start, patch }) in hunks.iter().enumerate() {
+        let line = files[&patch.path][..*start]
+            .bytes()
+            .filter(|&c| c == b'\n')
+            .count()
+            + 1;
         let _ = writeln!(
             diff,
             "\nF{file} {:?} · hunk {} · line {line} · byte {start}",
             patch.path,
-            hunks.len() + 1
+            index + 1
         );
         for (sign, segment) in [("-", &patch.old), ("+", &patch.new)] {
             let _ = writeln!(diff, "{sign} {}", segment.escape_default());
         }
-        hunks.push(Hunk { file, start, patch });
-    }
-    if diff.len() > 262144 {
-        return Err(BAD.into());
+        if diff.len() > 262144 {
+            return Err(BAD.into());
+        }
     }
     Ok((hunks, diff))
 }
 
-fn select(files: &Files, hunks: &[Hunk], choice: &str) -> Result<Files, String> {
+fn selection(hunks: &[Hunk], choice: &str) -> Result<BTreeSet<(usize, usize, usize)>, String> {
     let mut wanted = BTreeSet::new();
     for token in choice.split_whitespace() {
-        let mut found = false;
-        for (i, h) in hunks.iter().enumerate() {
-            if token == format!("F{}", h.file) || token == (i + 1).to_string() {
-                wanted.insert((h.start, i));
-                found = true;
-            }
+        const INVALID: &str = "Use hunk numbers or file IDs separated by spaces.";
+        let number = token.strip_prefix('F').unwrap_or(token);
+        let id = number.parse::<usize>().map_err(|_| INVALID)?;
+        if id == 0 || number != id.to_string() {
+            return Err(INVALID.into());
         }
-        if !found {
-            return Err("Use hunk numbers or file IDs separated by spaces.".into());
+        if token.starts_with('F') {
+            let mut matches = hunks
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| h.file == id)
+                .peekable();
+            matches.peek().ok_or(INVALID)?;
+            for (i, h) in matches {
+                wanted.insert((h.start, h.patch.old.len(), i));
+            }
+        } else {
+            let h = hunks.get(id - 1).ok_or(INVALID)?;
+            wanted.insert((h.start, h.patch.old.len(), id - 1));
         }
     }
     if wanted.is_empty() {
         return Err(STOP.into());
     }
+    Ok(wanted)
+}
+
+fn select(files: &Files, hunks: &[Hunk], choice: &str) -> Result<Files, String> {
     let mut output = Files::new();
-    for (start, index) in wanted.into_iter().rev() {
+    for (start, _, index) in selection(hunks, choice)?.into_iter().rev() {
         let patch = &hunks[index].patch;
         let text = output
             .entry(patch.path.clone())
@@ -110,7 +154,7 @@ fn select(files: &Files, hunks: &[Hunk], choice: &str) -> Result<Files, String> 
 
 pub(super) enum Outcome {
     Applied,
-    Blocked(String),
+    Blocked(String, String),
 }
 
 pub(super) fn review(
@@ -122,8 +166,27 @@ pub(super) fn review(
     stop: &AtomicBool,
 ) -> Result<Outcome, String> {
     let (hunks, diff) = parse(files, response)?;
+    let patches = hunks
+        .iter()
+        .enumerate()
+        .map(|(index, h)| {
+            let p = &h.patch;
+            crate::review::Part::new(
+                index + 1,
+                &p.path,
+                &files[&p.path],
+                h.start..h.start + p.old.len(),
+                &p.new,
+                files[&p.path][..h.start]
+                    .bytes()
+                    .filter(|b| *b == b'\n')
+                    .count()
+                    + 1,
+            )
+        })
+        .collect::<Vec<_>>();
     emit(
-        &json!({"review":format!("Send approved. Proposed replacements\n{diff}\nCheck runs the local gate on your selection. Apply requires a separate decision.")}),
+        &json!({"patches":patches,"review":format!("Send approved. Proposed replacements\n{diff}\nCheck runs the local gate on your selection. Apply requires a separate decision.")}),
     );
     let next = || rx.recv().map_err(|_| STOP);
     let decision: Value = serde_json::from_str(&next()?).map_err(|_| STOP)?;
@@ -180,11 +243,22 @@ pub(super) fn review(
                 item["path"], item["line"], item["rule"], item["status"], item["alternatives"]
             );
         }
-        return Ok(Outcome::Blocked(feedback));
+        let accepted = selection(&hunks, selected)?
+            .into_iter()
+            .map(|(_, _, i)| &hunks[i].patch)
+            .collect::<Vec<_>>();
+        return Ok(Outcome::Blocked(feedback, json!(accepted).to_string()));
     }
-    emit(
-        &json!({"checked":format!("Check permission granted. Local gate passed selection {selected:?} together on HEAD. Remaining findings (up to 100)\n{}\nApply in open buffers only?",report["findings"])}),
-    );
+    let mut checked =
+        String::from("The selected changes passed Drift rules against the latest commit.");
+    if let Some(findings) = report["findings"].as_array().filter(|v| !v.is_empty()) {
+        let _ = write!(
+            checked,
+            "\nRemaining findings (up to 100)\n{}",
+            json!(findings)
+        );
+    }
+    emit(&json!({"checked":checked}));
     if next()?.trim() != "apply" {
         return Err(STOP.into());
     }
@@ -203,4 +277,28 @@ pub(super) fn review(
     active()?;
     emit(&json!({"edits":changes}));
     Ok(Outcome::Applied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_exact_replacement_can_contain_separately_reviewable_hunks() {
+        let path = "main.py";
+        let before = "head\none\nsame\ntwo\ntail\n";
+        let files = Files::from([(path.to_owned(), before.to_owned())]);
+        let reply =
+            json!([{"path":path, "old":"one\nsame\ntwo", "new":"first\nextra\nsame\nsecond"}]);
+        let (hunks, _) = parse(&files, &reply.to_string()).unwrap();
+        assert_eq!(hunks.len(), 2);
+        assert_eq!(
+            select(&files, &hunks, "2").unwrap()[path],
+            "head\none\nsame\nsecond\ntail\n"
+        );
+        assert_eq!(
+            select(&files, &hunks, "1 2").unwrap()[path],
+            "head\nfirst\nextra\nsame\nsecond\ntail\n"
+        );
+    }
 }
