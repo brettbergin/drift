@@ -471,6 +471,17 @@ fn staging_in_a_subfolder_only_touches_the_selected_file() {
     }
     assert_eq!(e.tab().line, 1);
     assert_ne!(e.viewport(3).lines[1].change, drift_kernel::CHANGE_NONE);
+    e.save(None).unwrap();
+    e.git("git.diff", json!({})).unwrap();
+    for _ in 0..1000 {
+        e.poll().unwrap();
+        if e.job.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(e.rows[0].patch, Some((0, None)));
+    assert_eq!(e.rows.last().unwrap().patch, Some((0, Some(1))));
 }
 
 #[test]
@@ -2647,4 +2658,72 @@ fn recycling_the_open_file_closes_all_its_views() {
     e.close_document().unwrap();
     assert!(e.tabs.iter().all(|t| t.document != doc));
     assert_eq!(e.pane_ids().len(), 1);
+}
+
+#[test]
+fn desktop_menus_reach_native_windows_commands() {
+    let dispatch = include_str!("../native/mod.rs");
+    assert!(dispatch.contains("WM_CONTEXTMENU"));
+    let commands = include_str!("../native/commands.rs");
+    for title in [
+        "Pin Tab",
+        "Close Saved Tabs",
+        "Open to Side",
+        "Show Context Menu",
+        "Ask About Selection",
+    ] {
+        assert!(commands.contains(title), "{title}");
+    }
+}
+
+#[test]
+fn reviewed_rows_offer_direct_hunk_actions() {
+    let src = include_str!("../native/context.rs");
+    assert!(src.contains("Stage Hunk"));
+    assert!(src.contains("Unstage Hunk"));
+    assert!(src.contains("Copy Commit Hash"));
+}
+
+#[test]
+fn sidebar_focus_stays_on_screen_and_leaves_empty_lists() {
+    let mut e = Editor::new();
+    e.panel(
+        "Results",
+        (0..20).map(|i| Row::new(i.to_string(), "")).collect(),
+    );
+    let mut first = 0;
+    e.move_sidebar(&mut first, 4, 0);
+    assert_eq!(e.work.side_focus, Some(0));
+    e.move_sidebar(&mut first, 4, 7);
+    assert_eq!((first, e.work.side_focus), (4, Some(7)));
+    e.move_sidebar(&mut first, 4, -10);
+    assert_eq!((first, e.work.side_focus), (0, Some(0)));
+    e.panel("New results", vec![]);
+    assert_eq!(e.work.side_focus, None);
+}
+
+#[test]
+fn back_to_git_restores_the_same_commit_and_selection() {
+    let mut e = Editor::new();
+    e.panel("History", vec![Row::new("a", ""), Row::new("b", "")]);
+    e.remember_review(1);
+    e.panel("Commit b", vec![Row::new("a.txt", "")]);
+    e.remember_review(0);
+    e.panel("Patch", vec![]);
+    assert!(e.back_review());
+    assert_eq!(e.heading, "Commit b");
+    assert!(e.back_review());
+    assert_eq!(e.rows[1].label, "b");
+    assert_eq!(e.work.side_focus, Some(1));
+    assert!(!e.back_review());
+}
+
+#[test]
+fn assistant_dock_preserves_editor_space_at_display_scales() {
+    for dpi in [96, 120, 144, 192] {
+        let px = |logical| logical * dpi / 96;
+        assert_eq!(crate::assistant::dock_width(px(1280), dpi, 500), px(500));
+        assert_eq!(crate::assistant::dock_width(px(900), dpi, 720), px(540));
+        assert_eq!(crate::assistant::dock_width(px(650), dpi, 500), px(650));
+    }
 }

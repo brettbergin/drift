@@ -406,7 +406,7 @@ const ALL: &[Described] = &[
             "workspace",
             NUMBER,
             "The open folder, by the number `workspace.open` gave it.",
-        )],
+        ),opt("preview",STRING,"Fingerprint from the latest real check. Verify a suggested approved call in memory, preserving the original diagnostics.")],
         result: "`{check, listing}`: the check's number, and whether the folder was still being listed.",
     },
     Described {

@@ -29,6 +29,9 @@ pub(super) const ON_FOLDER: &[&str] = &[
     "tree.duplicate",
     "tree.trash",
     "tree.reveal",
+    "tree.open-side",
+    "tree.copy-path",
+    "tree.copy-relative",
     "file.remove-folder",
     "file.close-folder",
 ];
@@ -49,6 +52,9 @@ impl Window {
         add("tree.duplicate", Self::tree_duplicate);
         add("tree.trash", Self::tree_trash);
         add("tree.reveal", Self::tree_reveal);
+        add("tree.copy_path", |w| w.copy_tree(false));
+        add("tree.copy_relative", |w| w.copy_tree(true));
+        add("tree.open_side", Self::open_side);
         add("file.revert", Self::revert);
         add("file.open_recent", crate::recents::picker);
         add("file.settings", |this| {
@@ -678,6 +684,52 @@ impl Window {
 
     /// Reveal in Finder: shows what is selected in the tree in the file
     /// manager, or with nothing selected the folders themselves.
+    fn copy_tree(&self, relative: bool) {
+        let Some(tree) = self.inner.sidebar.borrow().clone() else {
+            return;
+        };
+        let paths = tree
+            .selected()
+            .iter()
+            .filter_map(|entry| {
+                if relative {
+                    tree.spot(&entry.path).map(|(_, path)| {
+                        if path.is_empty() {
+                            ".".to_string()
+                        } else {
+                            path
+                        }
+                    })
+                } else {
+                    tree.whole(&entry.path)
+                        .map(|p| p.to_string_lossy().into_owned())
+                }
+            })
+            .collect::<Vec<_>>();
+        if !paths.is_empty() {
+            self.window.clipboard().set_text(&paths.join("\n"));
+            self.say("Paths copied.");
+        }
+    }
+
+    fn open_side(&self) {
+        let Some(tree) = self.inner.sidebar.borrow().clone() else {
+            return;
+        };
+        let rows = tree.selected();
+        if let [file] = rows.as_slice()
+            && file.kind == Kind::File
+            && let Some(path) = tree.whole(&file.path)
+            && path.is_file()
+        {
+            let before = self.inner.tabs.borrow().focus();
+            self.split(drift_shell::panes::Direction::Right);
+            if before != self.inner.tabs.borrow().focus() {
+                self.open_file(&path);
+            }
+        }
+    }
+
     fn tree_reveal(&self) {
         let Some(sidebar) = self.inner.sidebar.borrow().clone() else {
             return;

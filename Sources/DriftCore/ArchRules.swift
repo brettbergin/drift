@@ -176,9 +176,16 @@ public enum ArchRules {
         }
     }
 
+    /// A proposed call replacement verified against a private copy of the source.
+    public struct Repair: Decodable, Sendable {
+        public let file, approved, before, after, example, call: String
+        public let line, definition: Int
+    }
+
     /// How a check is getting on, and, once it is done, what it found.
     public struct Progress: Decodable, Equatable, Sendable {
         public var done: Bool
+        public var verification: String?
         public var cancelled: Bool
         public var files: Int
         public var read: Int
@@ -346,6 +353,20 @@ public final class ArchCheck {
 }
 
 extension Workspace {
+    /// Check the proposed line without replacing diagnostics or editing the document.
+    public func previewRepair(_ fingerprint: String) throws(EngineError) -> (ArchCheck, ArchRules.Repair) {
+        struct Start: Encodable {
+            var workspace: UInt64
+            var preview: String
+        }
+        struct Started: Decodable {
+            var check: UInt64
+            var preview: ArchRules.Repair
+        }
+        let started: Started = try session.run(.archStart, Start(workspace: id, preview: fingerprint))
+        return (ArchCheck(owner: self, id: started.check), started.preview)
+    }
+
     /// Sets a check of the folder's requirements going. Whatever check
     /// the folder had is called off. Text that is open and not saved
     /// is read as it is in the editor.

@@ -184,6 +184,7 @@ public struct Session: Codable, Equatable, Sendable {
         /// How wide each panel that takes the tree's place was dragged
         /// to; nil for all at their usual widths.
         public var panelWidths: PanelWidths?
+        public var assistantWidth: Double?
         /// Every folder of a window that had more than one, in the
         /// order of the tree's top rows; nil for a window of one folder
         /// or none. The first is `folder` too, and its open folders are
@@ -266,6 +267,7 @@ public struct Session: Codable, Equatable, Sendable {
             case treeOpen
             case sidebarWidth
             case panelWidths
+            case assistantWidth
             case search
             case folders
         }
@@ -331,6 +333,8 @@ public struct Session: Codable, Equatable, Sendable {
             treeOpen = ((try? container.decodeIfPresent([String].self, forKey: .treeOpen)) ?? nil)?
                 .filter(Self.isInsideFolder)
             sidebarWidth = ((try? container.decodeIfPresent(Double.self, forKey: .sidebarWidth)) ?? nil)
+            assistantWidth = (try? container.decodeIfPresent(Double.self, forKey: .assistantWidth))
+                .map { min(720, max(330, $0)) }
             panelWidths = ((try? container.decodeIfPresent(PanelWidths.self, forKey: .panelWidths)) ?? nil)
             // Only a window on a folder has a search panel to ask.
             search = folder == nil ? nil : (try? container.decodeIfPresent(Search.self, forKey: .search)) ?? nil

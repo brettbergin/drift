@@ -209,10 +209,50 @@ extension FlowConsoleTab {
             let go = ClickLabel("\(mark)  \(Assertions.soft(broken.detail))   \(broken.title)", wraps: true, width: contentWidth - 100) { [weak self] in
                 self?.onGo(broken.file, Int(broken.at.line))
             }
+            let menu = NSMenu()
+            menu.addItem(DesktopMenuItem("Open Location") { [weak go] in go?.onClick?() })
+            menu.addItem(DesktopMenuItem("Copy Location") {
+                DesktopMenuItem.copyText("\(broken.file):\(broken.at.line + 1):\(broken.at.column + 1)")
+            })
+            menu.addItem(DesktopMenuItem("Copy Rule") { DesktopMenuItem.copyText(requirement.sentence) })
+            let uses = checked?.broken.first {
+                $0.file == broken.file && $0.at == broken.at && $0.requirement == requirement.name
+            }?.capability?.uses ?? []
+            if let sample = uses.first(where: { !$0.said.isEmpty }) {
+                menu.addItem(DesktopMenuItem("Copy Approved Call") { DesktopMenuItem.copyText(sample.said) })
+            }
+            if let sample = uses.first(where: { $0.file != nil && ($0.line ?? 0) > 0 }),
+               let path = sample.file, let line = sample.line,
+               !path.contains(":"), !path.contains("\\"), !path.contains("\0"),
+               path.components(separatedBy: "/").allSatisfy({ !["", ".", ".."].contains($0) }) {
+                menu.addItem(DesktopMenuItem("Open Approved Example") { [weak self] in self?.onGo(path, line - 1) })
+            }
+            menu.addItem(.separator())
+            menu.addItem(DesktopMenuItem("Recheck Rules") { [weak go] in
+                guard go?.window?.isKeyWindow == true else { return }
+                NSApp.sendAction(#selector(EditorWindowController.checkArchitectureRules(_:)), to: nil, from: go)
+            })
+            let repair = NSStackView()
+            repair.orientation = .vertical
+            repair.alignment = .leading
+            repair.isHidden = true
+            go.menu = menu
             go.textColor = broken.state == .broken ? .systemRed : .secondaryLabelColor
             go.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             register(go, "\(key).break.\(number)")
             var parts: [NSView] = [go]
+            if let id = broken.fingerprint, broken.state == .broken,
+               uses.contains(where: { $0.file != nil && ($0.line ?? 0) > 0 }) {
+                let name = "\(key).break.\(number).preview"
+                let show = { [weak self, weak repair] in
+                    guard let self, let repair else { return }
+                    self.previewRepair(id, in: repair, name: name)
+                }
+                menu.addItem(DesktopMenuItem("Preview Fix and Check") { show() })
+                let preview = button("Preview Fix", name, show)
+                preview.controlSize = .small
+                parts.append(preview)
+            }
             if let accept = broken.accept {
                 let accepts = button("Allow...", "\(key).break.\(number).accept") { [weak self] in
                     self?.accept(accept, said: "\(broken.detail): \(broken.title)")
@@ -221,6 +261,7 @@ extension FlowConsoleTab {
                 parts.append(accepts)
             }
             views.append(row(parts))
+            views.append(repair)
         }
         if rows.count > Assertions.breaksShown {
             let more = small("and \(rows.count - Assertions.breaksShown) more: Flow > Check Rules lists every one")
@@ -228,6 +269,59 @@ extension FlowConsoleTab {
             views.append(more)
         }
         return views
+    }
+
+    private func previewRepair(_ id: String, in box: NSStackView, name: String) {
+        for child in box.arrangedSubviews { child.removeFromSuperview() }
+        box.isHidden = false
+        let status = smallWrapping("Checking proposed line…")
+        let dismiss = button("Dismiss", "\(name).dismiss") { [weak box] in box?.isHidden = true }
+        box.addArrangedSubview(row([status, dismiss]))
+        do {
+            let (check, change) = try workspace.previewRepair(id)
+            let lines: [(String, NSColor)] = [
+                ("− " + change.before, .systemRed), ("+ " + change.after, .systemGreen),
+                ("\(change.approved):\(change.definition + 1)  " + change.example, .labelColor),
+            ]
+            for (text, color) in lines {
+                let line = smallWrapping(text)
+                line.isSelectable = true
+                line.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+                line.textColor = color
+                box.addArrangedSubview(line)
+            }
+            box.addArrangedSubview(smallWrapping("Review imports and arguments. No file has changed."))
+            box.addArrangedSubview(button("Copy Proposed Line", "\(name).copy") {
+                DesktopMenuItem.copyText(change.after)
+            })
+            Task { @MainActor [weak self, weak box, weak status] in
+                do {
+                    while true {
+                        try await Task.sleep(for: .milliseconds(100))
+                        guard let status, status.window != nil, box?.isHidden == false else {
+                            try? check.cancel()
+                            return
+                        }
+                        let result = try check.poll()
+                        if !result.done {
+                            status.stringValue = "Checking \(result.read) of \(result.files) files…"
+                            continue
+                        }
+                        status.stringValue = switch result.verification {
+                        case "cleared": "Finding cleared in preview"
+                        case "reported": "Rule still reported in this file"
+                        default: result.problems.first ?? "Preview check incomplete. Recheck rules."
+                        }
+                        self?.onSay(status.stringValue)
+                        return
+                    }
+                } catch {
+                    status?.stringValue = String(describing: error)
+                }
+            }
+        } catch {
+            status.stringValue = String(describing: error)
+        }
     }
 
     // MARK: The form

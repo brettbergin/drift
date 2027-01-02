@@ -15,6 +15,9 @@ impl Assistant {
         self.set(Secret, "");
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
+            if let Ok(owner) = GetParent(self.hwnd) {
+                let _ = SetFocus(Some(owner));
+            }
         }
     }
     pub(super) fn show_service(&self) {
@@ -284,6 +287,7 @@ impl Assistant {
             }
         }
         if !self.review.goal.is_empty() {
+            self.expanded = false;
             self.set(Prompt, "");
         }
         self.set(Choice, "");
@@ -293,6 +297,52 @@ impl Assistant {
     }
     pub(super) fn click(&mut self, e: &mut Editor, which: usize, code: u32) -> Answer {
         let is = |id: Id| id as usize == which;
+        if (is(Files) && code == EN_CHANGE) || ((is(Source) || is(Recall)) && code == BN_CLICKED) {
+            self.scope();
+        }
+        if code == BN_CLICKED {
+            if is(BackEditor) {
+                self.hide();
+                return Ok(());
+            }
+            if is(SizeDock) {
+                e.assistant_width = match e.assistant_width {
+                    0..=440 => 500,
+                    441..=600 => 700,
+                    _ => 420,
+                };
+                return Ok(());
+            }
+            if is(ContextOptions) {
+                self.expanded = !self.expanded;
+                self.render();
+                return Ok(());
+            }
+            if is(Go) || is(SendNow) {
+                self.expanded = false;
+            }
+        }
+
+        if self.review.step == Step::Review && !self.review.proposal.parts.is_empty() {
+            if is(Parts) && code == CBN_SELCHANGE {
+                self.review.part = self.index(Parts);
+                self.render();
+                return Ok(());
+            }
+            if code == BN_CLICKED
+                && [AcceptHunk, RejectHunk, AcceptFile, RejectFile]
+                    .into_iter()
+                    .any(is)
+            {
+                self.review.proposal.decide(
+                    self.review.part,
+                    is(AcceptFile) || is(RejectFile),
+                    is(AcceptFile) || is(AcceptHunk),
+                );
+                self.render();
+                return Ok(());
+            }
+        }
         if self.review.step == Step::Idle && code == CBN_SELCHANGE {
             if is(Mode) {
                 return self.mode_changed(e);
@@ -357,6 +407,9 @@ impl Assistant {
             if is(Go) && !matches!(self.review.step, Step::Busy | Step::Applying) {
                 let value = if self.review.step == Step::Plan {
                     self.text(Output)
+                } else if self.review.step == Step::Review && !self.review.proposal.parts.is_empty()
+                {
+                    self.review.proposal.choice()
                 } else {
                     self.text(Choice)
                 };
@@ -675,10 +728,40 @@ impl Assistant {
         (info.nPage > 0 && info.nPos.saturating_add(info.nPage as i32) < info.nMax)
             .then(|| self.send(Output, EM_GETFIRSTVISIBLELINE, 0, 0))
     }
+    fn scope(&self) {
+        let mut summary = drift_shell::agent_options::scope(
+            if self.index(Mode) == 1 {
+                "Offline plan"
+            } else {
+                self.service()
+            },
+            &self.text(Files),
+            self.checked(Source),
+            self.attachments.len(),
+            self.checked(ProjectContext),
+        );
+        if self.checked(Recall) {
+            summary.push_str(" · History");
+        }
+        if !self.last_request.is_empty() {
+            summary.push_str(if self.review.step == Step::Idle {
+                " · Previous request"
+            } else {
+                " · Request prepared"
+            });
+        }
+        self.set(ScopeLine, &summary);
+    }
     pub(super) fn render(&self) {
         let mode = self.index(Mode);
         let step = self.review.step;
         let idle = step == Step::Idle;
+        self.set(
+            ContextOptions,
+            if self.expanded { "Collapse" } else { "Context" },
+        );
+        self.scope();
+
         self.set(
             Go,
             if idle {
@@ -733,7 +816,27 @@ impl Assistant {
                 &self.review.title
             },
         );
+        let proposal = &self.review.proposal;
+        let reviewing = step == Step::Review && !proposal.parts.is_empty();
+        let chosen = proposal
+            .parts
+            .iter()
+            .filter(|p| p.accepted == Some(true))
+            .count();
+        let progress = format!(
+            "{chosen} of {} accepted. Check includes only accepted changes. Apply is separate.",
+            proposal.parts.len()
+        );
+        if reviewing {
+            let labels: Vec<_> = proposal.parts.iter().map(|p| p.title()).collect();
+            self.fill(
+                Parts,
+                &labels.iter().map(String::as_str).collect::<Vec<_>>(),
+            );
+            self.select(Parts, self.review.part);
+        }
         let hint = match step {
+            Step::Review if reviewing => &progress,
             Step::Review => "Hunk numbers or file IDs, separated by spaces (for example 1 3 F2)",
             Step::Choice => "Enter the number of a rule to simulate.",
             Step::Plan => "Edit the plan above. Approving prepares a new request for review.",
@@ -757,6 +860,10 @@ impl Assistant {
                 Some(FilePreview) => &self.review.reference,
                 Some(Details) if self.review.details.is_empty() => &self.last_request,
                 Some(Details) => &self.review.details,
+                _ if reviewing => proposal
+                    .parts
+                    .get(self.review.part)
+                    .map_or("", |part| &part.diff),
                 _ => &self.review.page,
             },
         );
@@ -811,7 +918,9 @@ impl Assistant {
         self.enable(CopyReply, idle && !self.review.turns.is_empty());
         self.enable(
             Go,
-            !matches!(step, Step::Busy | Step::Applying) && (idle || self.inspecting.is_none()),
+            (!reviewing || chosen > 0)
+                && !matches!(step, Step::Busy | Step::Applying)
+                && (idle || self.inspecting.is_none()),
         );
         self.enable(Stop, !idle && step != Step::Applying);
         self.enable(Next, idle && self.review.more);

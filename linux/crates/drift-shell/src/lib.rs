@@ -2,6 +2,7 @@
 //! No GTK in here: everything is tested with plain `cargo test`, and a
 //! shell for another platform could share it.
 
+pub mod activity;
 pub mod agent_options;
 pub mod arch;
 pub mod assertions;
@@ -47,6 +48,7 @@ pub mod panes;
 pub mod pins;
 pub mod places;
 pub mod recent;
+pub mod review;
 pub mod search;
 pub mod server_supply;
 pub mod session;

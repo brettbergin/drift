@@ -76,11 +76,21 @@ final class ChatReviewView: NSStackView {
         files.setAccessibilityLabel("Proposed files. Space toggles a file, Right reviews its changes.")
         files.onSelect = { [weak self] in self?.selectFile() }
         files.onToggle = { [weak self] in self?.toggleFile() }
+        files.chooseProposal = { [weak self] accept in
+            guard let self, !locked else { return }
+            file(accept ? acceptFile : rejectFile)
+        }
+        files.isLocked = { [weak self] in self?.locked ?? true }
+        diff.proposalLocked = { [weak self] in self?.locked ?? true }
         files.onOpen = { [weak self] in
             guard let self else { return }
             window?.makeFirstResponder(diff)
         }
         diff.reviewDecision = { [weak self] in self?.decision($0) ?? .pending }
+        diff.chooseProposal = { [weak self] accept in
+            guard let self, !locked else { return }
+            hunk(accept ? self.accept : reject)
+        }
         diff.onReviewKey = { [weak self] in self?.key($0) ?? false }
         diff.onReviewSelection = { [weak self] in self?.refresh() }
         let heading = NSStackView(views: [summary, NSView(), acceptAll, rejectAll])
@@ -263,6 +273,31 @@ final class ChatReviewView: NSStackView {
 @MainActor
 final class ReviewFiles: GitReviewRows {
     var review: ChatReview? { didSet { fit() } }
+    var chooseProposal: ((Bool) -> Void)?
+    var isLocked: (() -> Bool)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let index = row(at: convert(event.locationInWindow, from: nil)) else { return nil }
+        return actions(at: index)
+    }
+
+    func actions(at index: Int) -> NSMenu? {
+        guard let model = review, model.files.indices.contains(index) else { return nil }
+        let file = model.files[index]
+        let menu = NSMenu()
+        if isLocked?() == false {
+            for accept in [true, false] {
+                menu.addItem(DesktopMenuItem(accept ? "Accept File" : "Reject File") { [weak self] in
+                    guard let self, isLocked?() == false, let review, review.files == model.files else { return }
+                    choose(index)
+                    chooseProposal?(accept)
+                })
+            }
+        }
+        menu.addItem(DesktopMenuItem("Copy Relative Path") { DesktopMenuItem.copyText(file.path) })
+        return menu
+    }
+
     var onSelect: (() -> Void)?
     var onToggle: (() -> Void)?
     var onOpen: (() -> Void)?

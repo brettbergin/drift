@@ -133,6 +133,8 @@ pub fn transcript(turns: &[Value]) -> String {
 
 #[derive(Default)]
 pub struct Review {
+    pub proposal: drift_shell::review::Preview,
+    pub part: usize,
     pub step: Step,
     pub title: String,
     pub page: String,
@@ -502,6 +504,8 @@ impl Review {
                 return Err("Unexpected edit.".into());
             }
             self.step = Step::Review;
+            self.proposal = drift_shell::review::Preview::read(&v);
+            self.part = 0;
             self.title = "Review changes · Choose hunks or files below".into();
             self.page = text.into();
         } else if let Some(text) = v["checked"].as_str() {
@@ -755,5 +759,15 @@ impl Service {
     }
     pub fn changed(&self, next: &Self) -> bool {
         self.provider != next.provider || (next.provider == "local" && self.port != next.port)
+    }
+}
+
+/// The dock uses the full width only when there is no room for an editor.
+pub fn dock_width(pixels: i32, dpi: i32, requested: i32) -> i32 {
+    let room = pixels - 360 * dpi / 96;
+    if room < 400 * dpi / 96 {
+        pixels
+    } else {
+        (requested.clamp(400, 760) * dpi / 96).min(room)
     }
 }

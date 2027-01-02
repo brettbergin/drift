@@ -191,6 +191,8 @@ pub fn install(window: &Window) {
     });
     add("flow.rules", crate::chat::show_rules);
     add("flow.chat", crate::chat::show);
+    add("flow.ask_selection", |w| crate::chat::from_editor(w, false));
+    add("flow.edit_file", |w| crate::chat::from_editor(w, true));
     add("flow.console", Window::open_console);
     add("flow.reaches_here", |window| {
         ask_here(window, What::Reaches)

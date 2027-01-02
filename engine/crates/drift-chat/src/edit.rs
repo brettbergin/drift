@@ -37,27 +37,42 @@ struct Hunk {
 }
 
 fn parse(files: &Files, response: &str) -> Result<(Vec<Hunk>, String), String> {
-    let patches: Vec<Patch> = serde_json::from_str(response).map_err(|_| BAD)?;
-    if !(1..=64).contains(&patches.len()) {
-        return Err(BAD.into());
+    let patches: Vec<Patch> = serde_json::from_str(response)
+        .map_err(|_| "No safe edit. Unexpected response format. Retry with a smaller edit.")?;
+    if patches.is_empty() {
+        return Err(
+            "No safe edit. The model proposed no changes. Clarify the change and retry.".into(),
+        );
+    }
+    if patches.len() > 64 {
+        return Err("No safe edit. Too many replacements. Retry with fewer files.".into());
     }
     let mut verified: Vec<Hunk> = Vec::new();
     let mut diff = String::new();
     for patch in patches {
-        let text = files.get(&patch.path).ok_or(BAD)?;
+        let text = files.get(&patch.path).ok_or("No safe edit. A file is outside the approved selection. Check the attached files and preview again.")?;
         let file = files.keys().position(|p| p == &patch.path).ok_or(BAD)? + 1;
-        let start = text.find(&patch.old).ok_or(BAD)?;
+        if patch.old.is_empty() || patch.old == patch.new {
+            return Err(
+                "No safe edit. The replacement is empty or unchanged. Specify the text to change."
+                    .into(),
+            );
+        }
+        if patch.new.contains(['\r', '\0']) || text.contains('\r') {
+            return Err("No safe edit. Unsupported line endings or control characters. Review the file and retry.".into());
+        }
+        let start = text.find(&patch.old).ok_or("No safe edit. The proposed text no longer matches the reviewed file. Refresh the context and retry.")?;
         let end = start + patch.old.len();
-        if patch.old.is_empty()
-            || patch.old == patch.new
-            || text.rfind(&patch.old) != Some(start)
-            || patch.new.contains(['\r', '\0'])
-            || text.contains('\r')
-            || verified
-                .iter()
-                .any(|h| h.file == file && h.start < end && start < h.start + h.patch.old.len())
+        if text.rfind(&patch.old) != Some(start) {
+            return Err("No safe edit. The original text has multiple matches. Select more surrounding lines and retry.".into());
+        }
+        if verified
+            .iter()
+            .any(|h| h.file == file && h.start < end && start < h.start + h.patch.old.len())
         {
-            return Err(BAD.into());
+            return Err(
+                "No safe edit. The replacements overlap. Request one change at a time.".into(),
+            );
         }
         verified.push(Hunk { file, start, patch });
     }
@@ -101,7 +116,9 @@ fn parse(files: &Files, response: &str) -> Result<(Vec<Hunk>, String), String> {
             let _ = writeln!(diff, "{sign} {}", segment.escape_default());
         }
         if diff.len() > 262144 {
-            return Err(BAD.into());
+            return Err(
+                "No safe edit. The proposed diff is too large. Request a smaller edit.".into(),
+            );
         }
     }
     Ok((hunks, diff))
@@ -333,6 +350,23 @@ fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refusal_explains_what_to_retry_without_echoing_the_reply() {
+        let files = Files::from([("private-name".into(), "same same".into())]);
+        for (response, reason) in [
+            ("secret".into(),"format"),
+            ("[]".into(),"no changes"),
+            (json!([{"path":"other","old":"same","new":"secret"}]).to_string(),"outside"),
+            (json!([{"path":"private-name","old":"gone","new":"secret"}]).to_string(),"no longer matches"),
+            (json!([{"path":"private-name","old":"same","new":"secret"}]).to_string(),"multiple"),
+            (json!([{"path":"private-name","old":"same s","new":"secret"},{"path":"private-name","old":"e same","new":"x"}]).to_string(),"overlap"),
+        ] {
+            let message = parse(&files,&response).err().unwrap();
+            assert!(message.contains(reason), "{message}");
+            assert!(!message.contains("private-name") && !message.contains("secret"));
+        }
+    }
 
     #[test]
     fn one_exact_replacement_can_contain_separately_reviewable_hunks() {

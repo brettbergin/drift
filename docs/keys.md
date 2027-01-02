@@ -34,6 +34,33 @@ add_cursor_above = ""
   "f6"}'` gives a command a key from outside drift, and `config.reset`
   gives it back its own ([command reference](commands.md)).
 
+## Context menus and command search
+
+Right-click the selection, a project file, a tab, a result or a Git
+change for actions on that item. Use Shift+F10 in the editor to open
+the menu at the caret, or choose **More** (the three dots beside
+**Activity**). Native text fields keep their editing shortcuts.
+On Windows, Ctrl+F6 focuses the sidebar. Use the arrows to choose a
+row, Shift+F10 for actions and Escape to return.
+
+Search the command palette for `annotate` to find Blame, `explain` to
+ask about selected text, or `open editors` to search open tabs.
+Commands that need a selection or a project may show a hint as you
+type. Choose **Ask About Selection** to prepare a draft. Review the
+scope before sending it. Search for `commit` to find Changes, where you
+can stage a file before committing.
+
+**Show Activity** opens the window's recent messages and running work.
+Choose a message to copy it. Failure notices have a separate, limited
+history so routine updates do not immediately push them out. **Clear
+Activity** clears the list. The list is not written to the session.
+
+**Pin Tab** keeps the document out of bulk close for this window.
+**Close Saved Tabs** and **Close Other Saved Tabs** keep pinned and
+modified files and leave an editor open. **Open to Side** opens one
+project file beside your current work. **Copy Relative Path** uses
+the project folder.
+
 ## Commands and their default keys
 
 These are the macOS defaults. See [Linux conventions](linux.md#desktop-conventions)
@@ -62,6 +89,9 @@ for modifier keys. For workflows, see [editing and Git](editor.md),
 | `tree.duplicate` | Duplicate: copy what is selected in the tree beside itself, as `name copy.ext`, then `name copy 2.ext`; a folder with everything in it. Nothing is written over, and the copy is selected, not opened | |
 | `tree.trash` | Move to Trash: move what is selected in the tree to the Trash, asking first: once, for all of them, when several rows are selected | |
 | `tree.reveal` | Reveal in Finder: show what is selected in the tree in Finder, or the folder itself with nothing selected | |
+| `tree.copy_path` | Copy Selected Paths | |
+| `tree.copy_relative` | Copy Relative Paths | |
+| `tree.open_side` | Open to Side | |
 | `file.save` | Save | `cmd+s` |
 | `file.save_as` | Save As... | `cmd+shift+s` |
 | `file.revert` | Revert to Saved | |
@@ -119,6 +149,8 @@ for modifier keys. For workflows, see [editing and Git](editor.md),
 | `view.unfold_all` | Unfold All: show every line | |
 | `go.command_palette` | Command Palette... | `cmd+shift+p` |
 | `go.file` | Go to File...: a list of the folder's files (every folder's, each named, in a window of several) that narrows as you type some of a path; what git ignores is left out | `cmd+p` |
+| `go.activity` | Show Activity | |
+| `go.context_menu` | Show Context Menu | `shift+f10` |
 | `go.line` | Go to Line... | `ctrl+g` |
 | `go.symbol` | Go to Symbol...: a list of what the file defines (functions, classes, headings); choosing one goes to it | `cmd+shift+o` |
 | `go.matching_bracket` | Go to Matching Bracket: each cursor by a bracket goes to just before its partner | `cmd+shift+\` |
@@ -217,6 +249,8 @@ for modifier keys. For workflows, see [editing and Git](editor.md),
 | `flow.catalog` | What Flow Looks For | |
 | `flow.rules` | Project Rules... | `cmd+opt+shift+r` |
 | `flow.chat` | Ask Drift... | `cmd+opt+shift+a` |
+| `flow.ask_selection` | Ask About Selection... | |
+| `flow.edit_file` | Edit File with Drift... | |
 | `flow.console` | Flow Console | `cmd+opt+shift+f` |
 | `flow.check_rules` | Check Rules | |
 | `flow.mark_check` | Mark as a Check... | |
@@ -232,6 +266,13 @@ for modifier keys. For workflows, see [editing and Git](editor.md),
 | `tab.next` | Show Next Tab: the next document open in the window, in the pane with the keyboard | `cmd+shift+]` |
 | `tab.previous` | Show Previous Tab | `cmd+shift+[` |
 | `tab.to_new_window` | Move Tab to New Window | |
+| `tab.pin` | Pin Tab | |
+| `tab.list` | Show Open Tabs... | |
+| `tab.copy_path` | Copy File Path | |
+| `tab.copy_relative` | Copy Relative Path | |
+| `tab.reveal` | Reveal File in Finder | |
+| `tab.close_saved` | Close Saved Tabs | |
+| `tab.close_others` | Close Other Saved Tabs | |
 
 ## Tabs and context menus
 

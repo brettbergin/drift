@@ -129,6 +129,22 @@ extension EditorWindowController {
 
     /// Has the tree ask this window for what is asked of it.
     func listenToTree() {
+        fileTree.addActions = { [weak self] menu in
+            guard let self else { return }
+            let paths = fileTree.tree.selectedEntries.compactMap { wholePath(ofTreePath: $0.path) }
+            guard !paths.isEmpty else { return }
+            let ids = DesktopActions.shared.tree.filter { $0 != "tree.open_side" ||
+                (paths.count == 1 && fileTree.tree.selected?.kind == .file) }
+            menu.insertItem(.separator(), at: 0)
+            for id in ids.reversed() {
+                guard let cmd = MainMenu.command(id) else { continue }
+                let label = cmd.title + (paths.count > 1 ? " (\(paths.count))" : "")
+                menu.insertItem(DesktopMenuItem(label, id: id) { [weak self] in
+                    guard let self, paths == fileTree.tree.selectedEntries.compactMap({ wholePath(ofTreePath: $0.path) }) else { return }
+                    NSApp.sendAction(cmd.action, to: self, from: nil)
+                }, at: 0)
+            }
+        }
         fileTree.root = workspace?.root
         fileTree.wholePath = { [weak self] path in self?.wholePath(ofTreePath: path) }
         fileTree.onRemoveRoot = { [weak self] key in

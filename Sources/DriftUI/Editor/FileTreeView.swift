@@ -397,7 +397,15 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
 
     override public func menu(for event: NSEvent) -> NSMenu? {
         window?.makeFirstResponder(self)
-        return contextMenu(at: convert(event.locationInWindow, from: nil))
+        return actions(at: convert(event.locationInWindow, from: nil))
+    }
+
+    var addActions: ((NSMenu) -> Void)?
+
+    func actions(at point: CGPoint) -> NSMenu {
+        let menu = contextMenu(at: point)
+        if row(at: point) != nil { addActions?(menu) }
+        return menu
     }
 
     /// What a right click at `point` offers: on a row, which it

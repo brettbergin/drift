@@ -39,10 +39,16 @@ struct Panel {
     port: Cell<u16>,
     file: gtk::Entry,
     selection: gtk::Entry,
+    proposal: RefCell<drift_shell::review::Preview>,
+    changes: gtk::Box,
+    expand_diff: gtk::Button,
+    diff_page: Cell<Option<u64>>,
+    hunks: gtk::DropDown,
     snapshot: RefCell<Value>,
     question: gtk::TextView,
     setup: gtk::Button,
     summary: gtk::Label,
+    scope: gtk::Label,
     heading_label: gtk::Label,
     settings: gtk::Box,
     latest: gtk::Button,
@@ -295,7 +301,36 @@ impl Panel {
             && !self.source.is_active()
     }
 
+    fn update_scope(&self) {
+        let provider = self.provider.label().unwrap_or_default();
+        let mut label = drift_shell::agent_options::scope(
+            if self.mode.selected() == 1 {
+                "Offline plan"
+            } else {
+                &provider
+            },
+            self.file.text().as_str(),
+            self.source.is_active(),
+            self.excerpts.borrow().len(),
+            self.project.is_active(),
+        );
+        if self.log.recall.is_active() {
+            label.push_str(" · History");
+        }
+        if !self.payload.borrow().is_empty() {
+            label.push_str(if self.question.is_editable() {
+                " · Previous request"
+            } else {
+                " · Request prepared"
+            });
+        }
+        self.scope.set_label(&label);
+        self.setup
+            .update_property(&[gtk::accessible::Property::Description(&label)]);
+    }
+
     fn actions(&self) {
+        self.update_scope();
         let idle = self.question.is_editable();
         self.log.toggle.set_sensitive(idle);
         self.log.drawer.set_sensitive(idle);
@@ -364,6 +399,7 @@ impl Panel {
         self.inspector.set_visible(false);
         self.details.buffer().set_text("");
         self.payload.replace(text.to_owned());
+        self.update_scope();
         self.inspect.set_visible(!text.is_empty());
     }
 
@@ -594,6 +630,43 @@ impl Panel {
         self.restore_position(position);
     }
 
+    fn show_part(&self) {
+        let proposal = self.proposal.borrow();
+        let Some(part) = proposal.parts.get(self.hunks.selected() as usize) else {
+            return;
+        };
+        self.expand_diff.set_tooltip_text(Some(&part.title()));
+        if let Some(id) = self.diff_page.get() {
+            self.diff_page
+                .set(self.host.git_view().proposal(Some(id), part));
+        }
+        let ids = proposal.choice();
+        self.selection.set_text(&ids);
+        self.send
+            .set_sensitive(!ids.is_empty() && self.changes.is_sensitive());
+        let count = ids.split_whitespace().count();
+        self.status.set_label(&format!(
+            "{} of {} accepted. Check includes only accepted changes. Apply is separate.",
+            count,
+            proposal.parts.len()
+        ));
+    }
+
+    fn refresh_parts(&self, index: u32) {
+        let titles = self
+            .proposal
+            .borrow()
+            .parts
+            .iter()
+            .map(|p| p.title())
+            .collect::<Vec<_>>();
+        self.hunks.set_model(Some(&gtk::StringList::new(
+            &titles.iter().map(String::as_str).collect::<Vec<_>>(),
+        )));
+        self.hunks.set_selected(index);
+        self.show_part();
+    }
+
     fn busy(&self, busy: bool) {
         self.refresh_git.set_sensitive(!busy);
         self.stop_button.set_sensitive(true);
@@ -601,6 +674,12 @@ impl Panel {
         self.rules.toggle.set_sensitive(!busy);
         self.transcript.set_editable(false);
         self.selection.set_visible(false);
+        self.changes.set_visible(false);
+        if let Some(id) = self.diff_page.take() {
+            self.host.git_view().close_proposal(id);
+        }
+        self.proposal.take();
+        self.hunks.set_model(None::<&gtk::StringList>);
         self.selection.set_text("");
         if !busy {
             self.end_task();
@@ -687,6 +766,7 @@ impl Panel {
             Some("Check") | Some("Apply") => {
                 let applying = self.send.label().as_deref() == Some("Apply");
                 self.selection.set_sensitive(false);
+                self.changes.set_sensitive(false);
                 if let Some(input) = self.input.borrow().as_ref() {
                     let _ = input.send(if applying {
                         "apply".into()
@@ -776,6 +856,10 @@ impl Panel {
             return false;
         }
         if value["activity"].is_object() {
+            self.host
+                .record_activity(drift_shell::agent_options::activity_label(
+                    &value["activity"],
+                ));
             self.status
                 .set_label(drift_shell::agent_options::activity_label(
                     &value["activity"],
@@ -811,12 +895,25 @@ impl Panel {
             return false;
         }
         if let Some(review) = value["review"].as_str() {
-            if self.mode.selected() == 3 {
-                self.append(&format!("\n{review}\n"));
-            } else {
-                self.transcript.buffer().set_text(review);
-            }
             self.selection.set_text("");
+            let preview = drift_shell::review::Preview::read(value);
+            if !preview.parts.is_empty() {
+                self.proposal.replace(preview);
+                self.selection.set_visible(false);
+                self.changes.set_visible(true);
+                self.changes.set_sensitive(true);
+                self.view.set_sensitive(false);
+                self.send.set_label("Check");
+                self.refresh_parts(0);
+                if let Some(view) = self.host.chat().split.end_child()
+                    && GtkWindowExt::focus(&self.host.window).is_some_and(|w| w.is_ancestor(&view))
+                {
+                    self.expand_diff.emit_clicked();
+                    self.hunks.grab_focus();
+                }
+                return false;
+            }
+            self.append(&format!("\n{review}\n"));
             self.selection.set_visible(true);
             self.selection.set_sensitive(true);
             // A background reply must not take focus away from an editor.
@@ -1023,6 +1120,8 @@ impl Panel {
             if self.selected_model().is_some() {
                 self.status.set_label(&format!("Refresh failed. {error}"));
             } else {
+                self.host
+                    .record_activity(&format!("Assistant error: {error}"));
                 self.status.set_label(error);
             }
             return;
@@ -1285,10 +1384,16 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
             .hexpand(true)
             .build(),
         snapshot: RefCell::default(),
+        proposal: RefCell::default(),
+        changes: gtk::Box::new(gtk::Orientation::Vertical, 4),
+        expand_diff: gtk::Button::with_label("Review in Editor"),
+        diff_page: Cell::new(None),
+        hunks: gtk::DropDown::from_strings(&[]),
         selection: gtk::Entry::builder()
             .placeholder_text("Hunks or whole files, e.g. 1 3 F2")
             .build(),
         setup: gtk::Button::new(),
+        scope: gtk::Label::builder().wrap(true).xalign(0.).build(),
         summary: gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)
@@ -1415,6 +1520,7 @@ fn root(host: &Window) -> Option<PathBuf> {
 }
 
 pub(crate) struct Dock {
+    preferred: Cell<i32>,
     split: gtk::Paned,
     panel: RefCell<Option<Rc<Panel>>>,
 }
@@ -1435,7 +1541,22 @@ impl Dock {
         Self {
             split,
             panel: RefCell::default(),
+            preferred: Cell::new(390),
         }
+    }
+
+    pub(crate) fn remember(&self) -> Option<i32> {
+        if let Some(side) = self.split.end_child()
+            && side.get_visible()
+            && side.width() >= 330
+        {
+            self.preferred.set(side.width().clamp(330, 720));
+        }
+        Some(self.preferred.get()).filter(|w| *w != 390)
+    }
+
+    pub(crate) fn restore(&self, width: Option<i32>) {
+        self.preferred.set(width.unwrap_or(390).clamp(330, 720));
     }
 
     pub(crate) fn widget(&self) -> &gtk::Paned {
@@ -1449,6 +1570,42 @@ impl Dock {
             self.split.set_position(-1);
         }
     }
+}
+
+pub(crate) fn from_editor(host: &Window, edit: bool) {
+    let dock = host.chat();
+    if !dock
+        .split
+        .end_child()
+        .is_some_and(|view| view.get_visible())
+    {
+        show(host);
+    }
+    let Some(p) = dock.panel.borrow().clone() else {
+        return;
+    };
+    if p.input.borrow().is_some()
+        || !p.handoff.borrow().is_null()
+        || !p.question.is_editable()
+        || root(host).as_ref() != Some(&p.folder)
+    {
+        host.say("Finish the current review before changing context.");
+        return;
+    }
+    if edit {
+        if let Some(path) = host.front_path()
+            && let Ok(relative) = path.strip_prefix(&p.folder)
+        {
+            p.mode.set_selected(2);
+            p.attach(&relative.to_string_lossy());
+        } else {
+            p.status.set_label("Open a file in this project first.");
+        }
+    } else {
+        p.mode.set_selected(0);
+        p.add_selection();
+    }
+    p.question.grab_focus();
 }
 
 pub(crate) fn show_rules(host: &Window) {
@@ -1490,6 +1647,7 @@ pub(crate) fn show(host: &Window) {
     if let Some(view) = dock.split.end_child() {
         if view.get_visible() {
             host.grab_focus();
+            dock.remember();
             if let Some(panel) = dock.panel.borrow().as_ref() {
                 panel.dismiss_lines();
             }
@@ -1503,12 +1661,21 @@ pub(crate) fn show(host: &Window) {
         dock.split.set_end_child(Some(&view));
         dock.panel.replace(Some(panel));
         if dock.split.width() > 0 {
-            dock.split.set_position((dock.split.width() - 390).max(0));
+            dock.split.set_position(
+                (dock.split.width()
+                    - dock
+                        .preferred
+                        .get()
+                        .min((dock.split.width() - 240).max(330)))
+                .max(0),
+            );
         }
     }
     if let Some(panel) = dock.panel.borrow().as_ref() {
         if panel.question.is_editable() {
             panel.question.grab_focus();
+        } else if panel.changes.get_visible() && panel.changes.is_sensitive() {
+            panel.hunks.grab_focus();
         } else if panel.selection.get_visible() && panel.selection.is_sensitive() {
             panel.selection.grab_focus();
         } else {
@@ -1573,6 +1740,9 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     repo.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     body.append(&panel.settings);
     panel.settings.append(&repo);
+    panel.scope.add_css_class("dim-label");
+    panel.scope.add_css_class("caption");
+    panel.settings.append(&panel.scope);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.append(&panel.mode);
     row.append(&panel.provider);
@@ -1665,6 +1835,48 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
             .build(),
     );
     body.append(&panel.selection);
+    panel.hunks.set_enable_search(true);
+    panel
+        .hunks
+        .set_tooltip_text(Some("Choose a change by file and line"));
+    panel.changes.append(&panel.hunks);
+    panel.changes.append(&panel.expand_diff);
+    let weak = Rc::downgrade(panel);
+    panel.expand_diff.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade()
+            && let Some(part) = p.proposal.borrow().parts.get(p.hunks.selected() as usize)
+        {
+            p.diff_page.set(p.host.git_view().proposal(None, part));
+        }
+    });
+    let weak = Rc::downgrade(panel);
+    panel.hunks.connect_selected_notify(move |_| {
+        if let Some(p) = weak.upgrade() {
+            p.show_part();
+        }
+    });
+    for (file, names) in [
+        (false, ["Accept Hunk", "Reject Hunk"]),
+        (true, ["Accept File", "Reject File"]),
+    ] {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        row.set_homogeneous(true);
+        for (i, name) in names.into_iter().enumerate() {
+            let button = gtk::Button::with_label(name);
+            let weak = Rc::downgrade(panel);
+            button.connect_clicked(move |_| {
+                if let Some(p) = weak.upgrade() {
+                    let index = p.hunks.selected();
+                    p.proposal.borrow_mut().decide(index as usize, file, i == 0);
+                    p.refresh_parts(index);
+                }
+            });
+            row.append(&button);
+        }
+        panel.changes.append(&row);
+    }
+    body.append(&panel.changes);
+
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     panel.status.set_max_width_chars(38);
     panel.busy(false);
@@ -1783,6 +1995,7 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     let weak = Rc::downgrade(panel);
     panel.project.connect_toggled(move |_| {
         if let Some(p) = weak.upgrade() {
+            p.update_scope();
             p.forget();
             p.status.set_label(if p.project.is_active() {
                 "Project context on. Preview to review committed excerpts."
@@ -1965,6 +2178,18 @@ mod tests {
         let project = std::env::temp_dir().join(format!("drift-chat-dock-{}", std::process::id()));
         std::fs::create_dir(&project).unwrap();
         host.open_folder(&project, &crate::sidebar::icon_folder());
+        let before = gtk::Window::list_toplevels().len();
+        let git = host.git_view();
+        let (workspace, root) = host.workspace().unwrap();
+        git.show_history(workspace, root, None);
+        assert!(git.showing());
+        assert_eq!(
+            gtk::Window::list_toplevels().len(),
+            before,
+            "Git belongs in the editor"
+        );
+        git.close();
+        assert!(!git.showing());
         show(&host);
         assert!(
             !app.windows()
@@ -1977,6 +2202,40 @@ mod tests {
         }));
         let dock = host.chat();
         let p = dock.panel.borrow().clone().unwrap();
+        p.transcript.buffer().set_text("Keep this conversation");
+        p.receive(&json!({"review":"review", "patches":[
+            {"id":1,"path":"a","line":1,"old":"x","new":"y"},
+            {"id":2,"path":"a","line":3,"old":"z","new":"w"}
+        ]}));
+        assert!(p.changes.get_visible() && !p.selection.get_visible() && !p.send.is_sensitive());
+        let buffer = p.transcript.buffer();
+        assert_eq!(
+            buffer.text(&buffer.start_iter(), &buffer.end_iter(), true),
+            "Keep this conversation"
+        );
+        p.expand_diff.emit_clicked();
+        assert!(git.showing());
+        p.hunks.set_selected(1);
+        assert!(git.showing());
+
+        let buttons = p.changes.last_child().unwrap();
+        buttons
+            .first_child()
+            .and_downcast::<gtk::Button>()
+            .unwrap()
+            .emit_clicked();
+        assert_eq!(p.selection.text(), "1 2");
+        assert!(p.send.is_sensitive());
+        buttons
+            .last_child()
+            .and_downcast::<gtk::Button>()
+            .unwrap()
+            .emit_clicked();
+        assert_eq!(p.selection.text(), "");
+        assert!(!p.send.is_sensitive());
+        p.busy(false);
+        assert!(!git.showing());
+        p.transcript.buffer().set_text("");
         assert!(p.provider.is::<gtk::Button>() && !p.provider.is::<gtk::DropDown>());
         assert!(p.model.is::<gtk::DropDown>() && p.model.parent().is_some());
         let view = dock.split.end_child().unwrap();
@@ -2131,6 +2390,7 @@ mod tests {
         assert_eq!(p.history.borrow()[0]["assistant"], "Hello");
         host.window.present();
         assert!(p.project.is_active());
+        assert!(p.scope.text().contains("Committed excerpts"));
         p.question.buffer().set_text("What does this repo do?");
         p.busy(true);
         p.direct.set(true);

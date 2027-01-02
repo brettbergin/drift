@@ -136,6 +136,7 @@ struct Shown {
 struct Inner {
     grid: gtk::Box,
     writing: gtk::Overlay,
+    pages: gtk::Stack,
     split: SideSplit,
     chat: crate::chat::Dock,
     /// The breadcrumbs over the panes.
@@ -158,6 +159,8 @@ struct Inner {
     /// The left of the status line: git's word (a fetch running, a
     /// line's blame).
     git_status: gtk::Label,
+    activity: gtk::Button,
+    recent: RefCell<drift_shell::activity::History>,
     /// The pins' chips, at the very left of the status line.
     pins: gtk::Box,
     /// The changes panel, once the window is on a folder.
@@ -170,6 +173,7 @@ struct Inner {
     flows: Rc<crate::flow::Flows>,
     engine: Shared,
     tabs: RefCell<WindowTabs<Doc>>,
+    pinned: RefCell<std::collections::HashSet<Doc>>,
     /// Each pane's view of each document it holds.
     shown: RefCell<HashMap<(Pane, Doc), Shown>>,
     /// Each document's first view, which `doc.open` made and which goes
@@ -352,6 +356,17 @@ impl Window {
         let status_line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         status_line.add_css_class(drift_shell::chrome::CLASS);
         status_line.append(&version);
+        let activity = gtk::Button::with_label("Activity");
+        activity.add_css_class("flat");
+        activity.add_css_class("drift-status");
+        activity.set_tooltip_text(Some("Running work and recent messages"));
+        status_line.append(&activity);
+        let more = gtk::Button::from_icon_name("view-more-symbolic");
+        more.add_css_class("flat");
+        more.set_focus_on_click(false);
+        more.set_tooltip_text(Some("More actions (Shift+F10)"));
+        more.set_action_name(Some(&crate::keys::detailed_action("go.context_menu")));
+        status_line.append(&more);
         status_line.append(&pins);
         status_line.append(&git_status);
         status_line.append(&status);
@@ -368,7 +383,12 @@ impl Window {
         let writing = gtk::Overlay::new();
         writing.set_vexpand(true);
         writing.set_child(Some(&grid));
-        column.append(&writing);
+        let pages = gtk::Stack::new();
+        pages.set_vexpand(true);
+        pages.set_hhomogeneous(false);
+        pages.set_vhomogeneous(false);
+        pages.add_named(&writing, Some("editing"));
+        column.append(&pages);
         let task_panel = crate::tasks::TaskPanel::new();
         task_panel.widget().set_visible(false);
         let task_split = gtk::Paned::new(gtk::Orientation::Vertical);
@@ -410,6 +430,7 @@ impl Window {
             window,
             inner: Rc::new(Inner {
                 writing,
+                pages,
                 grid,
                 split,
                 chat,
@@ -424,6 +445,8 @@ impl Window {
                 title,
                 status,
                 git_status,
+                activity,
+                recent: RefCell::default(),
                 pins,
                 changes: RefCell::new(None),
                 git_view: RefCell::new(None),
@@ -431,6 +454,7 @@ impl Window {
                 flows: Rc::default(),
                 engine: engine.clone(),
                 tabs: RefCell::new(WindowTabs::new(id)),
+                pinned: RefCell::default(),
                 shown: RefCell::new(HashMap::new()),
                 first_views: RefCell::new(HashMap::from([(id, view)])),
                 spare_views: RefCell::new(HashMap::new()),
@@ -1099,6 +1123,9 @@ impl Window {
         pick.add_css_class("drift-tab-name");
         let this = self.clone();
         pick.connect_clicked(move |_| {
+            if let Some(view) = this.inner.git_view.borrow().as_ref() {
+                view.close();
+            }
             if this.inner.tabs.borrow_mut().select(pane, doc) {
                 this.render();
             }
@@ -1444,6 +1471,33 @@ impl Window {
                 }),
             );
         }
+        for id in drift_shell::commands::context_ids("tab").filter(|id| !id.is_empty()) {
+            add(
+                id,
+                Box::new(move |this| {
+                    let current = this.inner.tabs.borrow().current();
+                    if let Some(doc) = current {
+                        this.tab_action(doc, id);
+                    }
+                }),
+            );
+        }
+        add(
+            "go.context_menu",
+            Box::new(|this| {
+                if let Some(sidebar) = this
+                    .inner
+                    .sidebar
+                    .borrow()
+                    .as_ref()
+                    .filter(|s| s.has_keyboard())
+                {
+                    sidebar.keyboard_menu();
+                } else if let Some(editor) = this.editor() {
+                    crate::menus::keyboard(this, &editor);
+                }
+            }),
+        );
         add(
             "tab.next",
             Box::new(|this| {
@@ -1607,6 +1661,13 @@ impl Window {
                 }
             }),
         );
+        let weak = self.downgrade();
+        self.inner.activity.connect_clicked(move |_| {
+            if let Some(host) = weak.upgrade() {
+                host.show_activity();
+            }
+        });
+        add("go.activity", Box::new(Self::show_activity));
         add("go.file", Box::new(palette::file_finder));
         add("view.markdown_preview", Box::new(Self::toggle_preview));
         add(
@@ -1781,6 +1842,7 @@ impl Window {
             folders: Vec::new(),
             tree_open: Vec::new(),
             side_width: folder.is_some().then(|| f64::from(self.sidebar_width())),
+            assistant_width: self.chat().remember(),
             panel_widths: {
                 let mut widths = self.inner.split.dragged();
                 widths.remove(Page::Files.name());
@@ -1893,6 +1955,7 @@ impl Window {
         });
         // A feature's panel needs no folder, so these come back with or
         // without one.
+        self.chat().restore(saved.assistant_width);
         for (page, width) in &saved.panel_widths {
             #[allow(clippy::cast_possible_truncation, reason = "kept within 120..600")]
             self.inner.split.set_width_of(page, width.round() as i32);
@@ -2761,8 +2824,78 @@ impl Window {
         self.path_of(doc)
     }
 
+    pub(crate) fn record_activity(&self, text: &str) {
+        self.inner.recent.borrow_mut().record(text);
+        self.inner
+            .activity
+            .set_label(if self.inner.recent.borrow().failed() {
+                "Activity !"
+            } else {
+                "Activity"
+            });
+    }
+
+    fn show_activity(&self) {
+        let popup = gtk::Popover::new();
+        popup.set_parent(&self.inner.activity);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let mut lines = vec![self.said(), self.inner.status.text().to_string()];
+        lines.extend(self.inner.recent.borrow().entries().map(str::to_owned));
+        lines.retain(|s| !s.trim().is_empty());
+        lines.dedup();
+        if lines.is_empty() {
+            lines.push("No recent messages".into());
+        }
+        for text in lines {
+            let label = gtk::Label::new(Some(&text));
+            label.set_xalign(0.);
+            label.set_selectable(true);
+            label.set_max_width_chars(60);
+            label.set_wrap(true);
+            label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            column.append(&label);
+        }
+        for title in ["Review Git Changes", "Recheck Rules", "Clear Activity"] {
+            let button = gtk::Button::with_label(title);
+            let host = self.downgrade();
+            let end = popup.downgrade();
+            button.connect_clicked(move |_| {
+                if let Some(p) = end.upgrade() {
+                    p.popdown();
+                }
+                if let Some(w) = host.upgrade() {
+                    match title {
+                        "Review Git Changes" => w.show_changes(),
+                        "Recheck Rules" => {
+                            let _ = gtk::prelude::WidgetExt::activate_action(
+                                &w.window,
+                                &crate::keys::detailed_action("flow.check_rules"),
+                                None,
+                            );
+                        }
+                        _ => {
+                            w.inner.recent.borrow_mut().clear();
+                            w.inner.activity.set_label("Activity");
+                        }
+                    }
+                }
+            });
+            column.append(&button);
+        }
+        let scroll = gtk::ScrolledWindow::builder()
+            .min_content_width(300)
+            .max_content_height(380)
+            .propagate_natural_height(true)
+            .child(&column)
+            .build();
+        popup.set_child(Some(&scroll));
+        popup.connect_closed(|p| p.unparent());
+        popup.popup();
+    }
+
     /// Says `text` at the left of the status line (empty clears it).
     pub(crate) fn say(&self, text: &str) {
+        self.record_activity(text);
         self.inner.git_status.set_text(text);
     }
 
@@ -2848,7 +2981,7 @@ impl Window {
         if let Some(view) = self.inner.git_view.borrow().as_ref() {
             return view.clone();
         }
-        let view = GitView::new(&self.window, &self.inner.engine);
+        let view = GitView::new(&self.inner.pages, &self.inner.engine);
         let this = self.clone();
         view.connect_goto(move |path, line| this.goto(&path, line));
         let this = self.clone();
@@ -2907,6 +3040,9 @@ impl Window {
     /// Shows the tab of `doc`, if the window has one, in the first pane
     /// that holds it. Whether it had one.
     pub(crate) fn reveal_doc(&self, doc: Doc) -> bool {
+        if let Some(view) = self.inner.git_view.borrow().as_ref() {
+            view.close();
+        }
         let Some(pane) = self.inner.tabs.borrow().holders(doc).first().copied() else {
             return false;
         };
@@ -2988,6 +3124,9 @@ impl Window {
     /// Shows the file at `path`, as a click in the tree asks: its tab if
     /// the window has one, else a new tab in the pane with the keyboard.
     pub(crate) fn open_file(&self, path: &Path) {
+        if let Some(view) = self.inner.git_view.borrow().as_ref() {
+            view.close();
+        }
         if self.reveal(|shown| shown == path).is_some() {
             return;
         }
@@ -3012,6 +3151,9 @@ impl Window {
     }
 
     fn new_tab(&self) {
+        if let Some(view) = self.inner.git_view.borrow().as_ref() {
+            view.close();
+        }
         match self.engine().run("doc.new", json!({})) {
             Ok(doc) => {
                 let (id, view) = ids(&doc);
@@ -3057,6 +3199,9 @@ impl Window {
         if !last || !self.dirty(doc) {
             self.close_tab_now(pane, doc);
             return;
+        }
+        if let Some(view) = self.inner.git_view.borrow().as_ref() {
+            view.close();
         }
         if self.inner.tabs.borrow_mut().select(pane, doc) {
             self.render();

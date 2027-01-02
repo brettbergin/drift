@@ -38,6 +38,8 @@ extension EditorWindowController {
         )
         let menu = NSMenu(title: "Tab")
         menu.autoenablesItems = false
+        tabActions(tab, in: menu)
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
         for item in items {
             guard let item else {
                 menu.addItem(.separator())

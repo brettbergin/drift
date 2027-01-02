@@ -1,4 +1,4 @@
-//! Modeless owner window. Only the main thread touches these handles.
+//! Assistant dock in the editor window. Only the main thread touches these handles.
 //! The helper never sees a key until Save key is explicitly selected.
 use super::*;
 use crate::assistant::{self, Pipe, Review, Service, Step};
@@ -63,6 +63,15 @@ pub(crate) enum Id {
     Login,
     ProjectContext,
     FilePreview,
+    Parts,
+    AcceptHunk,
+    RejectHunk,
+    AcceptFile,
+    RejectFile,
+    BackEditor,
+    SizeDock,
+    ContextOptions,
+    ScopeLine,
 }
 use Id::*;
 const MODES: &[&str] = &[
@@ -108,6 +117,8 @@ pub(super) struct Assistant {
     started: std::time::Instant,
     elapsed: u64,
     conversation: bool,
+    dock_rect: (i32, i32, i32),
+    expanded: bool,
     scale: i32,
 }
 
@@ -136,16 +147,6 @@ pub(super) fn register(class: &WNDCLASSW) -> WinResult<()> {
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if msg == WM_GETMINMAXINFO {
-        unsafe {
-            let scale = GetDpiForWindow(hwnd).max(96) as i32;
-            (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT {
-                x: 674 * scale / 96,
-                y: 560 * scale / 96,
-            };
-        }
-        return LRESULT(0);
-    }
     if matches!(msg, WM_COMMAND | WM_SIZE | WM_DPICHANGED | WM_CLOSE) {
         let handled = HOST.with(|cell| {
             let Ok(mut guard) = cell.try_borrow_mut() else {
@@ -161,22 +162,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 return false;
             };
             match msg {
-                WM_CLOSE => panel.hide(),
+                WM_CLOSE => {
+                    panel.hide();
+                    window.invalidate();
+                }
                 WM_SIZE => panel.layout(),
-                WM_DPICHANGED => unsafe {
-                    let r = *(l.0 as *const RECT);
-                    let _ = SetWindowPos(
-                        hwnd,
-                        None,
-                        r.left,
-                        r.top,
-                        r.right - r.left,
-                        r.bottom - r.top,
-                        SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
+                WM_DPICHANGED => {
                     panel.fonts();
                     panel.layout();
-                },
+                }
                 _ => {
                     if let Some(index) = panel.controls.iter().position(|h| h.0 as isize == l.0) {
                         if let Err(error) = panel.click(&mut window.e, index, (w.0 >> 16) as u32) {
@@ -270,9 +264,9 @@ impl Window {
         }
         let panel = self.assistant.as_mut().unwrap();
         unsafe {
-            let _ = ShowWindow(panel.hwnd, SW_SHOWNORMAL);
-            let _ = SetForegroundWindow(panel.hwnd);
+            let _ = ShowWindow(panel.hwnd, SW_SHOWNA);
         }
+        panel.dock(self.hwnd, self.e.assistant_width);
         if panel.review.step == Step::Idle {
             let mode = match command {
                 Command::Plan => 1,
@@ -292,6 +286,12 @@ impl Window {
             if command == Command::AskSelection {
                 panel.attach(&mut self.e)?;
             }
+            if command == Command::EditFiles
+                && panel.review.handoff.is_null()
+                && assistant::current(&self.e).is_ok()
+            {
+                panel.click(&mut self.e, Attach as usize, BN_CLICKED)?;
+            }
         }
         panel.focus();
         Ok(())
@@ -299,6 +299,35 @@ impl Window {
 }
 
 impl Assistant {
+    pub(super) fn dock(&mut self, owner: HWND, preferred: i32) -> i32 {
+        // SAFETY: both HWNDs are live on this thread. A child uses client
+        // coordinates and follows the parent's per-monitor DPI.
+        unsafe {
+            let mut rect = RECT::default();
+            if GetWindowLongW(self.hwnd, GWL_STYLE) as u32 & WS_VISIBLE.0 == 0
+                || GetClientRect(owner, &mut rect).is_err()
+                || rect.right <= 0
+                || rect.bottom <= 0
+            {
+                return 0;
+            }
+            let dpi = GetDpiForWindow(owner).max(96) as i32;
+            let width = assistant::dock_width(rect.right, dpi, preferred);
+            let dimensions = (rect.right - width, width, rect.bottom);
+            if self.dock_rect != dimensions || self.scale != dpi {
+                self.dock_rect = dimensions;
+                let _ = MoveWindow(self.hwnd, dimensions.0, 0, width, rect.bottom, true);
+                if self.scale != dpi {
+                    self.fonts();
+                }
+                self.layout();
+            }
+            if width == rect.right { 0 } else { width }
+        }
+    }
+    pub(super) fn activity(&self) -> &str {
+        &self.review.title
+    }
     pub(super) fn pending(&self) -> bool {
         self.review.step != Step::Idle
     }
@@ -309,37 +338,16 @@ impl Assistant {
             e.root.file_name().unwrap_or_default().to_string_lossy()
         ));
         let scale = unsafe { GetDpiForWindow(owner) } as i32;
-        let (x, y) = unsafe {
-            let mut bounds = RECT::default();
-            GetWindowRect(owner, &mut bounds)?;
-            let mut screen = MONITORINFO {
-                cbSize: size_of::<MONITORINFO>() as u32,
-                ..Default::default()
-            };
-            let _ = GetMonitorInfoW(
-                MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST),
-                &mut screen,
-            );
-            let work = screen.rcWork;
-            (
-                (bounds.right - 396 * scale / 96)
-                    .min(work.right - 750 * scale / 96)
-                    .max(work.left),
-                (bounds.top + 32 * scale / 96)
-                    .min(work.bottom - 754 * scale / 96)
-                    .max(work.top),
-            )
-        };
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_CONTROLPARENT,
                 w!("DriftAssistant"),
                 &title,
-                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-                x,
-                y,
-                736 * scale / 96,
-                742 * scale / 96,
+                WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                0,
+                0,
+                1,
+                1,
                 Some(owner),
                 None,
                 Some(instance),
@@ -350,6 +358,8 @@ impl Assistant {
         let mut panel = Self {
             hwnd,
             controls: vec![],
+            dock_rect: (0, 0, 0),
+            expanded: false,
             font: HFONT::default(),
             folder: e.root.clone(),
             review: Review::default(),
@@ -446,6 +456,15 @@ impl Assistant {
             (Login, button, "Sign in with GitHub", 0),
             (ProjectContext, button, "Project context", BS_AUTOCHECKBOX),
             (FilePreview, button, "View file", 0),
+            (Parts, list, "", dropdown),
+            (AcceptHunk, button, "Accept Hunk", 0),
+            (RejectHunk, button, "Reject Hunk", 0),
+            (AcceptFile, button, "Accept File", 0),
+            (RejectFile, button, "Reject File", 0),
+            (BackEditor, button, "Back to Editor", 0),
+            (SizeDock, button, "Width", 0),
+            (ContextOptions, button, "Context", 0),
+            (ScopeLine, label, "", 0x4000 /* SS_ENDELLIPSIS */),
         ] {
             let mut flags = WS_CHILD | WINDOW_STYLE(style as u32);
             if class != label {
@@ -590,6 +609,7 @@ impl Assistant {
         }
         let id = match (self.review.step, self.index(Mode)) {
             (Step::Plan, _) => Output,
+            (Step::Review, _) if !self.review.proposal.parts.is_empty() => Parts,
             (Step::Review | Step::Choice, _) => Choice,
             (Step::Idle, 6) => Query,
             (Step::Idle, 7) => Secret,
@@ -600,6 +620,172 @@ impl Assistant {
             let _ = SetFocus(Some(self.get(id)));
         }
     }
+    /// Two narrow toolbars keep approvals, drafts and a route back to
+    /// the editor visible. The context drawer uses the reading area.
+    fn compact(&self, width: i32, height: i32, put: &mut impl FnMut(Id, i32, i32, i32, i32)) {
+        let mode = self.index(Mode);
+        let step = self.review.step;
+        let right = width - 10;
+        let full = width - 20;
+        let half = (full - 6) / 2;
+        let third = (full - 12) / 3;
+        put(Mode, 10, 9, right - 300, 260);
+        put(ContextOptions, right - 284, 8, 87, 28);
+        put(SizeDock, right - 192, 8, 62, 28);
+        put(BackEditor, right - 125, 8, 125, 28);
+        put(ScopeLine, 10, 42, full, 22);
+        let mut top = 68;
+        let bottom = height - 40;
+        if mode == 6 {
+            put(Query, 10, top, half, 28);
+            put(Search, half + 16, top, 90, 28);
+            put(Archived, half + 112, top, half - 96, 26);
+            top += 34;
+            put(Chat, 10, top, full, 240);
+            top += 34;
+            for (i, id) in [Open, Archive, Delete].into_iter().enumerate() {
+                put(id, 10 + i as i32 * (third + 6), top, third, 28);
+            }
+            top += 34;
+            put(Previous, 10, top, 100, 28);
+            put(Next, 116, top, 90, 28);
+            top += 34;
+        } else if self.expanded || mode == 7 {
+            put(Provider, 10, top, half, 220);
+            if mode != 7 {
+                match self.index(Provider) {
+                    0 => {
+                        put(PortLabel, half + 16, top + 4, 45, 22);
+                        put(Port, half + 60, top, half - 44, 26);
+                    }
+                    1 => put(Login, half + 16, top, half, 28),
+                    _ => put(Key, half + 16, top, half, 28),
+                }
+                top += 34;
+                put(Model, 10, top, full - 120, 280);
+                put(Load, right - 114, top, 114, 28);
+                top += 34;
+                put(FilesLabel, 10, top + 4, 54, 22);
+                put(Files, 68, top, full - 58, 27);
+                top += 34;
+                put(Attach, 10, top, third, 28);
+                put(Suggest, 16 + third, top, third, 28);
+                put(ProjectContext, 22 + third * 2, top, third, 26);
+                top += 34;
+                if mode == 4 {
+                    put(Access, 10, top, half, 180);
+                    put(Task, 16 + half, top, half, 180);
+                    top += 34;
+                    put(Repair, 10, top, half, 26);
+                    put(UndoTask, 16 + half, top, half, 28);
+                    top += 34;
+                } else if matches!(mode, 0 | 2 | 3) {
+                    put(Source, 10, top, half, 26);
+                    if mode == 0 {
+                        put(Selection, 16 + half, top, 100, 28);
+                        put(Hide, right - 80, top, 80, 28);
+                        top += 34;
+                        put(Save, 10, top, half, 26);
+                        put(Recall, 16 + half, top, half, 26);
+                        if !self.attachments.is_empty() {
+                            top += 34;
+                            put(Excerpts, 10, top, full - 96, 200);
+                            put(Remove, right - 90, top, 90, 28);
+                        }
+                    }
+                    top += 34;
+                }
+            } else {
+                top += 34;
+            }
+        }
+        if !self.review.suggestions.is_empty() && mode < 6 {
+            put(Matches, 10, top, full - 100, 220);
+            put(AddMatch, right - 94, top, 94, 28);
+            top += 34;
+        }
+        put(Status, 10, top, full, 38);
+        top += 40;
+        let reviewing = step == Step::Review && !self.review.proposal.parts.is_empty();
+        let tools = bottom - 34;
+        let height = if reviewing {
+            102
+        } else if mode == 6 {
+            0
+        } else if mode == 7 || matches!(step, Step::Choice | Step::Review) {
+            34
+        } else {
+            80
+        };
+        let prompt = tools - height;
+        if top + 50 < prompt {
+            put(
+                if self.formatted() { AnswerView } else { Output },
+                10,
+                top,
+                full,
+                prompt - top - 26,
+            );
+            put(Hint, 10, prompt - 24, full, 21);
+        }
+        if reviewing {
+            put(Parts, 10, prompt, full, 260);
+            for (i, id) in [AcceptHunk, RejectHunk, AcceptFile, RejectFile]
+                .into_iter()
+                .enumerate()
+            {
+                put(
+                    id,
+                    10 + i as i32 % 2 * (half + 6),
+                    prompt + 34 + (i as i32 / 2) * 32,
+                    half,
+                    28,
+                );
+            }
+        } else if mode != 6 && prompt >= top {
+            put(
+                if mode == 7 {
+                    Secret
+                } else if matches!(step, Step::Choice | Step::Review) {
+                    Choice
+                } else {
+                    Prompt
+                },
+                10,
+                prompt,
+                full,
+                height - 5,
+            );
+        }
+        if mode == 0 && step == Step::Idle {
+            put(Retry, 10, tools, third, 28);
+            put(CopyReply, 16 + third, tools, third, 28);
+            put(Go, 22 + third * 2, tools, third, 28);
+        } else if step == Step::Send && !self.review.reference.is_empty() {
+            put(FilePreview, 10, tools, third, 28);
+        } else if self.review.streaming() {
+            put(Latest, 10, tools, third, 28);
+        }
+        if mode != 6 {
+            put(New, 10, bottom, third, 30);
+            if !self.review.details.is_empty()
+                || (!self.last_request.is_empty() && mode == 0 && step == Step::Idle)
+            {
+                put(Details, 16 + third, bottom, third, 30);
+            } else if mode != 7 {
+                put(Refresh, 16 + third, bottom, third, 30);
+            }
+            if mode == 0 && step == Step::Idle {
+                put(SendNow, 22 + third * 2, bottom, third, 30);
+            } else {
+                if step != Step::Idle {
+                    put(Stop, 16 + third, tools, third, 28);
+                }
+                put(Go, 22 + third * 2, bottom, third, 30);
+            }
+        }
+    }
+
     fn layout(&self) {
         let mut area = RECT::default();
         unsafe {
@@ -619,117 +805,137 @@ impl Assistant {
                 let _ = MoveWindow(self.get(id), s(x), s(y), s(w.max(1)), s(h.max(1)), true);
             }
         };
-        place(Mode, 16, 16, 149, 280);
-        if mode != 6 {
-            place(Provider, 174, 16, 137, 230);
-            if mode != 7 {
-                place(Model, 320, 16, right - 441, 320);
-                place(Load, right - 112, 14, 112, 29);
-                if self.index(Provider) == 0 {
-                    place(PortLabel, right - 96, 59, 32, 21);
-                    place(Port, right - 62, 55, 62, 26);
-                } else if self.index(Provider) == 1 {
-                    place(Login, right - 155, 53, 155, 29);
-                } else if self.index(Provider) > 1 {
-                    place(Key, right - 84, 54, 84, 28);
-                }
-                place(FilesLabel, 16, 59, 53, 22);
-                let shift = if self.index(Provider) == 1 { 58 } else { 0 };
-                place(Files, 70, 54, right - 401 - shift, 27);
-                place(Attach, right - 322 - shift, 53, 119, 29);
-                place(Suggest, right - 195 - shift, 53, 87, 29);
-                if mode == 4 {
-                    place(Access, 16, 95, 143, 190);
-                    place(Task, 167, 95, 135, 190);
-                    place(Repair, 313, 95, 164, 25);
-                    place(UndoTask, right - 117, 92, 117, 29);
-                } else if matches!(mode, 0 | 2 | 3) {
-                    place(Source, 16, 94, 158, 24);
-                    if mode == 0 {
-                        place(Selection, 175, 92, 103, 29);
-                        place(Save, 290, 94, 105, 24);
-                        place(Recall, 405, 94, 140, 24);
-                        place(Hide, right - 76, 92, 76, 29);
-                        if !self.attachments.is_empty() {
-                            place(Excerpts, 16, 132, right - 117, 200);
-                            place(Remove, right - 94, 130, 94, 29);
+        if width < 674 || height < 560 {
+            self.compact(width, height, &mut place);
+        } else {
+            place(Mode, 16, 16, 149, 280);
+            if mode != 6 {
+                place(Provider, 174, 16, 137, 230);
+                if mode != 7 {
+                    place(Model, 320, 16, right - 441, 320);
+                    place(Load, right - 112, 14, 112, 29);
+                    if self.index(Provider) == 0 {
+                        place(PortLabel, right - 96, 59, 32, 21);
+                        place(Port, right - 62, 55, 62, 26);
+                    } else if self.index(Provider) == 1 {
+                        place(Login, right - 155, 53, 155, 29);
+                    } else if self.index(Provider) > 1 {
+                        place(Key, right - 84, 54, 84, 28);
+                    }
+                    place(FilesLabel, 16, 59, 53, 22);
+                    let shift = if self.index(Provider) == 1 { 58 } else { 0 };
+                    place(Files, 70, 54, right - 401 - shift, 27);
+                    place(Attach, right - 322 - shift, 53, 119, 29);
+                    place(Suggest, right - 195 - shift, 53, 87, 29);
+                    if mode == 4 {
+                        place(Access, 16, 95, 143, 190);
+                        place(Task, 167, 95, 135, 190);
+                        place(Repair, 313, 95, 164, 25);
+                        place(UndoTask, right - 117, 92, 117, 29);
+                    } else if matches!(mode, 0 | 2 | 3) {
+                        place(Source, 16, 94, 158, 24);
+                        if mode == 0 {
+                            place(Selection, 175, 92, 103, 29);
+                            place(Save, 290, 94, 105, 24);
+                            place(Recall, 405, 94, 140, 24);
+                            place(Hide, right - 76, 92, 76, 29);
+                            if !self.attachments.is_empty() {
+                                place(Excerpts, 16, 132, right - 117, 200);
+                                place(Remove, right - 94, 130, 94, 29);
+                            }
                         }
                     }
                 }
+            } else {
+                place(Query, 176, 16, right - 380, 26);
+                place(Search, right - 195, 14, 84, 29);
+                place(Archived, right - 102, 16, 102, 25);
+                place(Chat, 16, 55, right - 307, 260);
+                place(Open, right - 281, 53, 78, 29);
+                place(Archive, right - 195, 53, 90, 29);
+                place(Delete, right - 97, 53, 97, 29);
+                place(Previous, 16, 92, 97, 29);
+                place(Next, 121, 92, 82, 29);
             }
-        } else {
-            place(Query, 176, 16, right - 380, 26);
-            place(Search, right - 195, 14, 84, 29);
-            place(Archived, right - 102, 16, 102, 25);
-            place(Chat, 16, 55, right - 307, 260);
-            place(Open, right - 281, 53, 78, 29);
-            place(Archive, right - 195, 53, 90, 29);
-            place(Delete, right - 97, 53, 97, 29);
-            place(Previous, 16, 92, 97, 29);
-            place(Next, 121, 92, 82, 29);
-        }
-        let mut top = match mode {
-            0 if !self.attachments.is_empty() => 171,
-            7 => 64,
-            1 | 5 => 97,
-            _ => 135,
-        };
-        if !self.review.suggestions.is_empty() && mode < 6 {
-            place(Matches, 16, top, right - 117, 250);
-            place(AddMatch, right - 94, top - 2, 94, 29);
-            top += 36;
-        }
-        if mode <= 4 {
-            place(ProjectContext, right - 152, top, 152, 25);
-            place(Status, 16, top, right - 176, 40);
-        } else {
-            place(Status, 16, top, right - 16, 40);
-        }
-        let bottom = height - 50;
-        let prompt = if mode == 6 {
-            bottom - 42
-        } else if mode == 7 || matches!(step, Step::Review | Step::Choice) {
-            bottom - 77
-        } else {
-            bottom - 122
-        };
-        place(
-            if self.formatted() { AnswerView } else { Output },
-            16,
-            top + 42,
-            right - 16,
-            prompt - top - 53,
-        );
-        place(Hint, 16, prompt, right - 16, 26);
-        match (step, mode) {
-            (Step::Review | Step::Choice, _) => place(Choice, 16, prompt + 28, right - 16, 29),
-            (_, 7) => place(Secret, 16, prompt + 28, right - 16, 29),
-            (_, 6) => (),
-            _ => place(Prompt, 16, prompt + 27, right - 16, 78),
-        }
-        place(New, 16, bottom, 94, 33);
-        if !self.review.details.is_empty()
-            || (!self.last_request.is_empty() && mode == 0 && step == Step::Idle)
-        {
-            place(Details, 117, bottom, 104, 33);
-        } else if mode != 7 {
-            place(Refresh, 117, bottom, 104, 33);
-        }
-        if mode == 0 && step == Step::Idle {
-            place(Retry, 228, bottom, 67, 33);
-            place(CopyReply, 302, bottom, 103, 33);
-            place(Go, right - 210, bottom, 102, 33);
-            place(SendNow, right - 101, bottom, 101, 33);
-        } else {
-            if step == Step::Send && !self.review.reference.is_empty() {
-                place(FilePreview, 228, bottom, 96, 33);
+            let mut top = match mode {
+                0 if !self.attachments.is_empty() => 171,
+                7 => 64,
+                1 | 5 => 97,
+                _ => 135,
+            };
+            place(BackEditor, right - 126, top, 126, 28);
+            place(SizeDock, right - 198, top, 66, 28);
+            place(ScopeLine, 16, top + 4, right - 220, 24);
+            top += 33;
+            if !self.review.suggestions.is_empty() && mode < 6 {
+                place(Matches, 16, top, right - 117, 250);
+                place(AddMatch, right - 94, top - 2, 94, 29);
+                top += 36;
             }
-            if self.review.streaming() {
-                place(Latest, 228, bottom, 84, 33);
+            if mode <= 4 {
+                place(ProjectContext, right - 152, top, 152, 25);
+                place(Status, 16, top, right - 176, 40);
+            } else {
+                place(Status, 16, top, right - 16, 40);
             }
-            place(Stop, right - 240, bottom, 90, 33);
-            if mode != 6 {
-                place(Go, right - 142, bottom, 142, 33);
+            let bottom = height - 50;
+            let prompt = if mode == 6 {
+                bottom - 42
+            } else if step == Step::Review && !self.review.proposal.parts.is_empty() {
+                bottom - 106
+            } else if mode == 7 || matches!(step, Step::Review | Step::Choice) {
+                bottom - 77
+            } else {
+                bottom - 122
+            };
+            place(
+                if self.formatted() { AnswerView } else { Output },
+                16,
+                top + 42,
+                right - 16,
+                prompt - top - 53,
+            );
+            place(Hint, 16, prompt, right - 16, 26);
+            match (step, mode) {
+                (Step::Review, _) if !self.review.proposal.parts.is_empty() => {
+                    place(Parts, 16, prompt + 27, right - 16, 280);
+                    let quarter = (right - 16) / 4;
+                    for (i, id) in [AcceptHunk, RejectHunk, AcceptFile, RejectFile]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        place(id, 16 + i as i32 * quarter, prompt + 62, quarter - 4, 29);
+                    }
+                }
+                (Step::Review | Step::Choice, _) => place(Choice, 16, prompt + 28, right - 16, 29),
+                (_, 7) => place(Secret, 16, prompt + 28, right - 16, 29),
+                (_, 6) => (),
+                _ => place(Prompt, 16, prompt + 27, right - 16, 78),
+            }
+            place(New, 16, bottom, 94, 33);
+            if !self.review.details.is_empty()
+                || (!self.last_request.is_empty() && mode == 0 && step == Step::Idle)
+            {
+                place(Details, 117, bottom, 104, 33);
+            } else if mode != 7 {
+                place(Refresh, 117, bottom, 104, 33);
+            }
+            if mode == 0 && step == Step::Idle {
+                place(Retry, 228, bottom, 67, 33);
+                place(CopyReply, 302, bottom, 103, 33);
+                place(Go, right - 210, bottom, 102, 33);
+                place(SendNow, right - 101, bottom, 101, 33);
+            } else {
+                if step == Step::Send && !self.review.reference.is_empty() {
+                    place(FilePreview, 228, bottom, 96, 33);
+                }
+                if self.review.streaming() {
+                    place(Latest, 228, bottom, 84, 33);
+                }
+                place(Stop, right - 240, bottom, 90, 33);
+                if mode != 6 {
+                    place(Go, right - 142, bottom, 142, 33);
+                }
             }
         }
         for (&control, show) in self.controls.iter().zip(visible) {

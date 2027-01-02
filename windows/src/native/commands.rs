@@ -12,6 +12,8 @@ macro_rules! commands {
 }
 commands! {
     "File" => [
+        OpenSide,"Open to Side",""; CopyTreeRelative,"Copy Relative Paths","";
+        PinTab,"Pin Tab",""; TabList,"Show Open Tabs…",""; CloseOthers,"Close Other Saved Tabs",""; CloseSaved,"Close Saved Tabs","";
         Recent,"Open Recent…","Ctrl+R";
         AddFolder,"Add Folder to Window…",""; RemoveFolder,"Remove Active Folder…",""; CloseFolders,"Close Folders…","";
         MoveSelection,"Rename or Move Explorer Item…",""; RecycleSelection,"Recycle Explorer Selection…","";
@@ -45,10 +47,12 @@ commands! {
         Pin,"Highlight Selection","Ctrl+K"; Unpin,"Clear Highlight","";
     ]
     "Go" => [
+        Activity,"Show Activity","";
+        Context,"Show Context Menu","Shift+F10"; FocusSidebar,"Focus Sidebar","Ctrl+F6";
         Palette,"Command Palette…","Ctrl+Shift+P"; Files,"Go to File…","Ctrl+P"; Go,"Go to Line…","Ctrl+G";
         Outline,"Document Outline","Ctrl+Shift+L"; Symbols,"Go to Symbol…","Ctrl+T";
         Match,"Go to Matching Bracket","Ctrl+Shift+["; NextTab,"Next Tab","Ctrl+Tab";
-        PrevTab,"Previous Tab","Ctrl+Shift+Tab"; Back,"Go Back","Alt+Left"; Forward,"Go Forward","Alt+Right";
+        PrevTab,"Previous Tab","Ctrl+Shift+Tab"; Back,"Go Back","Alt+Left"; ReviewBack,"Back to Previous Git View","Alt+Up"; Forward,"Go Forward","Alt+Right";
         Bookmark,"Toggle Bookmark","Ctrl+F2"; Bookmarks,"Bookmarks","Ctrl+Shift+F2";
     ]
     "View" => [
@@ -201,6 +205,7 @@ impl Prompt {
             Some(PadX | PadY) => "Editor padding · 0 to 200",
             Some(LineHeight) => "Additional line spacing · -50 to 300 percent",
             Some(Palette) => "Run a command",
+            Some(TabList) => "Search open tabs",
             Some(Files) => "Go to file",
             Some(Symbols) => "Workspace symbols",
             Some(Find) => "Find in document",
@@ -333,14 +338,19 @@ impl Window {
         p.features.clear();
         p.feature_options.clear();
         match p.kind {
-            Some(Command::PairRight | Command::PairDown) => {
+            Some(Command::PairRight | Command::PairDown | Command::TabList) => {
                 for i in ranked(&p.text, self.e.tabs.iter().map(|t| t.name.as_str())) {
-                    if i == self.e.current {
+                    if i == self.e.current && p.kind != Some(Command::TabList) {
                         continue;
                     }
                     let tab = &self.e.tabs[i];
                     p.choices.push((
-                        tab.name.clone(),
+                        format!(
+                            "{}{}{}",
+                            if tab.pinned { "◆ " } else { "" },
+                            tab.name,
+                            if tab.dirty { " •" } else { "" }
+                        ),
                         tab.path
                             .as_ref()
                             .map(|p| p.display().to_string())
@@ -557,10 +567,45 @@ impl Window {
                         }
                     }
                 }
-                for i in ranked(&p.text, all.iter().map(|c| c.0.as_str())) {
+                let mut hits = ranked(&p.text, all.iter().map(|c| c.0.as_str()));
+                if !p.text.is_empty() {
+                    for (i, (cmd, ..)) in COMMANDS.iter().enumerate() {
+                        if super::context::alias(*cmd, &p.text) && !hits.contains(&i) {
+                            hits.push(i);
+                        }
+                    }
+                }
+                for i in hits {
+                    if p.kind == Some(Command::Palette)
+                        && let Some(cmd) = COMMANDS.get(i)
+                        && let Some(reason) = super::context::hint(&mut self.e, cmd.0)
+                    {
+                        if !p.text.is_empty() {
+                            p.choices.push((all[i].0.clone(), reason.into(), i));
+                        }
+                        continue;
+                    }
                     let (label, group, key) = &all[i];
+                    if p.kind == Some(Command::Palette)
+                        && self.e.show_results
+                        && self.e.work.empty_index_visible
+                        && COMMANDS.get(i).is_some_and(|c| c.0 == Command::Commit)
+                    {
+                        p.choices
+                            .push((label.clone(), "Nothing staged · Open Changes".into(), i));
+                        continue;
+                    }
+                    let detail = if p.kind == Some(Command::Palette)
+                        && COMMANDS
+                            .get(i)
+                            .is_some_and(|c| super::context::file_action(c.0))
+                    {
+                        format!("{}  {}", self.e.tab().name, key)
+                    } else {
+                        key.clone()
+                    };
                     p.choices
-                        .push((format!("{group}   /   {label}"), key.clone(), i));
+                        .push((format!("{group}   /   {label}"), detail, i));
                 }
             }
             Some(Command::Language) => {
@@ -620,6 +665,11 @@ impl Window {
                     self.e.options.padding_y = n;
                 }
                 self.canvas = None;
+            }
+            TabList => {
+                if let Some((_, _, index)) = chosen {
+                    self.e.activate(*index);
+                }
             }
             PairRight | PairDown => {
                 if let Some((_, _, index)) = chosen {
@@ -899,6 +949,17 @@ impl Window {
             Palette => {
                 if let Some((_, _, i)) = chosen {
                     if let Some(cmd) = COMMANDS.get(*i) {
+                        if let Some(reason) = super::context::hint(&mut self.e, cmd.0) {
+                            return Err(reason.into());
+                        }
+                        if cmd.0 == Command::Commit
+                            && self.e.show_results
+                            && self.e.work.empty_index_visible
+                        {
+                            self.e.notice =
+                                "Nothing staged. Right-click a changed file to stage it.".into();
+                            return self.command(Command::Changes);
+                        }
                         return self.command(cmd.0);
                     }
                     let (id, panel) = &p.features[*i - COMMANDS.len()];
@@ -1044,9 +1105,28 @@ impl Window {
     }
     pub fn command(&mut self, c: Command) -> Answer {
         use Command::*;
+        if c == Activity {
+            return self.show_activity();
+        }
+        if c == Context {
+            return self.context_menu(None);
+        }
         self.prompt = Prompt::default();
         self.e.work.graph = None;
         self.e.notice.clear();
+        if c == FocusSidebar {
+            self.e.sidebar = true;
+            if self.e.work.side_focus.take().is_none() {
+                self.e.move_sidebar(&mut self.side_top, 1, 0);
+                self.e.notice = if self.e.work.side_focus.is_some() {
+                    "Sidebar   ·   Arrows to move   ·   Enter to open   ·   Shift+F10 for actions   ·   Esc to return".into()
+                } else {
+                    "Sidebar is empty.".into()
+                };
+            }
+            return Ok(());
+        }
+        self.e.work.side_focus = None;
         self.side_top = 0;
         let simple = match c {
             Undo => "edit.undo",
@@ -1112,6 +1192,21 @@ impl Window {
                 let enabled=!self.e.options.git;self.e.setting("git.enabled",json!(enabled))?;
                 self.e.options.git=enabled;
                 self.e.notice=format!("Git · {}",if enabled{"On"}else{"Off"});
+            }
+            Context|FocusSidebar|Activity=>return Ok(()),
+            TabList=>self.ask(c)?,
+            PinTab=>self.e.active().pinned = !self.e.tab().pinned,
+            CloseSaved|CloseOthers=>self.close_saved(c==CloseOthers)?,
+            CopyTreeRelative=>{
+                let paths=self.e.marked.iter().filter_map(|p|self.e.folders.iter().find_map(|(_,root)|p.strip_prefix(root).ok()))
+                    .map(|p|p.display().to_string()).collect::<Vec<_>>();
+                if paths.is_empty(){return Err("Select files or folders in Explorer first.".into());}
+                clipboard(self.hwnd,Some(&paths.join("\n")))?;
+            }
+            OpenSide=>{
+                let path=self.e.marked.iter().next().filter(|p|self.e.marked.len()==1 && p.is_file()).ok_or("Choose one file in Explorer.")?.clone();
+                self.e.divide(Direction::Right)?;
+                self.e.open(&path)?;
             }
             CopyPath|CopyRelative=>{
                 let path=if c==CopyRelative{crate::assistant::current(&self.e)?}else{self.e.tab().path.as_ref().ok_or("Save the file first.")?.display().to_string()};
@@ -1285,6 +1380,9 @@ impl Window {
             SwitchPane=>self.e.cycle_pane()?,
             Preview => self.e.preview()?,
             Sidebar => self.e.sidebar = !self.e.sidebar,
+            ReviewBack => {
+                if !self.e.back_review() { return Err("Open a commit or patch from History first.".into()); }
+            }
             Explorer => {
                 self.e.sidebar = true;
                 self.e.show_results = false;
@@ -1471,7 +1569,7 @@ impl Window {
 }
 
 impl Window {
-    fn repository(&mut self, c: Command, s: &str) -> Answer {
+    pub(super) fn repository(&mut self, c: Command, s: &str) -> Answer {
         use Command::*;
         let text = s.trim();
         let (name, args) = match c {

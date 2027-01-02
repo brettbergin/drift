@@ -241,6 +241,11 @@ fn file_changes(window: &Window) {
 
 fn commit(window: &Window, amend: bool) {
     if let Some(panel) = window.changes_panel() {
+        if !amend && panel.changes().staged.is_empty() {
+            window.show_changes();
+            window.say("Nothing staged. Choose a file and press Space to stage it.");
+            return;
+        }
         panel.commit(amend);
         return;
     }

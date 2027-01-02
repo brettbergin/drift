@@ -57,6 +57,7 @@ Check Assertions: Sets a check of a folder's requirements going: the `[[require]
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `preview` | string |  | Fingerprint from the latest real check. Verify a suggested approved call in memory, preserving the original diagnostics. |
 
 ### `arch.wait`
 

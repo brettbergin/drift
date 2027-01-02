@@ -134,6 +134,15 @@ final class ChatActivityView: NSView {
             bodyHeight,
         ])
         list.onOpen = { [weak self] entry in self?.inspect(entry) }
+        list.addDecisions = { [weak self] entry, menu in
+            guard let self, let offer, offer.id == entry.id, showingActions, !model.finished else { return }
+            for (index, choice) in offer.choices.prefix(2).enumerated() {
+                menu.addItem(DesktopMenuItem(choice.title) { [weak self] in
+                    guard let self, self.offer?.id == entry.id, self.offer?.choices == offer.choices else { return }
+                    decide(index == 0 ? primary : secondary)
+                })
+            }
+        }
         list.onLeave = { [weak self] in
             guard let self else { return }
             if check.step != nil { closeCheck() }
@@ -404,6 +413,35 @@ final class ActivityRows: GitReviewRows {
     var entries: [ChatActivity.Entry] = []
     var expandedID: UUID? { didSet { needsDisplay = true } }
     var onOpen: ((ChatActivity.Entry) -> Void)?
+    var addDecisions: ((ChatActivity.Entry, NSMenu) -> Void)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let index = row(at: convert(event.locationInWindow, from: nil)) else { return nil }
+        return actions(at: index)
+    }
+
+    func actions(at index: Int) -> NSMenu? {
+        guard entries.indices.contains(index) else { return nil }
+        let entry = entries[index]
+        let menu = NSMenu()
+        if entry.canInspect {
+            let title = entry.isCheck ? (entry.id == expandedID ? "Collapse Output" : "Show Output") : "View Snapshot"
+            menu.addItem(DesktopMenuItem(title) { [weak self] in
+                guard let self, let row = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+                choose(row)
+            })
+        }
+        if let text = entry.checkText {
+            menu.addItem(DesktopMenuItem("Copy Output") { DesktopMenuItem.copyText(text) })
+        } else if let path = entry.files.first {
+            menu.addItem(DesktopMenuItem("Copy Relative Path") { DesktopMenuItem.copyText(path) })
+        } else {
+            menu.addItem(DesktopMenuItem("Copy Activity") { DesktopMenuItem.copyText(entry.description) })
+        }
+        addDecisions?(entry, menu)
+        return menu
+    }
+
     var onFocusOutput: (() -> Void)?
     override var rowCount: Int { entries.count }
     override var rowHeight: CGFloat { theme.scaled(25) }

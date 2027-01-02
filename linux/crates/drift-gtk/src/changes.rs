@@ -740,6 +740,51 @@ impl ChangesPanel {
     }
 
     fn connect_keys(&self) {
+        let weak = Rc::downgrade(&self.inner);
+        crate::menus::row_actions(&self.inner.list, move |menu, row| {
+            let Some(inner) = weak.upgrade() else { return };
+            let panel = Self { inner };
+            let Some(selected) = panel.selected_row(row) else {
+                return;
+            };
+            let review = panel.clone();
+            menu.add("Review Changes", move |row| {
+                if let Some(s) = review.selected_row(row) {
+                    review.ask(Asked::Changes(
+                        s.workspace,
+                        PathBuf::from(s.root),
+                        s.file.path,
+                    ));
+                }
+            });
+            if selected.file.kind.letter() != 'D' {
+                let open = panel.clone();
+                menu.add("Open File", move |row| {
+                    if let Some(s) = open.selected_row(row) {
+                        open.ask(Asked::Open(Path::new(&s.root).join(&s.file.path)));
+                    }
+                });
+            }
+            menu.copy("Copy Relative Path", selected.file.path);
+            let stage = panel.clone();
+            let verb = match selected.section {
+                Section::Staged => "Unstage File",
+                Section::Unstaged => "Stage File",
+                Section::Conflicted => "Mark Settled",
+            };
+            menu.add(verb, move |row| {
+                if let Some(s) = stage.selected_row(row) {
+                    stage.file_act(&s, false);
+                }
+            });
+            if selected.section == Section::Unstaged {
+                menu.add("Discard Changes...", move |row| {
+                    if let Some(s) = panel.selected_row(row) {
+                        panel.file_act(&s, true);
+                    }
+                });
+            }
+        });
         let keys = gtk::EventControllerKey::new();
         // Before the list's own keys, which would take Return and Space.
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);

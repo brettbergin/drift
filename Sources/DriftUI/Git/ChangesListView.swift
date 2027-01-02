@@ -178,6 +178,37 @@ public final class ChangesListView: NSView {
         if !busy, let row = changes.selected { onDiscard?(row) }
     }
 
+    override public func menu(for event: NSEvent) -> NSMenu? {
+        guard let line = index(at: convert(event.locationInWindow, from: nil)) else { return nil }
+        return actions(at: line)
+    }
+
+    func actions(at line: Int) -> NSMenu? {
+        guard let file = row(in: line) else { return nil }
+        let menu = NSMenu()
+        let version = revision
+        func add(_ title: String, _ perform: @escaping (ChangesListView) -> Void) {
+            menu.addItem(DesktopMenuItem(title) { [weak self] in
+                guard let self, revision == version, row(in: line) == file else { return }
+                perform(self)
+            })
+        }
+        add("Review Changes") { $0.onShowChanges?(file) }
+        add("Open File") { $0.onOpen?(file) }
+        add("Copy Relative Path") { _ in DesktopMenuItem.copyText(file.path) }
+        if !busy, file.section != .conflicts {
+            menu.addItem(.separator())
+            add(file.section == .staged ? "Unstage File" : "Stage File") {
+                if !$0.busy { $0.onToggle?(file) }
+            }
+            if file.section == .changes {
+                menu.addItem(.separator())
+                add("Discard Changes...") { if !$0.busy { $0.onDiscard?(file) } }
+            }
+        }
+        return menu
+    }
+
     override public func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)

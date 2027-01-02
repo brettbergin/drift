@@ -91,6 +91,65 @@ impl Window {
                 }
                 return Ok(true);
             }
+            if let Some(index) = self.e.work.side_focus
+                && !ctrl
+                && !alt
+            {
+                let step = if self.e.show_results {
+                    paint::RESULT
+                } else {
+                    paint::TREE
+                };
+                let capacity = self
+                    .canvas
+                    .as_ref()
+                    .map_or(1, |c| ((c.h - paint::BAR - paint::STATUS) / step) as usize)
+                    .max(1);
+                let delta = match key {
+                    VK_UP => -1,
+                    VK_DOWN => 1,
+                    VK_PRIOR => -(capacity as isize),
+                    VK_NEXT => capacity as isize,
+                    VK_HOME => isize::MIN,
+                    VK_END => isize::MAX,
+                    VK_ESCAPE => {
+                        self.e.work.side_focus = None;
+                        self.e.notice.clear();
+                        return Ok(true);
+                    }
+                    VK_RETURN => {
+                        self.e.notice.clear();
+                        if self.e.show_results {
+                            self.e.work.side_focus = None;
+                            self.visit_row(index)?;
+                        } else {
+                            let file = self
+                                .e
+                                .tree
+                                .get(index)
+                                .is_some_and(|n| n.entry.kind == drift_shell::tree::Kind::File);
+                            self.e.select_tree(index, false, false)?;
+                            self.e.expand(index)?;
+                            if file {
+                                self.e.work.side_focus = None;
+                            }
+                        }
+                        return Ok(true);
+                    }
+                    VK_SPACE if !self.e.show_results => {
+                        self.e.select_tree(index, true, false)?;
+                        return Ok(true);
+                    }
+                    VK_APPS => return Ok(false),
+                    VK_F10 if shift => {
+                        self.context_menu(None)?;
+                        return Ok(true);
+                    }
+                    _ => return Ok(true),
+                };
+                self.e.move_sidebar(&mut self.side_top, capacity, delta);
+                return Ok(true);
+            }
             let shortcut = chord(key, ctrl, shift, alt);
             let value = match key {
                 VK_ESCAPE => {
@@ -246,13 +305,18 @@ impl Window {
                 }
             }
             VK_ESCAPE => {
-                self.e.action("cursor.keep_primary", json!({}))?;
+                if !self.e.back_review() {
+                    self.e.action("cursor.keep_primary", json!({}))?;
+                }
             }
             _ => return Ok(false),
         }
         Ok(true)
     }
     pub(super) fn character(&mut self, unit: u16) -> Answer {
+        if self.e.work.side_focus.is_some() && self.prompt.kind.is_none() {
+            return Ok(());
+        }
         if self.e.work.graph.is_some()
             || unit < 32
             || unit == 127
@@ -343,6 +407,9 @@ impl Window {
     }
 
     pub(super) fn mouse(&mut self, msg: u32, w: WPARAM, l: LPARAM) -> Answer<bool> {
+        if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MOUSEWHEEL) {
+            self.e.work.side_focus = None;
+        }
         if let Some(handle) = self.resizing.as_ref()
             && matches!(msg, WM_MOUSEMOVE | WM_LBUTTONUP)
         {
@@ -499,6 +566,14 @@ impl Window {
             } else if y > 110. {
                 self.prompt = Prompt::default();
             }
+            return Ok(true);
+        }
+        if msg == WM_LBUTTONDOWN && x < 94. && y >= canvas.h - paint::STATUS {
+            self.show_activity()?;
+            return Ok(true);
+        }
+        if msg == WM_LBUTTONDOWN && x < 151. && y >= canvas.h - paint::STATUS {
+            self.context_menu(None)?;
             return Ok(true);
         }
         if !self.dragging {

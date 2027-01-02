@@ -5,6 +5,10 @@ use drift_shell::{lsp, search};
 type Location = (PathBuf, u64, u64);
 #[derive(Default)]
 pub struct Workflows {
+    pub activity: drift_shell::activity::History,
+    pub side_focus: Option<usize>,
+    pub empty_index_visible: bool,
+    pub(super) review_stack: Vec<(String, Vec<Row>, usize)>,
     pub look_again: Option<(u64, std::time::Instant)>,
     pub ways: Option<(u64, String, u64, drift_shell::assertions::Census)>,
     pub findings: Option<(u64, String, drift_shell::arch::Progress)>,
@@ -63,6 +67,55 @@ impl Row {
 }
 
 impl Editor {
+    /// Keep the original, read-only list during History -> commit -> patch.
+    /// A new query or workspace throws the trail away.
+    pub fn remember_review(&mut self, index: usize) {
+        if self.work.review_stack.len() >= 2 {
+            self.work.review_stack.remove(0);
+        }
+        self.work
+            .review_stack
+            .push((self.heading.clone(), std::mem::take(&mut self.rows), index));
+    }
+    pub fn can_back_review(&self) -> bool {
+        self.show_results && self.sidebar && !self.work.review_stack.is_empty()
+    }
+    pub fn back_review(&mut self) -> bool {
+        if !self.can_back_review() {
+            return false;
+        }
+        self.cancel();
+        let Some((title, rows, index)) = self.work.review_stack.pop() else {
+            return false;
+        };
+        self.work.diff = None;
+        self.work.changes = None;
+        self.panel(title, rows);
+        self.work.side_focus = Some(index);
+        true
+    }
+
+    pub fn move_sidebar(&mut self, top: &mut usize, capacity: usize, delta: isize) {
+        let count = if self.show_results {
+            self.rows.len()
+        } else {
+            self.tree.len()
+        };
+        if count == 0 {
+            self.work.side_focus = None;
+            *top = 0;
+            return;
+        }
+        let index = self
+            .work
+            .side_focus
+            .unwrap_or(*top)
+            .saturating_add_signed(delta)
+            .min(count - 1);
+        self.work.side_focus = Some(index);
+        *top = (*top).clamp((index + 1).saturating_sub(capacity.max(1)), index);
+    }
+
     fn place(&self) -> Option<Location> {
         let tab = self.tabs.get(self.current)?;
         Some((tab.path.clone()?, tab.line, tab.column))

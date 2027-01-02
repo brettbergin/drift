@@ -2,6 +2,7 @@
 //! reentrant message from a modal dialog never borrows the editor twice.
 mod assistant;
 mod commands;
+mod context;
 mod control;
 mod input;
 mod paint;
@@ -134,7 +135,7 @@ fn application() -> WinResult<()> {
             WINDOW_EX_STYLE::default(),
             class.lpszClassName,
             w!("Drift"),
-            WS_OVERLAPPEDWINDOW,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             1180,
@@ -299,6 +300,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             Ok(false) => return false,
             Ok(true) => {}
             Err(problem) => {
+                window.e.work.activity.record(&format!("Error: {problem}"));
                 if msg == WM_TIMER && window.e.show_results {
                     window
                         .e
@@ -322,6 +324,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
 
 impl Window {
     fn invalidate(&mut self) {
+        self.e.work.activity.record(&self.e.notice);
         let t = self.e.tab();
         let mut title = format!("{}{}", if t.dirty { "●  " } else { "" }, t.name);
         if let Some(root) = self.e.root.file_name() {
@@ -388,6 +391,7 @@ impl Window {
             && matches!(
                 msg,
                 WM_COMMAND
+                    | WM_CONTEXTMENU
                     | WM_CLOSE
                     | WM_DROPFILES
                     | WM_KEYDOWN
@@ -506,6 +510,13 @@ impl Window {
                 } else if !updated && !self.pending && !chat {
                     return Ok(false);
                 }
+            }
+            WM_CONTEXTMENU if w.0 == self.hwnd.0 as usize => {
+                let point = (l.0 != -1).then_some(POINT {
+                    x: l.0 as i16 as i32,
+                    y: (l.0 >> 16) as i16 as i32,
+                });
+                self.context_menu(point)?;
             }
             WM_COMMAND => {
                 if let Some((cmd, ..)) = COMMANDS.get((w.0 & 0xffff).wrapping_sub(1)) {

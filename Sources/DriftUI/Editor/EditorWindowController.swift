@@ -1,6 +1,22 @@
 import AppKit
 import DriftCore
 
+/// The status line reserves its leading edge for the two commands. A long
+/// message, including wide characters, cannot draw behind the buttons.
+private final class WorkStatusField: NSTextField {
+    var controlsWidth: CGFloat = 0 {
+        didSet { if controlsWidth != oldValue { needsDisplay = true } }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        let text = bounds.divided(atDistance: controlsWidth, from: .minXEdge).remainder
+        NSBezierPath(rect: text).addClip()
+        super.draw(dirtyRect)
+    }
+}
+
 /// One editor window: glass, its documents in one or more panes, and a
 /// slim status line.
 ///
@@ -29,6 +45,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Markdown previews of them (see
     /// EditorWindowController+MarkdownPreview.swift).
     public internal(set) var strip: [any PaneTab]
+    var pinnedTabs: Set<DocumentID> = []
     /// The documents open in this window, in the order of their tabs.
     /// Never empty while the window is open.
     public var tabs: [WindowTab] { strip.compactMap { $0 as? WindowTab } }
@@ -848,7 +865,47 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             fileTree.tree.reveal(inTree)
         }
     }
-    private let status = NSTextField(labelWithString: "")
+    private let status = WorkStatusField(labelWithString: "")
+    private let activityButton = NSButton(title: "Activity", target: nil, action: nil)
+    private let moreButton = NSButton(title: "More", target: nil, action: nil)
+    private var recentWork = WorkHistory()
+
+    func recordWork(_ text: String) {
+        recentWork.record(text)
+        activityButton.image = NSImage(systemSymbolName: recentWork.failed ? "exclamationmark.circle" : "waveform.path.ecg", accessibilityDescription: "Activity")
+    }
+
+    @objc public func showWork(_: Any?) {
+        let menu = NSMenu()
+        func info(_ title: String) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+        var live = underWay
+        if archChecking { live.append("Checking architecture rules") }
+        if let progress = gitRemoteProgress { live.append(progress) }
+        if let chat, !chatDock.isHidden { live.append(chat.status.stringValue) }
+        for text in live where !text.isEmpty { info(text) }
+        if !live.isEmpty { menu.addItem(.separator()) }
+        if recentWork.entries.isEmpty { info("No recent messages") }
+        for text in recentWork.entries {
+            let item = DesktopMenuItem(String(text.prefix(96))) { DesktopMenuItem.copyText(text) }
+            item.toolTip = text
+            menu.addItem(item)
+        }
+        if !recentWork.entries.isEmpty {
+            menu.addItem(DesktopMenuItem("Clear Activity") { [weak self] in
+                self?.recentWork.clear()
+                self?.recordWork("")
+            })
+        }
+        menu.addItem(.separator())
+        menu.addItem(DesktopMenuItem("Review Git Changes") { [weak self] in self?.showChanges(nil) })
+        menu.addItem(DesktopMenuItem("Recheck Rules") { [weak self] in self?.checkArchitectureRules(nil) })
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: activityButton.bounds.maxY), in: activityButton)
+    }
+
 
     // Find in a document: what is done with these is in
     // EditorWindowController+Find.swift.
@@ -974,7 +1031,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // leaves the pins their room.
         let pinsShort = max(0, pinBar.intrinsicContentSize.width - pinBar.frame.width)
         // A field keeps two points clear at each end of its text.
-        let room = status.bounds.width - pinsShort - 4
+        let tools = activityButton.intrinsicContentSize.width + moreButton.intrinsicContentSize.width + 2 * theme.scaled(8)
+        let compact = status.bounds.width < tools + advance * 6
+        activityButton.isHidden = compact
+        moreButton.isHidden = compact
+        status.controlsWidth = compact ? 0 : tools
+        let room = status.bounds.width - status.controlsWidth - pinsShort - 4
         let columns = advance > 0 ? max(1, Int((room / advance).rounded(.down))) : 0
         let fitted = StatusLine.fitted(said: statusSaid, rest: statusRest, columns: columns)
         if status.stringValue != fitted { status.stringValue = fitted }
@@ -1050,7 +1112,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         sideSwitcher.theme = theme
         sideSwitcher.isHidden = true
         pinBar.theme = theme
-        for view in [sidebar, searchPanel, changesPanel, flowPanel, featurePanel, sideSwitcher, tabBar, breadcrumbBar, grid, findBar, status, versionField, updateButton, pinBar] {
+        for view in [sidebar, searchPanel, changesPanel, flowPanel, featurePanel, sideSwitcher, tabBar, breadcrumbBar, grid, findBar, status, versionField, updateButton, activityButton, moreButton, pinBar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
@@ -1088,6 +1150,21 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let findBarHeight = findBar.heightAnchor.constraint(equalToConstant: 0)
         self.findBarHeight = findBarHeight
         let updateAfterEdge = updateButton.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12)
+        moreButton.action = #selector(showContextMenu(_:))
+        moreButton.isBordered = false
+        moreButton.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "More actions")
+        moreButton.imagePosition = .imageOnly
+        moreButton.controlSize = .small
+        moreButton.setContentHuggingPriority(.required, for: .horizontal)
+        moreButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        moreButton.setAccessibilityLabel("Show Context Menu")
+        moreButton.toolTip = "More actions for the focused item (Shift-F10)"
+        activityButton.action = #selector(showWork(_:))
+        activityButton.isBordered = false
+        activityButton.setContentHuggingPriority(.required, for: .horizontal)
+        activityButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        activityButton.controlSize = .small
+        activityButton.toolTip = "Running work and recent messages. Choose a message to copy it."
         let updateAfterVersion = updateButton.leadingAnchor.constraint(equalTo: versionField.trailingAnchor, constant: 12)
         self.updateAfterEdge = updateAfterEdge
         self.updateAfterVersion = updateAfterVersion
@@ -1105,6 +1182,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             (versionField.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12), 12),
             (updateAfterEdge, 12),
             (updateAfterVersion, 12),
+            (activityButton.leadingAnchor.constraint(equalTo: status.leadingAnchor), 0),
+            (moreButton.leadingAnchor.constraint(equalTo: activityButton.trailingAnchor, constant: 8), 8),
             (pinBar.leadingAnchor.constraint(equalTo: updateButton.trailingAnchor, constant: 12), 12),
             (pinBar.heightAnchor.constraint(equalToConstant: 16), 16),
             (status.leadingAnchor.constraint(equalTo: pinBar.trailingAnchor, constant: 12), 12),
@@ -1155,6 +1234,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             findBarHeight,
             updateButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
             versionField.firstBaselineAnchor.constraint(equalTo: status.firstBaselineAnchor),
+            activityButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+            moreButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
             pinBar.centerYAnchor.constraint(equalTo: status.centerYAnchor),
         ])
         // Under the button, in the room below the status line: it
@@ -1169,6 +1250,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         ])
 
         super.init(window: window)
+        activityButton.target = self
+        moreButton.target = self
+        activityButton.imagePosition = .imageOnly
+        activityButton.setAccessibilityLabel("Show Activity")
+        recordWork("")
         TestWindows.keepOffScreen(window)
         window.delegate = self
         placeHeader()
@@ -1272,7 +1358,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private func barItems(_ tabs: [any PaneTab], current: DocumentID?) -> [TabBarView.Item] {
         let titles = TabTitles.unique(tabs.map { (name: $0.title, path: $0.path) }, isOutside: isOutsideFolders)
         return zip(tabs, titles).map { tab, title in
-            TabBarView.Item(title: title, isDirty: tab.isDirty, isCurrent: tab.id == current, isPreview: tab.isPreview)
+            TabBarView.Item(title: pinnedTabs.contains(tab.id) ? "◆ " + title : title, isDirty: tab.isDirty, isCurrent: tab.id == current, isPreview: tab.isPreview)
         }
     }
 
@@ -2120,6 +2206,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Commands that need another pane are off while there is only one.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if let enabled = validateDesktopAction(item) { return enabled }
         if let gitView = validateGitView(item) { return gitView }
         if let tree = validateTreeFiles(item) { return tree }
         switch item.action {
@@ -2269,6 +2356,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Updates the title, the edited dot, and the status line.
     public func refresh() {
+        if !pinnedTabs.isEmpty { pinnedTabs.formIntersection(strip.map(\.id)) }
         guard let window, let info = try? editorDocument.info() else { return }
         lastInfo = info
         control?.caretMoved(in: editorDocument.id, path: info.path, line: info.caret.line, column: info.caret.column)
@@ -2411,6 +2499,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Says `notice` in the status line until the caret next moves.
     public func say(_ notice: String) {
+        recordWork(notice)
         self.notice = notice
         refresh()
     }
@@ -2445,7 +2534,17 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private func showPalette(query: String) {
         guard let window, palette == nil, let menu = NSApp.mainMenu else { return }
         let skipped = [#selector(showCommandPalette(_:)), #selector(showGoToLine(_:))]
-        let model = PaletteModel(items: PaletteItem.items(from: menu, skipping: skipped))
+        var stageFirst: (() -> Void)?
+        if gitPlace(fromPanel: true) != nil, changesPanel.staged == 0 {
+            stageFirst = { [weak self] in
+                self?.showSide(.changes)
+                self?.say("Nothing staged. Choose a file and press Space to stage it.")
+            }
+        }
+        let model = PaletteModel(items: PaletteItem.items(
+            from: menu, skipping: skipped, includeHints: true,
+            file: currentTab.path.map { URL(fileURLWithPath: $0).lastPathComponent }, openChangesIfEmpty: stageFirst
+        ))
         model.onGoToLine = { [weak self] line in self?.jump(toLine: line) }
         let controller = PaletteController(model: model, theme: theme)
         controller.onClose = { [weak self] in self?.palette = nil }
@@ -2926,6 +3025,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             flows: sideWidths[.flows].map(Double.init), feature: sideWidths[.feature].map(Double.init)
         )
         saved.panelWidths = panels.isEmpty ? nil : panels
+        saved.assistantWidth = chatWidth == 380 ? nil : Double(chatWidth)
         guard workspace != nil else { return }
         let open = treeOpenNow().open
         saved.treeOpen = open[0].isEmpty ? nil : open[0]
@@ -3001,6 +3101,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         // A feature's panel needs no folder, so these come back with or
         // without one.
+        chatWidth = CGFloat(saved.assistantWidth ?? 380)
         if let widths = saved.panelWidths {
             for (mode, width) in [(SideMode.search, widths.search), (.changes, widths.changes),
                                   (.flows, widths.flows), (.feature, widths.feature)] {

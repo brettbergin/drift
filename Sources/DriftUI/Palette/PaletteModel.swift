@@ -6,11 +6,15 @@ public struct PaletteItem {
     public let title: String
     /// Shown dimmed beside the title: where the command lives and its keys.
     public let detail: String
+    let aliases: [String]
+    let available: Bool
     public let run: () -> Void
 
-    public init(title: String, detail: String, run: @escaping () -> Void) {
+    public init(title: String, detail: String, aliases: [String] = [], available: Bool = true, run: @escaping () -> Void) {
         self.title = title
         self.detail = detail
+        self.aliases = aliases
+        self.available = available
         self.run = run
     }
 
@@ -22,7 +26,10 @@ public struct PaletteItem {
     /// choosing it from the menu. Disabled items are left out, as are any
     /// whose action is in `skipping`.
     @MainActor
-    public static func items(from menuBar: NSMenu, skipping: [Selector] = []) -> [PaletteItem] {
+    public static func items(
+        from menuBar: NSMenu, skipping: [Selector] = [], includeHints: Bool = false,
+        file: String? = nil, openChangesIfEmpty: (() -> Void)? = nil
+    ) -> [PaletteItem] {
         var items: [PaletteItem] = []
         /// Whether choosing `item` would do anything right now: the rule a
         /// menu applies to its items before it opens.
@@ -41,12 +48,26 @@ public struct PaletteItem {
                     walk(submenu, path: path + [item.title.isEmpty ? submenu.title : item.title])
                     continue
                 }
-                guard let action = item.action, !skipping.contains(action), isEnabled(item, action: action, in: menu) else {
+                guard let action = item.action, !skipping.contains(action) else { continue }
+                if !isEnabled(item, action: action, in: menu) {
+                    if includeHints, let id = item.identifier?.rawValue, let reason = DesktopActions.shared.hints[id] {
+                        items.append(PaletteItem(title: item.title, detail: reason,
+                            aliases: DesktopActions.shared.aliases[id] ?? [], available: false) {})
+                    }
                     continue
                 }
                 let keys = keyEquivalent(of: item)
-                let detail = path.joined(separator: " > ") + (keys.isEmpty ? "" : "  " + keys)
-                items.append(PaletteItem(title: item.title, detail: detail) { [weak item] in
+                var detail = path.joined(separator: " > ") + (keys.isEmpty ? "" : "  " + keys)
+                if let file, let id = item.identifier?.rawValue,
+                   DesktopActions.shared.document.contains(id) || DesktopActions.shared.selection.contains(id) {
+                    detail += "  ·  " + file
+                }
+                let aliases = item.identifier.flatMap { DesktopActions.shared.aliases[$0.rawValue] } ?? []
+                if item.identifier?.rawValue == "git.commit", let openChangesIfEmpty {
+                    items.append(PaletteItem(title: item.title, detail: "Nothing staged · Open Changes", aliases: aliases, run: openChangesIfEmpty))
+                    continue
+                }
+                items.append(PaletteItem(title: item.title, detail: detail, aliases: aliases) { [weak item] in
                     guard let item else { return }
                     NSApplication.shared.sendAction(action, to: item.target, from: item)
                 })
@@ -92,7 +113,7 @@ public final class PaletteModel {
         public let item: PaletteItem
         /// Which characters of the title matched the query.
         public let positions: [Int]
-        fileprivate var runnable = true
+        public private(set) var runnable = true
 
         public init(item: PaletteItem, positions: [Int]) {
             self.item = item
@@ -160,11 +181,19 @@ public final class PaletteModel {
             results = [Result(item: PaletteItem(title: emptyMessage, detail: "") {}, positions: [], runnable: false)]
         } else {
             results = items.enumerated()
-                .compactMap { index, item in
-                    Fuzzy.match(query, in: item.title).map { (index, item, $0) }
+                .compactMap { index, item -> (Int, PaletteItem, FuzzyMatch)? in
+                    if !item.available && query.isEmpty { return nil }
+                    if let match = Fuzzy.match(query, in: item.title) { return (index, item, match) }
+                    if item.aliases.contains(where: { $0.hasPrefix(query.lowercased()) }) {
+                        return (index, item, FuzzyMatch(score: 0, positions: []))
+                    }
+                    return nil
                 }
-                .sorted { $0.2.score != $1.2.score ? $0.2.score > $1.2.score : $0.0 < $1.0 }
-                .map { Result(item: $0.1, positions: $0.2.positions) }
+                .sorted {
+                    if $0.1.available != $1.1.available { return $0.1.available }
+                    return $0.2.score != $1.2.score ? $0.2.score > $1.2.score : $0.0 < $1.0
+                }
+                .map { Result(item: $0.1, positions: $0.2.positions, runnable: $0.1.available) }
         }
         selected = results.isEmpty ? -1 : 0
     }

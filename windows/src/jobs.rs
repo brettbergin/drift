@@ -5,6 +5,8 @@ use drift_shell::{arch, capabilities, flow, git, navigate, outline, search};
 
 impl Editor {
     pub fn panel(&mut self, title: impl Into<String>, rows: Vec<Row>) {
+        self.work.side_focus = None;
+        self.work.empty_index_visible = false;
         self.heading = title.into();
         self.rows = rows;
         self.show_results = true;
@@ -85,7 +87,7 @@ impl Editor {
                 "point" => ("flow.capabilities_cancel", json!({"capabilities":job.id})),
                 "census" => ("flow.census_cancel", json!({"census":job.id})),
                 "origin" => ("flow.origin_cancel", json!({"origin":job.id})),
-                "arch" => ("arch.cancel", json!({"check":job.id})),
+                "arch" | "repair" => ("arch.cancel", json!({"check":job.id})),
                 cmd if cmd.starts_with("git.") => ("git.cancel", json!({"request":job.id})),
                 cmd if cmd.starts_with("lsp.") => ("lsp.cancel", json!({"request":job.id})),
                 _ => return,
@@ -102,6 +104,11 @@ impl Editor {
     ) -> Answer {
         if !args["workspaces"].is_array() {
             args["workspace"] = json!(self.project()?);
+        }
+        if !matches!(name, "git.show" | "git.diff")
+            || name == "git.diff" && args["commit"].is_null()
+        {
+            self.work.review_stack.clear();
         }
         self.cancel();
         if name == "flow" {
@@ -122,7 +129,17 @@ impl Editor {
         let reply = self.run(command, args)?;
         let id = reply[key].as_u64().ok_or("No request number")?;
         self.job = Some(Job { name, id });
-        self.panel("Working…", vec![]);
+        let progress = match name {
+            "git.log" => "Loading history…",
+            "git.show" => "Reading commit…",
+            "git.diff" => "Loading changes…",
+            "arch" => "Checking architecture rules…",
+            "search" => "Searching files…",
+            "index" => "Indexing project…",
+            _ if name.starts_with("git.") => "Running Git…",
+            _ => "Working…",
+        };
+        self.panel(progress, vec![]);
         Ok(())
     }
     pub fn search(&mut self, pattern: &str) -> Answer {
@@ -132,6 +149,48 @@ impl Editor {
         let args = self.search_args(&self.query(pattern), None)?;
         self.work.replacement = None;
         self.start("search", "search.start", "search", args)
+    }
+    pub fn preview_repair(&mut self, index: usize) -> Answer {
+        let fingerprint = self
+            .rows
+            .get(index)
+            .and_then(|row| row.repair.clone())
+            .ok_or("Recheck rules first.")?;
+        let workspace = self.project()?;
+        self.cancel();
+        let mut data = self.run(
+            "arch.start",
+            json!({"workspace":workspace,"preview":fingerprint}),
+        )?;
+        let id = data["check"].as_u64().ok_or("Missing check")?;
+        let change: arch::Repair =
+            serde_json::from_value(data["preview"].take()).map_err(|e| e.to_string())?;
+        let mut plus = Row::new(
+            format!("+ {}", change.after),
+            "Proposed · right-click to copy",
+        );
+        plus.proposed = Some(change.after);
+        let rows = vec![
+            Row::new(
+                format!("− {}", change.before),
+                format!("{}:{}", change.file, change.line + 1),
+            )
+            .at(self.root.join(&change.file), change.line, 0),
+            plus,
+            Row::new(
+                change.example,
+                format!("Approved · {}:{}", change.approved, change.definition + 1),
+            )
+            .at(self.root.join(change.approved), change.definition, 0),
+            Row::new(
+                "Review imports and arguments",
+                "No file has changed · Alt+Up to return",
+            ),
+        ];
+        self.remember_review(index);
+        self.panel("Checking proposed line…", rows);
+        self.job = Some(Job { name: "repair", id });
+        Ok(())
     }
     pub fn analyze(&mut self, rules: bool) -> Answer {
         if rules {
@@ -148,7 +207,7 @@ impl Editor {
             json!({}),
         )
     }
-    fn repo_root(&self) -> Answer<&Path> {
+    pub fn repo_root(&self) -> Answer<&Path> {
         self.root
             .ancestors()
             .find(|dir| dir.join(".git").exists())
@@ -221,10 +280,10 @@ impl Editor {
             "git.status" => {
                 let status = git::Changes::new(data);
                 let mut rows = vec![];
-                for (side, list) in [
-                    ("Conflict", &status.conflicted),
-                    ("Staged", &status.staged),
-                    ("Working tree", &status.unstaged),
+                for (side, list, staged) in [
+                    ("Conflict", &status.conflicted, None),
+                    ("Staged", &status.staged, Some(true)),
+                    ("Working tree", &status.unstaged, Some(false)),
                 ] {
                     for file in list {
                         rows.push(
@@ -232,6 +291,7 @@ impl Editor {
                                 format!("{}  {}", file.kind.letter(), file.name()),
                                 format!("{side}  {}", file.folder()),
                             )
+                            .change(staged)
                             .at(
                                 Path::new(&status.root).join(&file.path),
                                 0,
@@ -246,6 +306,7 @@ impl Editor {
                         .unwrap_or_else(|| "No repository".into()),
                     rows,
                 );
+                self.work.empty_index_visible = status.repository && status.staged.is_empty();
             }
             "git.log" => self.panel(
                 "History",
@@ -389,8 +450,12 @@ impl Editor {
                     self.review_diff(&diff.path, review, self.work.git_args["staged"] == true);
                     self.work.changes = Some(diff.clone());
                 }
+                let editable = self.work.diff.is_some() && !diff.untracked;
                 for (index, h) in diff.hunks.into_iter().enumerate() {
-                    rows.push(Row::new(format!("Hunk {}   {}", index + 1, h.header), ""));
+                    rows.push(
+                        Row::new(format!("Hunk {}   {}", index + 1, h.header), "")
+                            .reviewed(editable.then_some((index, None))),
+                    );
                     for (offset, line) in h.lines.into_iter().enumerate() {
                         let prefix = match line.kind {
                             git::LineKind::Context => " ",
@@ -401,6 +466,9 @@ impl Editor {
                             Row::new(
                                 format!("{prefix} {}", line.text),
                                 format!("Hunk {} · Line {}", index + 1, offset + 1),
+                            )
+                            .reviewed(
+                                editable.then_some((index, (prefix != " ").then_some(offset))),
                             )
                             .at(
                                 self.repo_root()?.join(&diff.path),
@@ -697,6 +765,17 @@ impl Editor {
                 }
                 done
             }
+            "repair" => {
+                let data = self.run("arch.poll", json!({"check":id}))?;
+                if data["done"] == true {
+                    self.heading = arch::verification(&data).into();
+                    self.notice.clone_from(&self.heading);
+                    true
+                } else {
+                    self.heading = format!("Checking {} of {} files…", data["read"], data["files"]);
+                    false
+                }
+            }
             "arch" => {
                 let data = self.run("arch.poll", json!({"check":id}))?;
                 let result: arch::Progress =
@@ -715,6 +794,7 @@ impl Editor {
                             format!("{kind} · {}", b.requirement),
                             format!("{}:{} {}", b.file, b.at.line + 1, b.said),
                         )
+                        .finding(b)
                         .at(
                             self.root.join(&b.file),
                             b.at.line,
