@@ -301,6 +301,18 @@ Task: {}
             drift_chat::prompt(&request).map_err(|e| e.message())?
         );
         let repair_attempt = feedback.attempt;
+        let mut sharing = super::Sharing::default();
+        if repair_attempt > 0 {
+            sharing.include("accepted edits, findings and check output");
+        } else if !feedback.prompt.is_empty() {
+            sharing.include("agent plan and results");
+        }
+        sharing.count(catalog.len(), "file name");
+        if !coverage.is_empty() {
+            sharing.include("partial list");
+        }
+        sharing.count(request.files.len(), "file");
+        sharing.include("project rules");
         let mut title = format!("Step {turn} of 6 · Share with {}", q.provider);
         if repair_attempt > 0 {
             title = format!("Revision {repair_attempt} of 2 · {title}");
@@ -308,6 +320,7 @@ Task: {}
         self.current()?;
         emit(&json!({
             "action":"send","title":title,"workspace":brief,"details":details,
+            "sharing":sharing.describe(&request), "turn":turn,
             "repair_attempt":repair_attempt, "rerun":feedback.rerun
         }));
         let decision = self.rx.recv().map_err(|_| STOP)?;

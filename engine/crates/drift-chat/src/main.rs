@@ -1,6 +1,6 @@
-//! A single disposable, interactive session for both desktop shells.
-//! The UI writes a draft, presents the preview, then sends a separate
-//! confirmation. Closing the pipe or sending stop cancels the stream.
+//! A single disposable, interactive session for the desktop shells.
+//! The UI can show a short disclosure or the full local preview. Only a
+//! separate confirmation dispatches the request. Stop cancels the stream.
 use drift_chat::{
     Context, Mode, Provider, Request,
     api::{Api, Service},
@@ -88,6 +88,35 @@ const LOG_ERROR: &str = "Chat history unavailable or changed. Refresh History an
 const STALE: &str = "Context changed. Preview again.";
 const ACCESS: &str = "External access is not permitted here.";
 const NO_FILE: &str = "Choose a committed UTF-8 file up to 64 KiB. Credential files are excluded. For unsaved code use + Selection.";
+
+/// The collapsed approval uses counts and fixed labels only. Never derive
+/// it by truncating the prompt, which can contain arbitrary project text.
+#[derive(Default)]
+struct Sharing(Vec<String>);
+
+impl Sharing {
+    fn include(&mut self, label: &'static str) {
+        self.0.push(label.into());
+    }
+
+    fn count(&mut self, n: usize, item: &'static str) {
+        if n > 0 {
+            self.0
+                .push(format!("{n} {item}{}", if n == 1 { "" } else { "s" }));
+        }
+    }
+
+    fn describe(mut self, request: &Request) -> String {
+        // Only count excerpts that survived fitting the final request.
+        self.count(request.project.len(), "project excerpt");
+        match self.0.as_slice() {
+            [] => "your message".into(),
+            [only] => only.clone(),
+            [first, last] => format!("{first} and {last}"),
+            [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+        }
+    }
+}
 
 fn emit(value: &Value) {
     println!("{value}");
@@ -652,6 +681,7 @@ fn session() -> Result<(), &'static str> {
     }
     // These are exact editor snapshots. Do not expand them with the working
     // tree or the committed file, even when several share the same path.
+    let selection_count = input.selections.len();
     for selection in input.selections {
         let Selection {
             path,
@@ -760,8 +790,35 @@ fn session() -> Result<(), &'static str> {
         } else {
             text
         };
+        let mut sharing = Sharing::default();
+        if attempt > 1 {
+            sharing.include("accepted edits and findings");
+        }
+        if input.handoff.is_some() {
+            sharing.include("approved plan");
+        } else if agent {
+            sharing.include("your task plan");
+        }
+        if rule_reference.is_some() {
+            sharing.include("project rules");
+        }
+        if input.include_source {
+            sharing.count(seen.len(), "file");
+        } else if !seen.is_empty() {
+            sharing.include("file rules without file contents");
+        }
+        if selection_count > 0 {
+            let plural = if selection_count == 1 { "" } else { "s" };
+            sharing.0.push(format!(
+                "{selection_count} editor selection{plural} (may be unsaved)"
+            ));
+        }
+        sharing.count(input.history.len(), "previous turn");
+        if !used.is_empty() {
+            sharing.include("chat search results");
+        }
         emit(
-            &json!({"preview":text,"revision":revision,"reference":reference,"path":path,"id":sha256::hex(&data),"matches":used.len(),"rule_reference":rule_reference,"confirm_rules":confirm_rules,"project_reference":project_reference,"project_id":project_id}),
+            &json!({"preview":text,"sharing":sharing.describe(&request),"revision":revision,"reference":reference,"path":path,"id":sha256::hex(&data),"matches":used.len(),"rule_reference":rule_reference,"confirm_rules":confirm_rules,"project_reference":project_reference,"project_id":project_id}),
         );
         if rx.recv().map_err(|_| "Task stopped.")?.trim() != "send" || stop.load(Ordering::Acquire)
         {

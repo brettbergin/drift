@@ -318,9 +318,13 @@ fn assistant_window_loads_local_models_previews_sends_and_switches_to_agent() {
         until("preview", &|| text(Go) == "Send");
         assert!(!server.is_finished());
         assert!(text(Output).contains("What is here?"));
+        assert!(!text(Output).contains("hello"));
         click(Details);
+        assert!(text(Output).contains("What is here?"));
+        click(Details);
+        click(FilePreview);
         assert!(text(Output).contains("hello"));
-        click(Details);
+        click(FilePreview);
         click(Go);
         until("reply", &|| text(Status).contains("Reply received"));
         assert!(

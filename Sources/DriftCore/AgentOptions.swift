@@ -61,6 +61,16 @@ public struct AgentOptions: Equatable {
          "repair": access != .read && repair]
     }
 
+    /// The accepted paths and hunks stay visible in the locked review.
+    public static func approvalNotice(_ action: String) -> String? {
+        switch action {
+        case "check": "Check the accepted changes against Drift rules?"
+        case "run": "Runs project code in a temporary copy with your file and network access. Only run trusted code. Undo cannot reverse side effects."
+        case "apply": "Write the accepted changes to disk? They stay unstaged and replace the previous Undo Task checkpoint."
+        default: nil
+        }
+    }
+
     /// Display names never double as the helper's decision tokens.
     public static func decisionTitle(_ action: String, message: [String: Any]) -> String {
         switch action {

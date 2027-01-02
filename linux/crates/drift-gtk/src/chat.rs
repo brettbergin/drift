@@ -360,6 +360,19 @@ impl Panel {
         );
     }
 
+    fn request_preview(&self, text: &str) {
+        self.inspector.set_visible(false);
+        self.details.buffer().set_text("");
+        self.payload.replace(text.to_owned());
+        self.inspect.set_visible(!text.is_empty());
+    }
+
+    fn sharing_question(&self, value: &Value) -> String {
+        let sharing = value["sharing"].as_str().unwrap_or("this request");
+        let provider = self.provider.label().unwrap_or_default();
+        format!("Share {sharing} with {provider}?")
+    }
+
     fn forget(&self) {
         self.log.recall.set_active(false);
         self.project_reference.take();
@@ -369,9 +382,7 @@ impl Panel {
         self.view.set_visible(false);
         self.history.take();
         self.previous.take();
-        self.payload.take();
-        self.inspector.set_visible(false);
-        self.details.buffer().set_text("");
+        self.request_preview("");
         self.matches.set_visible(false);
         self.matches.set_model(None::<&gtk::StringList>);
         self.actions();
@@ -586,6 +597,7 @@ impl Panel {
     fn busy(&self, busy: bool) {
         self.refresh_git.set_sensitive(!busy);
         self.stop_button.set_sensitive(true);
+        self.inspector.set_visible(false);
         self.rules.toggle.set_sensitive(!busy);
         self.transcript.set_editable(false);
         self.selection.set_visible(false);
@@ -632,6 +644,7 @@ impl Panel {
         if let Some(input) = self.input.take() {
             let _ = input.send("stop".to_owned());
         }
+        self.request_preview("");
         self.busy(false);
         self.status.set_label("Stopped.");
     }
@@ -762,6 +775,13 @@ impl Panel {
                 .set_label("Git is ready. Your chat and draft are unchanged.");
             return false;
         }
+        if value["activity"].is_object() {
+            self.status
+                .set_label(drift_shell::agent_options::activity_label(
+                    &value["activity"],
+                ));
+            return true;
+        }
         if value["live"].is_object() {
             self.project_lines(&value["live"]);
             return true;
@@ -863,9 +883,7 @@ impl Panel {
             let id = value["project_id"].as_str();
             let needs_review = id.is_some() && id != self.reviewed_project.borrow().as_deref();
             self.project_id.replace(id.map(str::to_owned));
-            self.payload.replace(preview.to_owned());
-            self.details.buffer().set_text(preview);
-            self.inspect.set_visible(true);
+            self.request_preview(preview);
             let has_files = value["path"].as_str().is_some_and(|p| !p.is_empty());
             self.reference.replace(if has_files {
                 format!(
@@ -888,21 +906,7 @@ impl Panel {
             {
                 self.send();
             } else {
-                self.inspector.set_visible(true);
-                self.status
-                    .set_label(if self.project_reference.borrow().is_some() {
-                        "Review the project excerpts. Send shares this request with the selected provider."
-                    } else if self.rule_reference.borrow().is_some() {
-                        "Send shares the committed rule summary and selected context with the selected provider."
-                    } else if has_files && self.mode.selected() == 0 {
-                        if self.source.is_active() {
-                            "Send shares committed file contents with the selected provider."
-                        } else {
-                            "Review includes file rules without file contents."
-                        }
-                    } else {
-                        "Review the request. Send shares it with the selected provider."
-                    });
+                self.status.set_label(&self.sharing_question(value));
             }
         } else if let Some(err) = value["error"].as_str() {
             if self.pending.borrow().is_some() {
@@ -1123,7 +1127,7 @@ impl Panel {
         } else {
             "ask"
         };
-        let mut draft = json!({"live":true,"provider":provider,"model":selected.as_deref().unwrap_or_default(),"mode":mode,"handoff":*self.handoff.borrow(),
+        let mut draft = json!({"activity":true,"live":true,"provider":provider,"model":selected.as_deref().unwrap_or_default(),"mode":mode,"handoff":*self.handoff.borrow(),
             "project_context":self.project.is_active(),"path":self.file.text().as_str(),"include_source":self.source.is_active(),"prompt":self.draft().as_str()});
         if provider == "local" {
             draft["port"] = json!(self.port.get().to_string());
@@ -1138,8 +1142,9 @@ impl Panel {
         draft["selections"] = json!(*self.excerpts.borrow());
         self.direct.set(directly && self.can_send_directly());
         self.reference.take();
+        self.request_preview("");
         self.busy(true);
-        self.status.set_label("Reading local policy...");
+        self.status.set_label("Preparing request…");
         self.start(draft, false);
     }
 
@@ -1309,11 +1314,11 @@ fn controls(host: &Window, folder: &std::path::Path) -> Rc<Panel> {
         copy:gtk::Button::with_label("Copy reply"),
         details:gtk::TextView::builder().editable(false).monospace(true).wrap_mode(gtk::WrapMode::WordChar).build(),
         inspector:gtk::ScrolledWindow::builder().min_content_height(128).visible(false).build(),
-        inspect:gtk::Button::with_label("Details"),
+        inspect:gtk::Button::with_label("View request"),
         files:gtk::Button::with_label("+ Files"),
         context:gtk::Box::new(gtk::Orientation::Vertical,6),
         matches:gtk::DropDown::from_strings(&[]),
-        welcome:gtk::Label::builder().label("What can I help with?\n\nAsk about this project or a coding idea. Preview shows which excerpts will be shared.").wrap(true).max_width_chars(32).justify(gtk::Justification::Center).can_target(false).build(),
+        welcome:gtk::Label::builder().label("What can I help with?\n\nAsk about this project or a coding idea. Choose Preview to check what you’ll share.").wrap(true).max_width_chars(32).justify(gtk::Justification::Center).can_target(false).build(),
         direct:Cell::default(),
         rule_reference:RefCell::default(),
         project:gtk::CheckButton::with_label("Project context"),
@@ -1591,13 +1596,18 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     overlay.set_clip_overlay(&panel.welcome, true);
     body.append(&overlay);
     let tools = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    for btn in [&panel.files, &panel.add_code, &panel.copy, &panel.inspect] {
+    for btn in [&panel.files, &panel.add_code, &panel.copy] {
         btn.add_css_class("flat");
         tools.append(btn);
     }
     panel.project.set_active(true);
-    panel.project.set_tooltip_text(Some("Include relevant committed excerpts as read-only context. Use Preview to see what will be shared."));
-    body.append(&panel.project);
+    panel.project.set_tooltip_text(Some("Include relevant committed excerpts as read-only context. Choose View request to inspect the exact text before sending."));
+    let context = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    panel.project.set_hexpand(true);
+    panel.inspect.add_css_class("flat");
+    context.append(&panel.project);
+    context.append(&panel.inspect);
+    body.append(&context);
     body.append(&tools);
     body.append(&panel.attached);
     panel
@@ -1732,7 +1742,9 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
                     .text(&buffer.start_iter(), &buffer.end_iter(), true)
                     .as_str()
                     == payload.as_str();
-            buffer.set_text(&payload);
+            if !hide {
+                buffer.set_text(&payload);
+            }
             p.inspector.set_visible(!hide);
         }
     });
@@ -1995,7 +2007,24 @@ mod tests {
                 .contains("Return to review")
         );
         p.check_workspace_options();
-        assert!(p.receive(&json!({"action":"send","workspace":"Check failed","repair_attempt":1})));
+        assert!(p.receive(
+            &json!({"action":"send","workspace":"Check failed","repair_attempt":1,
+            "sharing":"edits and output","details":"full request"})
+        ));
+        let page = p.transcript.buffer();
+        assert!(
+            !page
+                .text(&page.start_iter(), &page.end_iter(), true)
+                .contains("Check failed")
+        );
+        assert!(!p.inspector.get_visible() && p.inspect.get_visible());
+        p.inspect.emit_clicked();
+        assert!(p.inspector.get_visible());
+        let body = p.details.buffer();
+        assert_eq!(
+            body.text(&body.start_iter(), &body.end_iter(), true),
+            "full request"
+        );
         assert_eq!(p.send.label().as_deref(), Some("Send for revision"));
         assert!(p.receive(&json!({"action":"run","workspace":"Review command","target":"test"})));
         assert_eq!(p.send.label().as_deref(), Some("Run make test"));
@@ -2062,6 +2091,9 @@ mod tests {
         p.set_models(&["fixture".into()]);
         p.model.set_selected(1);
         p.question.buffer().set_text("draft");
+        assert!(p.receive(&json!({"activity":{"kind":"project","state":"running"}})));
+        assert!(p.status.text().contains("Scanning project"));
+        assert!(!p.send.is_sensitive() && p.transcript.buffer().char_count() == 0);
         p.receive(&json!({"preview":"internal request","path":""}));
         assert_eq!(p.transcript.buffer().char_count(), 0);
         p.stop();
@@ -2103,7 +2135,9 @@ mod tests {
         p.busy(true);
         p.direct.set(true);
         p.receive(&json!({"preview":"committed excerpts","path":"","project_reference":"Project · README.md","project_id":"a"}));
-        assert!(rx.try_recv().is_err() && p.inspector.is_visible());
+        assert!(rx.try_recv().is_err() && !p.inspector.is_visible());
+        p.inspect.emit_clicked();
+        assert!(p.inspector.is_visible());
         assert!(p.reviewed_project.borrow().is_none());
         p.send();
         assert_eq!(rx.try_recv().unwrap(), "send");
@@ -2116,7 +2150,7 @@ mod tests {
         p.direct.set(true);
         p.receive(&json!({"preview":"private","path":"","rule_reference":"Project rules · 1","confirm_rules":true}));
         assert!(rx.try_recv().is_err());
-        assert!(p.inspector.is_visible());
+        assert!(!p.inspector.is_visible() && p.inspect.is_visible());
         p.send();
         assert_eq!(rx.try_recv().unwrap(), "send");
         assert!(transcript().contains("Project rules · 1"));
@@ -2210,6 +2244,8 @@ mod tests {
         p.question.buffer().set_text("Explain the file");
         p.busy(true);
         p.receive(&json!({"preview":"private","path":"one.py"}));
+        assert!(!p.inspector.get_visible() && rx.try_recv().is_err());
+        p.inspect.emit_clicked();
         assert!(p.inspector.get_visible() && rx.try_recv().is_err());
         p.busy(false);
         p.busy(true);

@@ -24,11 +24,18 @@ On macOS the message box wraps text to the sidebar width and grows from
 three lines to as many as ten, depending on the window height. Longer
 drafts scroll inside the box so the send controls stay in view.
 
-Press Return to send, Shift-Return for another line or **Preview** to
-check the recipient and exact context first. Hosted requests with new
+Press Return to send or Shift-Return for another line. Choose **Preview**
+to pause before sending. Hosted requests with new
 [project excerpts](#project-context) or inferred [project rules](#project-rules),
-Plan handoffs, Edit and Agent require review before sending. **Details**
-shows the latest request locally.
+Plan handoffs, Edit and Agent always pause for approval.
+
+Drift prepares the prompt in the background. Follow progress in
+**Activity**. When approval is needed, check the destination and the
+short summary of what will be shared. Choose **Send** to proceed or
+**Stop** to revise the draft. **View request** opens the full prompt
+locally, including instructions and context. Opening it shares nothing.
+On macOS, choose **Hide request** to return to the conversation. Each
+new request starts with the inspector closed.
 
 Scroll up to read earlier messages and choose **Latest** to resume
 following the reply. **Hide** or Escape in the composer returns focus
@@ -53,11 +60,11 @@ The model gets up to six read-only excerpts (24 KiB total). Large requests
 leave less room for automatic context. Use **+ Files** to include a
 particular file in full.
 
-In Ask, review the excerpts before sharing them with a hosted provider.
-Choose **Send** to proceed or **Stop** to change the request. Follow-ups
-can send directly while the reviewed excerpts, commit, model and provider
-stay the same in this chat. Local sends directly. Switch off **Project
-context** to leave out automatic excerpts and reset follow-up memory.
+In Ask, choose **View request** to review the excerpts before sharing
+them with a hosted provider. Follow-ups can send directly while the
+reviewed excerpts, commit, model and provider stay the same in this chat.
+Local sends directly. Switch off **Project context** to leave out
+automatic excerpts and reset follow-up memory.
 This keeps explicit attachments and the project agent's normal discovery
 workflow available.
 
@@ -122,7 +129,7 @@ you use a hosted provider, review the summary before sending it.
 
 Start any Ask message with **@rules** to explicitly include that summary
 and send in one step. For example, try "@rules Where can I open a
-database?" Use Preview to inspect the request first if you prefer.
+database?" Use **Preview**, then **View request** to check the text first.
 
 Rule names, scopes, paths and restrictions can be sensitive. The summary
 omits comments, custom messages, owner identities and exception records.
@@ -163,7 +170,7 @@ For a question about other chats, select **Share matching chats with next
 Ask** in History. Ask a question with distinctive words or a session
 number. Drift locally finds up to four matching turns from active and
 archived chats in this checkout. Each excerpt contains up to 650
-characters from each side. **Preview** shows the exact matches. Send
+characters from each side. **View request** shows the exact matches. Send
 shares them with the selected provider for that question. The model
 cannot browse the database. Without that option, Ask only uses recent
 context from the current session.
@@ -190,7 +197,7 @@ edited proposals and incomplete replies never enter automatic context.
 An otherwise plain Ask turn with automatic project excerpts can inform
 follow-ups in the current chat. Saved project references are labels.
 Reopening the conversation does not restore these turns into memory.
-Preview lets you check what will be sent.
+Choose **Preview**, then **View request** to see which turns are included.
 
 ## Planning locally
 
@@ -260,7 +267,7 @@ without cancelling the task. Stop discards a pending proposal.
    checks locally without contacting the model. Drift rules run first.
    Each project command needs a fresh approval, such as **Run make test**.
 3. To change the proposal, choose **Fix with Agent** instead. For workspace
-   tasks, review **Details** first. Fix sends the pending revision request,
+   tasks, **View request** shows the pending revision. Fix sends it,
    including the accepted proposal, findings and command output, to the
    selected provider. In Edit and Agent with attachments, Fix prepares a
    preview. Review it and choose **Send** to share it.
@@ -352,17 +359,17 @@ paths. Current File and Matches use the open folder as their starting point.
 Undo Task and History belong to the checkout, even in a subfolder. The project
 rule summary, verification and diagnostic references can span the project.
 
-When the task starts, the prompt stays in the conversation. Stopping
-or failing can restore the draft. Status shows elapsed time and bytes
-received. Neither predicts the remaining time.
+When the task starts, the goal stays in the conversation. Stopping
+or failing can restore the draft. On macOS, Activity shows the current
+step and pauses its timer while waiting for your decision.
 
-The first review includes read-only project excerpts when Project
+The first request can include read-only project excerpts when Project
 context is on. The model must still request a full read before editing
 an existing file. Agent can look for literal text before requesting source. Search reads
 up to the first 64 listed committed files locally, each up to 64 KiB.
-The next review shows coverage and up to eight matching paths with the
-first matching line number in each. Narrow Scope if the search is partial.
-Opening a match for the model requires a separate source review.
+Choose **View request** at the next approval to check coverage and up to
+eight matching paths with the first matching line number in each. Narrow Scope if the search is partial.
+Sharing the source of a match requires a separate approval.
 
 The live preview numbers operations in response order and follows their
 source lines. Each says it is a proposal: the open tabs and the project
@@ -385,7 +392,7 @@ file contents, Drift stops and shows the earlier findings.
   deletions within scope. Review shows both paths of each proposed move.
 
 Review the file list, rule sharing and any requested contents before
-each **Send**. **Details** shows the full request. Drift uses regular
+each **Send**. **View request** shows the full request. Drift uses regular
 UTF-8 files from the latest commit. It skips hidden paths, links,
 ignored files and common credential names. Other files or command
 output can still contain sensitive data. Team and personal restrictions
@@ -411,7 +418,7 @@ stderr for review.
 
 **Offer revisions if checks fail** is on by default. If Drift or the
 selected command reports a failure, review the findings, previous
-proposal and any command output in **Details**. **Send for revision**
+proposal and any command output in **View request**. **Send for revision**
 shares that request with the model. Each replacement must pass the
 checks again, including a fresh approval for any project command.
 Drift allows up to two revised proposals within the six-request task
@@ -582,8 +589,8 @@ sequences complete an answer. When Anthropic reaches its output limit,
 Ask labels partial text in the conversation and leaves it out of
 automatic follow-up context, including after reopening a chat. To
 continue, paste the last few lines into the next message and choose
-Preview to see exactly what will be sent. A refusal is reported
-separately.
+**Preview**, then **View request** to see exactly what will be sent.
+A refusal is reported separately.
 
 ### OpenAI
 

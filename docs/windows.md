@@ -45,15 +45,17 @@ project. Use the Assistant menu to switch workflows.
   No separate CLI or SDK installation is required.
 
 In Ask, Enter sends, Shift+Enter adds a line, and Ctrl+Enter previews.
-Use Preview to inspect the outgoing request before sharing code.
+Choose **Preview** to see a short sharing summary. **View request**
+opens the complete outgoing prompt locally. Choose **Summary** to
+return to the approval.
 [Project context](chat.md#project-context) is on by default. Review new
 automatic excerpts before sending them to a hosted provider. Turn it off
 to ask without project excerpts.
 Suggest searches committed filenames using the prompt. Select a
 match and choose Add File, attach a selected range from an open tab,
 or add the active file. Opt into committed source to share entire
-files. View File shows the local copy during review. Return to Summary
-to see the outgoing request. While text arrives use Latest to scroll
+files. **View file** shows the local copy separately during review.
+While text arrives use Latest to scroll
 to the end. Completed replies use Markdown and syntax highlighting. Stop cancels a request. Hide lets the current exchange
 continue while you edit. Reopen the assistant to resume a review.
 Changing the active project closes its assistant. Ask and Project Agent

@@ -97,6 +97,26 @@ pub fn selection(access_index: usize, target_index: usize, repair: bool) -> Sele
     }
 }
 
+/// Compact Activity line for text-review clients. Keep free-form project
+/// data, prompts and command output out of progress messages.
+pub fn activity_label(event: &serde_json::Value) -> &'static str {
+    let step = event["kind"].as_str().unwrap_or_default();
+    let state = event["state"].as_str().unwrap_or_default();
+    match (step, state) {
+        ("project", _) => "Activity · Scanning project",
+        ("read", "running") => "Activity · Reading file",
+        ("search", _) => "Activity · Searching project",
+        ("model", "streaming") => "Activity · Receiving reply",
+        ("model", _) => "Activity · Waiting for model",
+        ("rules", "running") => "Activity · Checking Drift rules",
+        ("command", "preparing") => "Activity · Preparing command",
+        ("command", "running") => "Activity · Running command",
+        ("rules" | "command", "passed") => "Activity · Check passed",
+        ("rules" | "command", "failed") => "Activity · Check failed",
+        _ => "Activity · Preparing request",
+    }
+}
+
 /// Describe the helper's current approval without changing its action token.
 pub fn decision_title(action: &str, v: &serde_json::Value) -> &'static str {
     match action {

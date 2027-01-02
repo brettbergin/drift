@@ -62,6 +62,7 @@ pub(crate) enum Id {
     Latest,
     Login,
     ProjectContext,
+    FilePreview,
 }
 use Id::*;
 const MODES: &[&str] = &[
@@ -94,7 +95,7 @@ pub(super) struct Assistant {
     review: Review,
     pipe: Option<Pipe>,
     offset: usize,
-    showing_details: bool,
+    inspecting: Option<Id>,
     service_settings: Service,
     polled: std::time::Instant,
     drafts: [(String, String); 8],
@@ -354,7 +355,7 @@ impl Assistant {
             review: Review::default(),
             pipe: None,
             offset: 0,
-            showing_details: false,
+            inspecting: None,
             service_settings: Service::read(e).unwrap_or_else(|_| Service {
                 provider: "local".into(),
                 port: "1234".into(),
@@ -444,6 +445,7 @@ impl Assistant {
             (Latest, button, "Latest", 0),
             (Login, button, "Sign in with GitHub", 0),
             (ProjectContext, button, "Project context", BS_AUTOCHECKBOX),
+            (FilePreview, button, "View file", 0),
         ] {
             let mut flags = WS_CHILD | WINDOW_STYLE(style as u32);
             if class != label {
@@ -719,6 +721,9 @@ impl Assistant {
             place(Go, right - 210, bottom, 102, 33);
             place(SendNow, right - 101, bottom, 101, 33);
         } else {
+            if step == Step::Send && !self.review.reference.is_empty() {
+                place(FilePreview, 228, bottom, 96, 33);
+            }
             if self.review.streaming() {
                 place(Latest, 228, bottom, 84, 33);
             }
