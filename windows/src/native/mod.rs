@@ -289,6 +289,16 @@ fn application() -> WinResult<()> {
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if msg == WM_GETMINMAXINFO {
+        // SAFETY: the system supplies a writable MINMAXINFO for this message.
+        unsafe {
+            let size = &mut (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize;
+            let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+            size.x = size.x.max(420 * dpi / 96);
+            size.y = size.y.max(240 * dpi / 96);
+        }
+        return LRESULT(0);
+    }
     if msg == WM_DESTROY {
         unsafe {
             PostQuitMessage(0);

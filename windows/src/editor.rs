@@ -18,6 +18,29 @@ pub fn ui_scale(size: f32, dpi: f32) -> f32 {
     size / 14. * (dpi / 96.)
 }
 
+pub fn status_start(width: f32) -> f32 {
+    (width - 316.).max(width * 0.44).max(151.)
+}
+
+/// The renderer records these same edges for clicks and dragging.
+pub fn tab_width(width: f32, count: usize) -> f32 {
+    ((width - 32.) / count.max(1) as f32)
+        .floor()
+        .clamp(90., 176.)
+}
+
+pub fn panel_width(width: f32, results: bool) -> f32 {
+    if width < 370. {
+        return 0.;
+    }
+    let preferred = if results {
+        (width * 0.32).clamp(275., 460.)
+    } else {
+        (width * 0.223).clamp(205., 325.)
+    };
+    preferred.min(width - 210.)
+}
+
 pub fn ranked<'a>(query: &str, names: impl IntoIterator<Item = &'a str>) -> Vec<usize> {
     let mut scored: Vec<_> = names
         .into_iter()

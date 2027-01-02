@@ -319,6 +319,50 @@ fn assistant_window_loads_local_models_previews_sends_and_switches_to_agent() {
         assert_eq!(text(Prompt), draft);
         click(ContextOptions);
         assert_eq!(text(Prompt), draft);
+        // Make the live dock shorter than its context, output and draft.
+        // Scroll to both ends and back, then restore the same window.
+        let bounds = |handle| {
+            let mut r = RECT::default();
+            GetWindowRect(handle, &mut r).unwrap();
+            r
+        };
+        let original_window = bounds(main);
+        let resize = |width, height| {
+            SetWindowPos(
+                main,
+                None,
+                0,
+                0,
+                width,
+                height,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .unwrap();
+        };
+        resize(540, 310);
+        until("compact dock", &|| {
+            let r = bounds(panel);
+            r.bottom - r.top <= 310 && r.right - r.left <= 540
+        });
+        send(panel, WM_VSCROLL, SB_TOP.0 as usize, 0);
+        let top = bounds(panel);
+        assert!(bounds(ctrl(BackEditor)).top >= top.top);
+        assert!(IsWindowVisible(ctrl(Output)).as_bool());
+        assert!(IsWindowVisible(ctrl(Prompt)).as_bool());
+        assert!(bounds(ctrl(Output)).bottom <= bounds(ctrl(Prompt)).top);
+        send(panel, WM_VSCROLL, SB_BOTTOM.0 as usize, 0);
+        let submit = bounds(ctrl(SendNow));
+        assert!(submit.top > top.top && submit.bottom <= top.bottom);
+        assert!(bounds(ctrl(Prompt)).bottom <= submit.top);
+        assert_eq!(text(Prompt), draft);
+        resize(
+            original_window.right - original_window.left,
+            original_window.bottom - original_window.top,
+        );
+        until("restored dock", &|| {
+            bounds(panel).bottom - bounds(panel).top == dock.bottom
+        });
+        assert_eq!(text(Prompt), draft);
         set(Prompt, "");
         send(ctrl(Provider), CB_SETCURSEL, 0, 0);
         send(

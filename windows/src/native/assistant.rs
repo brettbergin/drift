@@ -3,7 +3,9 @@
 use super::*;
 use crate::assistant::{self, Pipe, Review, Service, Step};
 use serde_json::Value;
-use windows::Win32::UI::Controls::{EM_SCROLLCARET, EM_SETLIMITTEXT, EM_SETREADONLY, EM_SETSEL};
+use windows::Win32::UI::Controls::{
+    EM_SCROLLCARET, EM_SETLIMITTEXT, EM_SETREADONLY, EM_SETSEL, SetScrollInfo,
+};
 
 mod actions;
 mod reply;
@@ -153,7 +155,10 @@ pub(super) fn register(class: &WNDCLASSW) -> WinResult<()> {
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if matches!(msg, WM_COMMAND | WM_SIZE | WM_DPICHANGED | WM_CLOSE) {
+    if matches!(
+        msg,
+        WM_COMMAND | WM_SIZE | WM_DPICHANGED | WM_CLOSE | WM_VSCROLL | WM_MOUSEWHEEL
+    ) {
         let handled = HOST.with(|cell| {
             let Ok(mut guard) = cell.try_borrow_mut() else {
                 return false;
@@ -173,6 +178,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                     window.invalidate();
                 }
                 WM_SIZE => panel.resize(),
+                WM_VSCROLL => panel.scroll(SCROLLBAR_COMMAND((w.0 & 0xffff) as i32)),
+                WM_MOUSEWHEEL => panel.scroll(if (w.0 >> 16) as i16 > 0 {
+                    SB_LINEUP
+                } else {
+                    SB_LINEDOWN
+                }),
                 WM_DPICHANGED => {
                     panel.fonts();
                     panel.resize();
@@ -229,7 +240,19 @@ pub(super) fn keyboard(msg: &MSG) -> bool {
         }
         let ctrl = GetKeyState(VK_CONTROL.0.into()) < 0;
         match VIRTUAL_KEY(msg.wParam.0 as u16) {
-            VK_TAB => return IsDialogMessageW(hwnd, msg).as_bool(),
+            VK_TAB => {
+                let moved = IsDialogMessageW(hwnd, msg).as_bool();
+                if moved {
+                    HOST.with(|cell| {
+                        if let Some(panel) =
+                            cell.borrow().as_ref().and_then(|w| w.assistant.as_ref())
+                        {
+                            panel.reveal_focus();
+                        }
+                    });
+                }
+                return moved;
+            }
             VK_RETURN if msg.hwnd == query && step == Step::Idle => {
                 let _ = SendMessageW(search, BM_CLICK, None, None);
             }
@@ -356,7 +379,7 @@ impl Assistant {
                 WS_EX_CONTROLPARENT,
                 w!("DriftAssistant"),
                 &title,
-                WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | WS_VSCROLL,
                 0,
                 0,
                 1,
@@ -668,23 +691,30 @@ impl Assistant {
         unsafe {
             let _ = SetFocus(Some(self.get(id)));
         }
+        self.reveal_focus();
     }
     /// Two narrow toolbars keep approvals, drafts and a route back to
     /// the editor visible. The context drawer uses the reading area.
-    fn compact(&self, width: i32, height: i32, put: &mut impl FnMut(Id, i32, i32, i32, i32)) {
+    fn compact(
+        &self,
+        width: i32,
+        height: i32,
+        put: &mut impl FnMut(Id, i32, i32, i32, i32),
+    ) -> i32 {
         let mode = self.index(Mode);
         let step = self.review.step;
         let right = width - 10;
         let full = width - 20;
         let half = (full - 6) / 2;
         let third = (full - 12) / 3;
-        put(Mode, 10, 9, right - 300, 260);
-        put(ContextOptions, right - 284, 8, 87, 28);
-        put(SizeDock, right - 192, 8, 62, 28);
-        put(BackEditor, right - 125, 8, 125, 28);
-        put(ScopeLine, 10, 42, full, 22);
-        let mut top = 68;
-        let bottom = height - 40;
+        let stacked = width < 410;
+        let toolbar = if stacked { 42 } else { 8 };
+        put(Mode, 10, 9, if stacked { full } else { right - 300 }, 260);
+        put(ContextOptions, right - 284, toolbar, 87, 28);
+        put(SizeDock, right - 192, toolbar, 62, 28);
+        put(BackEditor, right - 125, toolbar, 125, 28);
+        put(ScopeLine, 10, toolbar + 34, full, 22);
+        let mut top = toolbar + 60;
         if mode == 6 {
             put(Query, 10, top, half, 28);
             put(Search, half + 16, top, 90, 28);
@@ -731,7 +761,7 @@ impl Assistant {
                 } else if matches!(mode, 0 | 2 | 3) {
                     put(Source, 10, top, half, 26);
                     if mode == 0 {
-                        put(Selection, 16 + half, top, 100, 28);
+                        put(Selection, 16 + half, top, half - 84, 28);
                         put(Hide, right - 80, top, 80, 28);
                         top += 34;
                         put(Save, 10, top, half, 26);
@@ -756,8 +786,7 @@ impl Assistant {
         put(Status, 10, top, full, 38);
         top += 40;
         let reviewing = step == Step::Review && !self.review.proposal.parts.is_empty();
-        let tools = bottom - 34;
-        let height = if reviewing {
+        let input = if reviewing {
             102
         } else if mode == 6 {
             0
@@ -766,17 +795,17 @@ impl Assistant {
         } else {
             80
         };
-        let prompt = tools - height;
-        if top + 50 < prompt {
-            put(
-                if self.formatted() { AnswerView } else { Output },
-                10,
-                top,
-                full,
-                prompt - top - 26,
-            );
-            put(Hint, 10, prompt - 24, full, 21);
-        }
+        let prompt = assistant::prompt_top(height, top, input);
+        let tools = prompt + input;
+        let bottom = tools + 34;
+        put(
+            if self.formatted() { AnswerView } else { Output },
+            10,
+            top,
+            full,
+            prompt - top - 26,
+        );
+        put(Hint, 10, prompt - 24, full, 21);
         if reviewing {
             put(Parts, 10, prompt, full, 260);
             for (i, id) in [AcceptHunk, RejectHunk, AcceptFile, RejectFile]
@@ -791,7 +820,7 @@ impl Assistant {
                     28,
                 );
             }
-        } else if mode != 6 && prompt >= top {
+        } else if mode != 6 {
             put(
                 if mode == 7 {
                     Secret
@@ -803,7 +832,7 @@ impl Assistant {
                 10,
                 prompt,
                 full,
-                height - 5,
+                input - 5,
             );
         }
         if mode == 0 && step == Step::Idle {
@@ -833,6 +862,67 @@ impl Assistant {
                 put(Go, 22 + third * 2, bottom, third, 30);
             }
         }
+        bottom + 40
+    }
+
+    fn scroll_info(&self) -> SCROLLINFO {
+        let mut info = SCROLLINFO {
+            cbSize: size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_ALL,
+            ..Default::default()
+        };
+        unsafe {
+            let _ = GetScrollInfo(self.hwnd, SB_VERT, &mut info);
+        }
+        info
+    }
+
+    fn scroll_to(&self, position: i32) {
+        let mut info = self.scroll_info();
+        if position != info.nPos {
+            info.fMask = SIF_POS;
+            info.nPos = position;
+            unsafe {
+                SetScrollInfo(self.hwnd, SB_VERT, &info, true);
+            }
+            self.layout();
+        }
+    }
+
+    fn scroll(&self, command: SCROLLBAR_COMMAND) {
+        let info = self.scroll_info();
+        self.scroll_to(match command {
+            SB_LINEUP => info.nPos - 34,
+            SB_LINEDOWN => info.nPos + 34,
+            SB_PAGEUP => info.nPos - info.nPage as i32,
+            SB_PAGEDOWN => info.nPos + info.nPage as i32,
+            SB_TOP => 0,
+            SB_BOTTOM => info.nMax,
+            SB_THUMBTRACK | SB_THUMBPOSITION => info.nTrackPos,
+            _ => return,
+        });
+    }
+
+    fn reveal_focus(&self) {
+        let mut rect = RECT::default();
+        let mut panel = RECT::default();
+        unsafe {
+            let focus = GetFocus();
+            if !IsChild(self.hwnd, focus).as_bool()
+                || GetWindowRect(focus, &mut rect).is_err()
+                || GetWindowRect(self.hwnd, &mut panel).is_err()
+            {
+                return;
+            }
+        }
+        let delta = if rect.top < panel.top {
+            rect.top - panel.top - 4
+        } else if rect.bottom > panel.bottom {
+            rect.bottom - panel.bottom + 4
+        } else {
+            return;
+        };
+        self.scroll_to(self.scroll_info().nPos + delta * 96 / self.controls_dpi.max(1));
     }
 
     fn resize(&mut self) {
@@ -842,7 +932,7 @@ impl Assistant {
         }
         // Keep compact actions reachable in a narrow dock. Prose remains at
         // the requested zoom even when the surrounding controls hit this limit.
-        let room = (area.right * 96 / 400).min(area.bottom * 96 / 440);
+        let room = (self.dock_rect.1 * 96 / 400).min(area.bottom * 96 / 440);
         let dpi = ((96. * ui_scale(self.text_size, self.scale as f32)).round() as i32)
             .min(room.max(self.scale));
         if self.controls_dpi != dpi {
@@ -874,6 +964,7 @@ impl Assistant {
             }
         }
         self.layout();
+        self.reveal_focus();
     }
 
     fn layout(&self) {
@@ -882,8 +973,32 @@ impl Assistant {
             let _ = GetClientRect(self.hwnd, &mut area);
         }
         let dpi = self.controls_dpi.max(1);
-        let width = area.right * 96 / dpi;
         let height = area.bottom * 96 / dpi;
+        // Measure with the whole dock so the scrollbar can go away again.
+        let outer = self.dock_rect.1 * 96 / dpi;
+        let compact = outer < 674 || height < 560;
+        let mut info = self.scroll_info();
+        let mut width = area.right * 96 / dpi;
+        // A new scrollbar takes some of the width and may wrap the header.
+        for _ in 0..2 {
+            let content = if compact {
+                self.compact(width, height, &mut |_, _, _, _, _| {})
+            } else {
+                height
+            };
+            info.fMask = SIF_RANGE | SIF_PAGE;
+            info.nMax = (content - 1).max(0);
+            info.nPage = height.max(1) as u32;
+            unsafe {
+                info.nPos = SetScrollInfo(self.hwnd, SB_VERT, &info, true);
+                let _ = GetClientRect(self.hwnd, &mut area);
+            }
+            let new_width = area.right * 96 / dpi;
+            if new_width == width {
+                break;
+            }
+            width = new_width;
+        }
         let right = width - 16;
         let mode = self.index(Mode);
         let step = self.review.step;
@@ -892,10 +1007,17 @@ impl Assistant {
             let s = |v: i32| v * dpi / 96;
             visible[id as usize] = true;
             unsafe {
-                let _ = MoveWindow(self.get(id), s(x), s(y), s(w.max(1)), s(h.max(1)), true);
+                let _ = MoveWindow(
+                    self.get(id),
+                    s(x),
+                    s(y - info.nPos),
+                    s(w.max(1)),
+                    s(h.max(1)),
+                    true,
+                );
             }
         };
-        if width < 674 || height < 560 {
+        if compact {
             self.compact(width, height, &mut place);
         } else {
             place(Mode, 16, 16, 149, 280);

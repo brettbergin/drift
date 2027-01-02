@@ -51,6 +51,7 @@ mod tasks;
 mod tip;
 mod updates;
 mod window;
+mod wrap;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};

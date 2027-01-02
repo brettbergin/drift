@@ -131,6 +131,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     let mode = NSPopUpButton()
     let model = NSPopUpButton()
     let reload = NSButton(title: "Load Models", target: nil, action: nil)
+    private let providerRow = NSStackView()
+    private let modelRow = NSStackView()
     var selectedModel: String? { model.indexOfSelectedItem > 0 ? model.titleOfSelectedItem : nil }
     let file = NSTextField()
     let source = NSButton(checkboxWithTitle: "Include committed source", target: nil, action: nil)
@@ -437,9 +439,12 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             field.usesSingleLineMode = true
             field.delegate = self
         }
-        let row = NSStackView(views: [mode, provider, NSView(), reload])
-        row.spacing = 4
-        let server = NSStackView(views: [model])
+        for item in [mode, provider, NSView(), reload] { providerRow.addArrangedSubview(item) }
+        providerRow.spacing = 4
+        provider.cell?.lineBreakMode = .byTruncatingMiddle
+        provider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        modelRow.addArrangedSubview(model)
+        modelRow.spacing = 4
         attached.orientation = .vertical
         attached.alignment = .leading
         attached.spacing = 3
@@ -495,7 +500,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         selection.setAccessibilityLabel("Hunks or file IDs to check")
         // Keep the draft and its actions visible even when the options above
         // the composer are taller than the sidebar.
-        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, scope, conversation, agentOptions, paths, attached, choices, file, fileActions, copilotSetup, attachText, refreshGit])
+        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, providerRow, modelRow, scope, conversation, agentOptions, paths, attached, choices, file, fileActions, copilotSetup, attachText, refreshGit])
         reviewControls = [agentOptions, paths, attached, choices, file, fileActions]
         composer.translatesAutoresizingMaskIntoConstraints = false
         chatView.addSubview(composer)
@@ -583,7 +588,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         scope.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         scope.textColor = .secondaryLabelColor
         scope.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        settingsRows = [folder, row, server, scope]
+        settingsRows = [folder, providerRow, modelRow, scope]
         showSetup(true)
         fileChoices = choices
         showFiles(!path.isEmpty)
@@ -719,7 +724,22 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
     }
 
+    // Keep the action alongside the provider when it fits. Move just
+    // that button to the model row without rebuilding either picker.
+    private func fitModelControls() {
+        let room = chatView.bounds.width - 24
+        guard room > 0, let current = reload.superview as? NSStackView else { return }
+        let required = [mode, provider, reload].reduce(CGFloat(12)) { $0 + $1.intrinsicContentSize.width }
+        let destination = required <= room ? providerRow : modelRow
+        if current != destination {
+            current.removeArrangedSubview(reload)
+            reload.removeFromSuperview()
+            destination.addArrangedSubview(reload)
+        }
+    }
+
     @objc private func composerResized() {
+        fitModelControls()
         activity.compact = chatView.bounds.height < 490
         sizeComposer()
         if prompt.window?.firstResponder === prompt {
@@ -1091,6 +1111,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         if selectedModel == nil { showSetup(true) }
         model.isEnabled = !ids.isEmpty
         reload.title = ids.isEmpty ? "Load Models" : "Refresh"
+        fitModelControls()
     }
 
     func controlTextDidChange(_ notification: Notification) {

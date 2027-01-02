@@ -33,6 +33,12 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
     public let closeButton: ChipButton
     public let replaceButton: ChipButton
     public let replaceAllButton: ChipButton
+    let moreButton: ChipButton
+    private var offsets: [NSLayoutConstraint] = []
+    private lazy var countRight = countLabel.trailingAnchor.constraint(equalTo: trailingAnchor)
+    private lazy var replacementRight = replaceBox.trailingAnchor.constraint(equalTo: trailingAnchor)
+    private lazy var minimum = findBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+
 
     /// What to look for, or an option, changed.
     var onChange: (() -> Void)?
@@ -54,6 +60,7 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
     private func sizeRows() {
         firstRow.constant = theme.scaled(Self.height) / 2
         secondRow.constant = theme.scaled((Self.height + Self.heightWithReplace) / 2 - 1)
+        needsLayout = true
         countLabel.font = theme.mono(11)
     }
 
@@ -71,7 +78,7 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
     private var chips: [ChipButton] {
         [
             caseButton, wordButton, regexButton, selectionButton, previousButton, nextButton, closeButton, replaceButton,
-            replaceAllButton,
+            replaceAllButton, moreButton,
         ]
     }
 
@@ -82,6 +89,7 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
             // Tab goes between the two fields while there are two.
             field.nextKeyView = showsReplace ? replaceField : nil
             replaceField.nextKeyView = showsReplace ? field : nil
+            needsLayout = true
         }
     }
 
@@ -89,6 +97,7 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
         self.theme = theme
         findBox = BoxedField(placeholder: "Find", theme: theme)
         replaceBox = BoxedField(placeholder: "Replace", theme: theme)
+        moreButton = ChipButton("More Find Actions", symbol: "ellipsis", theme: theme)
         caseButton = ChipButton("Aa", isSwitch: true, tip: "Match Case", theme: theme)
         wordButton = ChipButton("W", isSwitch: true, tip: "Whole Word", theme: theme)
         regexButton = ChipButton(".*", isSwitch: true, tip: "Regular Expression", theme: theme)
@@ -105,7 +114,8 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
         countLabel.alignment = .right
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
-        countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        countLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(200), for: .horizontal)
+        countLabel.lineBreakMode = .byTruncatingTail
 
         field.delegate = self
         replaceField.delegate = self
@@ -121,31 +131,26 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
         replaceButton.action = #selector(replacePressed(_:))
         replaceAllButton.action = #selector(replaceAllPressed(_:))
 
+        moreButton.action = #selector(showMore)
+        // The current toolbar must never set the window's minimum width.
+        // Let a live resize win, then fit the controls to the new bounds.
+        minimum.priority = NSLayoutConstraint.Priority(230)
+        countRight.priority = NSLayoutConstraint.Priority(490)
+        replacementRight.priority = NSLayoutConstraint.Priority(490)
+        offsets = chips.map { $0.trailingAnchor.constraint(equalTo: trailingAnchor) }
         var constraints = [
-            firstRow, secondRow,
-            findBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            countLabel.leadingAnchor.constraint(equalTo: findBox.trailingAnchor, constant: 8),
-            caseButton.leadingAnchor.constraint(equalTo: countLabel.trailingAnchor, constant: 8),
-            wordButton.leadingAnchor.constraint(equalTo: caseButton.trailingAnchor, constant: 2),
-            regexButton.leadingAnchor.constraint(equalTo: wordButton.trailingAnchor, constant: 2),
-            selectionButton.leadingAnchor.constraint(equalTo: regexButton.trailingAnchor, constant: 2),
-            previousButton.leadingAnchor.constraint(equalTo: selectionButton.trailingAnchor, constant: 8),
-            nextButton.leadingAnchor.constraint(equalTo: previousButton.trailingAnchor),
-            closeButton.leadingAnchor.constraint(equalTo: nextButton.trailingAnchor, constant: 4),
-            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            // The second row: its field under the first, as wide.
+            firstRow, secondRow, minimum, countRight, replacementRight,
+            findBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            countLabel.leadingAnchor.constraint(equalTo: findBox.trailingAnchor, constant: 4),
+            countLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 0),
+            countLabel.centerYAnchor.constraint(equalTo: findBox.centerYAnchor),
             replaceBox.leadingAnchor.constraint(equalTo: findBox.leadingAnchor),
-            replaceBox.trailingAnchor.constraint(equalTo: findBox.trailingAnchor),
-            replaceButton.leadingAnchor.constraint(equalTo: replaceBox.trailingAnchor, constant: 8),
-            replaceAllButton.leadingAnchor.constraint(equalTo: replaceButton.trailingAnchor, constant: 4),
-            replaceButton.centerYAnchor.constraint(equalTo: replaceBox.centerYAnchor),
-            replaceAllButton.centerYAnchor.constraint(equalTo: replaceBox.centerYAnchor),
         ]
-        for view in [countLabel, caseButton, wordButton, regexButton, selectionButton, previousButton, nextButton, closeButton]
-            as [NSView] {
-            constraints.append(view.centerYAnchor.constraint(equalTo: findBox.centerYAnchor))
+        for chip in chips {
+            let box = chip == replaceButton || chip == replaceAllButton ? replaceBox : findBox
+            constraints.append(chip.centerYAnchor.constraint(equalTo: box.centerYAnchor))
         }
-        NSLayoutConstraint.activate(constraints)
+        NSLayoutConstraint.activate(constraints + offsets)
         // A bar with no height yet must not fight its rows.
         clipsToBounds = true
         showsReplace = false
@@ -154,6 +159,72 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
     @available(*, unavailable)
     public required init?(coder _: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    // Keep the editors in place, even while one owns the field editor.
+    // Fold groups into More in order, using their actual zoomed widths.
+    override public func layout() {
+        let options = [caseButton, wordButton, regexButton, selectionButton]
+        let steps = [previousButton, nextButton]
+        let replace = [replaceButton, replaceAllButton]
+        let room = bounds.width
+        let reserved = min(theme.scaled(140), max(theme.scaled(96), room / 3))
+        func width(_ buttons: [ChipButton]) -> CGFloat {
+            buttons.reduce(8) { $0 + $1.intrinsicContentSize.width + 3 }
+        }
+        let full = options + steps + [closeButton]
+        var first = full
+        let second = showsReplace && width(replace) + reserved + 8 <= room ? replace : []
+        if width(full) + reserved + theme.scaled(74) > room || (showsReplace && second.isEmpty) {
+            first = [moreButton, closeButton]
+            if width(steps + first) + reserved + 12 <= room { first = steps + first }
+            if width(first) + 70 > room { first = [moreButton] }
+        }
+        let buttons = chips
+        for button in buttons {
+            let hidden = !first.contains(button) && !second.contains(button)
+            if button.isHidden != hidden { button.isHidden = hidden }
+        }
+        func place(_ row: [ChipButton]) -> CGFloat {
+            var inset: CGFloat = 8
+            for button in row.reversed() {
+                if let index = buttons.firstIndex(of: button), offsets[index].constant != -inset {
+                    offsets[index].constant = -inset
+                }
+                inset += button.intrinsicContentSize.width + 3
+            }
+            return -inset
+        }
+        let right = place(first), other = place(second)
+        if countRight.constant != right { countRight.constant = right }
+        if replacementRight.constant != other { replacementRight.constant = other }
+        if minimum.constant != reserved { minimum.constant = reserved }
+        super.layout()
+    }
+
+    func overflowMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if !countLabel.stringValue.isEmpty {
+            menu.addItem(withTitle: countLabel.stringValue, action: nil, keyEquivalent: "").isEnabled = false
+        }
+        for chip in chips where chip.isHidden && chip != moreButton {
+            if !showsReplace && (chip == replaceButton || chip == replaceAllButton) { continue }
+            let item = menu.addItem(withTitle: chip.toolTip ?? chip.title, action: #selector(invoke(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = chip
+            item.state = chip.state
+            item.isEnabled = chip.isEnabled
+        }
+        return menu
+    }
+
+    @objc private func showMore() {
+        overflowMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height), in: moreButton)
+    }
+
+    @objc private func invoke(_ sender: NSMenuItem) {
+        (sender.representedObject as? ChipButton)?.performClick(nil)
     }
 
     override public func draw(_ dirty: NSRect) {

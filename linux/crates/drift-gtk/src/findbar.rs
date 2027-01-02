@@ -18,7 +18,7 @@ pub struct FindBar {
     pub revealer: gtk::Revealer,
     find: gtk::SearchEntry,
     replace: gtk::Entry,
-    replace_row: gtk::Box,
+    replace_row: gtk::FlowBox,
     case: gtk::ToggleButton,
     word: gtk::ToggleButton,
     regex: gtk::ToggleButton,
@@ -76,7 +76,7 @@ impl FindBar {
         let next = icon("go-down-symbolic", "Find Next (Enter)");
         let close = icon("window-close-symbolic", "Close (Escape)");
 
-        let find_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let find_row = crate::wrap::row(4);
         for widget in [
             find.upcast_ref::<gtk::Widget>(),
             case.upcast_ref(),
@@ -88,14 +88,14 @@ impl FindBar {
             next.upcast_ref(),
             close.upcast_ref(),
         ] {
-            find_row.append(widget);
+            crate::wrap::add(&find_row, widget);
         }
         let replace_one = gtk::Button::with_label("Replace");
         let replace_all = gtk::Button::with_label("Replace All");
-        let replace_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        replace_row.append(&replace);
-        replace_row.append(&replace_one);
-        replace_row.append(&replace_all);
+        let replace_row = crate::wrap::row(4);
+        crate::wrap::add(&replace_row, &replace);
+        crate::wrap::add(&replace_row, &replace_one);
+        crate::wrap::add(&replace_row, &replace_all);
         let rows = gtk::Box::new(gtk::Orientation::Vertical, 4);
         rows.set_margin_start(10);
         rows.set_margin_end(10);

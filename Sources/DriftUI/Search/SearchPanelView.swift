@@ -54,6 +54,9 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
 
     private var noticeHeight: NSLayoutConstraint?
     private var noticeGap: NSLayoutConstraint?
+    private var inline: [NSLayoutConstraint] = []
+    private var stacked: [NSLayoutConstraint] = []
+
 
     private func layOutNotice() {
         noticeLabel.stringValue = notice == .stale ? SearchResults.staleNotice : ""
@@ -91,6 +94,7 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
             for chip in chips { chip.theme = theme }
             list.theme = theme
             restyleSummary()
+            needsLayout = true
             needsDisplay = true
         }
     }
@@ -167,23 +171,18 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
         self.noticeGap = noticeGap
         restyleSummary()
         NSLayoutConstraint.activate([
+            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 50),
             findBox.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             findBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edge),
-            caseButton.leadingAnchor.constraint(equalTo: findBox.trailingAnchor, constant: 6),
             wordButton.leadingAnchor.constraint(equalTo: caseButton.trailingAnchor, constant: 2),
             regexButton.leadingAnchor.constraint(equalTo: wordButton.trailingAnchor, constant: 2),
             regexButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
-            caseButton.centerYAnchor.constraint(equalTo: findBox.centerYAnchor),
-            wordButton.centerYAnchor.constraint(equalTo: findBox.centerYAnchor),
-            regexButton.centerYAnchor.constraint(equalTo: findBox.centerYAnchor),
+            wordButton.centerYAnchor.constraint(equalTo: caseButton.centerYAnchor),
+            regexButton.centerYAnchor.constraint(equalTo: caseButton.centerYAnchor),
 
-            replaceBox.topAnchor.constraint(equalTo: findBox.bottomAnchor, constant: 6),
             replaceBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edge),
-            replaceAllButton.leadingAnchor.constraint(equalTo: replaceBox.trailingAnchor, constant: 6),
             replaceAllButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
-            replaceAllButton.centerYAnchor.constraint(equalTo: replaceBox.centerYAnchor),
 
-            filesBox.topAnchor.constraint(equalTo: replaceBox.bottomAnchor, constant: 6),
             filesBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edge),
             filesBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
 
@@ -206,6 +205,23 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        inline = [
+            caseButton.leadingAnchor.constraint(equalTo: findBox.trailingAnchor, constant: 6),
+            caseButton.centerYAnchor.constraint(equalTo: findBox.centerYAnchor),
+            replaceBox.topAnchor.constraint(equalTo: findBox.bottomAnchor, constant: 6),
+            replaceAllButton.leadingAnchor.constraint(equalTo: replaceBox.trailingAnchor, constant: 6),
+            replaceAllButton.centerYAnchor.constraint(equalTo: replaceBox.centerYAnchor),
+            filesBox.topAnchor.constraint(equalTo: replaceBox.bottomAnchor, constant: 6),
+        ]
+        stacked = [
+            findBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
+            caseButton.topAnchor.constraint(equalTo: findBox.bottomAnchor, constant: 4),
+            replaceBox.topAnchor.constraint(equalTo: caseButton.bottomAnchor, constant: 6),
+            replaceBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
+            replaceAllButton.topAnchor.constraint(equalTo: replaceBox.bottomAnchor, constant: 4),
+            filesBox.topAnchor.constraint(equalTo: replaceAllButton.bottomAnchor, constant: 6),
+        ]
+        NSLayoutConstraint.activate(stacked)
         // A panel with no width yet must not show its insides.
         clipsToBounds = true
     }
@@ -213,6 +229,16 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
     @available(*, unavailable)
     public required init?(coder _: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    override public func layout() {
+        let options = [caseButton, wordButton, regexButton].reduce(CGFloat(4)) { $0 + $1.intrinsicContentSize.width }
+        let wide = bounds.width >= 26 + max(96, theme.scaled(90)) + max(options, replaceAllButton.intrinsicContentSize.width)
+        if inline.first?.isActive != wide {
+            NSLayoutConstraint.deactivate(wide ? stacked : inline)
+            NSLayoutConstraint.activate(wide ? inline : stacked)
+        }
+        super.layout()
     }
 
     override public func draw(_ dirty: NSRect) {

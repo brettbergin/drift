@@ -21,7 +21,7 @@ impl Browser {
     pub fn new() -> Self {
         let drawer = gtk::Box::new(gtk::Orientation::Vertical, 4);
         drawer.set_visible(false);
-        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let bar = crate::wrap::row(4);
         let query = gtk::Entry::builder()
             .placeholder_text("Search this project")
             .hexpand(true)
@@ -32,10 +32,10 @@ impl Browser {
         let next = gtk::Button::with_label("›");
         previous.set_tooltip_text(Some("Previous chats"));
         next.set_tooltip_text(Some("More chats"));
-        bar.append(&query);
-        bar.append(&archived);
-        bar.append(&previous);
-        bar.append(&next);
+        crate::wrap::add(&bar, &query);
+        crate::wrap::add(&bar, &archived);
+        crate::wrap::add(&bar, &previous);
+        crate::wrap::add(&bar, &next);
         drawer.append(&bar);
         let rows = gtk::Box::new(gtk::Orientation::Vertical, 2);
         drawer.append(&rows);
