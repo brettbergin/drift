@@ -13,6 +13,27 @@ final class ChatActivityView: NSView {
     let check = ActivityCheckView()
     var onPreview: ((ChatActivity.Entry, Bool) -> Void)?
     var onDismiss: (() -> Void)?
+    enum Decision: Equatable {
+        case fix, rerun, check, run(String)
+        var title: String {
+            switch self {
+            case .fix: "Fix with Agent"
+            case .rerun, .check: "Rerun"
+            case .run(let name): name
+            }
+        }
+    }
+    var onDecision: ((Decision) -> Void)?
+    var onActionsChanged: (() -> Void)?
+    var showingActions: Bool { !actions.isHidden }
+    var previewID: UUID? {
+        didSet { if oldValue != previewID { layoutRows(follow: false) } }
+    }
+    private var offer: (id: UUID, choices: [Decision])?
+    private let actions = NSStackView()
+    private let explanation = NSTextField(labelWithString: "")
+    private let primary = NSButton()
+    private let secondary = NSButton()
     private var proposalIDs: Set<UUID> = []
     private lazy var checkHeight = check.heightAnchor.constraint(equalToConstant: 80)
     private let scroll = NSScrollView()
@@ -63,7 +84,31 @@ final class ChatActivityView: NSView {
         scroll.documentView = list
         addSubview(scroll)
         addSubview(check)
+        explanation.font = .systemFont(ofSize: 11)
+        explanation.textColor = .secondaryLabelColor
+        explanation.lineBreakMode = .byTruncatingTail
+        explanation.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for button in [primary, secondary] {
+            button.controlSize = .small
+            button.bezelStyle = .accessoryBarAction
+            button.target = self
+            button.action = #selector(decide(_:))
+        }
+        primary.bezelStyle = .rounded
+        primary.bezelColor = .controlAccentColor
+        actions.orientation = .vertical
+        actions.alignment = .leading
+        actions.spacing = 2
+        actions.translatesAutoresizingMaskIntoConstraints = false
+        actions.addArrangedSubview(explanation)
+        actions.addArrangedSubview(NSStackView(views: [primary, secondary]))
+        actions.isHidden = true
+        addSubview(actions)
         NSLayoutConstraint.activate([
+            actions.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            actions.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            explanation.widthAnchor.constraint(lessThanOrEqualTo: actions.widthAnchor),
             checkHeight,
             check.leadingAnchor.constraint(equalTo: leadingAnchor),
             check.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -98,6 +143,43 @@ final class ChatActivityView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    // Bind buttons to the exact decision being offered by the helper.
+    // Opening a different attempt can only inspect its recorded output.
+    func offer(_ choices: [Decision], note: String = "") {
+        guard !model.finished, let step = model.entries.last, !choices.isEmpty else { return }
+        offer = (step.id, choices)
+        explanation.stringValue = note
+        explanation.toolTip = note
+        explanation.isHidden = note.isEmpty
+        primary.title = choices[0].title
+        primary.toolTip = note.isEmpty ? primary.title : note
+        secondary.isHidden = choices.count < 2
+        secondary.title = choices.count > 1 ? choices[1].title : ""
+        secondary.toolTip = "Recheck the same accepted changes without sending a model request."
+        preference = true
+        if step.isCheck {
+            list.selection = model.entries.count - 1
+            list.expandedID = step.id
+            check.show(step, theme: list.theme)
+        } else {
+            check.clear()
+            list.expandedID = nil
+        }
+        layoutRows()
+    }
+
+    @objc private func decide(_ sender: NSButton) {
+        let index = sender === primary ? 0 : 1
+        guard let offer, !actions.isHidden, offer.id == model.entries.last?.id,
+              offer.choices.indices.contains(index), !model.finished else { return }
+        onDecision?(offer.choices[index])
+    }
+
+    func resetOffer() {
+        offer = nil
+        layoutRows(follow: false)
+    }
+
     private lazy var bodyHeight = scroll.heightAnchor.constraint(equalToConstant: 0)
 
     func start(theme: EditorTheme, detailed: Bool) {
@@ -109,6 +191,8 @@ final class ChatActivityView: NSView {
     }
 
     func clear() {
+        offer = nil
+        actions.isHidden = true
         onDismiss?()
         check.clear()
         list.expandedID = nil
@@ -129,9 +213,9 @@ final class ChatActivityView: NSView {
         isHidden = true
     }
 
-    func receive(_ event: [String: Any], theme: EditorTheme, detail: String? = nil) {
+    func receive(_ event: [String: Any], theme: EditorTheme, detail: String? = nil, locations: [[String: Any]] = []) {
         if isHidden { start(theme: theme, detailed: true) }
-        model.receive(event, detail: detail)
+        model.receive(event, detail: detail, locations: locations)
         refresh()
     }
 
@@ -162,12 +246,14 @@ final class ChatActivityView: NSView {
     func resume(_ message: String, applying: Bool = false) {
         guard !isHidden, !model.finished else { return }
         reviewing = false
+        offer = nil
         model.resume(message, applying: applying)
         refresh()
     }
 
     func finish(_ outcome: ChatActivity.State, _ message: String, error: String? = nil) {
         guard !isHidden, !model.finished else { return }
+        offer = nil
         model.finish(outcome, message, error: error)
         refresh()
     }
@@ -280,12 +366,20 @@ final class ChatActivityView: NSView {
         disclosure.setAccessibilityLabel(disclosure.toolTip)
         disclosure.setAccessibilityExpanded(open)
         let inspecting = open && check.step != nil
-        let count = min(list.entries.count, inspecting ? (compact ? 1 : 2) : (compact ? 2 : 4))
+        let actionable = open && offer != nil && offer?.id == model.entries.last?.id
+            && (previewID == nil || previewID == offer?.id)
+            && (inspecting ? check.step == offer?.id : model.entries.last?.isCheck != true)
+        if showingActions != actionable {
+            actions.isHidden = !actionable
+            onActionsChanged?()
+        }
+        let actionHeight: CGFloat = actionable ? (explanation.isHidden ? 26 : 42) : 0
+        let count = min(list.entries.count, (inspecting || actionable) ? (compact ? 1 : 2) : (compact ? 2 : 4))
         let body = open ? 2 * list.top + CGFloat(count) * list.rowHeight : 0
         scroll.isHidden = !open
         bodyHeight.constant = body
         checkHeight.constant = compact ? 72 : 110
-        height.constant = 30 + body + (inspecting ? 3 + checkHeight.constant : 0)
+        height.constant = 30 + body + (inspecting ? 3 + checkHeight.constant : 0) + actionHeight
         if open && follow {
             layoutSubtreeIfNeeded()
             list.fit()

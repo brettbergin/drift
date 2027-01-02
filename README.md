@@ -25,7 +25,8 @@ Open **Flow > Ask Drift** in a Git project and [choose a model](docs/chat.md#cho
 Use **Ask** to trace a setting across files. Attach the file you want to
 change with **+ Files**, switch to **Agent**, and describe the edit.
 On macOS, click a file in [Activity](docs/chat.md#watching-an-edit-take-shape)
-to see what the agent read or changed. Expand a check to see its output.
+to see what the agent read or changed. If a check fails, click the error
+location, [ask Agent for a fix](docs/chat.md#fixing-a-failed-check-on-macos) or rerun the check.
 [Review the diff](docs/chat.md#reviewing-changes-on-macos) by file or hunk,
 accept the edits you want, then click **Check** and **Apply**.
 

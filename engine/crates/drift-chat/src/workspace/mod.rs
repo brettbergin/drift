@@ -75,6 +75,7 @@ struct Feedback {
     prompt: String,
     review: String,
     attempt: usize,
+    rerun: bool,
 }
 
 fn page(action: &str, title: &str, text: &str) {
@@ -194,7 +195,7 @@ impl Session<'_> {
         project: &[Context],
         feedback: &Feedback,
         turn: usize,
-    ) -> Result<(Reply, String)> {
+    ) -> Result<Option<(Reply, String)>> {
         let q = &self.query;
         let access = match q.access {
             Access::Read => "Read only. Return a plan and no changes.",
@@ -307,9 +308,15 @@ Task: {}
         self.current()?;
         emit(&json!({
             "action":"send","title":title,"workspace":brief,"details":details,
-            "repair_attempt":repair_attempt
+            "repair_attempt":repair_attempt, "rerun":feedback.rerun
         }));
-        self.wait_for("send")?;
+        let decision = self.rx.recv().map_err(|_| STOP)?;
+        self.current()?;
+        match decision.trim() {
+            "rerun" if feedback.rerun => return Ok(None),
+            "send" => (),
+            _ => return Err(STOP),
+        }
         q.activity
             .send(json!({"kind":"model","state":"running","turn":turn}));
         emit(
@@ -363,7 +370,7 @@ Task: {}
         {
             return Err(BAD);
         }
-        Ok((reply, response))
+        Ok(Some((reply, response)))
     }
 
     fn source(&self, path: &str) -> Option<String> {
@@ -414,7 +421,7 @@ Task: {}
         ))
     }
 
-    fn check(&self, batch: &Batch, summary: &str) -> Result<(bool, String)> {
+    fn check(&self, batch: &Batch, summary: &str, catalog: &[String]) -> Result<(bool, String)> {
         let bytes = serde_json::to_vec(batch).map_err(|_| BAD)?;
         let op = Operation {
             action: Action::Check,
@@ -451,6 +458,7 @@ Task: {}
             } else {
                 "Drift check failed"
             },
+            |path| Some(batch.files.get(path)?.after.as_ref()?.text.as_str()),
         );
         if !passed {
             return Ok((false, log));
@@ -500,16 +508,35 @@ Task: {}
                     && (line.contains("is up to date") || line.contains("Nothing to be done"))
             })
         {
-            self.query.activity.output(task, "skipped", &output);
+            self.query
+                .activity
+                .output(task, "skipped", &output, Default::default());
             let _ = write!(
                 log,
                 "\n{command} · skipped\n{output}\nMake did not run the requested recipe. Check the target and declare .PHONY: {task} for a task that must always run."
             );
             return Ok((false, log));
         }
-        self.query
-            .activity
-            .output(task, if ok { "passed" } else { "failed" }, &output);
+        let locations = if !ok && self.query.activity.actions() {
+            crate::diagnostics::Locations::command(&output, tree.root(), |path| {
+                if let Some(pair) = batch.files.get(path) {
+                    return Some(pair.after.as_ref()?.text.clone());
+                }
+                if catalog.iter().any(|p| p == path) {
+                    self.source(path)
+                } else {
+                    None
+                }
+            })
+        } else {
+            Default::default()
+        };
+        self.query.activity.output(
+            task,
+            if ok { "passed" } else { "failed" },
+            &output,
+            locations,
+        );
         let _ = write!(
             log,
             "\n{command} · {}\n{output}",
@@ -732,87 +759,103 @@ Task: {}
         let mut feedback = Feedback::default();
         let mut failed: Vec<(Batch, String)> = Vec::new();
         let mut searches = Vec::new();
-        for turn in 1..=6 {
-            let (reply, raw) =
-                self.model(&catalog, &coverage, &sources, &project, &feedback, turn)?;
-            if let Some(literal) = reply.search {
-                if searches.contains(&literal) {
-                    return Err(
-                        "Agent repeated a search. Narrow Scope or name a file and try again.",
-                    );
-                }
-                let result = self.search(&catalog, &literal)?;
-                searches.push(literal);
-                let _ = writeln!(feedback.review, "\n{}\n{result}", reply.plan);
-                let _ = writeln!(
-                    feedback.prompt,
-                    "\nSearch data: {}",
-                    json!({"plan":reply.plan,"result":result})
-                );
-                continue;
-            }
-            if !reply.read.is_empty() {
-                for path in reply.read {
-                    if sources.len() >= 8 || !catalog.contains(&path) || sources.contains_key(&path)
-                    {
+        let mut turn = 0;
+        while turn < 6 {
+            // Rerun is a separate response to the current revision preview.
+            // It consumes neither a model turn nor a revision, and can only
+            // reuse the batch already filtered by the user's hunk decisions.
+            let step = self.model(&catalog, &coverage, &sources, &project, &feedback, turn + 1)?;
+            let (batch, plan, raw) = if let Some((reply, raw)) = step {
+                feedback.rerun = false;
+                turn += 1;
+                if let Some(literal) = reply.search {
+                    if searches.contains(&literal) {
                         return Err(
-                            "Choose up to eight distinct permitted files from the project list.",
+                            "Agent repeated a search. Narrow Scope or name a file and try again.",
                         );
                     }
-                    q.activity.reading(&path);
-                    let text = self
-                        .source(&path)
-                        .ok_or("Agent needs regular UTF-8 files up to 64 KiB.")?;
-                    q.activity.snapshot("read", &path, &text);
-                    live::reading(&path, &text);
-                    sources.insert(path, text);
+                    let result = self.search(&catalog, &literal)?;
+                    searches.push(literal);
+                    let _ = writeln!(feedback.review, "\n{}\n{result}", reply.plan);
+                    let _ = writeln!(
+                        feedback.prompt,
+                        "\nSearch data: {}",
+                        json!({"plan":reply.plan,"result":result})
+                    );
+                    continue;
                 }
-                let plan = format!("\nAgent plan\n{}\n", reply.plan);
-                feedback.prompt.push_str(&plan);
-                feedback.review.push_str(&plan);
-                continue;
-            }
-            if reply.changes.is_empty() {
-                let mut plan = reply.plan;
-                if let Some((_, log)) = failed.last() {
-                    let _ = write!(plan, "\n\n{log}");
-                    unresolved("Checks unresolved · No changes applied", &plan);
-                } else {
-                    page("done", "Agent summary", &plan);
+                if !reply.read.is_empty() {
+                    for path in reply.read {
+                        if sources.len() >= 8
+                            || !catalog.contains(&path)
+                            || sources.contains_key(&path)
+                        {
+                            return Err(
+                                "Choose up to eight distinct permitted files from the project list.",
+                            );
+                        }
+                        q.activity.reading(&path);
+                        let text = self
+                            .source(&path)
+                            .ok_or("Agent needs regular UTF-8 files up to 64 KiB.")?;
+                        q.activity.snapshot("read", &path, &text);
+                        live::reading(&path, &text);
+                        sources.insert(path, text);
+                    }
+                    let plan = format!("\nAgent plan\n{}\n", reply.plan);
+                    feedback.prompt.push_str(&plan);
+                    feedback.review.push_str(&plan);
+                    continue;
                 }
-                return Ok(());
-            }
-            if q.access == Access::Read {
-                return Err("This task is read-only.");
-            }
-            let mut batch = Batch::prepare(
-                self.repo,
-                self.rev,
-                &q.scope,
-                q.access == Access::Manage,
-                &sources,
-                reply.changes,
-            )?;
-            if q.visual_review {
-                self.current()?;
-                let patches = batch.patches();
-                emit(&json!({"action":"select","title":"Review proposed changes",
+                if reply.changes.is_empty() {
+                    let mut plan = reply.plan;
+                    if let Some((_, log)) = failed.last() {
+                        let _ = write!(plan, "\n\n{log}");
+                        unresolved("Checks unresolved · No changes applied", &plan);
+                    } else {
+                        page("done", "Agent summary", &plan);
+                    }
+                    return Ok(());
+                }
+                if q.access == Access::Read {
+                    return Err("This task is read-only.");
+                }
+                let mut batch = Batch::prepare(
+                    self.repo,
+                    self.rev,
+                    &q.scope,
+                    q.access == Access::Manage,
+                    &sources,
+                    reply.changes,
+                )?;
+                if q.visual_review {
+                    self.current()?;
+                    let patches = batch.patches();
+                    emit(&json!({"action":"select","title":"Review proposed changes",
                     "workspace":reply.plan,"patches":patches}));
-                let decision: serde_json::Value =
-                    serde_json::from_str(&self.rx.recv().map_err(|_| STOP)?).map_err(|_| STOP)?;
-                self.current()?;
-                batch.select(&patches, decision["approve"].as_str().ok_or(STOP)?)?;
+                    let decision: serde_json::Value =
+                        serde_json::from_str(&self.rx.recv().map_err(|_| STOP)?)
+                            .map_err(|_| STOP)?;
+                    self.current()?;
+                    batch.select(&patches, decision["approve"].as_str().ok_or(STOP)?)?;
+                    batch.validate(self.repo)?;
+                }
+                if let Some((_, log)) = failed.iter().find(|(old, _)| old.files == batch.files) {
+                    unresolved(
+                        "Revision stopped",
+                        &format!(
+                            "Agent proposed the same changes that failed earlier. No changes applied.\nReview the findings and give Agent a different approach or a more specific scope.\n\n{log}"
+                        ),
+                    );
+                    return Ok(());
+                }
+                (batch, reply.plan, raw)
+            } else {
+                let (batch, _) = failed.pop().ok_or(STOP)?;
                 batch.validate(self.repo)?;
-            }
-            if let Some((_, log)) = failed.iter().find(|(old, _)| old.files == batch.files) {
-                unresolved(
-                    "Revision stopped",
-                    &format!(
-                        "Agent proposed the same changes that failed earlier. No changes applied.\nReview the findings and give Agent a different approach or a more specific scope.\n\n{log}"
-                    ),
-                );
-                return Ok(());
-            }
+                feedback.attempt -= 1;
+                (batch, String::new(), String::new())
+            };
             let (overview, diff) = render(&batch);
             let summary = if q.visual_review {
                 // The editor keeps the checked hunks in view. The initial
@@ -824,19 +867,28 @@ Task: {}
             } else {
                 format!(
                     "{}\n\nRead {} committed files\nProposed changes\n{overview}{diff}",
-                    reply.plan,
+                    plan,
                     sources.len()
                 )
             };
-            let (passed, log) = self.check(&batch, &summary)?;
-            self.current()?;
-            if passed {
-                return self.apply(&batch, &format!("{log}\n\n{summary}"), &overview, false);
-            }
-            if !q.repair || feedback.attempt >= 2 || turn == 6 {
-                unresolved("Checks failed · No changes applied", &log);
-                return Ok(());
-            }
+            let interactive = q.visual_review && q.activity.actions();
+            let log = loop {
+                let (passed, log) = self.check(&batch, &summary, &catalog)?;
+                self.current()?;
+                if passed {
+                    return self.apply(&batch, &format!("{log}\n\n{summary}"), &overview, false);
+                }
+                if q.repair && feedback.attempt < 2 && turn < 6 {
+                    break log;
+                }
+                if !interactive {
+                    unresolved("Checks failed · No changes applied", &log);
+                    return Ok(());
+                }
+                self.confirm("rerun", "Checks failed · No changes applied", &log, &[])?;
+                batch.validate(self.repo)?;
+            };
+            feedback.rerun = interactive;
             feedback.attempt += 1;
             feedback.review = format!(
                 "Checks failed. No changes applied.\nSend for revision shares the previous proposal, findings and any command output.\n\n{log}"

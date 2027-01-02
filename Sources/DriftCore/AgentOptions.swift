@@ -66,6 +66,7 @@ public struct AgentOptions: Equatable {
         switch action {
         case "send": return (message["repair_attempt"] as? Int ?? 0) > 0 ? "Send for revision" : "Send"
         case "check": return "Check"
+        case "rerun": return "Rerun"
         case "run":
             guard let name = message["target"] as? String, let target = Target(rawValue: name),
                   target != .none else { return "Run" }

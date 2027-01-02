@@ -74,7 +74,11 @@ while line := sys.stdin.buffer.readline():
     elif method == "session.sendAndWait":
         assert params["sessionId"] == "test"
         prompt = params["prompt"]
-        if mode == "shop" and "Create two modules." in prompt:
+        if mode == "shop" and "Create two modules." in prompt and "Previous proposal:" in prompt:
+            assert "first.py:1: unexpected value" in prompt and "y = 2" not in prompt
+            content = json.dumps({"plan":"Fix the assertion", "changes":[
+                {"op":"create","path":"first.py","text":"x = 42\n"}]})
+        elif mode == "shop" and "Create two modules." in prompt:
             content = json.dumps({"plan":"Create modules", "changes":[
                 {"op":"create","path":"first.py","text":"x = 1\n"},
                 {"op":"create","path":"second.py","text":"y = 2\n"}]})
@@ -91,7 +95,7 @@ while line := sys.stdin.buffer.readline():
                     {"path":"app.py","old":'term = request.args.get("q", "")',
                      "new":'term = request.args.get("q", "").strip()'}])
         elif mode == "edit":
-            repair = "agent-repair" in prompt and "Repair request" in prompt
+            repair = ("agent-repair" in prompt or "activity-repair" in prompt) and "Repair request" in prompt
             content = json.dumps([
                 {"path":"one.py","old":"pass","new":"x=1"},
                 {"path":"one.py","old":"z=0","new":"z=2" if repair else "print(2)"},

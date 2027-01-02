@@ -193,6 +193,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     let refreshGit = NSButton(title: "Refresh Git", target: nil, action: nil)
     private let copilotSetup = NSButton(title: "Set Up Copilot…", target: nil, action: nil)
     private var taskAction: String?
+    private var retryingCheck = false
     private var taskPaths: [String] = []
     private var previousText: NSAttributedString?
     private var workspaceTask: Bool {
@@ -500,15 +501,36 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         chatView.addSubview(activity)
         activity.onPreview = { [weak self] entry, current in self?.inspectActivity(entry, current: current) }
         activity.onDismiss = { [weak self] in self?.inspection.dismiss() }
+        activity.onDecision = { [weak self] in self?.decideCheck($0) }
+        activity.onActionsChanged = { [weak self] in
+            guard let self, exchange != nil else { return }
+            sendButton.isHidden = activity.showingActions || (review.active && review.isHidden)
+            sizeComposer()
+        }
+        let jump: (UUID, ChatActivity.Location) -> Void = { [weak self] id, location in
+            guard let self, active(), let item = activity.model.entries.first(where: { $0.id == id }),
+                  item.locations.contains(location) else { return }
+            inspectActivity(item, current: false, location: location)
+        }
+        activity.check.text.onJump = jump
+        inspection.source.onJump = jump
         inspection.onDismiss = { [weak self] in
             guard let self else { return }
+            activity.previewID = nil
             if review.active {
                 review.isHidden = false
-                sendButton.isHidden = false
+                sendButton.isHidden = activity.showingActions
             }
             if activity.expanded { view.window?.makeFirstResponder(activity.list) }
         }
-        review.onChange = { [weak self] ready in self?.sendButton.isEnabled = ready }
+        review.onChange = { [weak self] ready in
+            guard let self else { return }
+            sendButton.isEnabled = ready
+            if retryingCheck {
+                if ready { activity.offer([.check], note: "Check only the accepted changes.") }
+                else { activity.resetOffer() }
+            }
+        }
         let footer = NSStackView(views: [review, selection, controls])
         chatView.addSubview(footer)
         for column in [stack, footer] {
@@ -599,7 +621,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func sizeComposer() {
-        if review.active {
+        composer.isHidden = review.active || activity.showingActions
+        if composer.isHidden {
             composer.height = 0
             return
         }
@@ -714,6 +737,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         stopProgress()
         if let taskGoal { prompt.string = taskGoal }
         taskGoal = nil
+        retryingCheck = false
         writing.clear()
         endReview()
         taskAction = nil
@@ -1042,7 +1066,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         task["project_context"] = project.state == .on
         task["rollback"] = undo
         activity.start(theme: codeTheme(), detailed: true)
-        task["activity"] = ["details":true]
+        task["activity"] = ["details":true,"actions":true]
         task["visual_review"] = true
         task["provider"] = destination.rawValue
         task["model"] = selectedModel ?? ""
@@ -1066,7 +1090,24 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
     }
 
-    private func inspectActivity(_ entry: ChatActivity.Entry, current: Bool) {
+    private func decideCheck(_ choice: ChatActivityView.Decision) {
+        guard active(), sendButton.isEnabled else { return }
+        switch choice {
+        case .fix:
+            guard taskAction == "send" || taskAction == "repair" else { return }
+        case .rerun:
+            guard taskAction == "send" || taskAction == "repair" || taskAction == "rerun" else { return }
+            taskAction = "rerun"
+        case .check:
+            guard taskAction == "check" || (taskAction == nil && review.active && !review.locked && !review.approval.isEmpty) else { return }
+        case .run:
+            guard taskAction == "run" else { return }
+        }
+        inspection.dismiss()
+        send()
+    }
+
+    private func inspectActivity(_ entry: ChatActivity.Entry, current: Bool, location: ChatActivity.Location? = nil) {
         guard let grid = writing.grid, view.window != nil else { return }
         // A row in the current proposal navigates the real review. Older
         // snapshots never leave controls for a different file on screen.
@@ -1077,7 +1118,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             view.window?.makeFirstResponder(review.diff)
             return
         }
-        inspection.show(entry, over: grid, theme: codeTheme(), session: session)
+        inspection.show(entry, over: grid, theme: codeTheme(), session: session, location: location)
+        activity.previewID = entry.id
         if review.active {
             review.isHidden = true
             sendButton.isHidden = true
@@ -1214,6 +1256,18 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         transcript.scrollRangeToVisible(NSRange(location: 0, length: 0))
         sendButton.title = AgentOptions.decisionTitle(action, message: message)
         sendButton.isEnabled = true
+        if action == "send", message["rerun"] as? Bool == true {
+            retryingCheck = true
+            activity.offer([.fix, .rerun], note: "Fix shares edits and output with \(providerLabel).")
+        } else if action == "rerun" {
+            retryingCheck = true
+            activity.waiting("Review failed check")
+            activity.offer([.rerun], note: "Recheck the same accepted changes.")
+        } else if retryingCheck && action == "run" {
+            activity.offer([.run(sendButton.title)], note: "Runs project code with your permissions.")
+        } else if retryingCheck && action == "check" {
+            activity.offer([.check], note: "Approve Drift rules for these changes.")
+        }
     }
 
     @objc func submit() {
@@ -1250,7 +1304,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         referenceButton.isEnabled = false
         activity.start(theme: codeTheme(), detailed: !canSendDirectly)
         var draft: [String: Any] = [
-            "activity": ["details":true],
+            "activity": ["details":true,"actions":true],
             "provider": service,
             "mode": mode.titleOfSelectedItem?.lowercased() ?? "ask", "model": selectedModel ?? "", "path": file.stringValue,
             "project_context": project.state == .on,
@@ -1287,7 +1341,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     func receive(_ value: [String: Any]) {
         if let step = value["activity"] as? [String: Any] {
-            activity.receive(step, theme: codeTheme(), detail: value["activity_detail"] as? String)
+            activity.receive(step, theme: codeTheme(), detail: value["activity_detail"] as? String,
+                             locations: value["activity_locations"] as? [[String: Any]] ?? [])
             return
         }
         welcome.isHidden = true
@@ -1298,6 +1353,19 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 status.stringValue = "Git is ready. Your chat and draft are unchanged."
                 return
             }
+        }
+        if let failure = value["check_failed"] as? String {
+            let repair = value["repair"] as? Bool == true
+            retryingCheck = true
+            activity.waiting("Review failed check")
+            status.stringValue = "Drift rules failed. No changes applied."
+            taskAction = repair ? "repair" : "rerun"
+            sendButton.title = repair ? "Preview Fix" : "Rerun"
+            sendButton.isEnabled = true
+            append("\n" + failure + "\n")
+            activity.offer(repair ? [.fix, .rerun] : [.rerun],
+                           note: repair ? "Preview a fix request before sending." : "Recheck the same accepted changes.")
+            return
         }
         if let frame = value["live"] as? [String: Any] {
             activity.preview(frame)
@@ -1569,6 +1637,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         guard active(), sendButton.isEnabled else { clear(); return }
         sendButton.isEnabled = false
         if let taskAction {
+            if retryingCheck { inspection.dismiss() }
             if ["apply", "restore"].contains(taskAction) {
                 struct Disk: Encodable { let paths: [String]; let disk = true; let restoring: Bool }
                 guard let session, (try? session.run(.editSnapshot, Disk(paths: taskPaths, restoring: taskAction == "restore"), as: [String].self)) != nil else {
@@ -1581,7 +1650,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             sendButton.isEnabled = false
             if ["apply", "restore"].contains(taskAction) { cancel.isEnabled = false }
             details.enclosingScrollView?.isHidden = true
-            status.stringValue = ["send":"Waiting for the model…","apply":"Writing the approved files…","restore":"Restoring the checkpoint…","check":"Checking proposed changes…","run":"Starting verification…"][taskAction] ?? "Working…"
+            status.stringValue = ["send":"Waiting for the model…","repair":"Preparing a revision request…","rerun":"Rechecking accepted changes…","apply":"Writing the approved files…","restore":"Restoring the checkpoint…","check":"Checking proposed changes…","run":"Starting verification…"][taskAction] ?? "Working…"
             let writingFiles = taskAction == "apply" || taskAction == "restore"
             activity.resume(status.stringValue, applying: writingFiles)
             exchange?.taskDecision(taskAction)

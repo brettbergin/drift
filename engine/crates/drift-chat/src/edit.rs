@@ -157,15 +157,21 @@ pub(super) enum Outcome {
     Blocked(String, String),
 }
 
+pub(super) struct Controls<'a> {
+    pub rx: &'a Receiver<String>,
+    pub stop: &'a AtomicBool,
+    pub activity: crate::live::Activity,
+    pub can_repair: bool,
+}
+
 pub(super) fn review(
     repo: &Repo,
     revision: &str,
     files: &Files,
     response: &str,
-    rx: &Receiver<String>,
-    stop: &AtomicBool,
-    activity: crate::live::Activity,
+    controls: Controls<'_>,
 ) -> Result<Outcome, String> {
+    let rx = controls.rx;
     let (hunks, diff) = parse(files, response)?;
     let patches = hunks
         .iter()
@@ -193,8 +199,55 @@ pub(super) fn review(
     let decision: Value = serde_json::from_str(&next()?).map_err(|_| STOP)?;
     let selected = decision["approve"].as_str().ok_or(STOP)?;
     let output = select(files, &hunks, selected)?;
+    // Reuse only the approved subset. Reacquire permissions for every
+    // check, and ask separately before returning edits.
+    while let Some(feedback) = check(repo, revision, files, &output, &controls)? {
+        if controls.activity.actions() {
+            emit(&json!({"check_failed":feedback, "repair":controls.can_repair}));
+            match next()?.trim() {
+                "rerun" => {
+                    if repo.commit_of("HEAD").as_deref() != Ok(revision) {
+                        return Err(STALE.into());
+                    }
+                    for path in output.keys() {
+                        unchanged(repo, path, &files[path])?;
+                    }
+                    continue;
+                }
+                "repair" if controls.can_repair => (),
+                _ => return Err(STOP.into()),
+            }
+        }
+        let accepted = selection(&hunks, selected)?
+            .into_iter()
+            .map(|(_, _, i)| &hunks[i].patch)
+            .collect::<Vec<_>>();
+        return Ok(Outcome::Blocked(feedback, json!(accepted).to_string()));
+    }
+    Ok(Outcome::Applied)
+}
+
+fn unchanged(repo: &Repo, path: &str, original: &str) -> Result<(), String> {
+    let disk = fs::read_to_string(repo.root().join(path)).map_err(|_| STALE)?;
+    #[cfg(windows)]
+    let disk = drift_kernel::win_file::checkout_text(&disk);
+    if disk != original {
+        return Err(STALE.into());
+    }
+    Ok(())
+}
+
+fn check(
+    repo: &Repo,
+    revision: &str,
+    files: &Files,
+    output: &Files,
+    controls: &Controls<'_>,
+) -> Result<Option<String>, String> {
+    let activity = controls.activity;
+    let stop = controls.stop;
     let profile = permissions::personal().map_err(|_| DENIED)?;
-    let payload = serde_json::to_vec(&output).map_err(|_| BAD)?;
+    let payload = serde_json::to_vec(output).map_err(|_| BAD)?;
     let mut reviews = Vec::new();
     let mut edits = Vec::new();
     let mut changes = Vec::new();
@@ -205,7 +258,7 @@ pub(super) fn review(
             Ok(())
         }
     };
-    for (path, after) in &output {
+    for (path, after) in output {
         active()?;
         let before = &files[path];
         let op = Operation {
@@ -245,16 +298,16 @@ pub(super) fn review(
                 item["path"], item["line"], item["rule"], item["status"], item["alternatives"]
             );
         }
-        activity.checked(&report, "Drift check failed");
-        let accepted = selection(&hunks, selected)?
-            .into_iter()
-            .map(|(_, _, i)| &hunks[i].patch)
-            .collect::<Vec<_>>();
-        return Ok(Outcome::Blocked(feedback, json!(accepted).to_string()));
+        activity.checked(&report, "Drift check failed", |path| {
+            output.get(path).map(String::as_str)
+        });
+        return Ok(Some(feedback));
     }
     let mut checked =
         String::from("The selected changes passed Drift rules against the latest commit.");
-    activity.checked(&report, &checked);
+    activity.checked(&report, &checked, |path| {
+        output.get(path).map(String::as_str)
+    });
     if let Some(findings) = report["findings"].as_array().filter(|v| !v.is_empty()) {
         let _ = write!(
             checked,
@@ -263,24 +316,18 @@ pub(super) fn review(
         );
     }
     emit(&json!({"checked":checked}));
-    if next()?.trim() != "apply" {
+    if controls.rx.recv().map_err(|_| STOP)?.trim() != "apply" {
         return Err(STOP.into());
     }
     for (op, permission) in reviews {
         active()?;
         permissions::execute(repo.root(), &profile, &op, permission.confirm(), || ())
             .map_err(|_| DENIED)?;
-        let path = repo.root().join(op.path);
-        let disk = fs::read_to_string(&path).map_err(|_| STALE)?;
-        #[cfg(windows)]
-        let disk = drift_kernel::win_file::checkout_text(&disk);
-        if disk != files[op.path] {
-            return Err(STALE.into());
-        }
+        unchanged(repo, op.path, &files[op.path])?;
     }
     active()?;
     emit(&json!({"edits":changes}));
-    Ok(Outcome::Applied)
+    Ok(None)
 }
 
 #[cfg(test)]

@@ -6,6 +6,33 @@ import DriftCore
 @MainActor
 final class ActivityText: NSTextView {
     var onLeave: (() -> Void)?
+    var onJump: ((UUID, ChatActivity.Location) -> Void)?
+    private var checkID: UUID?
+    private var links: [ChatActivity.Location] = []
+
+    // Only ranges supplied and validated for this exact snapshot can act.
+    // Never forward an untrusted string to the system URL handler.
+    override func clicked(onLink link: Any, at charIndex: Int) {
+        guard let checkID, let target = links.first(where: { NSLocationInRange(charIndex, $0.link) }) else { return }
+        onJump?(checkID, target)
+    }
+
+    func showOutput(_ item: ChatActivity.Entry, theme: EditorTheme, size: CGFloat) {
+        show(item.checkText ?? "", theme: theme, font: theme.mono(size))
+        checkID = item.id
+        links = item.locations
+        for place in links {
+            textStorage?.addAttributes([.link: item.id.uuidString,
+                                        .toolTip: "Show \(place.path) at line \(place.line)"], range: place.link)
+        }
+        if let first = links.first { scrollRangeToVisible(first.link) }
+    }
+
+    func reset() {
+        checkID = nil
+        links = []
+        string = ""
+    }
 
     func install(in scroll: NSScrollView) {
         isEditable = false
@@ -29,6 +56,8 @@ final class ActivityText: NSTextView {
     }
 
     func show(_ value: String, theme: EditorTheme, font: NSFont, colors: [SyntaxStretch] = []) {
+        checkID = nil
+        links = []
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 2
         let rendered = NSMutableAttributedString(string: value, attributes: [
@@ -145,13 +174,13 @@ final class ActivityCheckView: NSView {
         copy.isEnabled = item.state != .running && item.state != .waiting
         expand.isEnabled = copy.isEnabled
         text.setAccessibilityLabel(label)
-        text.show(output, theme: theme, font: theme.mono(12))
+        text.showOutput(item, theme: theme, size: 12)
     }
 
     func clear() {
         step = nil
         isHidden = true
-        text.string = ""
+        text.reset()
         text.setAccessibilityLabel(nil)
         title.stringValue = ""
     }
@@ -232,7 +261,7 @@ final class ActivityPreview {
     func dismiss() {
         guard view.superview != nil else { return }
         view.removeFromSuperview()
-        source.string = ""
+        source.reset()
         diff.sheet = DiffSheet(path: "", note: "")
         title.stringValue = ""
         title.toolTip = nil
@@ -242,7 +271,8 @@ final class ActivityPreview {
         onDismiss?()
     }
 
-    func show(_ item: ChatActivity.Entry, over grid: NSView, theme: EditorTheme, session: EngineSession?) {
+    func show(_ item: ChatActivity.Entry, over grid: NSView, theme: EditorTheme, session: EngineSession?,
+              location: ChatActivity.Location? = nil) {
         guard let parent = grid.superview, item.canInspect else { return }
         let path = item.files.first ?? ""
         if view.superview == nil {
@@ -265,7 +295,18 @@ final class ActivityPreview {
             sheet = nil
             caption.stringValue = "\(item.badge)  ·  Check output"
             source.setAccessibilityLabel(item.description)
-            source.show(item.checkText ?? "", theme: theme, font: theme.mono(13))
+            if let location {
+                title.stringValue = "\(location.path):\(location.line)"
+                title.toolTip = title.stringValue
+                caption.stringValue = "Checked code  ·  Line \(location.line)  ·  Read only"
+                source.setAccessibilityLabel(title.stringValue)
+                let colors = (try? session?.syntaxRoles(of: location.text, like: location.path)) ?? []
+                source.show(location.text, theme: theme, font: theme.font, colors: colors)
+                source.textStorage?.addAttribute(.backgroundColor, value: NSColor.systemRed.withAlphaComponent(0.22),
+                                                 range: location.highlight)
+            } else {
+                source.showOutput(item, theme: theme, size: 13)
+            }
         case .source(let text):
             sheet = nil
             caption.stringValue = item.kind == .read ? "File snapshot  ·  Read only" : "\(item.label)  ·  Read only"
@@ -282,7 +323,7 @@ final class ActivityPreview {
         scroll.isHidden = sheet != nil
         changes.isHidden = sheet == nil
         if var sheet {
-            source.string = ""
+            source.reset()
             diff.theme = theme
             sheet.color { text in
                 text.utf16.count > 400_000 ? [] : ((try? session?.syntaxRoles(of: text, like: path)) ?? [])
@@ -296,5 +337,9 @@ final class ActivityPreview {
         parent.layoutSubtreeIfNeeded()
         diff.fit()
         view.window?.makeFirstResponder(sheet == nil ? source : diff)
+        if let location {
+            source.setSelectedRange(location.highlight)
+            source.scrollRangeToVisible(location.highlight)
+        }
     }
 }

@@ -271,6 +271,48 @@ struct ChatSheetTests {
         #expect(!panel.containsButton("Copy Output"))
     }
 
+    @Test("A diagnostic opens the checked line without reading disk or approving the next action")
+    func activityJump() throws {
+        let folder = try TestFolder(["one.py": "changed on disk\n"])
+        let session = try EngineSession()
+        let host = EditorWindowController(document: try EditorDocument.untitled(in: session),
+                                          contentSize: NSSize(width: 620, height: 380))
+        let window = try #require(host.window)
+        defer { window.close() }
+        host.openFolder(try Workspace.open(path: folder.path, in: session))
+        host.showChat(nil)
+        let pane = try #require(host.chat)
+        let panel = pane.activity
+        pane.receive(["activity":["kind":"rules","state":"running","files":["one.py"]]])
+        let output = "❌ one.py:14  ·  logging\n../out.py:9"
+        pane.receive(["activity":["kind":"rules","state":"failed"],"activity_detail":output,
+                      "activity_locations":[
+                        ["label":"one.py:14","offset":2,"path":"one.py","first":13,"line":14,"text":"# 🧭\nprint(2)\nend"],
+                        ["label":"../out.py:9","offset":25,"path":"../out.py","first":9,"line":9,"text":"outside"]]])
+        pane.receive(["check_failed":"Check failed", "repair":true])
+        window.layoutIfNeeded()
+        let text = panel.check.text
+        try #require(text.string.hasPrefix(output))
+        let link = try #require(text.textStorage?.attribute(.link, at: 3, effectiveRange: nil))
+        #expect(text.textStorage?.attribute(.link, at: 27, effectiveRange: nil) == nil)
+        #expect(panel.containsButton("Fix with Agent") && panel.containsButton("Rerun"))
+        #expect(panel.check.frame.maxY <= panel.bounds.maxY && text.visibleRect.height > 20)
+        let jump = pane.inspection.source
+        text.clicked(onLink: link, at: 3)
+        window.layoutIfNeeded()
+        #expect(jump.string == "# 🧭\nprint(2)\nend" && !jump.isEditable)
+        #expect((jump.string as NSString).substring(with: jump.selectedRange()) == "print(2)")
+        #expect(pane.sendButton.isEnabled && panel.model.state == .waiting)
+        #expect(panel.containsButton("Fix with Agent") && panel.containsButton("Rerun"))
+        try #require(panel.enabledButton("Expand Output")).performClick(nil)
+        try #require(jump.string.hasPrefix(output))
+        let wide = try #require(jump.textStorage?.attribute(.link, at: 3, effectiveRange: nil))
+        jump.clicked(onLink: wide, at: 3)
+        #expect((jump.string as NSString).substring(with: jump.selectedRange()) == "print(2)")
+        pane.stop(nil)
+        #expect(!panel.containsButton("Rerun") && !panel.containsButton("Fix with Agent"))
+    }
+
     @Test("A failed check stays available, including a check that could not start")
     func activityCheckError() {
         let pane = ChatSheet(root: "/tmp", file: "")
@@ -298,7 +340,7 @@ struct ChatSheetTests {
     func activityCommand(failing: Bool) async throws {
         let place = try ShopPlace()
         try place.write("shop-api/app.py", ShopPlace.app)
-        let result = failing ? "@echo 'first.py:1: unexpected value' >&2; exit 1" : "@echo 'one file checked'"
+        let result = failing ? "@grep -q 'x = 42' first.py && echo 'one file checked' || (echo 'first.py:1: unexpected value' >&2; exit 1)" : "@echo 'one file checked'"
         try place.write("shop-api/Makefile", ".PHONY: test\ntest:\n\t@test -f first.py && test ! -f second.py\n\t\(result)\n")
         try place.git("add", "Makefile", in: place.api)
         try place.git("commit", "-qm", "Check only first", in: place.api)
@@ -338,11 +380,41 @@ struct ChatSheetTests {
             #expect(activity.check.text.string.contains("first.py:1: unexpected value"))
             #expect(activity.model.entries.last?.state == .failed)
             #expect(!FileManager.default.fileExists(atPath: place.api + "/first.py"))
-            return
+            let text = activity.check.text
+            let position = (text.string as NSString).range(of: "first.py:1").location
+            try #require(position != NSNotFound)
+            try #require(text.textStorage?.attribute(.link, at: position, effectiveRange: nil) != nil)
+            #expect(chat.sendButton.isHidden)
+            activity.disclosure.performClick(nil)
+            #expect(!chat.sendButton.isHidden && !activity.containsButton("Rerun"))
+            activity.disclosure.performClick(nil)
+            activity.list.choose(command)
+            try #require(activity.enabledButton("Rerun")).performClick(nil)
+            try await ready("Run make test")
+            #expect(activity.model.entries.filter { $0.kind == .command }.count == 2)
+            #expect(activity.model.entries.last?.state == .waiting)
+            #expect(chat.sendButton.isHidden)
+            try #require(activity.enabledButton("Run make test")).performClick(nil)
+            try await ready("Send for revision")
+            let retry = try #require(activity.list.entries.lastIndex { $0.kind == .command })
+            activity.list.choose(command)
+            #expect(activity.enabledButton("Fix with Agent") == nil && activity.enabledButton("Rerun") == nil)
+            activity.list.choose(retry)
+            try #require(activity.enabledButton("Fix with Agent")).performClick(nil)
+            try await waitOnMain(seconds: 15) { chat.review.active || chat.provider.isEnabled }
+            try #require(chat.review.active && !chat.review.locked)
+            #expect(chat.review.approval.isEmpty && activity.enabledButton("Rerun") == nil)
+            chat.review.acceptFile.performClick(nil)
+            try #require(activity.enabledButton("Rerun")).performClick(nil)
+            try await ready("Run make test")
+            try #require(activity.enabledButton("Run make test")).performClick(nil)
         }
         try await ready("Apply to Disk")
+        #expect(!chat.sendButton.isHidden)
         #expect(activity.check.text.string.contains("one file checked"))
-        #expect(activity.model.entries.filter { $0.state == .passed }.map(\.kind) == [.rules, .command])
+        #expect(activity.model.entries.filter { $0.state == .passed }.map(\.kind) == (failing
+            ? [.rules, .rules, .rules, .command] : [.rules, .command]))
+        #expect(activity.enabledButton("Fix with Agent") == nil && activity.enabledButton("Rerun") == nil)
         #expect(activity.elapsed.isHidden && activity.expanded)
         #expect(activity.summary.stringValue.contains("Checks passed"))
         chat.stop(nil)

@@ -11,6 +11,38 @@ public struct ChatActivity {
         case proposal(ChatReview.File)
     }
 
+    /// A location is a range in this specific output and a small slice of
+    /// the checked text. Neither the path nor the label is a URL to open.
+    public struct Location: Equatable {
+        public let path: String
+        public let line: Int
+        public let first: Int
+        public let text: String
+        public let link: NSRange
+        public let highlight: NSRange
+
+        fileprivate init?(_ value: [String: Any], output: NSString) {
+            guard let path = ChatActivity.path(value["path"]),
+                  let first = value["first"] as? Int, first > 0,
+                  let line = value["line"] as? Int, line >= first, line - first < 13,
+                  let text = value["text"] as? String, text.utf8.count <= 8220,
+                  let label = value["label"] as? String, !label.isEmpty,
+                  let offset = value["offset"] as? Int, offset >= 0,
+                  offset <= output.length - label.utf16.count else { return nil }
+            let link = NSRange(location: offset, length: label.utf16.count)
+            let lines = text.components(separatedBy: "\n")
+            let row = line - first
+            guard lines.indices.contains(row), output.substring(with: link) == label else { return nil }
+            self.path = path
+            self.first = first
+            self.line = line
+            self.text = text
+            self.link = link
+            highlight = NSRange(location: lines.prefix(row).reduce(0) { $0 + $1.utf16.count + 1 },
+                                length: lines[row].utf16.count)
+        }
+    }
+
     public struct Entry: Equatable {
         // Identity survives a step's status updates. A later repair can read
         // the same path or run the same command without replacing this step.
@@ -23,6 +55,7 @@ public struct ChatActivity {
         fileprivate var selection: String = ""
         public fileprivate(set) var snapshot: Snapshot?
         fileprivate var output: String?
+        public fileprivate(set) var locations: [Location] = []
 
         public var isCheck: Bool { kind == .rules || kind == .command }
         public var canInspect: Bool { isCheck || snapshot != nil }
@@ -211,8 +244,13 @@ public struct ChatActivity {
     }
 
     /// The separate inspector payload cannot set labels, paths or results.
-    public mutating func receive(_ event: [String: Any], detail: String? = nil) {
+    public mutating func receive(_ event: [String: Any], detail: String? = nil, locations: [[String: Any]] = []) {
         guard !finished, let kind = event["kind"] as? String, let phase = event["state"] as? String else { return }
+        func links() -> [Location] {
+            guard phase == "failed", let detail else { return [] }
+            let output = detail as NSString
+            return locations.prefix(32).compactMap { Location($0, output: output) }
+        }
         let target = event["target"] as? String ?? ""
         let validTarget = ["test", "build", "lint"].contains(target)
         switch kind {
@@ -262,13 +300,14 @@ public struct ChatActivity {
                 hasFailure = phase == "failed"
                 settle(hasFailure ? .failed : .passed)
                 entries[entries.count - 1].output = detail
+                entries[entries.count - 1].locations = links()
                 headline = hasFailure ? "Drift rules failed" : "Drift rules passed"
             }
         case "command" where validTarget:
             let label = "make \(target)"
             guard let outcome: State = ["preparing":.running, "waiting":.waiting, "running":.running,
                                          "passed":.passed, "failed":.failed, "skipped":.skipped][phase] else { return }
-            let item = Entry(kind: .command, state: outcome, label: label, detail: phase == "preparing" ? "Preparing" : "2 of 2", output: detail)
+            let item = Entry(kind: .command, state: outcome, label: label, detail: phase == "preparing" ? "Preparing" : "2 of 2", output: detail, locations: links())
             if let last = entries.last, last.kind == .command, last.label == label,
                last.state == .running || last.state == .waiting {
                 update(item)

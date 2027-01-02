@@ -62,6 +62,7 @@ fn review_selected_hunks_and_check_the_combined_result() {
     #[cfg(not(unix))]
     let helper = std::path::PathBuf::from(env!("CARGO_BIN_EXE_drift-chat"));
     for action in [
+        "activity-repair",
         "agent-reject",
         "agent-stop",
         "agent-interrupt",
@@ -93,11 +94,22 @@ fn review_selected_hunks_and_check_the_combined_result() {
         let mut input = process.stdin.take().unwrap();
         let mut read = BufReader::new(process.stdout.take().unwrap());
         let next = |reader: &mut BufReader<_>| {
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            serde_json::from_str::<Value>(&line).unwrap()
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let v = serde_json::from_str::<Value>(&line).unwrap();
+                if v["activity"].is_null() {
+                    break v;
+                }
+                if v["activity"]["state"] == "failed" {
+                    let place = &v["activity_locations"][0];
+                    assert_eq!(place["path"], "one.py");
+                    assert_eq!(place["line"], 2);
+                    assert!(place["text"].as_str().unwrap().contains("print(2)"));
+                }
+            }
         };
-        writeln!(input,"{}",json!({"mode":if agent{"agent"}else{"edit"},"provider":"copilot","model":"fixture","path":"one.py, two.py","include_source":true,"prompt":action})).unwrap();
+        writeln!(input,"{}",json!({"activity":if action=="activity-repair" { json!({"details":true,"actions":true}) } else {json!(false)}, "mode":if agent{"agent"}else{"edit"},"provider":"copilot","model":"fixture","path":"one.py, two.py","include_source":true,"prompt":action})).unwrap();
         let preview = next(&mut read);
         assert!(preview["preview"].is_string(), "{preview}");
         if agent {
@@ -135,8 +147,23 @@ fn review_selected_hunks_and_check_the_combined_result() {
             writeln!(input, "{}", json!({"approve":"1"})).unwrap();
             let answer = next(&mut read);
             assert!(answer["error"].is_string() && answer["edits"].is_null());
-        } else if ["agent-repair", "agent-repeat", "agent-stop"].contains(&action) {
+        } else if [
+            "agent-repair",
+            "agent-repeat",
+            "agent-stop",
+            "activity-repair",
+        ]
+        .contains(&action)
+        {
             writeln!(input, "{}", json!({"approve":"F1 F2"})).unwrap();
+            if action == "activity-repair" {
+                for decision in ["rerun", "repair"] {
+                    let page = next(&mut read);
+                    assert_eq!(page["repair"], true, "{page}");
+                    assert!(page["check_failed"].as_str().unwrap().contains("logging"));
+                    writeln!(input, "{decision}").unwrap();
+                }
+            }
             let repair = next(&mut read);
             assert!(
                 repair["preview"]
@@ -200,7 +227,7 @@ fn review_selected_hunks_and_check_the_combined_result() {
         drop(input);
         assert_eq!(
             process.wait().unwrap().success(),
-            action == "partial" || action == "agent-repair"
+            action == "partial" || action == "agent-repair" || action == "activity-repair"
         );
         assert_eq!(
             fs::read_to_string(root.join("one.py")).unwrap(),
