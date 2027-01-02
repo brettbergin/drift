@@ -171,7 +171,7 @@ public final class ChangesPanelView: NSView, NSSearchFieldDelegate {
         updateControls()
     }
 
-    private var staged: Int { list.outline.staged[list.changes.chosen ?? 0, default: 0] }
+    var staged: Int { list.outline.staged[list.changes.chosen ?? 0, default: 0] }
     private var conflicts: Int { list.outline.conflicts[list.changes.chosen ?? 0, default: 0] }
     private var sending: Bool { target.map { committing.contains($0) } ?? false }
     private var hasMessage: Bool { !messageField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }

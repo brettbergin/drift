@@ -95,7 +95,12 @@ impl Window {
         {
             self.canvas = Some(Canvas::new(self.hwnd, &self.e, r)?);
         }
+        let dock = self
+            .assistant
+            .as_mut()
+            .map_or(0, |p| p.dock(self.hwnd, self.e.assistant_width));
         let c = self.canvas.as_mut().unwrap();
+        c.w = (r.right - dock) as f32 / c.scale;
         let e = &mut self.e;
         c.side = if e.sidebar && c.w > 530. {
             if e.show_results {
@@ -106,6 +111,19 @@ impl Window {
         } else {
             0.
         };
+        if c.side == 0. {
+            e.work.side_focus = None;
+        }
+        if e.work.side_focus.is_some() {
+            let step = if e.show_results { RESULT } else { TREE };
+            e.move_sidebar(
+                &mut self.side_top,
+                ((c.h - BAR - STATUS) / step) as usize,
+                0,
+            );
+        } else if e.show_results {
+            self.side_top = self.side_top.min(e.rows.len().saturating_sub(1));
+        }
         let two = e.tab().preview && c.w - c.side >= 460.;
         c.divider = if two { (c.side + c.w) * 0.5 } else { c.w };
         (c.frames, c.handles) = e.pane_rects(c.side, c.divider, c.h - STATUS);
@@ -190,7 +208,10 @@ impl Canvas {
     /// A new target for each step of a window being resized is slow.
     fn fits(&mut self, r: RECT) -> bool {
         let (w, h) = (r.right as f32 / self.scale, r.bottom as f32 / self.scale);
-        if (w, h) == (self.w, self.h) {
+        // The editor's logical width excludes the dock. The render target
+        // always covers the full client area and clips child controls.
+        let actual = unsafe { self.target.GetPixelSize() };
+        if actual.width == r.right as u32 && actual.height == r.bottom as u32 {
             return true;
         }
         let pixels = D2D_SIZE_U {
@@ -346,6 +367,22 @@ impl Canvas {
         }
         Ok(())
     }
+    pub fn caret_point(&self, e: &Editor) -> POINT {
+        let id = e.focused();
+        let Some(f) = self.frames.iter().find(|f| f.id == id) else {
+            return POINT::default();
+        };
+        let t = e.tab();
+        let x = f.x0
+            + GUTTER
+            + self.pad_x
+            + t.column.saturating_sub(u64::from(t.left)) as f32 * self.cell;
+        let y = f.y0 + BAR + self.pad_y + (t.line.saturating_sub(t.top) as f32 + 1.) * self.step;
+        POINT {
+            x: (x.min(f.x1) * self.scale) as i32,
+            y: (y.min(f.y1) * self.scale) as i32,
+        }
+    }
     pub fn frame(&self, x: f32, y: f32) -> Option<Frame> {
         self.frames.iter().copied().find(|f| f.contains(x, y))
     }
@@ -442,7 +479,11 @@ impl Canvas {
                     )?;
                 }
                 self.label(
-                    &tab.name,
+                    &if tab.pinned {
+                        format!("◆ {}", tab.name)
+                    } else {
+                        tab.name.clone()
+                    },
                     rect(x + 14., y0, right - 28., y),
                     &self.normal,
                     if selected { fg } else { muted },
@@ -497,11 +538,25 @@ impl Canvas {
                     .enumerate()
                 {
                     let y = BAR + i as f32 * RESULT;
+                    if e.work.side_focus == Some(top + i) {
+                        self.fill(rect(3., y, s - 4., y + RESULT), bg.mixed(accent, 0.26))?;
+                        self.fill(rect(3., y, 6., y + RESULT), accent)?;
+                    }
                     self.label(
                         &row.label,
                         rect(15., y + 2., s - 10., y + 24.),
                         &self.normal,
-                        fg,
+                        if row.proposed.is_some()
+                            || row.patch.is_some() && row.label.starts_with('+')
+                        {
+                            t.palette[2].mixed(fg, 0.3)
+                        } else if row.target.is_some() && row.label.starts_with("− ")
+                            || row.patch.is_some() && row.label.starts_with('-')
+                        {
+                            t.palette[1].mixed(fg, 0.3)
+                        } else {
+                            fg
+                        },
                     )?;
                     self.label(
                         &row.detail,
@@ -534,6 +589,10 @@ impl Canvas {
                     .enumerate()
                 {
                     let y = BAR + i as f32 * TREE;
+                    if e.work.side_focus == Some(top + i) {
+                        self.fill(rect(3., y, s - 4., y + TREE), bg.mixed(accent, 0.26))?;
+                        self.fill(rect(3., y, 6., y + TREE), accent)?;
+                    }
                     let left = 15. + n.depth as f32 * 15.;
                     let dir = n.entry.kind == drift_shell::tree::Kind::Folder;
                     let file = e.folders[n.folder].1.join(&n.entry.path);
@@ -665,6 +724,16 @@ impl Canvas {
             tab.language
         );
         let right = (w - 316.).max(w * 0.44);
+        self.label(
+            if e.work.activity.failed() {
+                "Activity !"
+            } else {
+                "Activity"
+            },
+            rect(8., h - STATUS, 93., h),
+            &self.small,
+            accent,
+        )?;
         let hint = if tab.loading {
             "Loading file…"
         } else if !e.notice.is_empty() {
@@ -674,9 +743,10 @@ impl Canvas {
         } else {
             "Drift     /     Ctrl+Shift+P   Commands"
         };
+        self.label("More…", rect(94., h - STATUS, 150., h), &self.small, accent)?;
         self.label(
             hint,
-            rect(15., h - STATUS, right - 8., h),
+            rect(151., h - STATUS, (right - 8.).max(152.), h),
             &self.small,
             if e.notice.is_empty() { muted } else { accent },
         )?;

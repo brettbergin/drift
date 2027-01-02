@@ -779,6 +779,26 @@ struct GitWindowTests {
         #expect(try folder.git("log", "-1", "--format=%s") == "Record A\n")
     }
 
+    @Test("File actions follow the clicked path and ignore stale changes")
+    func changeActions() throws {
+        let (controller, folder) = try window(severalChanges)
+        controller.showChanges(nil)
+        let list = controller.changesPanel.list
+        let point = list.convert(NSPoint(x: 22, y: list.lineFrame(3).midY), to: nil)
+        let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: point,
+            modifierFlags: [], timestamp: 0, windowNumber: controller.window?.windowNumber ?? 0,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        let menu = try #require(list.menu(for: event))
+        let stage = try #require(menu.item(withTitle: "Stage File"))
+        #expect(menu.item(withTitle: "Copy Relative Path") != nil)
+        try folder.git("restore", "a.txt")
+        controller.refreshGit()
+        try settle(controller)
+        menu.performActionForItem(at: menu.index(of: stage))
+        try settle(controller)
+        #expect(try folder.short() == ["M  b.txt", "?? new.txt", " M src/c.txt"])
+    }
+
     @Test("Staging controls are accessible, and a stale action cannot stage another file after refresh")
     func accessibleChanges() throws {
         let (controller, folder) = try window(severalChanges)

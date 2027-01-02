@@ -29,6 +29,12 @@ to pause before sending. Hosted requests with new
 [project excerpts](#project-context) or inferred [project rules](#project-rules),
 Plan handoffs, Edit and Agent always pause for approval.
 
+Expand the model settings to see the source summary. On Windows,
+look beneath the model controls or choose **Context** in a narrow dock.
+Committed excerpts come from Git. Snapshots capture text from the
+editor and may include unsaved work. A previous request describes
+what was prepared at that time. Preview again to inspect a new draft.
+
 Drift prepares the prompt in the background. Follow progress in
 **Activity**. When approval is needed, check the destination and the
 short summary of what will be shared. Choose **Send** to proceed or

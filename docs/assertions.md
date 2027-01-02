@@ -17,6 +17,22 @@ Use [Flow Console](flow.md#the-flow-console) to test the names against
 real code before enforcing them. The [gate](gate.md#what-blocks) decides
 whether findings block a particular change.
 
+## Preview a fix
+
+In the Flow Console, open a broken requirement and right-click the
+finding. On Windows, use the results of Check Rules. **Preview Fix
+and Check** is available for supported capability violations with a
+known approved function. Drift shows the original line, the proposed
+replacement and the definition of the approved function.
+
+Drift checks the proposal in memory. It leaves files, editor buffers
+and the original diagnostics alone. **Finding cleared in preview**
+means a complete check no longer reports that rule in that file.
+Review imports, arguments and behavior before using **Copy Proposed
+Line**. Run the project's tests after editing. If the source moved or
+the replacement is ambiguous, recheck rules or inspect the approved
+example manually. This works offline without a model.
+
 ## Require a step
 
 This example assumes the project's catalogs define `request` sources

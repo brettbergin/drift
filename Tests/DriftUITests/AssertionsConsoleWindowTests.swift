@@ -152,6 +152,10 @@ struct AssertionsConsoleWindowTests {
 
         // Accepting asks why; with no reason, nothing is allowed.
         console.askReason = { _ in "  " }
+        let finding = try #require(console.control("requirement.0.break.0")?.menu)
+        #expect(finding.item(withTitle: "Copy Location") != nil)
+        #expect(finding.item(withTitle: "Recheck Rules") != nil)
+        #expect(finding.item(withTitle: "Allow...") == nil)
         try click(console, "requirement.0.break.0.accept")
         #expect(console.message == "Not allowed: a violation is allowed with a reason")
         #expect(folder.read(".drift/accepted.toml").isEmpty)

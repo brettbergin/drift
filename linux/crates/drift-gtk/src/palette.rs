@@ -18,7 +18,7 @@ use drift_shell::languages;
 const FILES_SHOWN: usize = 60;
 
 /// The action a command is in `window`, if it can run there now.
-fn runnable(window: &Window, command: &str) -> Option<gtk::gio::Action> {
+fn runnable(window: &Window, command: &str) -> Option<(gtk::gio::Action, Option<&'static str>)> {
     let detailed = keys::detailed_action(command);
     let (group, name) = detailed.split_once('.')?;
     let action = if group == "app" {
@@ -26,20 +26,64 @@ fn runnable(window: &Window, command: &str) -> Option<gtk::gio::Action> {
     } else {
         window.window.lookup_action(name)
     }?;
-    action.is_enabled().then_some(action)
+    let needs_folder = command.starts_with("git.") || command.starts_with("flow.");
+    let ok = action.is_enabled()
+        && (!needs_folder || window.has_folder())
+        && match command {
+            "flow.ask_selection" | "find.use_selection" => window
+                .editor()
+                .is_some_and(|ed| ed.selected_parts().iter().any(|part| !part.is_empty())),
+            "flow.edit_file" | "tab.reveal" | "tab.copy_path" | "tab.copy_relative"
+            | "git.blame_line" | "git.file_history" => window.front_path().is_some(),
+            _ => true,
+        };
+    let hint = commands::desktop()["hints"][command].as_str();
+    if ok || action.is_enabled() && hint.is_none() {
+        Some((action, None))
+    } else {
+        hint.map(|text| (action, Some(text)))
+    }
 }
 
 /// Every command that `window` can run, to pick one and run it.
 pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
     type Run = Rc<dyn Fn()>;
-    let mut offered: Vec<(Command, String, Run)> = keys
+    let mut offered: Vec<(Command, String, Run, bool)> = keys
         .catalog()
         .iter()
         .filter(|command| command.id != "go.command_palette")
         .filter_map(|command| {
-            runnable(window, &command.id).map(|action| {
-                let run: Run = Rc::new(move || action.activate(None));
-                (command.clone(), commands::group_title(&command.id), run)
+            runnable(window, &command.id).map(|(action, hint)| {
+                let host = window.clone();
+                let run: Run = Rc::new(move || {
+                    if let Some(reason) = hint {
+                        host.say(reason)
+                    } else if action.is_enabled() {
+                        action.activate(None)
+                    }
+                });
+                let mut group = hint
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| commands::group_title(&command.id));
+                if hint.is_none()
+                    && commands::context_ids("document")
+                        .chain(commands::context_ids("selection"))
+                        .any(|id| id == command.id)
+                    && let Some(file) = window.front_path()
+                    && let Some(name) = file.file_name()
+                {
+                    group.push_str(" · ");
+                    group.push_str(&name.to_string_lossy());
+                }
+                if command.id == "git.commit"
+                    && hint.is_none()
+                    && window
+                        .changes_panel()
+                        .is_some_and(|p| p.changes().staged.is_empty())
+                {
+                    group = "Nothing staged · Open Changes".into();
+                }
+                (command.clone(), group, run, hint.is_some())
             })
         })
         .collect();
@@ -57,6 +101,7 @@ pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
             },
             "Features".to_owned(),
             run,
+            false,
         ));
     }
     for panel in features.panels() {
@@ -71,6 +116,7 @@ pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
             },
             "Features".to_owned(),
             run,
+            false,
         ));
     }
     let offered = Rc::new(offered);
@@ -83,7 +129,10 @@ pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
         let mut ranked: Vec<(i64, usize, Item)> = all
             .iter()
             .enumerate()
-            .filter_map(|(index, (command, group, _))| {
+            .filter_map(|(index, (command, group, _, hint))| {
+                if *hint && query.is_empty() {
+                    return None;
+                }
                 let title = fuzzy::matches(query, &command.title);
                 // A command's name finds it too: `save_as`.
                 let by_name = fuzzy::matches(query, &command.id);
@@ -91,6 +140,7 @@ pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
                     (Some(title), Some(name)) => title.score.max(name.score - 1),
                     (Some(title), None) => title.score,
                     (None, Some(name)) => name.score - 1,
+                    (None, None) if commands::alias_matches(&command.id, query) => 0,
                     (None, None) => return None,
                 };
                 let item = Item {
@@ -105,7 +155,13 @@ pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
             .collect();
         if !query.is_empty() {
             // Best first; of equals, the table's order.
-            ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            ranked.sort_by(|a, b| {
+                all[a.1]
+                    .3
+                    .cmp(&all[b.1].3)
+                    .then(b.0.cmp(&a.0))
+                    .then(a.1.cmp(&b.1))
+            });
         }
         listed.replace(ranked.iter().map(|(_, index, _)| *index).collect());
         Found {
@@ -118,7 +174,7 @@ pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
             .borrow()
             .get(row)
             .and_then(|index| offered.get(*index))
-            .map(|(_, _, run)| Rc::clone(run));
+            .map(|(_, _, run, _)| Rc::clone(run));
         if let Some(run) = run {
             run();
         }

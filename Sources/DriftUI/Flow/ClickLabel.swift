@@ -22,6 +22,16 @@ final class ClickLabel: NSTextField {
         setAccessibilityRole(.button)
     }
 
+    override var acceptsFirstResponder: Bool { menu != nil }
+
+    override func keyDown(with event: NSEvent) {
+        if let menu, event.keyCode == 109, event.modifierFlags.contains(.shift) {
+            menu.popUp(positioning: nil, at: NSPoint(x: 8, y: bounds.midY), in: self)
+        } else if event.specialKey == .enter || event.specialKey == .carriageReturn {
+            onClick?()
+        } else { super.keyDown(with: event) }
+    }
+
     override func mouseDown(with _: NSEvent) {
         onClick?()
     }

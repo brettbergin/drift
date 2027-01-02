@@ -10,6 +10,18 @@ import Testing
 @MainActor
 @Suite("The editor's right-click menu")
 struct EditorMenuWindowTests {
+    @Test("Recent work keeps failures across status updates until cleared")
+    func activityHistory() {
+        var history = WorkHistory()
+        history.record("Check failed on lib.py")
+        for n in 0..<60 { history.record("Read \(n)") }
+        history.record("Read 59")
+        #expect(history.entries.contains("Check failed on lib.py"))
+        #expect(history.entries.count <= 24)
+        history.clear()
+        #expect(history.entries.isEmpty)
+    }
+
     private final class Kept {
         var repositories: [RepoFolder] = []
         var served: [ServedFolder] = []
@@ -56,6 +68,22 @@ struct EditorMenuWindowTests {
 
     private func titles(_ menu: NSMenu) -> [String] {
         menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
+    }
+
+    @Test("Desktop commands are discoverable and contextual menus preserve their target")
+    func desktopActions() throws {
+        for id in ["flow.ask_selection", "flow.edit_file", "tab.pin", "tab.list", "tab.copy_path", "tab.copy_relative", "tab.reveal", "tab.close_saved", "tab.close_others", "tree.copy_path", "tree.copy_relative", "tree.open_side", "go.context_menu"] {
+            #expect(MainMenu.command(id) != nil, "Missing desktop command \(id)")
+        }
+        let controller = try window(["one", "two"])
+        let tabMenu = try #require(controller.tabMenu(for: 1))
+        let pin = try #require(tabMenu.item(withTitle: "Pin Tab"))
+        tabMenu.performActionForItem(at: tabMenu.index(of: pin))
+        #expect(controller.tabMenu(for: 1)?.item(withTitle: "Unpin Tab") != nil)
+        #expect(controller.tabMenu(for: 0)?.item(withTitle: "Pin Tab") != nil)
+        let edit = try menu(controller, 0, 1)
+        #expect(edit.item(withTitle: "Ask About Selection...") == nil)
+        #expect(edit.items.filter { !$0.isSeparatorItem }.count <= 12)
     }
 
     @Test("Every command the menu can offer is one of the menu bar's")

@@ -25,6 +25,15 @@ The [Linux key map](../linux/crates/drift-shell/src/keys.rs)
 resolves desktop conflicts. Finder's Quick Edit and the Mac Hide commands
 have no Linux equivalents.
 
+Right-click a tab, project file, text selection or Git row to see
+[actions for that item](keys.md#context-menus-and-command-search).
+History, blame, commits and patches share the editing area. Press
+Escape in the review or choose **Back to Editor** to return. When
+reviewing proposed edits to buffers, choose a file and line from the
+list. **Review in Editor** shows the selected hunk beside the conversation.
+Accept or reject a hunk or the whole file. **Check** runs on
+accepted changes. **Apply** is a separate decision.
+
 The session lives in `$XDG_STATE_HOME/drift/session.json` (default
 `~/.local/state/drift/session.json`). `DRIFT_SESSION_FILE` overrides it.
 Unsaved new documents have drafts beside the session. Closing the last

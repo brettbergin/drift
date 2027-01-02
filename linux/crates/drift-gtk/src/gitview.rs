@@ -1,4 +1,4 @@
-//! The window beside a drift window where git's longer answers are shown:
+//! The page in the editing area where git's longer answers are shown:
 //! a file's changes (Show File Changes), a commit (from the log or a
 //! history), blame (Blame File), and the log of every branch (Show
 //! History). One for each drift window, its content replaced by whatever
@@ -36,14 +36,16 @@ const MOST_COLORED: usize = 400_000;
 /// How many commits the history reads at a time.
 const PAGE: u64 = 200;
 
-/// The side window. Cheap to clone.
+/// The review page. Cheap to clone.
 #[derive(Clone)]
 pub struct GitView {
     inner: Rc<Inner>,
 }
 
 struct Inner {
-    window: adw::Window,
+    page: adw::ToolbarView,
+    stack: gtk::Stack,
+    focus: glib::WeakRef<gtk::Widget>,
     title: adw::WindowTitle,
     body: adw::Bin,
     engine: Shared,
@@ -114,8 +116,8 @@ enum Side {
 }
 
 impl GitView {
-    /// A side window for `parent`, not yet shown.
-    pub fn new(parent: &impl IsA<gtk::Window>, engine: &Shared) -> Self {
+    /// A review page for `stack`, not yet shown.
+    pub fn new(stack: &gtk::Stack, engine: &Shared) -> Self {
         let title = adw::WindowTitle::new("", "");
         let header = adw::HeaderBar::new();
         header.set_title_widget(Some(&title));
@@ -124,16 +126,19 @@ impl GitView {
         let view = adw::ToolbarView::new();
         view.add_top_bar(&header);
         view.set_content(Some(&body));
-        let window = adw::Window::new();
-        window.set_transient_for(Some(parent));
-        window.set_default_size(760, 680);
-        window.set_hide_on_close(true);
-        window.set_content(Some(&view));
-        window.add_css_class("drift-window");
-        window.add_css_class("drift-git-view");
+        header.set_show_start_title_buttons(false);
+        header.set_show_end_title_buttons(false);
+        let back = gtk::Button::with_label("Back to Editor");
+        back.set_tooltip_text(Some("Return to the editor (Esc)"));
+        header.pack_start(&back);
+        view.add_css_class("drift-git-view");
+        view.set_focusable(true);
+        stack.add_named(&view, Some("git"));
         let this = Self {
             inner: Rc::new(Inner {
-                window,
+                page: view,
+                focus: glib::WeakRef::new(),
+                stack: stack.clone(),
                 title,
                 body,
                 engine: engine.clone(),
@@ -148,6 +153,12 @@ impl GitView {
         };
         // The keyboard moves through a file's changes; Escape puts the
         // window away, back to the editor.
+        let weak = Rc::downgrade(&this.inner);
+        back.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.close();
+            }
+        });
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&this.inner);
@@ -156,20 +167,16 @@ impl GitView {
                 return glib::Propagation::Proceed;
             };
             let view = Self { inner };
-            // A question over the window has the keyboard.
-            if view.inner.window.visible_dialog().is_some() {
-                return glib::Propagation::Proceed;
-            }
             if view.key(key, state) {
                 return glib::Propagation::Stop;
             }
             if key == gtk::gdk::Key::Escape {
-                view.inner.window.close();
+                view.close();
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
         });
-        this.inner.window.add_controller(keys);
+        this.inner.page.add_controller(keys);
         this
     }
 
@@ -185,7 +192,8 @@ impl GitView {
 
     /// Puts it away and lets go of it.
     pub fn destroy(&self) {
-        self.inner.window.destroy();
+        self.close();
+        self.inner.stack.remove(&self.inner.page);
     }
 
     /// Starts showing something new: its title, and a number that says
@@ -196,15 +204,17 @@ impl GitView {
         self.inner.nav.replace(None);
         self.inner.title.set_title(title);
         self.inner.title.set_subtitle(subtitle);
-        self.inner
-            .window
-            .set_title(Some(&format!("{title} - drift")));
+        if !self.showing() {
+            let focus = self.inner.stack.root().and_then(|root| root.focus());
+            self.inner.focus.set(focus.as_ref());
+        }
         let waiting = gtk::Spinner::new();
         waiting.start();
         waiting.set_halign(gtk::Align::Center);
         waiting.set_valign(gtk::Align::Center);
         self.inner.body.set_child(Some(&waiting));
-        self.inner.window.present();
+        self.inner.stack.set_visible_child(&self.inner.page);
+        self.inner.page.grab_focus();
         generation
     }
 
@@ -216,6 +226,142 @@ impl GitView {
         if self.current(generation) {
             self.inner.body.set_child(Some(child));
         }
+    }
+
+    /// Keep the proposal tied to the exact page we opened. Switching to
+    /// another review or pressing Escape detaches it from later chat events.
+    pub fn proposal(&self, page: Option<u64>, part: &drift_shell::review::Part) -> Option<u64> {
+        if page.is_some_and(|id| !self.current(id) || !self.showing()) {
+            return None;
+        }
+        let generation = page.unwrap_or_else(|| self.start("Review AI Change", &part.title()));
+        self.inner.title.set_subtitle(&part.title());
+        let view = gtk::TextView::builder()
+            .editable(false)
+            .monospace(true)
+            .left_margin(14)
+            .right_margin(14)
+            .top_margin(12)
+            .build();
+        let buf = view.buffer();
+        let colors = crate::config::colors();
+        let tag = |index: usize| {
+            let bg = colors.background.mixed(colors.palette[index], 0.16);
+            let mark = gtk::TextTag::builder()
+                .paragraph_background(bg.written())
+                .build();
+            buf.tag_table().add(&mark);
+            mark
+        };
+        let minus = tag(1);
+        let plus = tag(2);
+        let mut end = buf.end_iter();
+        for line in part.diff.split_inclusive('\n') {
+            if line.starts_with("- ") {
+                buf.insert_with_tags(&mut end, line, &[&minus]);
+            } else if line.starts_with("+ ") {
+                buf.insert_with_tags(&mut end, line, &[&plus]);
+            } else {
+                buf.insert(&mut end, line);
+            }
+        }
+        view.update_property(&[gtk::accessible::Property::Label(&part.title())]);
+        self.show_body(generation, &scrolled(&view));
+        Some(generation)
+    }
+
+    pub fn close_proposal(&self, page: u64) {
+        if self.current(page) {
+            self.close();
+        }
+    }
+
+    /// Review a rule check without losing the console's selection or evidence.
+    pub fn show_repair(&self, workspace: u64, fingerprint: &str) {
+        let generation = self.start("Preview Fix", "No file has changed");
+        let engine = self.inner.engine.clone();
+        let mut answer = match engine.run(
+            "arch.start",
+            json!({"workspace":workspace,"preview":fingerprint}),
+        ) {
+            Ok(data) => data,
+            Err(error) => {
+                self.show_body(generation, &dim(&error.to_string()));
+                return;
+            }
+        };
+        let query = json!({"check":answer["check"]});
+        let Ok(change) =
+            serde_json::from_value::<drift_shell::arch::Repair>(answer["preview"].take())
+        else {
+            let _ = engine.run("arch.cancel", query);
+            self.show_body(
+                generation,
+                &dim("Cannot read the proposed line. Recheck rules."),
+            );
+            return;
+        };
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        body.set_margin_start(18);
+        body.set_margin_end(18);
+        body.set_margin_top(18);
+        let status = gtk::Label::new(Some("Checking proposed line…"));
+        status.set_wrap(true);
+        status.set_xalign(0.);
+        body.append(&status);
+        for (text, style) in [
+            (format!("{}:{}", change.file, change.line + 1), "heading"),
+            (format!("− {}", change.before), "error"),
+            (format!("+ {}", change.after), "success"),
+            (
+                format!(
+                    "Approved example · {}:{}",
+                    change.approved,
+                    change.definition + 1
+                ),
+                "heading",
+            ),
+            (change.example, "monospace"),
+        ] {
+            let line = gtk::Label::new(Some(&text));
+            line.set_selectable(true);
+            line.set_xalign(0.);
+            line.set_wrap(true);
+            line.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            line.add_css_class("monospace");
+            line.add_css_class(style);
+            body.append(&line);
+        }
+        let copy = gtk::Button::with_label("Copy Proposed Line");
+        copy.set_halign(gtk::Align::Start);
+        copy.connect_clicked(move |button| button.clipboard().set_text(&change.after));
+        body.append(&copy);
+        body.append(&dim("Review imports and arguments. No file has changed."));
+        self.show_body(generation, &scrolled(&body));
+        let weak = Rc::downgrade(&self.inner);
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            if weak
+                .upgrade()
+                .is_none_or(|inner| inner.generation.get() != generation)
+            {
+                let _ = engine.run("arch.cancel", query.clone());
+                return glib::ControlFlow::Break;
+            }
+            match engine.run("arch.poll", query.clone()) {
+                Err(error) => status.set_text(&error.to_string()),
+                Ok(data) if data["done"] == true => {
+                    status.set_text(drift_shell::arch::verification(&data))
+                }
+                Ok(data) => {
+                    status.set_text(&format!(
+                        "Checking {} of {} files…",
+                        data["read"], data["files"]
+                    ));
+                    return glib::ControlFlow::Continue;
+                }
+            }
+            glib::ControlFlow::Break
+        });
     }
 
     // MARK: A file's changes
@@ -235,7 +381,7 @@ impl GitView {
             if !view.current(generation) {
                 return false;
             }
-            if view.inner.window.is_visible() {
+            if view.showing() {
                 view.read_changes(generation, workspace, root.clone(), path.clone());
             }
             true
@@ -401,7 +547,7 @@ impl GitView {
                         save(&whole);
                     }
                     gitui::act(
-                        &inner.window,
+                        &inner.page,
                         &inner.engine,
                         "git.resolve_region",
                         json!({
@@ -675,7 +821,7 @@ impl GitView {
                     lines.clone(),
                     Rc::clone(&model_hunk),
                 );
-                let parent = self.inner.window.clone();
+                let parent = self.inner.page.clone();
                 let review = diff.review.clone();
                 button.connect_clicked(move |_| {
                     if whole_hunk == "git.stage" {
@@ -710,6 +856,56 @@ impl GitView {
                     toggle = Some(button);
                 }
             }
+            let stage = toggle.as_ref().map(|b| b.downgrade());
+            let remove = discard.as_ref().map(|b| b.downgrade());
+            let path_to_copy = path.to_owned();
+            crate::menus::row_actions(&lines, move |menu, row| {
+                let selected = row.is_selected()
+                    && row
+                        .parent()
+                        .and_downcast::<gtk::ListBox>()
+                        .is_some_and(|list| {
+                            list.selected_rows().iter().any(|r| {
+                                model_hunk
+                                    .lines
+                                    .get(r.index() as usize)
+                                    .is_some_and(|l| l.kind != LineKind::Context)
+                            })
+                        });
+                let action = |button: &glib::WeakRef<gtk::Button>, title: &str| {
+                    let button = button.clone();
+                    menu.add(title, move |row| {
+                        if !selected && let Some(list) = row.parent().and_downcast::<gtk::ListBox>()
+                        {
+                            list.unselect_all();
+                        }
+                        if let Some(button) = button.upgrade() {
+                            button.emit_clicked();
+                        }
+                    });
+                };
+                if let Some(button) = &stage {
+                    let verb = button.upgrade().and_then(|b| b.label()).unwrap_or_default();
+                    let label = if verb == "Stage File" {
+                        verb.to_string()
+                    } else {
+                        format!("{verb} {}", if selected { "Lines" } else { "Hunk" })
+                    };
+                    action(button, &label);
+                }
+                menu.open("Open Source");
+                menu.copy("Copy Relative Path", path_to_copy.clone());
+                if let Some(button) = &remove {
+                    action(
+                        button,
+                        if selected {
+                            "Discard Lines..."
+                        } else {
+                            "Discard Hunk..."
+                        },
+                    );
+                }
+            });
             let hunk_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
             hunk_box.append(&header);
             hunk_box.append(&lines);
@@ -795,6 +991,13 @@ impl GitView {
                 let paths: Vec<String> = shown.files.iter().map(|(path, _)| path.clone()).collect();
                 let id = shown.commit.id.clone();
                 let weak = Rc::downgrade(&view.inner);
+                let file_paths = paths.clone();
+                crate::menus::row_actions(&files, move |menu, row| {
+                    if let Some(path) = file_paths.get(row.index() as usize) {
+                        menu.open("Review Changes");
+                        menu.copy("Copy Relative Path", path.clone());
+                    }
+                });
                 files.connect_row_activated(move |_, row| {
                     let Some(inner) = weak.upgrade() else { return };
                     let Some(path) = usize::try_from(row.index())
@@ -874,7 +1077,7 @@ impl GitView {
 
     /// Whether blame of `doc` is what is shown, in sight.
     pub fn shows_blame_of(&self, doc: u64) -> bool {
-        self.inner.window.is_visible()
+        self.showing()
             && self
                 .inner
                 .blaming
@@ -883,9 +1086,23 @@ impl GitView {
                 .is_some_and(|blaming| blaming.doc == doc && self.current(blaming.generation))
     }
 
-    /// Puts the window away.
+    pub fn showing(&self) -> bool {
+        self.inner.stack.visible_child_name().as_deref() == Some("git")
+    }
+
+    /// Ignore late replies and return to the same live editor.
     pub fn close(&self) {
-        self.inner.window.close();
+        if !self.showing() {
+            return;
+        }
+        self.inner.generation.set(self.inner.generation.get() + 1);
+        self.inner.nav.replace(None);
+        self.inner.blaming.replace(None);
+        self.inner.stack.set_visible_child_name("editing");
+        self.inner.body.set_child(gtk::Widget::NONE);
+        if let Some(focus) = self.inner.focus.upgrade() {
+            focus.grab_focus();
+        }
     }
 
     /// The text of `doc` has changed: blame of it, if that is shown, is
@@ -905,7 +1122,7 @@ impl GitView {
             let Some(inner) = weak.upgrade() else { return };
             inner.reblame.replace(None);
             let view = Self { inner };
-            if view.current(blaming.generation) && view.inner.window.is_visible() {
+            if view.current(blaming.generation) && view.showing() {
                 view.read_blame(blaming);
             }
         });
@@ -1155,6 +1372,13 @@ impl GitView {
         });
         // Return goes to the commit's files, where Return on one shows
         // what the commit did to it.
+        let hashes = ids.clone();
+        crate::menus::row_actions(&list, move |menu, row| {
+            if let Some(hash) = hashes.borrow().get(row.index() as usize) {
+                menu.open("Review Commit");
+                menu.copy("Copy Commit Hash", hash.clone());
+            }
+        });
         let files_of = details.clone();
         list.connect_row_activated(move |_, _| {
             let mut child = files_of.first_child();

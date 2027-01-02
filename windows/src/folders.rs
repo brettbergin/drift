@@ -118,6 +118,7 @@ impl Editor {
             self.work.flow = None;
             self.work.pointed = None;
             self.work.diff = None;
+            self.work.review_stack.clear();
             self.work.confirm = None;
             if self.work.replacement.is_none() && self.job.is_none() {
                 self.show_results = false;

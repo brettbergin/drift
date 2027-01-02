@@ -140,6 +140,16 @@ pub fn attach(window: &Window, editor: &EditorView) {
     editor.add_controller(click);
 }
 
+pub fn keyboard(window: &Window, editor: &EditorView) {
+    let at = editor.caret_rect();
+    present(
+        window,
+        editor,
+        f64::from(at.x()),
+        f64::from(at.y() + at.height()),
+    );
+}
+
 /// The menu for a right click at `x`, `y` in `editor`. The caret goes to
 /// where was clicked first, so what the menu does is done there, unless
 /// that is in what is selected, which stays.
@@ -155,8 +165,22 @@ fn show(window: &Window, editor: &EditorView, x: f64, y: f64) {
             let _ = editor.command("cursor.set", json!({ "line": line, "column": column }));
         }
     }
+    present(window, editor, x, y);
+}
+
+fn present(window: &Window, editor: &EditorView, x: f64, y: f64) {
     let here = here(editor);
-    let groups = menus::editor_menu(here, |id| has_action(&window.window, id));
+    let mut groups = menus::editor_menu(here, |id| has_action(&window.window, id));
+    if here.selection {
+        let extras: Vec<_> = drift_shell::commands::context_ids("selection")
+            .filter(|id| {
+                has_action(&window.window, id) && (window.has_folder() || !id.starts_with("flow."))
+            })
+            .collect();
+        if !extras.is_empty() {
+            groups.insert(0, extras);
+        }
+    }
     if groups.is_empty() {
         return;
     }
@@ -177,10 +201,45 @@ fn show(window: &Window, editor: &EditorView, x: f64, y: f64) {
     let model = gio::Menu::new();
     for group in groups {
         let section = gio::Menu::new();
-        for id in group {
+        if group.contains(&"flow.mark_source") {
+            model.append(
+                Some(&title("flow.mark_source")),
+                Some(&keys::detailed_action("flow.mark_source")),
+            );
+        }
+        for &id in &group {
+            if id == "flow.mark_source" {
+                continue;
+            }
             section.append(Some(&title(id)), Some(&keys::detailed_action(id)));
         }
-        model.append_section(None, &section);
+        if group
+            .first()
+            .is_some_and(|id| id.starts_with("flow.") && *id != "flow.ask_selection")
+        {
+            model.append_submenu(Some("Flow"), &section);
+        } else {
+            model.append_section(None, &section);
+        }
+    }
+    if window.front_path().is_some() {
+        let file = gio::Menu::new();
+        for id in drift_shell::commands::context_ids("document")
+            .filter(|id| has_action(&window.window, id))
+        {
+            if !window.has_folder() && id != "tab.reveal" {
+                continue;
+            }
+            let label = if id == "tab.reveal" {
+                "Reveal in File Manager".to_string()
+            } else {
+                title(id)
+            };
+            file.append(Some(&label), Some(&keys::detailed_action(id)));
+        }
+        if file.n_items() > 0 {
+            model.append_submenu(Some("File"), &file);
+        }
     }
     let popover = gtk::PopoverMenu::from_model(Some(&model));
     popover.set_has_arrow(false);
@@ -221,4 +280,133 @@ fn here(editor: &EditorView) -> Here {
         selection,
         changed,
     }
+}
+
+/// A row action always receives the original widget. Detached rows are
+/// ignored even when a background refresh populated the same index.
+pub struct RowMenu {
+    model: gio::Menu,
+    group: gio::SimpleActionGroup,
+    row: gtk::ListBoxRow,
+}
+
+impl RowMenu {
+    pub fn add(&self, label: &str, run: impl Fn(&gtk::ListBoxRow) + 'static) {
+        let name = format!("do{}", self.model.n_items());
+        let action = gio::SimpleAction::new(&name, None);
+        let weak = self.row.downgrade();
+        action.connect_activate(move |_, _| {
+            if let Some(row) = weak.upgrade().filter(|r| r.index() >= 0 && r.is_mapped()) {
+                run(&row);
+            }
+        });
+        self.group.add_action(&action);
+        self.model.append(Some(label), Some(&format!("row.{name}")));
+    }
+
+    pub fn copy(&self, label: &str, text: String) {
+        self.add(label, move |row| row.clipboard().set_text(&text));
+    }
+
+    pub fn open(&self, label: &str) {
+        self.add(label, |row| {
+            if let Some(list) = row.parent().and_downcast::<gtk::ListBox>() {
+                if list.selection_mode() != gtk::SelectionMode::Multiple {
+                    list.select_row(Some(row));
+                }
+                list.emit_by_name::<()>("row-activated", &[row]);
+            }
+        });
+    }
+}
+
+pub fn row_actions(list: &gtk::ListBox, build: impl Fn(&RowMenu, &gtk::ListBoxRow) + 'static) {
+    let show = std::rc::Rc::new(move |row: &gtk::ListBoxRow, x: i32, y: i32| {
+        show_row(row, x, y, |menu| build(menu, row))
+    });
+    let click = gtk::GestureClick::new();
+    click.set_button(3);
+    let invoke = show.clone();
+    click.connect_pressed(move |g, _, x, y| {
+        if let Some(row) = g
+            .widget()
+            .and_downcast::<gtk::ListBox>()
+            .and_then(|l| l.row_at_y(y as i32))
+            && invoke(&row, x as i32, row.height() / 2)
+        {
+            g.set_state(gtk::EventSequenceState::Claimed);
+        }
+    });
+    list.add_controller(click);
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed(move |controller, key, _, state| {
+        if (key == gdk::Key::Menu
+            || key == gdk::Key::F10 && state.contains(gdk::ModifierType::SHIFT_MASK))
+            && let Some(row) = controller
+                .widget()
+                .and_then(|w| w.focus_child())
+                .and_downcast::<gtk::ListBoxRow>()
+            && show(&row, 20, row.height() / 2)
+        {
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    list.add_controller(keys);
+}
+
+fn show_row(row: &gtk::ListBoxRow, x: i32, y: i32, build: impl FnOnce(&RowMenu)) -> bool {
+    let menu = RowMenu {
+        model: gio::Menu::new(),
+        group: gio::SimpleActionGroup::new(),
+        row: row.clone(),
+    };
+    build(&menu);
+    if menu.model.n_items() == 0 {
+        return false;
+    }
+    let popup = gtk::PopoverMenu::from_model(Some(&menu.model));
+    popup.insert_action_group("row", Some(&menu.group));
+    popup.set_parent(row);
+    popup.set_pointing_to(Some(&gdk::Rectangle::new(x, y, 1, 1)));
+    popup.connect_closed(|popup| {
+        let popup = popup.clone();
+        glib::idle_add_local_once(move || {
+            if popup.parent().is_some() {
+                popup.unparent();
+            }
+        });
+    });
+    popup.popup();
+    true
+}
+
+/// An individual row in a native preferences group.
+pub fn on_row(row: &impl IsA<gtk::ListBoxRow>, build: impl Fn(&RowMenu) + 'static) {
+    let row: &gtk::ListBoxRow = row.as_ref();
+    let show = std::rc::Rc::new(move |widget: Option<gtk::Widget>, x: i32, y: i32| {
+        widget
+            .and_downcast::<gtk::ListBoxRow>()
+            .is_some_and(|row| show_row(&row, x, y, &build))
+    });
+    let click = gtk::GestureClick::new();
+    click.set_button(3);
+    let invoke = show.clone();
+    click.connect_pressed(move |g, _, x, y| {
+        if invoke(g.widget(), x as i32, y as i32) {
+            g.set_state(gtk::EventSequenceState::Claimed);
+        }
+    });
+    row.add_controller(click);
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed(move |controller, key, _, state| {
+        if (key == gdk::Key::Menu
+            || key == gdk::Key::F10 && state.contains(gdk::ModifierType::SHIFT_MASK))
+            && show(controller.widget(), 12, 12)
+        {
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    row.add_controller(keys);
 }

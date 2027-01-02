@@ -130,6 +130,54 @@ struct PaletteTests {
         @objc func rename(_ sender: Any?) { received.append("rename") }
     }
 
+    @Test("Searching for an unavailable action gives a reason and cannot execute it")
+    func unavailable() throws {
+        let main = NSMenu()
+        let file = NSMenu(title: "Git")
+        let holder = NSMenuItem()
+        holder.submenu = file
+        main.addItem(holder)
+        let item = NSMenuItem(title: "Commit", action: #selector(Receiver.save(_:)), keyEquivalent: "")
+        item.identifier = NSUserInterfaceItemIdentifier("git.commit")
+        file.autoenablesItems = false
+        item.isEnabled = false
+        file.addItem(item)
+        let model = PaletteModel(items: PaletteItem.items(from: main, includeHints: true))
+        #expect(model.results.isEmpty)
+        model.query = "check in"
+        let row = try #require(model.results.first)
+        #expect(!row.runnable)
+        #expect(row.item.detail.contains("Changes"))
+        item.isEnabled = true
+        var opened = false
+        let route = PaletteModel(items: PaletteItem.items(from: main, openChangesIfEmpty: { opened = true }))
+        route.query = "commit"
+        let next = try #require(route.results.first)
+        #expect(next.runnable && next.item.detail.contains("Nothing staged"))
+        next.item.run()
+        #expect(opened)
+    }
+
+    @Test("Commit search surfaces a runnable path to Changes and shows the file target for file actions")
+    func contextDetail() throws {
+        let main = NSMenu()
+        let group = NSMenu(title: "Git")
+        let holder = NSMenuItem()
+        holder.submenu = group
+        main.addItem(holder)
+        group.autoenablesItems = false
+        for (id, title) in [("git.changes", "Show Changes"), ("git.file_history", "File History")] {
+            let item = NSMenuItem(title: title, action: #selector(Receiver.save(_:)), keyEquivalent: "")
+            item.identifier = NSUserInterfaceItemIdentifier(id)
+            group.addItem(item)
+        }
+        let model = PaletteModel(items: PaletteItem.items(from: main, file: "example.swift"))
+        model.query = "commit"
+        #expect(model.results.first?.item.title == "Show Changes")
+        model.query = "File History"
+        #expect(model.results.first?.item.detail.contains("example.swift") == true)
+    }
+
     @Test("Every menu item that does something becomes a palette item")
     func itemsFromMenus() {
         let receiver = Receiver()

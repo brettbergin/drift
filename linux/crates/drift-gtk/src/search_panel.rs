@@ -446,7 +446,8 @@ impl SearchPanel {
         });
 
         let factory = gtk::SignalListItemFactory::new();
-        factory.connect_setup(|_, item| {
+        let host = Rc::downgrade(inner);
+        factory.connect_setup(move |_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
                 return;
             };
@@ -454,6 +455,19 @@ impl SearchPanel {
             label.set_xalign(0.0);
             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
             item.set_child(Some(&label));
+            let click = gtk::GestureClick::new();
+            click.set_button(3);
+            let weak = host.clone();
+            let slot = item.downgrade();
+            click.connect_pressed(move |g, _, x, y| {
+                if let (Some(inner), Some(item), Some(anchor)) =
+                    (weak.upgrade(), slot.upgrade(), g.widget())
+                {
+                    Self { inner }.result_actions(item.position(), &anchor, x as i32, y as i32);
+                    g.set_state(gtk::EventSequenceState::Claimed);
+                }
+            });
+            label.add_controller(click);
         });
         let weak = Rc::downgrade(inner);
         factory.connect_bind(move |_, item| {
@@ -490,10 +504,18 @@ impl SearchPanel {
         });
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(inner);
-        keys.connect_key_pressed(move |_, key, _, _| {
+        keys.connect_key_pressed(move |_, key, _, state| {
             let Some(inner) = weak.upgrade() else {
                 return glib::Propagation::Proceed;
             };
+            if (key == gdk::Key::Menu
+                || key == gdk::Key::F10 && state.contains(gdk::ModifierType::SHIFT_MASK))
+                && let Some(anchor) = inner.list.focus_child()
+            {
+                let position = inner.selection.selected();
+                Self { inner }.result_actions(position, &anchor, 20, anchor.height() / 2);
+                return glib::Propagation::Stop;
+            }
             match key {
                 gdk::Key::Delete | gdk::Key::BackSpace | gdk::Key::KP_Delete => {
                     Self { inner }.toggle_left_out();
@@ -503,6 +525,91 @@ impl SearchPanel {
             }
         });
         inner.list.add_controller(keys);
+    }
+
+    /// Hold the store object across menu tracking. The list recycles
+    /// visible widgets even when another query has the same row count.
+    fn result_actions(&self, position: u32, anchor: &gtk::Widget, x: i32, y: i32) {
+        let inner = &self.inner;
+        let Some(item) = inner.store.item(position) else {
+            return;
+        };
+        let Some(row) = row_of(&item) else { return };
+        let results = inner.results.borrow();
+        let menu = gio::Menu::new();
+        let group = gio::SimpleActionGroup::new();
+        let add = |label: &str, run: Box<dyn Fn(&Self)>| {
+            let name = format!("do{}", menu.n_items());
+            let action = gio::SimpleAction::new(&name, None);
+            let weak = Rc::downgrade(inner);
+            let original = item.clone();
+            action.connect_activate(move |_, _| {
+                if let Some(inner) = weak.upgrade()
+                    && inner.store.item(position).as_ref() == Some(&original)
+                {
+                    run(&Self { inner });
+                }
+            });
+            menu.append(Some(label), Some(&format!("hit.{name}")));
+            group.add_action(&action);
+        };
+        if let Some((file, hit)) = results.hit(row) {
+            let location = format!("{}:{}:{}", file.path, hit.line + 1, hit.column + 1);
+            for (title, focus) in [("Open Location", true), ("Preview", false)] {
+                add(
+                    title,
+                    Box::new(move |panel| {
+                        panel.inner.selection.set_selected(position);
+                        panel.show_selected(focus);
+                    }),
+                );
+            }
+            add(
+                "Copy Location",
+                Box::new(move |p| p.inner.list.clipboard().set_text(&location)),
+            );
+        } else if let Row::File(i) = row
+            && let Some(file) = results.files.get(i)
+        {
+            let path = file.path.clone();
+            add(
+                "Copy Relative Path",
+                Box::new(move |p| p.inner.list.clipboard().set_text(&path)),
+            );
+        }
+        let omitted = inner.left_out.borrow().is_left_out(&results, row);
+        add(
+            if omitted {
+                "Include in Replace All"
+            } else {
+                "Exclude from Replace All"
+            },
+            Box::new(move |p| {
+                if p.inner
+                    .left_out
+                    .borrow()
+                    .is_left_out(&p.inner.results.borrow(), row)
+                    == omitted
+                {
+                    p.inner.selection.set_selected(position);
+                    p.toggle_left_out();
+                }
+            }),
+        );
+        drop(results);
+        let popup = gtk::PopoverMenu::from_model(Some(&menu));
+        popup.insert_action_group("hit", Some(&group));
+        popup.set_parent(anchor);
+        popup.set_pointing_to(Some(&gdk::Rectangle::new(x, y, 1, 1)));
+        popup.connect_closed(|p| {
+            let p = p.clone();
+            glib::idle_add_local_once(move || {
+                if p.parent().is_some() {
+                    p.unparent()
+                }
+            });
+        });
+        popup.popup();
     }
 
     /// What the fields ask for, as a session keeps it.

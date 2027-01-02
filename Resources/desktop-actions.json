@@ -1,0 +1,42 @@
+{
+  "selection": ["flow.ask_selection", "find.use_selection", "find.in_files"],
+  "document": ["flow.edit_file", "git.file_history", "tab.copy_relative", "tab.reveal"],
+  "tab": ["tab.pin", "tab.list", "", "tab.copy_path", "tab.copy_relative", "tab.reveal", "", "tab.close_others", "tab.close_saved"],
+  "tree": ["tree.open_side", "tree.copy_relative", "tree.copy_path"],
+  "hints": {
+    "git.commit": "Open a Git folder and review Changes before committing.",
+    "git.stage_change": "Open a tracked file and place the cursor on a changed line.",
+    "git.history": "Open a Git folder to view its history.",
+    "git.blame_line": "Open a tracked file to see who changed this line.",
+    "git.file_history": "Open a tracked file in a Git folder.",
+    "flow.ask_selection": "Select text in a project file to ask about it.",
+    "flow.edit_file": "Open a file in the project to start an edit.",
+    "flow.check_rules": "Open a project folder to check its rules.",
+    "find.use_selection": "Select text to search for it.",
+    "tab.copy_path": "Save this tab to a file first.",
+    "tab.copy_relative": "Open a file inside the project.",
+    "tab.reveal": "Save this tab to a file first.",
+    "tab.close_others": "Other tabs are pinned, unsaved or still loading.",
+    "tab.close_saved": "No saved, unpinned tabs to close.",
+    "tree.open_side": "Select one file in the project tree.",
+    "tree.copy_path": "Select files in the project tree.",
+    "tree.copy_relative": "Select files in the project tree."
+  },
+  "aliases": {
+    "flow.ask_selection": ["explain", "ask ai", "copilot"],
+    "flow.edit_file": ["agent", "rewrite", "ai edit"],
+    "flow.chat": ["chat", "copilot", "assistant"],
+    "git.blame_line": ["annotate", "author"],
+    "git.history": ["log", "commits"],
+    "git.file_history": ["log file"],
+    "git.stage_change": ["stage hunk", "add change"],
+    "git.commit": ["check in"],
+    "git.changes": ["commit", "stage", "source control"],
+    "go.activity": ["failures", "tasks", "progress", "recent messages"],
+    "go.file": ["quick open"],
+    "go.context_menu": ["actions", "right click"],
+    "tab.list": ["switch document", "open editors"],
+    "tab.reveal": ["show in folder", "explorer"],
+    "flow.check_rules": ["architecture", "verify"]
+  }
+}

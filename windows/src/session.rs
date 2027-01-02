@@ -40,6 +40,7 @@ impl Editor {
     fn describe_session(&mut self, drafts: &[(usize, String)]) -> String {
         let mut w = Window {
             side_shown: self.sidebar,
+            assistant_width: Some(self.assistant_width),
             ..Window::default()
         };
         w.set_folders(
@@ -94,6 +95,7 @@ impl Editor {
         let Some(w) = session.windows.first() else {
             return Ok(());
         };
+        self.assistant_width = w.assistant_width.unwrap_or(500).clamp(400, 760);
         let mut to_open = vec![];
         for folder in w.all_folders().into_iter().take(64) {
             let path = Path::new(&folder.path);

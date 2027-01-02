@@ -1188,8 +1188,31 @@ impl Sidebar {
     /// done to the row; on a folder's top row, Remove Folder from Window
     /// in place of renaming, copying and throwing it away. With several
     /// selected there is no Rename, which is for one.
+    pub fn keyboard_menu(&self) {
+        self.pop_menu(self.selected().first(), None);
+    }
+
     fn pop_menu(&self, entry: Option<&Entry>, at: Option<graphene::Point>) {
         let menu = gio::Menu::new();
+        if let Some(entry) = entry {
+            let actions = gio::Menu::new();
+            let n = self.selected().len();
+            let catalog = drift_shell::commands::catalog();
+            for id in drift_shell::commands::context_ids("tree") {
+                if id == "tree.open_side" && (n != 1 || entry.kind != Kind::File) {
+                    continue;
+                }
+                if let Some(c) = catalog.iter().find(|c| c.id == id) {
+                    let label = if n > 1 {
+                        format!("{} ({n})", c.title)
+                    } else {
+                        c.title.clone()
+                    };
+                    actions.append(Some(&label), Some(&crate::keys::detailed_action(id)));
+                }
+            }
+            menu.append_section(None, &actions);
+        }
         let new = gio::Menu::new();
         new.append(Some("New File"), Some("win.tree.new-file"));
         new.append(Some("New Folder"), Some("win.tree.new-folder"));

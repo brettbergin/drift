@@ -1706,7 +1706,75 @@ impl Console {
                 );
                 let weak = self.window.clone();
                 let path = root.as_ref().map(|root| root.join(&broken.file));
+                let evidence = checked.and_then(|scan| {
+                    scan.broken.iter().find(|b| {
+                        b.requirement == name && b.file == broken.file && b.at == broken.at
+                    })
+                });
+                let rule = evidence
+                    .map(|b| format!("{}  {}", b.requirement, b.said))
+                    .unwrap_or_else(|| name.to_owned());
+                let examples = evidence
+                    .and_then(|b| b.capability.as_ref())
+                    .map(|c| c.uses.clone())
+                    .unwrap_or_default();
+                let location = format!(
+                    "{}:{}:{}",
+                    broken.file,
+                    broken.at.line + 1,
+                    broken.at.column + 1
+                );
+                let host = self.window.clone();
+                let project = root.clone();
+                let source = path.clone();
                 let (at_line, at_column) = (broken.at.line, broken.at.column);
+                let repair = broken.fingerprint.clone().filter(|_| {
+                    broken.state == BreakState::Broken
+                        && examples.iter().any(|s| s.location().is_some())
+                });
+                crate::menus::on_row(&line, move |menu| {
+                    let weak = host.clone();
+                    let path = source.clone();
+                    menu.add("Open Location", move |_| {
+                        if let (Some(window), Some(path)) = (weak.upgrade(), path.as_ref()) {
+                            window.go_to(path, at_line, at_column, true);
+                        }
+                    });
+                    if let Some(id) = repair.clone() {
+                        let weak = host.clone();
+                        let project = project.clone();
+                        menu.add("Preview Fix and Check", move |_| {
+                            if let Some(window) = weak.upgrade()
+                                && let Some((workspace, root)) = window.workspace()
+                                && Some(&root) == project.as_ref()
+                            {
+                                window.git_view().show_repair(workspace, &id);
+                            }
+                        });
+                    }
+                    menu.copy("Copy Location", location.clone());
+                    menu.copy("Copy Rule", rule.clone());
+                    if let Some(sample) = examples.iter().find(|s| !s.said.is_empty()) {
+                        menu.copy("Copy Approved Call", sample.said.clone());
+                    }
+                    if let Some((file, at)) = examples.iter().find_map(arch::Use::location)
+                        && let Some(root) = project.as_ref()
+                    {
+                        let target = root.join(file);
+                        let weak = host.clone();
+                        menu.add("Open Approved Example", move |_| {
+                            if let Some(w) = weak.upgrade() {
+                                w.go_to(&target, at, 0, true);
+                            }
+                        });
+                    }
+                    let weak = host.clone();
+                    menu.add("Recheck Rules", move |_| {
+                        if let Some(w) = weak.upgrade() {
+                            crate::flow::check(&w, true);
+                        }
+                    });
+                });
                 goes(&line, move || {
                     if let (Some(window), Some(path)) = (weak.upgrade(), path.as_ref()) {
                         window.go_to(path, at_line, at_column, true);

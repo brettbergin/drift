@@ -42,6 +42,8 @@ pub struct Tab {
     pub name: String,
     pub path: Option<PathBuf>,
     pub dirty: bool,
+    #[cfg(windows)]
+    pub pinned: bool,
     pub language: String,
     pub encoding: String,
     pub newline: String,
@@ -95,6 +97,12 @@ pub struct Row {
     pub label: String,
     pub detail: String,
     pub target: Option<(PathBuf, u64, u64)>,
+    /// A reviewed patch coordinate, in the engine's zero-based units.
+    pub patch: Option<(usize, Option<usize>)>,
+    pub staged: Option<bool>,
+    pub finding: Option<(String, Vec<drift_shell::arch::Use>)>,
+    pub repair: Option<String>,
+    pub proposed: Option<String>,
 }
 impl Row {
     pub(crate) fn new(label: impl Into<String>, detail: impl Into<String>) -> Self {
@@ -103,7 +111,44 @@ impl Row {
             detail: detail.into(),
             target: None,
             effect: None,
+            patch: None,
+            staged: None,
+            finding: None,
+            repair: None,
+            proposed: None,
         }
+    }
+    pub fn inspect_git(&self) -> Option<(&'static str, &Value)> {
+        if let Some(Effect::Inspect(cmd, args)) = &self.effect {
+            Some((cmd, args))
+        } else {
+            None
+        }
+    }
+    pub(crate) fn finding(mut self, b: &drift_shell::arch::Broken) -> Self {
+        if b.blocks()
+            && b.capability
+                .as_ref()
+                .is_some_and(|c| c.uses.iter().any(|s| s.location().is_some()))
+        {
+            self.repair = b.fingerprint();
+        }
+        self.finding = Some((
+            format!("{}  {}", b.requirement, b.said),
+            b.capability
+                .as_ref()
+                .map(|c| c.uses.clone())
+                .unwrap_or_default(),
+        ));
+        self
+    }
+    pub(crate) fn reviewed(mut self, patch: Option<(usize, Option<usize>)>) -> Self {
+        self.patch = patch;
+        self
+    }
+    pub(crate) fn change(mut self, staged: Option<bool>) -> Self {
+        self.staged = staged;
+        self
     }
     pub(crate) fn at(mut self, path: impl Into<PathBuf>, line: u64, column: u64) -> Self {
         self.target = Some((path.into(), line, column));
@@ -155,6 +200,7 @@ pub struct Editor {
     pub regex: bool,
     pub case_sensitive: bool,
     pub sidebar: bool,
+    pub assistant_width: i32,
     pub show_results: bool,
     pub language_servers: bool,
 }
@@ -203,6 +249,7 @@ impl Editor {
             regex: false,
             case_sensitive: false,
             sidebar: true,
+            assistant_width: 500,
             show_results: false,
             language_servers: false,
         }
@@ -489,6 +536,15 @@ impl Editor {
         }
         if let Some(Effect::Flow(path, step)) = self.rows.get(i).and_then(|r| r.effect.as_ref()) {
             return self.flow_step(*path, *step);
+        }
+        if let Some((cmd, args)) = self.rows.get(i).and_then(Row::inspect_git) {
+            let args = args.clone();
+            self.remember_review(i);
+            if let Err(error) = self.git(cmd, args) {
+                self.back_review();
+                return Err(error);
+            }
+            return Ok(());
         }
         if let Some(effect) = self.rows.get_mut(i).and_then(|r| r.effect.take()) {
             return self.effect(effect);

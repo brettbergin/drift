@@ -277,16 +277,14 @@ fn assistant_window_loads_local_models_previews_sends_and_switches_to_agent() {
             result
         };
         send(main, WM_COMMAND, assistant_command(false), 0);
-        let mut after = None;
-        let panel = loop {
-            let window = FindWindowExW(None, after, w!("DriftAssistant"), None)
-                .expect("No assistant for the test window");
-            if owned(window) {
-                break window;
-            }
-            after = Some(window);
-        };
-        assert!(owned(panel) && panel != main);
+        let panel = FindWindowExW(Some(main), None, w!("DriftAssistant"), None)
+            .expect("The assistant is docked in this window");
+        assert!(owned(panel) && panel != main && IsChild(main, panel).as_bool());
+        let mut area = RECT::default();
+        GetClientRect(main, &mut area).unwrap();
+        let mut dock = RECT::default();
+        GetClientRect(panel, &mut dock).unwrap();
+        assert!(dock.right > 0 && dock.right <= area.right && dock.bottom == area.bottom);
         let ctrl = |id: crate::native::Control| GetDlgItem(Some(panel), 100 + id as i32).unwrap();
         let text = |id| {
             let mut buf = [0u16; 4096];
@@ -300,6 +298,14 @@ fn assistant_window_loads_local_models_previews_sends_and_switches_to_agent() {
         let click = |id| {
             send(ctrl(id), BM_CLICK, 0, 0);
         };
+        // Layout changes must preserve the native multiline edit control.
+        let draft = "計画\r\n修正を確認する";
+        set(Prompt, draft);
+        click(SizeDock);
+        assert_eq!(text(Prompt), draft);
+        click(ContextOptions);
+        assert_eq!(text(Prompt), draft);
+        set(Prompt, "");
         send(ctrl(Provider), CB_SETCURSEL, 0, 0);
         send(
             panel,

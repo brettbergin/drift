@@ -770,7 +770,10 @@ fn promoting_writes_the_way_and_accepts_what_is_there_so_only_what_is_new_breaks
         "import urllib.request\n\n\ndef later(url):\n    return urllib.request.urlopen(url)\n",
     );
     let (mut engine, workspace) = tree.open();
-    let found = checked(&mut engine, workspace);
+    let original = run(&mut engine, "arch.start", json!({"workspace":workspace}));
+    let query = json!({"check":original["check"]});
+    run(&mut engine, "arch.wait", query.clone());
+    let found = run(&mut engine, "arch.poll", query.clone());
     let new: Vec<&Value> = found["broken"]
         .as_array()
         .unwrap()
@@ -788,6 +791,59 @@ fn promoting_writes_the_way_and_accepts_what_is_there_so_only_what_is_new_breaks
         json!("urllib.request.urlopen reaches net.http (a door of the runtime)")
     );
     assert_eq!(new[0]["capability"]["use"][0]["place"], json!(CLIENT));
+    let preview = run(
+        &mut engine,
+        "arch.start",
+        json!({"workspace":workspace,"preview":new[0]["fingerprint"]}),
+    );
+    assert_eq!(preview["preview"]["file"], "app/later.py");
+    assert_eq!(
+        preview["preview"]["before"],
+        "    return urllib.request.urlopen(url)"
+    );
+    assert_eq!(
+        preview["preview"]["after"],
+        "    return app.net.client.request(url)"
+    );
+    let request = json!({"check":preview["check"]});
+    run(&mut engine, "arch.wait", request.clone());
+    let simulated = run(&mut engine, "arch.poll", request);
+    assert_eq!(simulated["verification"], "cleared", "{simulated}");
+    assert_eq!(run(&mut engine, "arch.poll", query), found);
+    let source = std::fs::read_to_string(tree.0.join("app/later.py")).unwrap();
+    tree.write(
+        "app/later.py",
+        &source.replace("urlopen(url)", "urlopen(other)"),
+    );
+    assert_eq!(
+        refused(
+            &mut engine,
+            "arch.start",
+            json!({"workspace":workspace,"preview":new[0]["fingerprint"]})
+        ),
+        "stale_finding"
+    );
+    tree.write("app/later.py", &source);
+    assert!(
+        !simulated["broken"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["file"] == "app/later.py")
+    );
+    assert!(
+        std::fs::read_to_string(tree.0.join("app/later.py"))
+            .unwrap()
+            .contains("urllib.request.urlopen(url)")
+    );
+    assert!(
+        checked(&mut engine, workspace)["broken"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["file"] == "app/later.py")
+    );
+
     assert_eq!(
         found["requirements"][0]["capability"],
         json!("http"),

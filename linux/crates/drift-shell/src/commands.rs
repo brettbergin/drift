@@ -145,3 +145,69 @@ mod tests {
         assert_eq!(group_title("app.quit"), "drift");
     }
 }
+
+#[test]
+fn desktop_commands_are_searchable() {
+    let commands = catalog();
+    for id in [
+        "flow.ask_selection",
+        "flow.edit_file",
+        "tab.pin",
+        "tab.list",
+        "tab.copy_path",
+        "tab.copy_relative",
+        "tab.reveal",
+        "tab.close_saved",
+        "tab.close_others",
+        "tree.copy_path",
+        "tree.copy_relative",
+        "tree.open_side",
+        "go.context_menu",
+    ] {
+        assert!(commands.iter().any(|c| c.id == id), "{id}");
+    }
+}
+
+/// The same ordered actions and palette vocabulary bundled with AppKit.
+pub fn desktop() -> &'static serde_json::Value {
+    static ACTIONS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    ACTIONS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../../Resources/desktop-actions.json"))
+            .expect("bundled desktop actions")
+    })
+}
+
+/// Ordered command IDs for a target, with blank group separators.
+pub fn context_ids(target: &str) -> impl Iterator<Item = &'static str> {
+    desktop()[target]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+}
+
+/// Whether this query is a prefix of a command synonym.
+pub fn alias_matches(id: &str, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    !query.is_empty()
+        && desktop()["aliases"][id]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .any(|word| word.starts_with(&query))
+}
+
+#[test]
+fn every_context_item_is_a_known_command() {
+    let all = catalog();
+    for target in ["selection", "document", "tab", "tree"] {
+        let ids: Vec<_> = context_ids(target).collect();
+        assert!(!ids.is_empty());
+        for id in ids {
+            assert!(id.is_empty() || all.iter().any(|c| c.id == id), "{id}");
+        }
+    }
+    assert!(alias_matches("git.history", "Log"));
+    assert!(!alias_matches("git.history", ""));
+}

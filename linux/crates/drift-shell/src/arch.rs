@@ -18,6 +18,28 @@ use serde::Deserialize;
 use crate::assertions;
 use crate::flow::{Path, Place};
 
+/// A synthetic source line and the repository example behind it.
+#[derive(Debug, Deserialize)]
+pub struct Repair {
+    pub file: String,
+    pub line: u64,
+    pub before: String,
+    pub after: String,
+    pub approved: String,
+    pub definition: u64,
+    pub example: String,
+}
+
+/// Result for the previewed finding only. A passing rule does not imply the
+/// proposed call type checks or the rest of the project builds.
+pub fn verification(result: &serde_json::Value) -> &'static str {
+    match result["verification"].as_str() {
+        Some("cleared") => "Finding cleared in preview",
+        Some("reported") => "Rule still reported in this file",
+        _ => "Preview check incomplete. Recheck rules.",
+    }
+}
+
 /// When a folder's rules are checked again as it is typed in: a moment
 /// after the typing stops, and not put off for longer than `LONGEST_MS`
 /// while it does not stop.
@@ -151,6 +173,17 @@ pub struct Use {
 }
 
 impl Use {
+    /// A project-relative source location, converted to editor coordinates.
+    pub fn location(&self) -> Option<(&str, u64)> {
+        let file = self.file.as_deref()?;
+        if file.contains([':', '\\', '\0'])
+            || file.split('/').any(|part| matches!(part, "" | "." | ".."))
+        {
+            return None;
+        }
+        Some((file, self.line?.checked_sub(1)?))
+    }
+
     /// What to call, and where it is defined if that is known.
     #[must_use]
     pub fn line(&self) -> String {
@@ -448,6 +481,26 @@ pub fn rows(progress: &Progress) -> Vec<Row> {
 mod tests {
     use super::*;
     use crate::flow::tests::path;
+
+    #[test]
+    fn approved_location_stays_inside_the_project() {
+        let mut sample = Use {
+            file: Some("src/http.rs".into()),
+            line: Some(2),
+            ..Use::default()
+        };
+        assert_eq!(sample.location(), Some(("src/http.rs", 1)));
+        for invalid in [
+            "../outside",
+            "/outside",
+            "C:/elsewhere",
+            "src/../outside",
+            "",
+        ] {
+            sample.file = Some(invalid.into());
+            assert_eq!(sample.location(), None);
+        }
+    }
 
     fn broken(requirement: &str, fingerprint: &str) -> Broken {
         let mut path = path("search", &[], "SQL");

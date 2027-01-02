@@ -163,6 +163,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private let heading = NSTextField(labelWithString: "Ask Drift")
     let latest = NSButton(title: "↓ Latest", target: nil, action: nil)
     let setup = NSButton(title: "Model settings", target: nil, action: nil)
+    let scope = NSTextField(wrappingLabelWithString: "")
     private var settingsRows: [NSView] = []
     private static let composerInset: CGFloat = 6
     let composer = ChatComposer()
@@ -492,7 +493,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         selection.setAccessibilityLabel("Hunks or file IDs to check")
         // Keep the draft and its actions visible even when the options above
         // the composer are taller than the sidebar.
-        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, agentOptions, paths, attached, choices, file, fileActions, copilotSetup, attachText, refreshGit])
+        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, scope, conversation, agentOptions, paths, attached, choices, file, fileActions, copilotSetup, attachText, refreshGit])
         reviewControls = [agentOptions, paths, attached, choices, file, fileActions]
         composer.translatesAutoresizingMaskIntoConstraints = false
         chatView.addSubview(composer)
@@ -577,7 +578,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             fit,
         ])
         referenceButton.isEnabled = false
-        settingsRows = [folder, row, server]
+        scope.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        scope.textColor = .secondaryLabelColor
+        scope.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        settingsRows = [folder, row, server, scope]
         showSetup(true)
         fileChoices = choices
         showFiles(!path.isEmpty)
@@ -604,8 +608,28 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         setup.isHidden = selectedModel == nil
         let name = [mode.titleOfSelectedItem, providerLabel, selectedModel].compactMap { $0 }.joined(separator: " · ")
         setup.title = expanded ? "Done" : "⌄  " + name
-        setup.toolTip = name + "\n" + root
+        updateScope()
         for row in settingsRows { row.isHidden = !expanded }
+    }
+
+    private func updateScope() {
+        let files = file.stringValue.split(separator: ",").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        var summary = [mode.titleOfSelectedItem == "Plan" ? "Offline plan" : providerLabel]
+        if !files.isEmpty {
+            summary.append("\(files.count) file" + (files.count == 1 ? "" : "s"))
+            summary.append(source.state == .on ? "committed source" : "rules only")
+        }
+        if project.state == .on { summary.append("Committed excerpts") }
+        if !excerpts.isEmpty {
+            let count = excerpts.count
+            summary.append("\(count) snapshot" + (count == 1 ? "" : "s") + " (may include unsaved text)")
+        }
+        if logView.recall.state == .on { summary.append("History") }
+        if !payload.isEmpty { summary.append(exchange == nil ? "Previous request" : "Request prepared") }
+        let label = summary.joined(separator: " · ")
+        if scope.stringValue != label { scope.stringValue = label }
+        setup.setAccessibilityHelp(label)
+        setup.toolTip = [selectedModel, label, root].compactMap { $0 }.joined(separator: "\n")
     }
 
     private var fileChoices = NSStackView()
@@ -647,6 +671,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc private func updateAction() {
+        updateScope()
         sizeComposer()
         logView.recall.isHidden = !canSendDirectly || readOnlyChat || (logView.stack.isHidden && logView.recall.state == .off)
         prompt.isEditable = exchange == nil && !readOnlyChat
@@ -848,6 +873,17 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         status.stringValue = source.state == .on
             ? "Send includes committed contents. Use + Selection for unsaved text."
             : "File rules and findings only. Selected excerpts are separate."
+    }
+
+    func prepareFromEditor(edit: Bool) {
+        guard active(), exchange == nil, prompt.isEditable, handoff == nil, !readOnlyChat else {
+            status.stringValue = "Finish the current review before changing context."
+            return
+        }
+        mode.selectItem(at: edit ? 2 : 0)
+        modeChanged()
+        if edit { addCurrent() } else { addSelection() }
+        focus()
     }
 
     @objc func addSelection() {
@@ -1867,6 +1903,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private func setRequest(_ text: String) {
         closeInspector()
         payload = text
+        updateScope()
         if text.isEmpty { referenceButton.isEnabled = false }
         if !text.isEmpty && activity.isHidden { activity.start(theme: codeTheme(), detailed: !canSendDirectly) }
         activity.request.isHidden = text.isEmpty

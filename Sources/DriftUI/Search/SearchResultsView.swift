@@ -183,6 +183,41 @@ public final class SearchResultsView: NSView {
         }
     }
 
+    override public func menu(for event: NSEvent) -> NSMenu? {
+        guard let index = row(at: convert(event.locationInWindow, from: nil)) else { return nil }
+        return actions(at: index)
+    }
+
+    func actions(at index: Int) -> NSMenu? {
+        guard results.rows.indices.contains(index) else { return nil }
+        let match = results.rows[index]
+        let menu = NSMenu()
+        func add(_ label: String, _ action: @escaping (SearchResultsView) -> Void) {
+            menu.addItem(DesktopMenuItem(label) { [weak self] in
+                guard let self, results.rows.indices.contains(index), results.rows[index] == match else { return }
+                results.select(index)
+                action(self)
+            })
+        }
+        switch match {
+        case .folder: return nil
+        case let .file(path, _, collapsed):
+            add(collapsed ? "Expand Matches" : "Collapse Matches") { $0.results.toggle(index) }
+            add("Copy Relative Path") { _ in DesktopMenuItem.copyText(path) }
+        case let .hit(path, hit):
+            add("Open Location") { $0.onOpen?(path, hit) }
+            add("Preview") { $0.onPreview?(path, hit) }
+            add("Copy Location") { _ in DesktopMenuItem.copyText("\(path):\(hit.line + 1):\(hit.column + 1)") }
+            add("Copy Result") { _ in DesktopMenuItem.copyText(hit.text) }
+        }
+        let omitted = results.isLeftOut(row: index)
+        menu.addItem(.separator())
+        add(omitted ? "Include in Replace All" : "Exclude from Replace All") {
+            if $0.results.isLeftOut(row: index) == omitted { $0.toggleLeftOut(index) }
+        }
+        return menu
+    }
+
     override public func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         click(

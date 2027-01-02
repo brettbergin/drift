@@ -64,7 +64,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "drift-buffer"
-version = "0.1.126"
+version = "0.1.127"
 dependencies = [
  "drift-rope",
  "memchr",
@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "drift-chat"
-version = "0.1.126"
+version = "0.1.127"
 dependencies = [
  "drift-flow",
  "drift-gate",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "drift-ffi"
-version = "0.1.126"
+version = "0.1.127"
 dependencies = [
  "drift-kernel",
  "serde_json",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "drift-flow"
-version = "0.1.126"
+version = "0.1.127"
 dependencies = [
  "drift-rope",
  "drift-syntax",
@@ -107,7 +107,7 @@ dependencies = [
 
 [[package]]
 name = "drift-gate"
-version = "0.1.126"
+version = "0.1.127"
 dependencies = [
  "drift-buffer",
  "drift-flow",
@@ -121,14 +121,14 @@ dependencies = [
 
 [[package]]
 name = "drift-git"
-version = "0.1.126"
+version = "0.1.127"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "drift-kernel"
-version = "0.1.126"
+version = "0.1.127"
 dependencies = [
  "drift-buffer",
  "drift-flow",
@@ -145,7 +145,7 @@ dependencies = [
 
 [[package]]
 name = "drift-lsp"
-version = "0.1.126"
+version = "0.1.127"
 dependencies = [
  "drift-rope",
  "serde",
@@ -154,14 +154,14 @@ dependencies = [
 
 [[package]]
 name = "drift-rope"
-version = "0.1.126"
+version = "0.1.127"
 dependencies = [
  "memchr",
 ]
 
 [[package]]
 name = "drift-syntax"
-version = "0.1.126"
+version = "0.1.127"
 dependencies = [
  "drift-buffer",
  "drift-rope",
@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "drift-workspace"
-version = "0.1.126"
+version = "0.1.127"
 dependencies = [
  "drift-buffer",
  "ignore",

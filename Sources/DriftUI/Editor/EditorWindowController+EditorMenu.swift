@@ -23,17 +23,50 @@ extension EditorWindowController {
         guard !entries.isEmpty else { return nil }
         let menu = NSMenu(title: "Editor")
         menu.autoenablesItems = false
-        for entry in entries {
-            switch entry {
-            case nil:
-                menu.addItem(.separator())
-            case let .command(id)?:
-                if let item = commandItem(id, from: view) { menu.addItem(item) }
-            case .addToSplitScreen?:
-                menu.addItem(splitItem("Add to Split Screen", .addToSplitScreen, pane: pane))
-            case .exitSplitScreen?:
-                menu.addItem(splitItem("Exit Split Screen", .exitSplitScreen, pane: pane))
+        let flow = NSMenu(title: "Flow")
+        flow.autoenablesItems = false
+        var groups: [[NSMenuItem]] = []
+        func extra(_ ids: [String]) {
+            let items = ids.compactMap { commandItem($0, from: view) }
+            if !items.isEmpty { groups.append(items) }
+        }
+        if here.selection { extra(DesktopActions.shared.selection) }
+        for group in entries.split(separator: nil) {
+            var items: [NSMenuItem] = []
+            for entry in group {
+                switch entry {
+                case nil: break
+                case let .command(id)?:
+                    if let item = commandItem(id, from: view) {
+                        if id.hasPrefix("flow.") && id != "flow.mark_source" { flow.addItem(item) } else { items.append(item) }
+                    }
+                case .addToSplitScreen?:
+                    items.append(splitItem("Add to Split Screen", .addToSplitScreen, pane: pane))
+                case .exitSplitScreen?:
+                    items.append(splitItem("Exit Split Screen", .exitSplitScreen, pane: pane))
+                }
             }
+            if !items.isEmpty { groups.append(items) }
+        }
+        for group in groups {
+            if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+            for item in group { menu.addItem(item) }
+        }
+        var more = [NSMenu]()
+        if flow.numberOfItems > 0 { more.append(flow) }
+        if (try? document.info().path) != nil {
+            let file = NSMenu(title: "File")
+            file.autoenablesItems = false
+            for id in DesktopActions.shared.document {
+                if let item = commandItem(id, from: view) { file.addItem(item) }
+            }
+            if file.numberOfItems > 0 { more.append(file) }
+        }
+        if menu.numberOfItems > 0 && !more.isEmpty { menu.addItem(.separator()) }
+        for sub in more {
+            let parent = NSMenuItem(title: sub.title, action: nil, keyEquivalent: "")
+            parent.submenu = sub
+            menu.addItem(parent)
         }
         return menu
     }

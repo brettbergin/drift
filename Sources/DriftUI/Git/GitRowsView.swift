@@ -191,6 +191,8 @@ public final class DiffView: GitRowsView {
     var reviewDecision: ((Int) -> ChatReview.Decision)?
     var onReviewKey: ((NSEvent) -> Bool)?
     var onReviewSelection: (() -> Void)?
+    var chooseProposal: ((Bool) -> Void)?
+    var proposalLocked: (() -> Bool)?
 
     override var rowCount: Int { sheet.rows.count }
 
@@ -299,6 +301,42 @@ public final class DiffView: GitRowsView {
     private func perform(_ wanted: [DiffSheet.Action]) {
         guard let hunk = sheet.selected, let action = sheet.actions(for: hunk).first(where: wanted.contains) else { return }
         onAction?(action, hunk, chosen(in: hunk))
+    }
+
+    override public func menu(for event: NSEvent) -> NSMenu? {
+        guard let index = row(at: convert(event.locationInWindow, from: nil)) else { return nil }
+        return actions(at: index)
+    }
+
+    func actions(at index: Int) -> NSMenu? {
+        guard sheet.rows.indices.contains(index), let hunk = sheet.rows[index].hunk else { return nil }
+        if reviewDecision != nil || sheet.lines?.contains(index) != true {
+            sheet.select(hunk)
+            onReviewSelection?()
+        }
+        let snapshot = sheet
+        let menu = NSMenu()
+        func add(_ title: String, _ perform: @escaping (DiffView) -> Void) {
+            menu.addItem(DesktopMenuItem(title) { [weak self] in
+                guard let self, sheet == snapshot else { return }
+                perform(self)
+            })
+        }
+        if reviewDecision != nil {
+            if chooseProposal != nil && proposalLocked?() != true {
+                add("Accept Hunk") { $0.chooseProposal?(true) }
+                add("Reject Hunk") { $0.chooseProposal?(false) }
+            }
+        } else if onAction != nil {
+            let lines = chosen(in: hunk)
+            for action in sheet.actions(for: hunk) {
+                let label = title(of: action) + (lines.isEmpty && [.stage, .unstage, .discard].contains(action) ? " Hunk" : "")
+                if action == .discard && menu.numberOfItems > 0 { menu.addItem(.separator()) }
+                add(action == .discard ? label + "..." : label) { $0.onAction?(action, hunk, lines) }
+            }
+        }
+        if onOpen != nil { add("Open Source") { $0.onOpen?(hunk) } }
+        return menu.numberOfItems > 0 ? menu : nil
     }
 
     override public func mouseDown(with event: NSEvent) {
@@ -607,6 +645,23 @@ public final class GitLogView: GitReviewRows {
         if index == rowCount - 1 && !timeline.filtered { onNeedMore?() }
     }
 
+    override public func menu(for event: NSEvent) -> NSMenu? {
+        guard let index = row(at: convert(event.locationInWindow, from: nil)) else { return nil }
+        return actions(at: index)
+    }
+
+    func actions(at index: Int) -> NSMenu? {
+        guard let commit = timeline.commit(at: index) else { return nil }
+        let menu = NSMenu()
+        menu.addItem(DesktopMenuItem("Review Commit") { [weak self] in
+            guard let self, timeline.commit(at: index)?.id == commit.id else { return }
+            choose(index)
+            onOpen?()
+        })
+        menu.addItem(DesktopMenuItem("Copy Commit Hash") { DesktopMenuItem.copyText(commit.id) })
+        return menu
+    }
+
     override public func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         if let index = row(at: convert(event.locationInWindow, from: nil)) { choose(index) }
@@ -751,6 +806,29 @@ public final class CommitFilesView: GitReviewRows {
         guard let selection, files.indices.contains(selection) else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(files[selection].path, forType: .string)
+    }
+
+    override public func menu(for event: NSEvent) -> NSMenu? {
+        guard let index = row(at: convert(event.locationInWindow, from: nil)) else { return nil }
+        return actions(at: index)
+    }
+
+    func actions(at index: Int) -> NSMenu? {
+        guard files.indices.contains(index) else { return nil }
+        let file = files[index]
+        let menu = NSMenu()
+        menu.addItem(DesktopMenuItem("Review Changes") { [weak self] in
+            guard let self, files.indices.contains(index), files[index] == file else { return }
+            choose(index)
+        })
+        if onOpen != nil {
+            menu.addItem(DesktopMenuItem("Open File") { [weak self] in
+                guard let self, files.indices.contains(index), files[index] == file else { return }
+                onOpen?(file)
+            })
+        }
+        menu.addItem(DesktopMenuItem("Copy Relative Path") { DesktopMenuItem.copyText(file.path) })
+        return menu
     }
 
     private func open() {

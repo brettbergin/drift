@@ -97,6 +97,39 @@ pub fn selection(access_index: usize, target_index: usize, repair: bool) -> Sele
     }
 }
 
+/// Describe the kinds of source in the request without displaying any user text.
+pub fn scope(
+    provider: &str,
+    paths: &str,
+    source: bool,
+    snapshots: usize,
+    automatic: bool,
+) -> String {
+    let n = paths.split(',').filter(|s| !s.trim().is_empty()).count();
+    let mut line = vec![provider.to_owned()];
+    if n > 0 {
+        line.push(format!("{n} file{}", if n == 1 { "" } else { "s" }));
+        line.push(
+            if source {
+                "committed source"
+            } else {
+                "rules only"
+            }
+            .into(),
+        );
+    }
+    if automatic {
+        line.push("Committed excerpts".to_owned());
+    }
+    if snapshots > 0 {
+        line.push(format!(
+            "{snapshots} snapshot{} (may include unsaved text)",
+            if snapshots == 1 { "" } else { "s" }
+        ));
+    }
+    line.join(" · ")
+}
+
 /// Compact Activity line for text-review clients. Keep free-form project
 /// data, prompts and command output out of progress messages.
 pub fn activity_label(event: &serde_json::Value) -> &'static str {
@@ -139,6 +172,18 @@ pub fn decision_title(action: &str, v: &serde_json::Value) -> &'static str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn scope_distinguishes_committed_files_from_editor_snapshots() {
+        assert_eq!(
+            scope("Local", " a.py, ,", true, 0, false),
+            "Local · 1 file · committed source"
+        );
+        let line = scope("Copilot", "", false, 2, true);
+        assert!(line.contains("Committed excerpts"));
+        assert!(line.contains("2 snapshots") && line.contains("unsaved"));
+        assert!(!scope("Local", "", false, 0, false).contains("unsaved"));
+    }
 
     #[test]
     fn read_only_suppresses_commands_and_revisions() {

@@ -167,6 +167,9 @@ pub struct Window {
     /// a page not here is at its usual width (`side_views::usual_width`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub panel_widths: BTreeMap<String, f64>,
+    /// Preferred assistant width in logical pixels, before compact layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant_width: Option<i32>,
     /// What its search panel asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<Search>,
@@ -218,6 +221,7 @@ impl Default for Window {
             tree_open: Vec::new(),
             side_width: None,
             panel_widths: BTreeMap::new(),
+            assistant_width: None,
             search: None,
             jumps: None,
         }

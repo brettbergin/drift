@@ -32,6 +32,12 @@ Windows on PATH and a readable HEAD commit. Ctrl+Shift+I opens Ask,
 Ctrl+Alt+I attaches the selection and Ctrl+Shift+A opens Agent for a
 project. Use the Assistant menu to switch workflows.
 
+The assistant docks in the editor. In a narrow pane, choose **Context**
+for the model, files and project settings. **Width** cycles through
+three sizes. When there is too little room for both panes, use **Back
+to Editor** to return to the document. The session remembers your
+preferred width.
+
 * Choose Local and enter the port of an OpenAI-compatible server at
   127.0.0.1. Use Load Models or type the model name. Drift uses the
   system curl.exe for this transport and for hosted HTTP requests.
@@ -76,7 +82,7 @@ model, up to 24 KiB. Start a new chat for a clean context.
 | Mode | How to use it |
 | --- | --- |
 | Plan | Build a local plan for the listed files. Edit and approve it before previewing a follow-up in Ask, Edit or Agent for Open Files. |
-| Edit and Agent for Open Files | Open the files, attach them and enable committed source. Review the proposed changes. Choose hunk numbers or file IDs such as `1 3` or `F2`. Check the proposal, then apply to the open tabs. Save or undo in the editor. |
+| Edit and Agent for Open Files | Open the files, attach them and enable committed source. Review the proposed changes. Select a change by file and line. Accept or reject individual hunks or entire files. Check the proposal, then apply to the open tabs. Save or undo in the editor. |
 | Project Agent | Set a project-relative scope and choose Read, Edit or Manage. Review each sharing request, inspect the changes and approve any check or optional Make invocation. Only approve a disk write after reviewing the affected paths. |
 | Undo Agent Task | Review the proposed restoration from the task journal. Changes made since the task may prevent restoration. |
 | Rules | Explore local rule candidates or request a recommendation. Simulate a choice before deciding what to do with it. |
@@ -159,8 +165,15 @@ embedded HTML.
 The Git and Repository menus include working and staged diffs, partial
 staging, commits, history, blame, branches, stashes, tags, worktrees,
 submodules, conflicts and remote operations. Review the matching diff
-before acting on hunks or individual lines. Hunk and line numbers in
-the review start at one.
+before acting on hunks or individual lines. Right-click a file in
+Changes to review or stage it. In a matching patch for a clean open
+buffer, right-click a hunk or changed line to stage or unstage it.
+Alt+Up returns from a patch to its commit or from a commit to History.
+
+Right-click in the editor, on a tab or in the sidebar for
+[context actions](keys.md#context-menus-and-command-search).
+Ctrl+F6 focuses sidebar rows. Move with the arrows, use Enter to open
+a row and Shift+F10 for its menu. Escape returns to the editor.
 
 The Flow menu includes project rules, possible call paths, changed
 paths, path reviews, call relationships, capability explanations,

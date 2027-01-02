@@ -59,6 +59,7 @@ pub(crate) struct Check {
     workspace: u64,
     look: Look,
     taken: bool,
+    simulation: Option<(String, String)>,
 }
 
 /// What breaks a folder's requirements, by the whole path of each
@@ -530,6 +531,8 @@ fn new_packages_summary(broken: usize) -> Value {
 #[derive(Deserialize)]
 struct StartArgs {
     workspace: u64,
+    #[serde(default)]
+    preview: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -549,11 +552,128 @@ fn no_such_check(id: u64) -> CommandError {
     CommandError::new("no_such_check", format!("there is no check {id}"))
 }
 
+/// A local, read-only simulation of a call through a sanctioned function.
+/// Only evidence from a completed real check can supply either side.
+/// The preview deliberately does not infer imports or argument changes.
+fn preview_call(
+    engine: &Engine,
+    workspace: u64,
+    fingerprint: &str,
+    text: &mut HashMap<String, String>,
+) -> Result<Value, CommandError> {
+    let stale = || {
+        CommandError::new(
+            "stale_finding",
+            "Refresh the rules check. This finding or its source line has changed.",
+        )
+    };
+    let unsupported = || {
+        CommandError::new(
+            "no_repair",
+            "No unambiguous call replacement is available. Inspect the approved example and edit the source manually.",
+        )
+    };
+    let check = engine
+        .checks
+        .values()
+        .find(|c| c.workspace == workspace && c.simulation.is_none())
+        .ok_or_else(stale)?;
+    let (carrying, rule) = {
+        let p = check
+            .look
+            .shared
+            .progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !p.done || p.cancelled || fingerprint.is_empty() {
+            return Err(stale());
+        }
+        let found = p
+            .checked
+            .broken
+            .iter()
+            .find(|b| b.fingerprint == fingerprint && !b.uncertain)
+            .ok_or_else(stale)?;
+        let Breaks::Capability(c) = &found.breaks else {
+            return Err(unsupported());
+        };
+        (c.clone(), found.requirement.clone())
+    };
+    let name = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | ':'))
+    };
+    let Some(way) = carrying
+        .sanctioned
+        .iter()
+        .find(|u| u.file.is_some() && u.line.is_some() && name(&u.said))
+    else {
+        return Err(unsupported());
+    };
+    let file = &carrying.site.file;
+    let n = carrying.site.at.line as usize;
+    let old = &carrying.callee;
+    let new = &way.said;
+    if !name(old) || new == old || !carrying.holds {
+        return Err(unsupported());
+    }
+    let read = |file: &str| -> Option<String> {
+        if let Some(buffer) = text.get(file) {
+            return Some(buffer.clone());
+        }
+        let root = check.look.root.canonicalize().ok()?;
+        let path = root.join(file);
+        if !path.starts_with(&root) || path.canonicalize().ok()? != path {
+            return None;
+        }
+        let meta = path.metadata().ok()?;
+        if !meta.is_file() || meta.len() > 2_000_000 {
+            return None;
+        }
+        fs::read_to_string(path).ok()
+    };
+    let mut source = read(file).ok_or_else(stale)?;
+    let before = source.lines().nth(n).ok_or_else(stale)?.to_owned();
+    if before.trim() != carrying.site.text.trim() {
+        return Err(stale());
+    }
+    let offset = before.find(old).ok_or_else(unsupported)?;
+    if before.rfind(old) != Some(offset)
+        || before[..offset]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | ':'))
+        || !before[offset + old.len()..].trim_start().starts_with('(')
+    {
+        return Err(unsupported());
+    }
+    let approved = way.file.as_deref().ok_or_else(unsupported)?;
+    let line = way
+        .line
+        .and_then(|l| l.checked_sub(1))
+        .ok_or_else(unsupported)?;
+    let example = read(approved)
+        .and_then(|s| s.lines().nth(line as usize).map(str::to_owned))
+        .ok_or_else(stale)?;
+    let after = before.replacen(old, new, 1);
+    let at = source
+        .split_inclusive('\n')
+        .take(n)
+        .map(str::len)
+        .sum::<usize>();
+    source.replace_range(at..at + before.len(), &after);
+    text.insert(file.clone(), source);
+    Ok(
+        json!({"rule":rule, "file":file, "line":n,"before":before,"after":after,"approved":approved,"definition":line,"example":example,"call":new}),
+    )
+}
+
 /// Sets a check of a folder's requirements going. Whatever check that
 /// folder had is called off.
 fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let StartArgs { workspace } = parse(args)?;
-    let unsaved: HashMap<String, String> = engine
+    let StartArgs { workspace, preview } = parse(args)?;
+    let mut unsaved: HashMap<String, String> = engine
         .open_under(workspace)?
         .into_iter()
         .filter(|(_, document)| document.buffer.is_dirty())
@@ -562,6 +682,11 @@ fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             (path, text.slice_to_string(0..text.len_bytes()))
         })
         .collect();
+    let proposed = preview
+        .as_deref()
+        .map(|id| preview_call(engine, workspace, id, &mut unsaved))
+        .transpose()?;
+    let simulation = proposed.is_some();
     let folder = engine.workspace(workspace)?;
     let (root, files, listing) = (
         folder.root().to_path_buf(),
@@ -588,9 +713,9 @@ fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
                 .push("no thread could be started to check".to_string());
         });
     }
-    engine
-        .checks
-        .retain(|_, check| check.workspace != workspace);
+    engine.checks.retain(|_, check| {
+        check.workspace != workspace || simulation && check.simulation.is_none()
+    });
     let id = engine.next_id();
     let bounds = look_wanted(&root).over(drift_flow::Bounds::default());
     engine.checks.insert(
@@ -604,10 +729,20 @@ fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
                 bounds,
                 servers: None,
             },
-            taken: false,
+            taken: simulation,
+            simulation: proposed.as_ref().map(|p| {
+                (
+                    p["rule"].as_str().unwrap_or_default().to_owned(),
+                    p["file"].as_str().unwrap_or_default().to_owned(),
+                )
+            }),
         },
     );
-    Ok(json!({"check": id, "listing": listing}))
+    let mut reply = json!({"check": id, "listing": listing});
+    if let Some(data) = proposed {
+        reply["preview"] = data;
+    }
+    Ok(reply)
 }
 
 /// What the folder at `root` has accepted (`.drift/accepted.toml`), as
@@ -903,7 +1038,7 @@ fn arch_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
                 .left_out
                 .iter()
                 .any(|(_, reason)| matches!(*reason, "encoding" | "size" | "language" | "unknown"));
-        let answer = json!({
+        let mut answer = json!({
             "done": progress.done,
             "cancelled": progress.cancelled,
             "files": progress.files,
@@ -915,6 +1050,22 @@ fn arch_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             "problems": problems,
             "left_out": left_out_said(&progress, listed),
         });
+        if let Some((rule, file)) = &check.simulation
+            && progress.done
+        {
+            // Absence of the old fingerprint alone is not evidence of a fix.
+            let status = if incomplete || !requirements.iter().any(|r| r["name"] == *rule) {
+                "incomplete"
+            } else if broken
+                .iter()
+                .any(|b| b["requirement"] == *rule && b["file"] == *file)
+            {
+                "reported"
+            } else {
+                "cleared"
+            };
+            answer["verification"] = json!(status);
+        }
         let take = progress.done && !progress.cancelled && !check.taken;
         (answer, take.then_some(marked))
     };
@@ -981,7 +1132,7 @@ impl Engine {
         let Some(check) = self
             .checks
             .values()
-            .rfind(|check| check.workspace == workspace)
+            .rfind(|check| check.workspace == workspace && check.simulation.is_none())
         else {
             return Vec::new();
         };
@@ -1016,11 +1167,9 @@ impl Engine {
     /// marked.
     pub(crate) fn mark_arch_again(&mut self, workspace: u64) {
         let marked = {
-            let Some(check) = self
-                .checks
-                .values()
-                .rfind(|check| check.workspace == workspace && check.taken)
-            else {
+            let Some(check) = self.checks.values().rfind(|check| {
+                check.workspace == workspace && check.taken && check.simulation.is_none()
+            }) else {
                 return;
             };
             let progress = check
