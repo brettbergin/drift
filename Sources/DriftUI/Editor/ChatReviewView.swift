@@ -135,14 +135,19 @@ final class ChatReviewView: NSStackView {
         self.color = color
         locked = false
         files.review = review
+        restyle(theme)
+        isHidden = false
+        files.choose(0)
+    }
+
+    func restyle(_ theme: EditorTheme) {
+        guard let review = files.review else { return }
         files.theme = theme
         diff.theme = theme
         title.textColor = theme.text
         position.textColor = theme.statusText
         preview.fill = (theme.background.blended(withFraction: 0.08, of: theme.text) ?? theme.background).withAlphaComponent(1)
         listHeight.constant = 2 * files.top + CGFloat(min(4, review.files.count)) * files.rowHeight
-        isHidden = false
-        files.choose(0)
     }
 
     func attach(to grid: NSView?) {

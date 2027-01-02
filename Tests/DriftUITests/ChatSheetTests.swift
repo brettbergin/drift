@@ -1212,8 +1212,29 @@ struct ChatSheetTests {
         #expect(abs(clip.bounds.minY - top) < 2)
         #expect(pane.transcript.string.hasSuffix("New paragraph"))
         #expect(!pane.latest.isHidden)
+
+        // Zoom must keep the paragraph in view even though the lines above it reflow.
+        let layout = try #require(pane.transcript.layoutManager)
+        let container = try #require(pane.transcript.textContainer)
+        let marker = (pane.transcript.string as NSString).range(of: "Paragraph 60")
+        func markerTop() -> CGFloat {
+            layout.ensureLayout(for: container)
+            let glyph = layout.glyphIndexForCharacter(at: marker.location)
+            return layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + pane.transcript.textContainerOrigin.y
+        }
+        pane.transcript.setSelectedRange(marker)
+        clip.scroll(to: NSPoint(x: 0, y: markerTop()))
+        for size: CGFloat in [21, 11, 14] {
+            pane.restyle(EditorTheme.standard.withFontSize(size))
+            window.layoutIfNeeded()
+            #expect(abs(clip.bounds.minY - markerTop()) < 2)
+            #expect(pane.transcript.selectedRange() == marker)
+        }
         _ = pane.latest.sendAction(pane.latest.action, to: pane.latest.target)
         #expect(clip.bounds.minY > 200 && pane.latest.isHidden)
+        pane.restyle(EditorTheme.standard.withFontSize(21))
+        window.layoutIfNeeded()
+        #expect(abs(pane.transcript.frame.height - clip.bounds.maxY) < 2)
     }
 
     @Test("A reply starts at the first visible token, never on Send, Stop or a failed request")

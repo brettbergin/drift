@@ -67,10 +67,13 @@ pub fn font_family(families: &[String]) -> String {
 #[must_use]
 pub fn css(families: &[String], scale: f64) -> String {
     let family = font_family(families);
+    // Chat keeps the system prose face and the relative Markdown styles.
+    let percent = (scale * 10000.).round() / 100.;
     let size = (SIZE * scale * 100.0).round() / 100.0;
     format!(
         ".{CLASS} {{ font-size: {size}px; }}\n\
-         .{CLASS}, .{CLASS} * {{ font-family: {family}; }}"
+         .{CLASS}, .{CLASS} * {{ font-family: {family}; }}\n\
+         .drift-chat-text {{ font-size: {percent}%; }}"
     )
 }
 
@@ -102,6 +105,7 @@ mod tests {
             "\"A \\\"B\\\"\", monospace"
         );
         let css = css(&["Menlo".to_owned()], 1.5);
+        assert!(css.contains(".drift-chat-text { font-size: 150%; }"));
         assert!(
             css.contains(".drift-chrome { font-size: 19.5px; }"),
             "{css}"

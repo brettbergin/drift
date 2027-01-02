@@ -72,7 +72,6 @@ final class ChatActivityView: NSView {
         request.isHidden = true
         request.toolTip = "Inspect the full request locally"
         request.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let header = NSStackView(views: [disclosure, spinner, summary, elapsed, request])
         for view in [disclosure, spinner, elapsed, request] {
             view.setContentHuggingPriority(.required, for: .horizontal)
         }
@@ -127,7 +126,7 @@ final class ChatActivityView: NSView {
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
             header.topAnchor.constraint(equalTo: topAnchor),
-            header.heightAnchor.constraint(equalToConstant: 26),
+            headerHeight,
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
@@ -199,7 +198,19 @@ final class ChatActivityView: NSView {
         layoutRows(follow: false)
     }
 
+    private lazy var header = NSStackView(views: [disclosure, spinner, summary, elapsed, request])
+    private lazy var headerHeight = header.heightAnchor.constraint(equalToConstant: 26)
     private lazy var bodyHeight = scroll.heightAnchor.constraint(equalToConstant: 0)
+
+    func restyle(_ theme: EditorTheme) {
+        list.theme = theme
+        summary.font = .systemFont(ofSize: 12 * theme.scale)
+        elapsed.font = .monospacedDigitSystemFont(ofSize: 11 * theme.scale, weight: .medium)
+        explanation.font = .systemFont(ofSize: 11 * theme.scale)
+        headerHeight.constant = max(26, summary.intrinsicContentSize.height + 4)
+        check.text.font = theme.mono(12)
+        layoutRows(follow: false)
+    }
 
     func start(theme: EditorTheme, detailed: Bool) {
         clear()
@@ -399,7 +410,7 @@ final class ChatActivityView: NSView {
         scroll.isHidden = !open
         bodyHeight.constant = body
         checkHeight.constant = compact ? 72 : 110
-        height.constant = 30 + body + (inspecting ? 3 + checkHeight.constant : 0) + actionHeight
+        height.constant = headerHeight.constant + 4 + body + (inspecting ? 3 + checkHeight.constant : 0) + actionHeight
         if open && follow {
             layoutSubtreeIfNeeded()
             list.fit()

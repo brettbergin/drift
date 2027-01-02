@@ -1693,6 +1693,10 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     // Keep the mode, provider and model together across the full pane.
     // The actions used to leave room for just an ellipsis at dock widths.
     let header = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    for text in [&panel.question, &panel.transcript, &panel.details] {
+        text.add_css_class("drift-chat-text");
+    }
+    panel.welcome.add_css_class("drift-chat-text");
     header.add_css_class("drift-chat-header");
     let heading = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     header.append(&heading);
@@ -2390,6 +2394,35 @@ mod tests {
         assert_eq!(p.history.borrow()[0]["assistant"], "Hello");
         host.window.present();
         assert!(p.project.is_active());
+        let settle = || {
+            let context = gtk::glib::MainContext::default();
+            for _ in 0..25 {
+                while context.pending() {
+                    context.iteration(false);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        p.inspector.set_visible(true);
+        let sizes = || {
+            settle();
+            [&p.question, &p.transcript, &p.details]
+                .map(|view| view.pango_context().font_description().unwrap().size())
+        };
+        let original = sizes();
+        p.question.buffer().set_text("Keep this draft");
+        crate::editor::font_size(Some(6.0));
+        for (now, before) in sizes().into_iter().zip(original) {
+            assert!(now > before, "chat text did not grow: {before} to {now}");
+        }
+        crate::editor::font_size(Some(-8.0));
+        for (now, before) in sizes().into_iter().zip(original) {
+            assert!(now < before, "chat text did not shrink: {before} to {now}");
+        }
+        crate::editor::font_size(None);
+        assert_eq!(sizes(), original);
+        p.inspector.set_visible(false);
+        assert_eq!(p.draft(), "Keep this draft");
         assert!(p.scope.text().contains("Committed excerpts"));
         p.question.buffer().set_text("What does this repo do?");
         p.busy(true);
@@ -2605,15 +2638,6 @@ mod tests {
         engine.run("edit.undo", json!({"view":view})).unwrap();
         // Check the allocated header at a typical width and the dock minimum.
         host.window.present();
-        let settle = || {
-            let context = gtk::glib::MainContext::default();
-            for _ in 0..25 {
-                while context.pending() {
-                    context.iteration(false);
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        };
         p.configure(drift_shell::settings::AI_PROVIDERS[0], 11434);
         p.mode.set_selected(3);
         p.set_models(&["fixture".into()]);

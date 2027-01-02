@@ -1405,6 +1405,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             sideSwitcher.theme = newValue
             flowCanvas?.theme = newValue
             pinBar.theme = newValue
+            chat?.restyle(newValue)
             for preview in markdownPreviews {
                 preview.view.theme = newValue
                 preview.drawn = nil

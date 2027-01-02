@@ -51,6 +51,37 @@ fn chord(key: VIRTUAL_KEY, ctrl: bool, shift: bool, alt: bool) -> String {
 }
 
 impl Window {
+    fn binding(&self, shortcut: &str) -> Option<usize> {
+        if shortcut.is_empty() {
+            return None;
+        }
+        if let Some(index) = self.keys.iter().position(|key| key == shortcut) {
+            return Some(index);
+        }
+        // Accept a literal Ctrl++ as well as Ctrl+=, unless remapped.
+        if shortcut == "Ctrl+Shift+=" {
+            return self
+                .keys
+                .iter()
+                .position(|key| key == "Ctrl+=")
+                .filter(|&index| COMMANDS[index].0 == Command::ZoomIn);
+        }
+        None
+    }
+
+    // Only route zoom bindings through the editor while typing in a chat control.
+    pub(super) fn chat_zoom_command(&self, key: VIRTUAL_KEY) -> Option<usize> {
+        if !held(VK_CONTROL) {
+            return None;
+        }
+        let index = self.binding(&chord(key, true, held(VK_SHIFT), held(VK_MENU)))?;
+        matches!(
+            COMMANDS[index].0,
+            Command::ZoomIn | Command::ZoomOut | Command::ZoomReset
+        )
+        .then_some(index + 1)
+    }
+
     pub(super) fn key(&mut self, k: u16) -> Answer<bool> {
         let key = VIRTUAL_KEY(k);
         let (ctrl, shift, alt) = (held(VK_CONTROL), held(VK_SHIFT), held(VK_MENU));
@@ -215,9 +246,7 @@ impl Window {
             return Ok(true);
         }
         let shortcut = chord(key, ctrl, shift, alt);
-        if !shortcut.is_empty()
-            && let Some(i) = self.keys.iter().position(|key| *key == shortcut)
-        {
+        if let Some(i) = self.binding(&shortcut) {
             self.command(COMMANDS[i].0)?;
             return Ok(true);
         }

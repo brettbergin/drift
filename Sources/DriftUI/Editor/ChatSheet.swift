@@ -66,7 +66,7 @@ extension EditorWindowController {
             }
             pane.active = { [weak self] in self?.workspace?.root == root }
             pane.session = editorDocument.session
-            pane.codeTheme = { [weak self] in self?.theme ?? .standard }
+            pane.restyle(theme)
             pane.didApply = { [weak self] in self?.engineWasAskedFromOutside() }
             pane.onCollapse = { [weak self] in self?.collapseChat() }
             chat = pane
@@ -156,16 +156,17 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private var direct = false
     private var pending: String?
     private var answer = ""
-    var codeTheme: () -> EditorTheme = { .standard }
+    private var theme = EditorTheme.standard
     private var replyLanguage: String?
     private var replyStart: Int?
     private var lastRender = TimeInterval.zero
+    private let folder = NSTextField(labelWithString: "")
     private let heading = NSTextField(labelWithString: "Ask Drift")
     let latest = NSButton(title: "↓ Latest", target: nil, action: nil)
     let setup = NSButton(title: "Model settings", target: nil, action: nil)
     let scope = NSTextField(wrappingLabelWithString: "")
     private var settingsRows: [NSView] = []
-    private static let composerInset: CGFloat = 6
+    private var composerInset: CGFloat { 6 * theme.scale }
     let composer = ChatComposer()
     private var payload = ""
     let placeholder: NSTextField = ComposerHint(labelWithString: "Message Drift…")
@@ -326,7 +327,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         composer.borderColor = .separatorColor
         composer.cornerRadius = 9
         composer.contentView = withHint(promptScroll, placeholder)
-        composer.contentViewMargins = NSSize(width: 0, height: Self.composerInset - composer.borderWidth)
+        composer.contentViewMargins = NSSize(width: 0, height: composerInset - composer.borderWidth)
         let inspector = textArea(details, editable: false)
         details.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         details.setAccessibilityLabel("Request details")
@@ -408,7 +409,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             action.contentTintColor = .secondaryLabelColor
         }
         let title = NSStackView(views: [heading, setup, NSView(), ruleButton, logView.toggle, reset, dismiss])
-        let folder = NSTextField(labelWithString: URL(fileURLWithPath: root).lastPathComponent)
+        folder.stringValue = URL(fileURLWithPath: root).lastPathComponent
         folder.toolTip = root
         folder.lineBreakMode = .byTruncatingMiddle
         folder.font = .systemFont(ofSize: 11)
@@ -643,6 +644,79 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         canSendDirectly && ruleReference == nil && logView.recall.state == .off && excerpts.isEmpty && file.stringValue.isEmpty && source.state == .off
     }
 
+    /// Zoom changes presentation only. In particular, do not replay a request or
+    /// rebuild the conversation from history, which omits in-flight turns.
+    func restyle(_ look: EditorTheme) {
+        let oldScale = theme.scale
+        theme = look
+        let scale = look.scale
+        guard scale != oldScale else { return }
+        let restoreReadingLine = captureReadingLine()
+        let body = NSFont.systemFont(ofSize: 13 * scale)
+        prompt.font = body
+        composer.contentViewMargins = NSSize(width: 0, height: composerInset - composer.borderWidth)
+        placeholder.font = body
+        welcome.font = .systemFont(ofSize: 13 * scale, weight: .medium)
+        details.font = .monospacedSystemFont(ofSize: 11 * scale, weight: .regular)
+        status.font = .systemFont(ofSize: 12 * scale)
+        heading.font = .boldSystemFont(ofSize: 14 * scale)
+        folder.font = .systemFont(ofSize: 11 * scale)
+        hint.font = folder.font
+        scope.font = .systemFont(ofSize: NSFont.smallSystemFontSize * scale)
+
+        if let storage = transcript.textStorage, storage.length > 0 {
+            Self.resizeFonts(in: storage, from: oldScale, to: scale)
+        } else {
+            transcript.font = body
+        }
+        transcript.typingAttributes[.font] = body
+        if let previousText {
+            // A workspace task restores the previous conversation on completion.
+            let saved = NSMutableAttributedString(attributedString: previousText)
+            Self.resizeFonts(in: saved, from: oldScale, to: scale)
+            self.previousText = saved
+        }
+        activity.restyle(look)
+        review.restyle(look)
+        composerResized()
+        view.layoutSubtreeIfNeeded()
+        restoreReadingLine()
+    }
+
+    /// A pixel offset drifts to a different paragraph when the transcript reflows.
+    /// Anchor the first visible character and keep its offset within the line.
+    private func captureReadingLine() -> () -> Void {
+        guard let position = readingPosition,
+              let layout = transcript.layoutManager, let container = transcript.textContainer,
+              layout.numberOfGlyphs > 0 else { return { self.jumpToLatest() } }
+        let origin = transcript.textContainerOrigin
+        let point = NSPoint(x: 0, y: max(0, position.y - origin.y))
+        let glyph = layout.glyphIndex(for: point, in: container)
+        guard glyph < layout.numberOfGlyphs else { return { self.restorePosition(position) } }
+        let index = layout.characterIndexForGlyph(at: glyph)
+        let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let fraction = (position.y - origin.y - line.minY) / max(1, line.height)
+        return {
+            layout.ensureLayout(for: container)
+            let start = layout.glyphIndexForCharacter(at: index)
+            let rect = layout.lineFragmentRect(forGlyphAt: start, effectiveRange: nil)
+            let y = self.transcript.textContainerOrigin.y + rect.minY + fraction * rect.height
+            self.restorePosition(NSPoint(x: position.x, y: y))
+        }
+    }
+
+    /// Change only font runs. This preserves headings, monospace code, syntax
+    /// colors, links, and the question and code block background markers.
+    private static func resizeFonts(in text: NSMutableAttributedString, from old: CGFloat, to new: CGFloat) {
+        text.beginEditing()
+        defer { text.endEditing() }
+        text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard let font = value as? NSFont else { return }
+            let scaled = NSFontManager.shared.convert(font, toSize: font.pointSize / old * new)
+            text.addAttribute(.font, value: scaled, range: range)
+        }
+    }
+
     @objc private func composerResized() {
         activity.compact = chatView.bounds.height < 490
         sizeComposer()
@@ -662,7 +736,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         layout.ensureLayout(for: container)
         // Let a draft take up to a third of the sidebar in whole lines.
         // Include the empty line at the caret after Shift-Return.
-        let padding = 2 * Self.composerInset
+        let padding = 2 * composerInset
         let available = floor((chatView.bounds.height / 3 - padding) / line)
         let limit = min(10, max(3, available)) * line
         let used = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)
@@ -810,7 +884,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         style.alignment = .left
         var attributes: [NSAttributedString.Key: Any] = [
             .foregroundColor: headingColor ?? NSColor.textColor,
-            .font: NSFont.systemFont(ofSize: heading ? 12 : 13, weight: heading ? .semibold : .regular),
+            .font: NSFont.systemFont(ofSize: (heading ? 12 : 13) * theme.scale, weight: heading ? .semibold : .regular),
             .paragraphStyle: style
         ]
         if user && !heading { attributes[ChatTranscript.question] = true }
@@ -1078,7 +1152,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         task["project_context"] = project.state == .on
         task["rollback"] = undo
         setRequest("")
-        activity.start(theme: codeTheme(), detailed: true)
+        activity.start(theme: theme, detailed: true)
         task["activity"] = ["details":true,"actions":true]
         task["visual_review"] = true
         task["provider"] = destination.rawValue
@@ -1132,7 +1206,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             view.window?.makeFirstResponder(review.diff)
             return
         }
-        inspection.show(entry, over: grid, theme: codeTheme(), session: session, location: location)
+        inspection.show(entry, over: grid, theme: theme, session: session, location: location)
         activity.previewID = entry.id
         if review.active {
             review.isHidden = true
@@ -1187,7 +1261,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         activity.proposal(model, locked: false)
         activity.waiting("Review changes")
         status.stringValue = "Only accepted changes will be checked. Stop discards the proposal."
-        review.start(model, theme: codeTheme()) { [weak self] sheet in
+        review.start(model, theme: theme) { [weak self] sheet in
             guard let session = self?.session else { return sheet }
             var result = sheet
             result.color { text in
@@ -1209,7 +1283,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         let title = message["title"] as? String ?? "Agent"
         if action == "working" {
             sendButton.isEnabled = false
-            if activity.isHidden { activity.start(theme: codeTheme(), detailed: true) }
+            if activity.isHidden { activity.start(theme: theme, detailed: true) }
             // Structured model events already track streaming. A legacy
             // progress frame can update the headline but never the chat.
             if message["progress"] as? Bool != true || activity.model.entries.isEmpty {
@@ -1322,7 +1396,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         let run = ChatExchange()
         exchange = run
         setRequest("")
-        activity.start(theme: codeTheme(), detailed: !canSendDirectly)
+        activity.start(theme: theme, detailed: !canSendDirectly)
         var draft: [String: Any] = [
             "activity": ["details":true,"actions":true],
             "provider": service,
@@ -1361,7 +1435,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
 
     func receive(_ value: [String: Any]) {
         if let step = value["activity"] as? [String: Any] {
-            activity.receive(step, theme: codeTheme(), detail: value["activity_detail"] as? String,
+            activity.receive(step, theme: theme, detail: value["activity_detail"] as? String,
                              locations: value["activity_locations"] as? [[String: Any]] ?? [])
             return
         }
@@ -1393,7 +1467,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             if activity.model.entries.last?.kind == .draft {
                 status.stringValue = "Draft only. Review changes before applying."
             }
-            if view.superview != nil { writing.render(frame, theme: codeTheme(), session: session) }
+            if view.superview != nil { writing.render(frame, theme: theme, session: session) }
         } else if let action = value["action"] as? String, let content = value["workspace"] as? String {
             taskPage(action, content, value)
         } else if let result = value["log"] as? [String: Any] {
@@ -1729,12 +1803,11 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         guard let replyStart, let storage = transcript.textStorage, replyStart <= storage.length else { return }
         let styled = MarkdownPreview.styled(answer)
         // Parse once on completion, with bounded work for model-generated text.
-        let theme = codeTheme()
         var packs: [LanguageNames]?
         var remaining = 32768
         var blocks = 24
         let reply = NSMutableAttributedString(attributedString: TipStyle.attributed(
-            styled, theme: theme, size: 13, headingScale: 1.16
+            styled, theme: theme, size: 13 * theme.scale, headingScale: 1.16
         ) { language, code in
             guard finished, let session, blocks > 0, code.utf8.count <= remaining else { return [] }
             if packs == nil { packs = (try? session.languageNames()) ?? [] }
@@ -1753,7 +1826,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             switch run.style {
             case .code:
                 reply.addAttributes([.backgroundColor: NSColor.quaternaryLabelColor,
-                                     .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)], range: range)
+                                     .font: NSFont.monospacedSystemFont(ofSize: 12 * theme.scale, weight: .regular)], range: range)
             case .block:
                 reply.addAttribute(.foregroundColor, value: NSColor.textColor,
                                    range: NSRange(location: proseStart, length: range.location - proseStart))
@@ -1790,7 +1863,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         while search.length > 0 {
             let gap = text.range(of: "\n\n", range: search)
             guard gap.location != NSNotFound else { break }
-            reply.addAttribute(.font, value: NSFont.systemFont(ofSize: 6),
+            reply.addAttribute(.font, value: NSFont.systemFont(ofSize: 6 * theme.scale),
                                range: NSRange(location: gap.location + 1, length: 1))
             search = NSRange(location: NSMaxRange(gap), length: reply.length - NSMaxRange(gap))
         }
@@ -1905,7 +1978,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         payload = text
         updateScope()
         if text.isEmpty { referenceButton.isEnabled = false }
-        if !text.isEmpty && activity.isHidden { activity.start(theme: codeTheme(), detailed: !canSendDirectly) }
+        if !text.isEmpty && activity.isHidden { activity.start(theme: theme, detailed: !canSendDirectly) }
         activity.request.isHidden = text.isEmpty
     }
 
