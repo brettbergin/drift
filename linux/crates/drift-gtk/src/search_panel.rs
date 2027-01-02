@@ -66,7 +66,7 @@ struct Inner {
     exclude: gtk::Entry,
     summary: gtk::Label,
     /// "Results may be out of date", and Search Again.
-    stale: gtk::Box,
+    stale: gtk::FlowBox,
     search_again: gtk::Button,
     list: gtk::ListView,
     store: gio::ListStore,
@@ -113,11 +113,11 @@ impl SearchPanel {
         let case = toggle("Aa", "Match Case");
         let word = toggle("W", "Whole Words");
         let regex = toggle(".*", "Regular Expression");
-        let find_row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        find_row.append(&field);
-        find_row.append(&case);
-        find_row.append(&word);
-        find_row.append(&regex);
+        let find_row = crate::wrap::row(2);
+        crate::wrap::add(&find_row, &field);
+        crate::wrap::add(&find_row, &case);
+        crate::wrap::add(&find_row, &word);
+        crate::wrap::add(&find_row, &regex);
 
         let replace = gtk::Entry::new();
         replace.set_placeholder_text(Some("Replace"));
@@ -130,10 +130,10 @@ impl SearchPanel {
         undo.set_tooltip_text(Some("Undo Replace in Files"));
         undo.add_css_class("flat");
         undo.set_visible(false);
-        let replace_row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        replace_row.append(&replace);
-        replace_row.append(&replace_all);
-        replace_row.append(&undo);
+        let replace_row = crate::wrap::row(2);
+        crate::wrap::add(&replace_row, &replace);
+        crate::wrap::add(&replace_row, &replace_all);
+        crate::wrap::add(&replace_row, &undo);
 
         let include = gtk::Entry::new();
         include.set_placeholder_text(Some("Files to include, as src/**, *.rs"));
@@ -161,9 +161,9 @@ impl SearchPanel {
         let search_again = gtk::Button::with_label("Search Again");
         search_again.add_css_class("flat");
         search_again.add_css_class("drift-search-again");
-        let stale = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        stale.append(&stale_label);
-        stale.append(&search_again);
+        let stale = crate::wrap::row(4);
+        crate::wrap::add(&stale, &stale_label);
+        crate::wrap::add(&stale, &search_again);
         stale.set_visible(false);
 
         let controls = gtk::Box::new(gtk::Orientation::Vertical, 4);

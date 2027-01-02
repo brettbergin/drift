@@ -228,6 +228,10 @@ public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
 
     // MARK: Layout
 
+    func refit() {
+        if !closing { rebuild() }
+    }
+
     private func rebuild() {
         for view in rows.arrangedSubviews {
             rows.removeArrangedSubview(view)
@@ -235,8 +239,11 @@ public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
         }
         // The window of results that keeps the selection in view.
         guard let parent else { return }
-        let top = parent.frame.maxY - parent.frame.height * 0.2
-        let room = top - (parent.screen?.visibleFrame.minY ?? parent.frame.minY)
+        let screen = parent.screen?.visibleFrame ?? parent.frame
+        let width = min(Self.width, parent.frame.width - 24, screen.width)
+        let desired = parent.frame.maxY - parent.frame.height * 0.2
+        let top = min(screen.maxY, max(desired, screen.minY + theme.scaled(Self.fieldHeight + Self.rowHeight) + 6))
+        let room = top - screen.minY
         let rowHeight = theme.scaled(Self.rowHeight)
         let fieldHeight = theme.scaled(Self.fieldHeight)
         let capacity = max(1, Int((room - fieldHeight - 6) / rowHeight))
@@ -253,8 +260,8 @@ public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
             row.heightAnchor.constraint(equalToConstant: rowHeight).isActive = true
         }
         let height = fieldHeight + CGFloat(count) * rowHeight + (count > 0 ? 6 : 0)
-        let origin = NSPoint(x: parent.frame.midX - Self.width / 2, y: top - height)
-        panel.setFrame(NSRect(origin: origin, size: NSSize(width: Self.width, height: height)), display: true)
+        let left = min(max(parent.frame.midX - width / 2, screen.minX), screen.maxX - width)
+        panel.setFrame(NSRect(x: left, y: top - height, width: width, height: height), display: true)
     }
 
     private func animateIn() {

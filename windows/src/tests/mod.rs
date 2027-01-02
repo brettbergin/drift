@@ -30,6 +30,36 @@ fn ui_zoom_uses_one_coordinate_system_for_text_and_clicks() {
     }
 }
 
+#[test]
+fn compact_dock_keeps_output_input_and_actions_separate() {
+    for height in [180, 240, 390, 540, 1024] {
+        for top in [108, 244, 346, 418] {
+            for input in [0, 34, 80, 102] {
+                let y = crate::assistant::prompt_top(height, top, input);
+                assert!(y >= top + 80, "output={top}, input={y}, height={height}");
+                assert_eq!(y + input + 74, height.max(top + 80 + input + 74));
+            }
+        }
+    }
+}
+
+#[test]
+fn narrow_chrome_keeps_actions_and_the_selected_pane_reachable() {
+    use crate::editor::{panel_width, status_start, tab_width};
+    for width in [260., 320., 400., 520., 710., 1024.] {
+        assert!(status_start(width) >= 151. && status_start(width) <= width - 90.);
+        let tab = tab_width(width, 5);
+        assert!((90.0..=176.0).contains(&tab));
+        assert!(tab * 2. + 32. <= width);
+        if width >= 400. {
+            for results in [true, false] {
+                let side = panel_width(width, results);
+                assert!(side >= 160. && width - side >= 210.);
+            }
+        }
+    }
+}
+
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {

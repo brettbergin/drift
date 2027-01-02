@@ -468,6 +468,135 @@ struct ScaledChromeTests {
         #expect(controller.statusShown == shown)
     }
 
+    @Test("A narrow status line offers whole pins or a menu and keeps both actions")
+    func crowdedStatus() throws {
+        let (host, _) = try controller()
+        let window = try #require(host.window)
+        host.theme = big
+        host.versionLabel = "v0.1.100"
+        host.updateLabel = "Get update"
+        let bar = host.pinBar
+        bar.pins = (1...4).map { Pin(slot: $0, query: SearchQuery(pattern: "Long pinned search number \($0)")) }
+        window.setContentSize(NSSize(width: 440, height: 300))
+        window.layoutIfNeeded()
+        let buttons = try #require(window.contentView).subviews.compactMap { $0 as? NSButton }
+        let actions = buttons.filter { $0.title == "Activity" || $0.title == "More" }
+        #expect(actions.count == 2)
+        for action in actions {
+            #expect(!action.isHidden && action.frame.maxX <= window.frame.width)
+        }
+        for chip in bar.chips where !chip.isHidden {
+            #expect(bar.bounds.contains(chip.frame))
+        }
+        #expect(bar.subviews.contains { !($0 is PinChip) && !$0.isHidden && bar.bounds.contains($0.frame) })
+    }
+
+    @Test("Find in Files leaves space to type beside zoomed options and keeps results reachable")
+    func compactSearch() throws {
+        let host = try window(on: TestFolder(["example.py": ""]))
+        let window = try #require(host.window)
+        host.theme = big
+        host.showFindInFiles(nil)
+        window.setContentSize(NSSize(width: 430, height: 265))
+        host.windowDidResize(Notification(name: NSWindow.didResizeNotification))
+        window.layoutIfNeeded()
+        let panel = host.searchPanel
+        #expect(panel.field.frame.width >= 80)
+        #expect(panel.replaceField.frame.width >= 80)
+        let files = try #require(panel.list.enclosingScrollView)
+        #expect(files.frame.height >= 32)
+    }
+
+    @Test("A narrow workspace leaves room to type in both fields and restores the preferred sidebar")
+    func narrowWorkspace() throws {
+        let host = try window(on: TestFolder(["example.py": "print(42)"]))
+        let window = try #require(host.window)
+        host.theme = big
+        host.showReplace(nil)
+        let find = host.findBar
+        find.field.stringValue = "Keep this query"
+        find.countLabel.stringValue = "10000 of 100000"
+        for width: CGFloat in [460, 780, 450, 1200] {
+            window.setContentSize(NSSize(width: width, height: 390))
+            host.windowDidResize(Notification(name: NSWindow.didResizeNotification))
+            window.layoutIfNeeded()
+            #expect(find.bounds.width >= 200)
+            if width == 450 {
+                #expect(!find.moreButton.isHidden)
+                let menu = find.overflowMenu()
+                let match = try #require(menu.item(withTitle: "Match Case"))
+                #expect(menu.item(withTitle: "Replace All") != nil)
+                #expect(!find.caseButton.isOn)
+                menu.performActionForItem(at: menu.index(of: match))
+                #expect(find.caseButton.isOn)
+            }
+            #expect(find.field.frame.width >= 80)
+            #expect(find.replaceField.frame.width >= 80)
+            #expect(find.field.stringValue == "Keep this query")
+            for chip in find.subviews.compactMap({ $0 as? ChipButton }) where !chip.isHidden {
+                #expect(find.bounds.contains(chip.frame), "\(chip.toolTip ?? "") at \(width)")
+            }
+        }
+        #expect(host.sidebar.frame.width == 360)
+        #expect(!find.caseButton.isHidden && !find.replaceAllButton.isHidden)
+        #expect(find.caseButton.isOn && find.moreButton.isHidden)
+    }
+
+    @Test("Zoomed chat in a short window keeps a draft, transcript and actions in reach")
+    func compactChat() throws {
+        let host = try window(on: TestFolder(["test.py": ""]))
+        host.showChat(nil)
+        defer { host.discardChat() }
+        let pane = try #require(host.chat)
+        let window = try #require(host.window)
+        pane.setModels(["model"])
+        pane.model.selectItem(at: 1)
+        host.theme = big
+        pane.prompt.string = String(repeating: "A long draft\n", count: 12)
+        pane.textDidChange(Notification(name: NSText.didChangeNotification, object: pane.prompt))
+        for height: CGFloat in [265, 350, 580] {
+            window.setContentSize(NSSize(width: 525, height: height))
+            host.windowDidResize(Notification(name: NSWindow.didResizeNotification))
+            window.layoutIfNeeded()
+            let actions = try #require(pane.sendButton.superview)
+            for button in actions.subviews.compactMap({ $0 as? NSButton }) + [pane.reload] where !button.isHiddenOrHasHiddenAncestor {
+                let frame = button.convert(button.bounds, to: host.chatDock)
+                #expect(frame.width >= button.intrinsicContentSize.width - 1, "\(button.title) at \(height)")
+                #expect(frame.minX >= 0 && frame.maxX <= host.chatDock.bounds.width)
+            }
+            #expect(pane.chatScroll.frame.height >= 48)
+            #expect(pane.composer.frame.height >= 35)
+        }
+    }
+
+    @Test("A zoomed command palette fits a narrow window")
+    func narrowPalette() throws {
+        let (host, _) = try controller(width: 450)
+        let window = try #require(host.window)
+        let palette = PaletteController(model: PaletteModel(items: []), theme: big)
+        palette.show(over: window)
+        defer { palette.close() }
+        let sheet = try #require(window.childWindows?.last)
+        #expect(sheet.frame.width < window.frame.width)
+        #expect(sheet.frame.width >= 360)
+    }
+
+    @Test("Short Git Changes keeps a scrollable file list above the draft")
+    func shortChanges() throws {
+        let host = try window(on: TestFolder(["example.py": ""]))
+        host.theme = big
+        let window = try #require(host.window)
+        window.setContentSize(NSSize(width: 790, height: 260))
+        let panel = host.changesPanel
+        panel.messageField.stringValue = String(repeating: "commit message ", count: 12)
+        window.layoutIfNeeded()
+        let files = try #require(panel.list.enclosingScrollView)
+        #expect(files.frame.height >= 32)
+        #expect(files.frame.maxY < panel.messageField.frame.minY)
+        #expect(panel.search.frame.maxY <= files.frame.minY)
+        #expect(panel.messageField.frame.maxY <= panel.commitButton.frame.minY)
+    }
+
     @Test("Find, Replace, the window header, Git metadata and preview titles track zoom and reset")
     func workspaceZoom() throws {
         let (controller, session) = try controller()

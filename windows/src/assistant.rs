@@ -776,3 +776,9 @@ pub fn dock_width(pixels: i32, dpi: i32, requested: i32) -> i32 {
         (requested.clamp(400, 760) * dpi / 96).min(room)
     }
 }
+
+/// Top of the prompt in a compact assistant after reserving both toolbars.
+pub fn prompt_top(height: i32, output: i32, input: i32) -> i32 {
+    // Leave two lines and a hint even when the form has to scroll.
+    (height - 74 - input).max(output + 80)
+}

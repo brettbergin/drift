@@ -173,16 +173,16 @@ impl Panel {
         a.pages.set_vhomogeneous(false);
         a.pages.add_named(body, Some("chat"));
         a.pages.add_named(&panel, Some("rules"));
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let header = crate::wrap::row(6);
         let title = gtk::Label::new(Some("Rules"));
         title.add_css_class("heading");
         title.set_hexpand(true);
         title.set_xalign(0.0);
-        header.append(&title);
+        crate::wrap::add(&header, &title);
         let back = gtk::Button::with_label("Back to Chat");
-        header.append(&back);
+        crate::wrap::add(&header, &back);
         panel.append(&header);
-        let links = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let links = crate::wrap::row(6);
         for (label, section) in [
             ("Manage Rules", Section::Requirements),
             ("Capabilities", Section::Capabilities),
@@ -197,7 +197,7 @@ impl Panel {
                     }
                 }
             });
-            links.append(&btn);
+            crate::wrap::add(&links, &btn);
         }
         panel.append(&links);
         a.path
@@ -206,12 +206,12 @@ impl Panel {
             .set_placeholder_text(Some("e.g. Standardize our logging"));
         panel.append(&a.path);
         panel.append(&a.goal);
-        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let actions = crate::wrap::row(6);
         let local = gtk::Button::with_label("Scan locally");
         let ask = gtk::Button::with_label("Ask model");
         a.cancel.set_label("Stop");
         for b in [&local, &ask, &a.cancel] {
-            actions.append(b);
+            crate::wrap::add(&actions, b);
         }
         panel.append(&actions);
         a.status.set_wrap(true);

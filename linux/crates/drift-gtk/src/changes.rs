@@ -114,9 +114,9 @@ impl ChangesPanel {
         let amend = gtk::Button::with_label("Amend");
         amend.set_action_name(Some("win.git.amend"));
         amend.set_tooltip_text(Some("Put what is staged into the last commit"));
-        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        buttons.append(&commit);
-        buttons.append(&amend);
+        let buttons = crate::wrap::row(6);
+        crate::wrap::add(&buttons, &commit);
+        crate::wrap::add(&buttons, &amend);
 
         let list = gtk::ListBox::new();
         list.set_selection_mode(gtk::SelectionMode::Single);
@@ -136,7 +136,15 @@ impl ChangesPanel {
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 6);
         widget.add_css_class("drift-changes-panel");
         widget.append(&top);
-        widget.append(&message);
+        // Keep stage and commit actions reachable with a long draft.
+        let draft = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .min_content_height(52)
+            .max_content_height(132)
+            .propagate_natural_height(true)
+            .child(&message)
+            .build();
+        widget.append(&draft);
         widget.append(&buttons);
         widget.append(&scroller);
 

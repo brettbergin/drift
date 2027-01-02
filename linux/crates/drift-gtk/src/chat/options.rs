@@ -73,8 +73,8 @@ impl Options {
     pub(super) fn build(&self, panel: &Rc<Panel>) {
         self.controls.set_orientation(gtk::Orientation::Vertical);
         self.controls.set_spacing(4);
-        let scope = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        scope.append(&gtk::Label::new(Some("Scope")));
+        let scope = crate::wrap::row(6);
+        crate::wrap::add(&scope, &gtk::Label::new(Some("Scope")));
         self.scope.set_placeholder_text(Some("Open folder"));
         self.scope.set_hexpand(true);
         self.scope.set_width_chars(6);
@@ -82,7 +82,7 @@ impl Options {
         self.scope.set_tooltip_text(Some(help));
         self.scope
             .update_property(&[Property::Label("Agent scope"), Property::Description(help)]);
-        scope.append(&self.scope);
+        crate::wrap::add(&scope, &self.scope);
         let undo = gtk::Button::with_label("Undo Task…");
         undo.add_css_class("flat");
         undo.set_tooltip_text(Some(
@@ -94,7 +94,7 @@ impl Options {
                 panel.start_task(true);
             }
         });
-        scope.append(&undo);
+        crate::wrap::add(&scope, &undo);
         self.controls.append(&scope);
         let scope_help = gtk::Label::new(Some(help));
         caption(&scope_help);
@@ -134,17 +134,17 @@ impl Options {
         ));
         caption(&rules);
         checks.append(&rules);
-        let command = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let command = crate::wrap::row(6);
         let label = gtk::Label::new(Some("After Drift passes"));
         label.set_wrap(true);
         label.set_xalign(0.);
         label.set_hexpand(true);
-        command.append(&label);
+        crate::wrap::add(&command, &label);
         self.recipe
             .set_model(Some(&gtk::StringList::new(&TARGETS.map(|t| t.1))));
         self.recipe
             .update_property(&[Property::Label("After Drift passes")]);
-        command.append(&self.recipe);
+        crate::wrap::add(&command, &self.recipe);
         checks.append(&command);
         caption(&self.command_help);
         checks.append(&self.command_help);

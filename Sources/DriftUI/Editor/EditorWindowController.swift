@@ -283,6 +283,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// What has changed in the repository, in the tree's place while
     /// that is wanted.
     public let changesPanel = ChangesPanelView(theme: .standard)
+    private let changesViewport = NSScrollView()
+    private let searchViewport = NSScrollView()
+    private var changesMinimum: NSLayoutConstraint?
     /// How wide the side is while it holds the changes panel.
     public static let changesWidth: CGFloat = 300
 
@@ -628,11 +631,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // Keep the list and its patch together as the window narrows.
         let room = review ? max(center - 320, min(200, center - 220))
             : gitViews.surface?.page != nil ? center - 320
-            : right > 0 ? center - 210 : CGFloat.greatestFiniteMagnitude
+            : center - 210
         let shows = hasSide && wantsSidebar && room >= 160
         sidebar.isHidden = !(shows && sideMode == .files)
         searchPanel.isHidden = !(shows && sideMode == .search)
+        searchViewport.isHidden = searchPanel.isHidden
         changesPanel.isHidden = !(shows && sideMode == .changes)
+        changesViewport.isHidden = changesPanel.isHidden
+        changesMinimum?.constant = max(220, theme.scaled(220))
         flowPanel.isHidden = !(shows && sideMode == .flows)
         featurePanel.isHidden = !(shows && sideMode == .feature)
         // As much wider as the look draws what is in it bigger.
@@ -1032,14 +1038,34 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let pinsShort = max(0, pinBar.intrinsicContentSize.width - pinBar.frame.width)
         // A field keeps two points clear at each end of its text.
         let tools = activityButton.intrinsicContentSize.width + moreButton.intrinsicContentSize.width + 2 * theme.scaled(8)
-        let compact = status.bounds.width < tools + advance * 6
-        activityButton.isHidden = compact
-        moreButton.isHidden = compact
-        status.controlsWidth = compact ? 0 : tools
+        status.controlsWidth = tools
         let room = status.bounds.width - status.controlsWidth - pinsShort - 4
         let columns = advance > 0 ? max(1, Int((room / advance).rounded(.down))) : 0
         let fitted = StatusLine.fitted(said: statusSaid, rest: statusRest, columns: columns)
         if status.stringValue != fitted { status.stringValue = fitted }
+    }
+
+    // Keep each list independently scrollable until its controls would
+    // crowd it out. Then let the entire form scroll as well.
+    private static func installPanel(_ panel: NSView, in viewport: NSScrollView) -> NSLayoutConstraint {
+        viewport.hasVerticalScroller = true
+        viewport.scrollerStyle = .overlay
+        viewport.autohidesScrollers = true
+        viewport.drawsBackground = false
+        viewport.isHidden = true
+        viewport.documentView = panel
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        let clip = viewport.contentView
+        let preferred = panel.heightAnchor.constraint(equalTo: clip.heightAnchor)
+        preferred.priority = .defaultHigh
+        let minimum = panel.heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
+        NSLayoutConstraint.activate([
+            panel.topAnchor.constraint(equalTo: clip.topAnchor),
+            panel.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            panel.widthAnchor.constraint(equalTo: clip.widthAnchor),
+            preferred, minimum,
+        ])
+        return minimum
     }
 
     public init(document: EditorDocument, theme: EditorTheme = .standard, contentSize: NSSize = NSSize(width: 1100, height: 720)) {
@@ -1076,13 +1102,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         versionField.isHidden = true
         versionField.toolTip = "The version of drift that is running"
         versionField.setContentHuggingPriority(.required, for: .horizontal)
-        versionField.setContentCompressionResistancePriority(.required, for: .horizontal)
+        versionField.lineBreakMode = .byTruncatingTail
+        versionField.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(350), for: .horizontal)
 
         updateButton.isBordered = false
         updateButton.isHidden = true
         updateButton.font = theme.mono(11, weight: .medium)
         updateButton.setContentHuggingPriority(.required, for: .horizontal)
-        updateButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        updateButton.cell?.lineBreakMode = .byTruncatingTail
+        updateButton.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(450), for: .horizontal)
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         tabBar.theme = theme
@@ -1111,7 +1139,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         sideSwitcher.theme = theme
         sideSwitcher.isHidden = true
         pinBar.theme = theme
-        for view in [sidebar, searchPanel, changesPanel, flowPanel, featurePanel, sideSwitcher, tabBar, breadcrumbBar, grid, findBar, status, versionField, updateButton, activityButton, moreButton, pinBar] {
+        changesMinimum = Self.installPanel(changesPanel, in: changesViewport)
+        changesMinimum?.constant = max(220, theme.scaled(220))
+        _ = Self.installPanel(searchPanel, in: searchViewport)
+        for view in [sidebar, searchViewport, changesViewport, flowPanel, featurePanel, sideSwitcher, tabBar, breadcrumbBar, grid, findBar, status, versionField, updateButton, activityButton, moreButton, pinBar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
@@ -1190,6 +1221,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         ]
         self.statusRoom = statusRoom
         NSLayoutConstraint.activate(statusRoom.map(\.constraint))
+        // Version and update text can truncate, but Activity and More must remain clickable.
+        moreButton.trailingAnchor.constraint(lessThanOrEqualTo: status.trailingAnchor).isActive = true
         // No version until one is given.
         updateAfterVersion.isActive = false
         NSLayoutConstraint.activate([
@@ -1202,15 +1235,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             sideSwitcher.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             // The search panel, when it is wanted, exactly where the
             // tree is.
-            searchPanel.topAnchor.constraint(equalTo: sidebar.topAnchor),
-            searchPanel.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
-            searchPanel.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            searchPanel.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
+            searchViewport.topAnchor.constraint(equalTo: sidebar.topAnchor),
+            searchViewport.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            searchViewport.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            searchViewport.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
             // And the changes panel.
-            changesPanel.topAnchor.constraint(equalTo: sidebar.topAnchor),
-            changesPanel.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
-            changesPanel.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            changesPanel.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
+            changesViewport.topAnchor.constraint(equalTo: sidebar.topAnchor),
+            changesViewport.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            changesViewport.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            changesViewport.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
             flowPanel.topAnchor.constraint(equalTo: sidebar.topAnchor),
             flowPanel.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
             flowPanel.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
@@ -3202,7 +3235,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     public func windowDidResize(_: Notification) {
-        if !chatDock.isHidden || gitViews.surface?.page != nil { layOutSidebar() }
+        layOutSidebar()
+        palette?.refit()
         onStateChange?()
     }
 

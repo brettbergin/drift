@@ -54,6 +54,9 @@ public final class PinBarView: NSView {
     private static let gap: CGFloat = 4
 
     public private(set) var chips: [PinChip] = []
+    private let overflow = NSButton(title: "", target: nil, action: nil)
+    private lazy var menuRoom = widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+
 
     /// What is pinned, by slot.
     public var pins: [Pin] = [] {
@@ -73,6 +76,15 @@ public final class PinBarView: NSView {
         self.theme = theme
         super.init(frame: .zero)
         clipsToBounds = true
+        overflow.image = NSImage(systemSymbolName: "pin.circle", accessibilityDescription: "More pinned searches")
+        overflow.isBordered = false
+        overflow.isHidden = true
+        overflow.target = self
+        overflow.action = #selector(showPins)
+        overflow.toolTip = "More pinned searches"
+        addSubview(overflow)
+        menuRoom.priority = NSLayoutConstraint.Priority(400)
+        menuRoom.isActive = true
         setContentHuggingPriority(.required, for: .horizontal)
         // Under the status text's, so that when both cannot fit it is
         // the pins that are cut.
@@ -98,12 +110,27 @@ public final class PinBarView: NSView {
             addSubview(chip)
             return chip
         }
+        menuRoom.constant = min(intrinsicContentSize.width, theme.scaled(20))
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
 
     @objc private func chipPressed(_ sender: PinChip) {
         onUnpin?(sender.pin.slot)
+    }
+
+    @objc private func showPins() {
+        let menu = NSMenu()
+        for chip in chips where chip.isHidden {
+            let item = menu.addItem(withTitle: "Unpin " + chip.pin.query.pattern, action: #selector(unpin(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = chip.pin.slot
+        }
+        menu.popUp(positioning: nil, at: .zero, in: overflow)
+    }
+
+    @objc private func unpin(_ sender: NSMenuItem) {
+        onUnpin?(sender.tag)
     }
 
     /// The room between two chips, at the size the look draws them.
@@ -117,10 +144,18 @@ public final class PinBarView: NSView {
     override public func layout() {
         super.layout()
         var x: CGFloat = 0
+        let fits = intrinsicContentSize.width <= bounds.width
+        let button = fits ? 0 : min(theme.scaled(20), bounds.width)
+        var folded = false
         for chip in chips {
             let size = chip.intrinsicContentSize
+            folded = folded || x + size.width > bounds.width - button
+            chip.isHidden = folded
+            if folded { continue }
             chip.frame = NSRect(x: x, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
             x += size.width + gap
         }
+        overflow.isHidden = !folded
+        overflow.frame = NSRect(x: min(x, bounds.width - button), y: 0, width: button, height: bounds.height)
     }
 }

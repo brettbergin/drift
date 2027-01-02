@@ -485,12 +485,12 @@ impl GitView {
         }));
         let mut hunks = Vec::new();
         for (index, region) in regions.iter().enumerate() {
-            let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            let header = crate::wrap::row(6);
             header.add_css_class("drift-hunk-header");
             let label = gtk::Label::new(Some(&format!("Line {}", region.start_line + 1)));
             label.set_xalign(0.0);
             label.set_hexpand(true);
-            header.append(&label);
+            crate::wrap::add(&header, &label);
             let lines = gtk::ListBox::new();
             lines.set_selection_mode(gtk::SelectionMode::None);
             lines.add_css_class("drift-hunk");
@@ -557,7 +557,7 @@ impl GitView {
                         |_| {},
                     );
                 });
-                header.append(&button);
+                crate::wrap::add(&header, &button);
                 take.push((key, button));
             }
             let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -747,13 +747,13 @@ impl GitView {
             return hunks;
         }
         for (index, hunk) in diff.hunks.iter().enumerate() {
-            let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            let header = crate::wrap::row(6);
             header.add_css_class("drift-hunk-header");
             let label = gtk::Label::new(Some(&hunk.header));
             label.set_xalign(0.0);
             label.set_hexpand(true);
             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            header.append(&label);
+            crate::wrap::add(&header, &label);
             let lines = gtk::ListBox::new();
             lines.set_selection_mode(gtk::SelectionMode::Multiple);
             lines.set_activate_on_single_click(false);
@@ -849,7 +849,7 @@ impl GitView {
                     };
                     gitui::act(&parent, &engine, name, args, |_| {});
                 });
-                header.append(&button);
+                crate::wrap::add(&header, &button);
                 if destructive {
                     discard = Some(button);
                 } else {

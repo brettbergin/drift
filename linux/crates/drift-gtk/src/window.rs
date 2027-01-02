@@ -367,11 +367,18 @@ impl Window {
         more.set_tooltip_text(Some("More actions (Shift+F10)"));
         more.set_action_name(Some(&crate::keys::detailed_action("go.context_menu")));
         status_line.append(&more);
-        status_line.append(&pins);
+        let pinned = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Automatic)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_width(true)
+            .child(&pins)
+            .build();
+        status_line.append(&pinned);
         status_line.append(&git_status);
         status_line.append(&status);
         let feature_status = gtk::Label::new(None);
         feature_status.add_css_class("drift-status");
+        feature_status.set_ellipsize(gtk::pango::EllipsizeMode::End);
         feature_status.set_visible(false);
         status_line.append(&feature_status);
         status_line.append(&crate::updates::notice_button());
@@ -1078,7 +1085,7 @@ impl Window {
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         bar.add_css_class("drift-tabbar");
         let strip = gtk::ScrolledWindow::new();
-        strip.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
+        strip.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
         strip.set_child(Some(&bar));
         strip.set_visible(self.bar_shows());
         column.append(&strip);
@@ -1088,7 +1095,21 @@ impl Window {
             (tabs.tabs(pane), tabs.showing(pane))
         };
         for doc in tabs {
-            bar.append(&self.tab_widget(pane, doc, Some(doc) == showing));
+            let tab = self.tab_widget(pane, doc, Some(doc) == showing);
+            bar.append(&tab);
+            if Some(doc) == showing {
+                let tab = tab.downgrade();
+                strip.hadjustment().connect_changed(move |scroll| {
+                    if let Some(tab) = tab.upgrade()
+                        && let Some(parent) = tab.parent()
+                        && let Some(bounds) = tab.compute_bounds(&parent)
+                    {
+                        let left = f64::from(bounds.x());
+                        let width = f64::from(bounds.width()).min(scroll.page_size());
+                        scroll.clamp_page(left, left + width);
+                    }
+                });
+            }
         }
         self.take_drops_on_bar(&strip, &bar, pane);
         self.take_drops_at_edges(&column, &strip, pane);

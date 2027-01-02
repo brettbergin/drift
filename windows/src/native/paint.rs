@@ -19,7 +19,6 @@ pub const STATUS: f32 = 28.;
 pub const GUTTER: f32 = 76.;
 const CHOICE: f32 = 34.;
 const LIST_TOP: f32 = 116.;
-const TAB: f32 = 176.;
 
 struct Preview {
     key: (u64, u64, u32, bool),
@@ -89,26 +88,22 @@ impl Window {
         if r.right <= 0 || r.bottom <= 0 {
             return Ok(());
         }
-        if self
-            .canvas
-            .as_mut()
-            .is_none_or(|c| c.editor_size != self.e.size || !c.fits(self.hwnd, r))
-        {
-            self.canvas = Some(Canvas::new(self.hwnd, &self.e, r)?);
-        }
         let dock = self
             .assistant
             .as_mut()
             .map_or(0, |p| p.dock(self.hwnd, self.e.assistant_width));
+        if self
+            .canvas
+            .as_mut()
+            .is_none_or(|c| c.editor_size != self.e.size || !c.fits(self.hwnd, r, dock))
+        {
+            self.canvas = Some(Canvas::new(self.hwnd, &self.e, r, dock)?);
+        }
         let c = self.canvas.as_mut().unwrap();
         c.w = (r.right - dock) as f32 / c.scale;
         let e = &mut self.e;
-        c.side = if e.sidebar && c.w > 530. {
-            if e.show_results {
-                (c.w * 0.32).clamp(275., 460.)
-            } else {
-                (c.w * 0.223).clamp(205., 325.)
-            }
+        c.side = if e.sidebar {
+            crate::editor::panel_width(c.w, e.show_results)
         } else {
             0.
         };
@@ -207,8 +202,8 @@ pub(super) fn warm() -> std::sync::mpsc::Sender<()> {
 impl Canvas {
     /// Whether it can draw a window of `r`, made that size if it is not.
     /// A new target for each step of a window being resized is slow.
-    fn fits(&mut self, hwnd: HWND, r: RECT) -> bool {
-        if self.scale != Self::screen_scale(hwnd, self.editor_size, r) {
+    fn fits(&mut self, hwnd: HWND, r: RECT, dock: i32) -> bool {
+        if self.scale != Self::screen_scale(hwnd, self.editor_size, r, dock) {
             return false;
         }
         let (w, h) = (r.right as f32 / self.scale, r.bottom as f32 / self.scale);
@@ -226,15 +221,15 @@ impl Canvas {
         // SAFETY: the target is used on this thread only.
         unsafe { self.target.Resize(&pixels) }.is_ok()
     }
-    fn screen_scale(hwnd: HWND, size: f32, r: RECT) -> f32 {
+    fn screen_scale(hwnd: HWND, size: f32, r: RECT, dock: i32) -> f32 {
         // At large zoom a small window still needs space for the prompt
         // and one result. Keep scaling the document beyond that point.
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
-        let room = (r.bottom as f32 / 164.).min(r.right as f32 / 260.);
+        let room = (r.bottom as f32 / 164.).min((r.right - dock) as f32 / 260.);
         ui_scale(size, dpi).min(room.max(dpi / 96.))
     }
-    fn new(hwnd: HWND, editor: &Editor, r: RECT) -> WinResult<Self> {
-        let scale = Self::screen_scale(hwnd, editor.size, r);
+    fn new(hwnd: HWND, editor: &Editor, r: RECT, dock: i32) -> WinResult<Self> {
+        let scale = Self::screen_scale(hwnd, editor.size, r, dock);
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
         let size = editor.size * (dpi / 96.) / scale;
         unsafe {
@@ -472,14 +467,15 @@ impl Canvas {
             let y = (y0 + BAR).min(y1);
             self.fill(rect(x0, y0, x1, y), surface)?;
             self.fill(rect(x0, y - 1., x1, y), border)?;
-            let capacity = (((x1 - x0 - 32.) / TAB).floor() as usize).max(1);
             let indices = e.tabs_in(id);
+            let tab_width = crate::editor::tab_width(x1 - x0, indices.len());
+            let capacity = (((x1 - x0 - 32.) / tab_width).floor() as usize).max(1);
             let at = indices.iter().position(|&i| i == shown).unwrap_or(0);
             let first = (at + 1).saturating_sub(capacity);
             let mut x = x0;
             for &i in indices.iter().skip(first).take(capacity) {
                 let tab = &e.tabs[i];
-                let right = (x + TAB).min(x1 - 28.);
+                let right = (x + tab_width).min(x1 - 28.);
                 if right <= x + 22. {
                     break;
                 }
@@ -728,15 +724,17 @@ impl Canvas {
         self.fill(rect(0., h - STATUS, w, h), surface)?;
         self.fill(rect(0., h - STATUS, w, h - STATUS + 1.), border)?;
         let tab = e.tab();
-        let status = format!(
-            "Ln {}, Col {}    ·    {}    ·    {}    ·    {}",
-            v.primary_line + 1,
-            v.primary_column + 1,
-            tab.newline,
-            tab.encoding,
-            tab.language
-        );
-        let right = (w - 316.).max(w * 0.44);
+        let right = crate::editor::status_start(w);
+        let line = v.primary_line + 1;
+        let column = v.primary_column + 1;
+        let status = if w - right < 240. {
+            format!("{line}:{column}")
+        } else {
+            format!(
+                "Ln {line}, Col {column}    ·    {}    ·    {}    ·    {}",
+                tab.newline, tab.encoding, tab.language
+            )
+        };
         self.label(
             if e.work.activity.failed() {
                 "Activity !"
@@ -757,12 +755,14 @@ impl Canvas {
             "Drift     /     Ctrl+Shift+P   Commands"
         };
         self.label("More…", rect(94., h - STATUS, 150., h), &self.small, accent)?;
-        self.label(
-            hint,
-            rect(151., h - STATUS, (right - 8.).max(152.), h),
-            &self.small,
-            if e.notice.is_empty() { muted } else { accent },
-        )?;
+        if right > 184. {
+            self.label(
+                hint,
+                rect(151., h - STATUS, right - 8., h),
+                &self.small,
+                if e.notice.is_empty() { muted } else { accent },
+            )?;
+        }
         self.label(&status, rect(right, h - STATUS, w - 7., h), &self.small, fg)?;
         if p.kind.is_some() {
             let left = ((w - 620.) / 2.).max(12.);

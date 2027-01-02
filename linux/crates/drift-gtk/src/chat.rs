@@ -1727,11 +1727,11 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     clear.set_tooltip_text(Some("Stop and start a new saved chat in this project"));
     let collapse = gtk::Button::with_label("Hide");
     collapse.set_action_name(Some("win.flow.chat"));
-    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let actions = crate::wrap::row(4);
     for button in [&panel.rules.toggle, &panel.log.toggle, &clear, &collapse] {
         button.add_css_class("flat");
         button.set_hexpand(true);
-        actions.append(button);
+        crate::wrap::add(&actions, button);
     }
     header.append(&actions);
     body.append(&header);
@@ -1743,14 +1743,14 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     panel.scope.add_css_class("dim-label");
     panel.scope.add_css_class("caption");
     panel.settings.append(&panel.scope);
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    row.append(&panel.mode);
-    row.append(&panel.provider);
-    row.append(&panel.reload);
+    let row = crate::wrap::row(8);
+    crate::wrap::add(&row, &panel.mode);
+    crate::wrap::add(&row, &panel.provider);
+    crate::wrap::add(&row, &panel.reload);
     panel.settings.append(&row);
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    row.append(&panel.model);
-    row.append(&panel.login);
+    let row = crate::wrap::row(8);
+    crate::wrap::add(&row, &panel.model);
+    crate::wrap::add(&row, &panel.login);
     panel.settings.append(&row);
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(
@@ -1765,18 +1765,18 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     overlay.add_overlay(&panel.welcome);
     overlay.set_clip_overlay(&panel.welcome, true);
     body.append(&overlay);
-    let tools = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let tools = crate::wrap::row(4);
     for btn in [&panel.files, &panel.add_code, &panel.copy] {
         btn.add_css_class("flat");
-        tools.append(btn);
+        crate::wrap::add(&tools, btn);
     }
     panel.project.set_active(true);
     panel.project.set_tooltip_text(Some("Include relevant committed excerpts as read-only context. Choose View request to inspect the exact text before sending."));
-    let context = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let context = crate::wrap::row(4);
     panel.project.set_hexpand(true);
     panel.inspect.add_css_class("flat");
-    context.append(&panel.project);
-    context.append(&panel.inspect);
+    crate::wrap::add(&context, &panel.project);
+    crate::wrap::add(&context, &panel.inspect);
     body.append(&context);
     body.append(&tools);
     body.append(&panel.attached);
@@ -1794,12 +1794,12 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     suggest.set_tooltip_text(Some(
         "Find committed filenames related to your question locally",
     ));
-    let choices = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    choices.append(&current);
-    choices.append(&suggest);
+    let choices = crate::wrap::row(4);
+    crate::wrap::add(&choices, &current);
+    crate::wrap::add(&choices, &suggest);
     panel.matches.set_visible(false);
     panel.matches.set_factory(panel.model.factory().as_ref());
-    choices.append(&panel.matches);
+    crate::wrap::add(&choices, &panel.matches);
     panel.context.append(&choices);
     panel.context.append(&panel.file);
     panel.context.append(&panel.source);
@@ -1859,7 +1859,7 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
         (false, ["Accept Hunk", "Reject Hunk"]),
         (true, ["Accept File", "Reject File"]),
     ] {
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let row = crate::wrap::row(6);
         row.set_homogeneous(true);
         for (i, name) in names.into_iter().enumerate() {
             let button = gtk::Button::with_label(name);
@@ -1871,13 +1871,13 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
                     p.refresh_parts(index);
                 }
             });
-            row.append(&button);
+            crate::wrap::add(&row, &button);
         }
         panel.changes.append(&row);
     }
     body.append(&panel.changes);
 
-    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let buttons = crate::wrap::row(6);
     panel.status.set_max_width_chars(38);
     panel.busy(false);
     let weak = Rc::downgrade(panel);
@@ -2121,12 +2121,12 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
             .latest
             .connect_clicked(move |_| adj.set_value(adj.upper() - adj.page_size()));
     }
-    buttons.append(&panel.latest);
+    crate::wrap::add(&buttons, &panel.latest);
     let guidance = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     guidance.set_hexpand(true);
     guidance.append(&hint);
     guidance.append(&panel.task.options.approval);
-    buttons.append(&guidance);
+    crate::wrap::add(&buttons, &guidance);
     for button in [
         &panel.stop_button,
         &panel.retry,
@@ -2134,7 +2134,7 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
         &panel.primary,
         &panel.send,
     ] {
-        buttons.append(button);
+        crate::wrap::add(&buttons, button);
     }
     body.append(&buttons);
     let keys = gtk::EventControllerKey::new();
@@ -2221,6 +2221,8 @@ mod tests {
         let buttons = p.changes.last_child().unwrap();
         buttons
             .first_child()
+            .and_downcast::<gtk::FlowBoxChild>()
+            .and_then(|cell| cell.child())
             .and_downcast::<gtk::Button>()
             .unwrap()
             .emit_clicked();
@@ -2228,6 +2230,8 @@ mod tests {
         assert!(p.send.is_sensitive());
         buttons
             .last_child()
+            .and_downcast::<gtk::FlowBoxChild>()
+            .and_then(|cell| cell.child())
             .and_downcast::<gtk::Button>()
             .unwrap()
             .emit_clicked();
@@ -2679,6 +2683,30 @@ mod tests {
             resize(width);
             assert_eq!(check_header("fixture"), 2);
         }
+        crate::editor::font_size(Some(7.0));
+        settle();
+        resize(350);
+        p.mode.set_selected(0);
+        settle();
+        resize(350);
+        for button in [&p.primary, &p.preview_button] {
+            assert!(button.is_mapped());
+            let bounds = button.compute_bounds(&sidebar).unwrap();
+            assert!(
+                bounds.x() >= 0.0 && bounds.x() + bounds.width() <= 350.0,
+                "{bounds:?}"
+            );
+        }
+        p.mode.set_selected(3);
+        let row = crate::wrap::row(4);
+        for label in ["Replace", "Replace All", "Find in Selection", "Next"] {
+            crate::wrap::add(&row, &gtk::Button::with_label(label));
+        }
+        let measure = |width| row.measure(gtk::Orientation::Vertical, width).0;
+        assert!(measure(300) > measure(1000));
+        crate::editor::font_size(None);
+        settle();
+
         let long = "local/".to_owned() + &"a".repeat(100);
         p.set_models(std::slice::from_ref(&long));
         p.model.set_selected(1);
@@ -2730,7 +2758,11 @@ mod tests {
         let new_chat = p
             .log
             .toggle
+            .parent()
+            .unwrap()
             .next_sibling()
+            .and_downcast::<gtk::FlowBoxChild>()
+            .and_then(|cell| cell.child())
             .unwrap()
             .downcast::<gtk::Button>()
             .unwrap();
