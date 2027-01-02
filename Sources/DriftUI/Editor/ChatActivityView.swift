@@ -9,6 +9,7 @@ final class ChatActivityView: NSView {
     let disclosure = NSButton(title: "Activity", target: nil, action: nil)
     let summary = NSTextField(labelWithString: "")
     let elapsed = NSTextField(labelWithString: "")
+    let request = NSButton(title: "View request", target: nil, action: nil)
     let list = ActivityRows(theme: .standard)
     let check = ActivityCheckView()
     var onPreview: ((ChatActivity.Entry, Bool) -> Void)?
@@ -66,7 +67,16 @@ final class ChatActivityView: NSView {
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
-        let header = NSStackView(views: [disclosure, spinner, summary, elapsed])
+        request.controlSize = .small
+        request.bezelStyle = .accessoryBarAction
+        request.isHidden = true
+        request.toolTip = "Inspect the full request locally"
+        request.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let header = NSStackView(views: [disclosure, spinner, summary, elapsed, request])
+        for view in [disclosure, spinner, elapsed, request] {
+            view.setContentHuggingPriority(.required, for: .horizontal)
+        }
+        header.distribution = .fill
         header.spacing = 7
         header.alignment = .centerY
         header.translatesAutoresizingMaskIntoConstraints = false
@@ -193,6 +203,7 @@ final class ChatActivityView: NSView {
     func clear() {
         offer = nil
         actions.isHidden = true
+        request.isHidden = true
         onDismiss?()
         check.clear()
         list.expandedID = nil

@@ -1431,13 +1431,24 @@ fn pending_chat_includes_previous_turns_but_only_the_new_text_enters_history() {
     )
     .unwrap();
     assert!(r.page.contains("earlier") && r.page.contains("follow-up"));
+    let waiting = r.page.clone();
     r.receive(
         &mut e,
-        json!({"preview":"exact request","reference":"private local file"}),
+        json!({"activity":{"kind":"project","state":"running"}}),
     )
     .unwrap();
-    assert_eq!(r.page, "exact request");
-    assert!(r.details.contains("private local file"));
+    assert!(r.title.contains("Scanning project") && r.page == waiting);
+    r.receive(
+        &mut e,
+        json!({"preview":"exact request","sharing":"file rules without file contents","reference":"private local file"}),
+    )
+    .unwrap();
+    assert!(r.page.contains("follow-up") && r.page.contains("without file contents"));
+    assert!(!r.page.contains("exact request") && !r.page.contains("private local file"));
+    assert!(r.details.contains("exact request"));
+    assert!(
+        !r.details.contains("private local file") && r.reference.contains("private local file")
+    );
     assert_eq!(r.reply(&mut e, "").unwrap(), "send");
     r.receive(&mut e, json!({"event":{"text":"streamed"}}))
         .unwrap();
@@ -1961,9 +1972,9 @@ fn project_agent_keeps_the_goal_visible_through_review_and_completion() {
     let request = json!({"workspace":{"goal":"Find all call sites","scope":"src","access":"read"}});
     review.begin(&mut e, &request).unwrap();
     assert!(review.page.contains("Find all call sites"));
-    review.receive(&mut e,json!({"action":"send","title":"Review","workspace":"Share one path","details":"Exact request"})).unwrap();
+    review.receive(&mut e,json!({"action":"send","title":"Review","workspace":"file contents","sharing":"1 file","details":"Exact request"})).unwrap();
     assert_eq!(review.details, "Exact request");
-    assert!(review.page.contains("Share one path"));
+    assert!(review.page.contains("1 file") && !review.page.contains("file contents"));
     assert_eq!(review.reply(&mut e, "").unwrap(), "send");
     assert!(review.page.contains("Find all call sites"));
     review

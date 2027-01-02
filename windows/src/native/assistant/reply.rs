@@ -22,7 +22,7 @@ impl Assistant {
             && self.conversation
             && self.review.step == Step::Idle
             && self.index(Mode) == 0
-            && !self.showing_details
+            && self.inspecting.is_none()
             && !self.review.turns.is_empty()
     }
     pub(super) fn markdown(&self) {

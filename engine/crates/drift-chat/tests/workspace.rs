@@ -1011,6 +1011,71 @@ fn project_draft(d: &Demo, mode: &str, path: &str) -> Value {
 }
 
 #[test]
+fn sharing_summary_is_separate_from_prompt_files_and_repair_output() {
+    let d = project();
+    for mode in ["ask", "edit", "agent"] {
+        let mut draft = project_draft(&d, mode, "a.py");
+        let page = d.request("", draft.clone()).next();
+        let summary = page["sharing"].as_str().expect("short approval summary");
+        assert!(
+            summary.contains("1 file") && summary.contains("project excerpt"),
+            "{summary}"
+        );
+        assert!(
+            !summary.contains("a.py") && !summary.contains("count") && !summary.contains("README")
+        );
+        assert!(page["preview"].as_str().unwrap().contains("count = 1"));
+        if mode == "ask" {
+            draft["include_source"] = json!(false);
+            let page = d.request("", draft).next();
+            assert!(
+                page["sharing"]
+                    .as_str()
+                    .unwrap()
+                    .contains("without file contents")
+            );
+        }
+    }
+    let mut selected = project_draft(&d, "ask", "");
+    selected["selections"] = json!([{"path":"a.py","first":1,"last":1,"text":"unsaved line"}]);
+    let selection = d.request("", selected).next();
+    assert_eq!(selection["sharing"], "1 editor selection (may be unsaved)");
+    assert!(
+        selection["preview"]
+            .as_str()
+            .unwrap()
+            .contains("unsaved line")
+    );
+    let mut session = d.start(json!({"project_context":true, "visual_review":true}));
+    let page = session.next();
+    let summary = page["sharing"].as_str().unwrap();
+    assert!(
+        summary.contains("file names")
+            && summary.contains("rules")
+            && summary.contains("project excerpt")
+    );
+    assert!(!summary.contains("README") && !summary.contains("Sorts incoming mail"));
+    assert!(
+        page["details"]
+            .as_str()
+            .unwrap()
+            .contains("Sorts incoming mail")
+    );
+    d.model(
+        &mut session,
+        &json!({"plan":"Read the counter","read":["a.py"]}),
+    );
+    let second = session.next();
+    let summary = second["sharing"].as_str().unwrap();
+    assert!(
+        summary.contains("1 file")
+            && !summary.contains("count = 1")
+            && !summary.contains("Read the counter")
+    );
+    assert!(second["details"].as_str().unwrap().contains("count = 1"));
+}
+
+#[test]
 fn project_context_reaches_the_provider_and_respects_folder_and_opt_out() {
     let d = project();
     let mut draft = project_draft(&d, "ask", "");
@@ -1197,6 +1262,12 @@ fn failed_activity_can_recheck_without_another_model_call_or_more_approval() {
         assert_eq!(repair["action"], "send", "{repair}");
         assert_eq!(repair["repair_attempt"], 1);
         assert_eq!(repair["rerun"], true);
+        let sharing = repair["sharing"].as_str().unwrap();
+        assert!(
+            sharing.contains("edits")
+                && sharing.contains("output")
+                && !sharing.contains("unexpected value")
+        );
         assert!(
             !repair["details"]
                 .as_str()

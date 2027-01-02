@@ -6,6 +6,94 @@ import DriftCore
 @MainActor
 @Suite("Chat review and cancellation")
 struct ChatSheetTests {
+    @Test("Ask, Edit and attached Agent keep the prompt out of chat and require an explicit inspection",
+          arguments: ["Ask", "Edit", "Agent"])
+    func optionalRequest(mode: String) throws {
+        let pane = ChatSheet(root: "/tmp", file: "one.py")
+        pane.mode.selectItem(withTitle: mode)
+        pane.transcript.string = "Earlier reply"
+        pane.prompt.string = "Do this"
+        pane.activity.start(theme: .standard, detailed: mode != "Ask")
+        #expect(pane.activity.summary.stringValue == "Preparing request")
+        let window = try chatWindow(pane, width: 330, height: 460)
+        defer { window.close() }
+        pane.receive(["activity":["kind":"read","state":"done","path":"one.py"], "activity_detail":"file text"])
+        let request = "private instructions\n" + String(repeating: "file contents\n", count: 1000)
+        pane.receive(["preview":request, "sharing":"1 file", "path":"one.py","reference":"local only"])
+        window.layoutIfNeeded()
+        let scroll = try #require(pane.details.enclosingScrollView)
+        #expect(scroll.isHidden && pane.details.string.isEmpty)
+        #expect(pane.transcript.string == "Earlier reply" && pane.prompt.string == "Do this")
+        #expect(pane.activity.model.state == .waiting && pane.activity.elapsed.isHidden)
+        #expect(pane.status.stringValue.contains("1 file") && pane.status.stringValue.contains("GitHub Copilot"))
+        #expect(!pane.status.stringValue.contains("private"))
+        let button = try #require(pane.activity.enabledButton("View request"))
+        #expect(button.visibleRect.width > 60)
+        #expect(pane.activity.disclosure.bounds.width < 85)
+        #expect(abs(button.convert(button.bounds, to: pane.activity).maxX - pane.activity.bounds.maxX) < 6)
+        button.performClick(nil)
+        window.layoutIfNeeded()
+        #expect(!scroll.isHidden && scroll.visibleRect.height > 80 && pane.details.string == request)
+        #expect(pane.sendButton.isEnabled && pane.activity.model.state == .waiting)
+        try #require(pane.activity.enabledButton("Hide request")).performClick(nil)
+        #expect(scroll.isHidden)
+        button.performClick(nil)
+        pane.send()
+        #expect(scroll.isHidden && !pane.sendButton.isEnabled)
+        #expect(!pane.transcript.string.contains("private"))
+        pane.receive(["activity":["kind":"rules","state":"running","files":["one.py"]]])
+        pane.receive(["activity":["kind":"rules","state":"failed"], "activity_detail":"bad line"])
+        pane.receive(["preview":"private revision", "sharing":"edits and findings"])
+        #expect(scroll.isHidden && pane.sendButton.isEnabled)
+        #expect(pane.status.stringValue.contains("findings"))
+        try #require(pane.activity.enabledButton("View request")).performClick(nil)
+        #expect(pane.details.string == "private revision")
+        pane.stop(nil)
+        #expect(scroll.isHidden && !pane.sendButton.isEnabled)
+        #expect(!pane.view.containsButton("View request"))
+        pane.clear()
+        #expect(!pane.view.containsButton("View request") && pane.details.string.isEmpty)
+    }
+
+    @Test("Workspace steps and revisions keep the history, goal and permissions separate from the full request")
+    func optionalWorkspaceRequest() async throws {
+        let place = try ShopPlace()
+        try place.write("shop-api/app.py", ShopPlace.app)
+        let chat = ChatSheet(root: place.api, file: "", helper: try place.demoHelper())
+        chat.session = try EngineSession()
+        chat.setModels(["demo"])
+        chat.model.selectItem(at: 1)
+        chat.mode.selectItem(withTitle: "Agent")
+        _ = chat.mode.sendAction(chat.mode.action, to: chat.mode.target)
+        chat.transcript.string = "First reply\n"
+        chat.prompt.string = "Create two modules."
+        chat.submit()
+        defer { chat.clear() }
+        #expect(chat.activity.model.state == .running)
+        #expect(chat.composer.isHidden && chat.agentOptions.isHidden)
+        try await waitOnMain(seconds: 15) { chat.sendButton.isEnabled || chat.provider.isEnabled }
+        try #require(chat.sendButton.isEnabled)
+        let goal = chat.transcript.string
+        #expect(goal.contains("First reply") && goal.contains("Create two modules."))
+        #expect(!goal.contains("Project files") && !goal.contains("PAGE_SIZE"))
+        #expect(chat.status.stringValue.contains("GitHub Copilot") && chat.status.stringValue.contains("file names"))
+        #expect(chat.details.enclosingScrollView?.isHidden == true)
+        try #require(chat.activity.enabledButton("View request")).performClick(nil)
+        #expect(chat.details.string.contains("Return a single JSON object"))
+        chat.receive(["action":"working","title":"Receiving response","progress":true,"workspace":"raw progress"])
+        chat.receive(["action":"working","title":"Reading the proposal…","workspace":"raw brief"])
+        #expect(chat.transcript.string == goal && !chat.sendButton.isEnabled)
+        chat.receive(["action":"send","title":"Step 2 of 6","workspace":"raw files","details":"next request",
+                      "repair_attempt":1,"sharing":"accepted edits and command output"])
+        #expect(chat.transcript.string == goal && chat.details.enclosingScrollView?.isHidden == true)
+        #expect(chat.status.stringValue.contains("command output") && chat.sendButton.title == "Send for revision")
+        try #require(chat.activity.enabledButton("View request")).performClick(nil)
+        #expect(chat.details.string == "next request")
+        chat.stop(nil)
+        #expect(!chat.composer.isHidden && !chat.agentOptions.isHidden)
+        #expect(chat.transcript.string == "First reply\n" && chat.prompt.string == "Create two modules.")
+    }
+
     @Test("Live task activity is a separate disclosure and never replaces the conversation or enables approval")
     func activityDisclosure() throws {
         let pane = ChatSheet(root: "/tmp", file: "")
@@ -350,6 +438,8 @@ struct ChatSheetTests {
         chat.model.selectItem(withTitle: "demo")
         chat.mode.selectItem(withTitle: "Agent")
         _ = chat.mode.sendAction(chat.mode.action, to: chat.mode.target)
+        let window = try chatWindow(chat, width: 330, height: 380)
+        defer { window.close() }
         let target = chat.agentOptions.target
         target.selectItem(withTitle: "make test")
         _ = target.sendAction(target.action, to: target.target)
@@ -368,6 +458,16 @@ struct ChatSheetTests {
         chat.send()
         try await ready("Run make test")
         let activity = chat.activity
+        func visibleNotice() throws {
+            window.layoutIfNeeded()
+            let notice = chat.status
+            let needed = try #require(notice.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: notice.frame.width, height: 2000)))
+            #expect(notice.frame.height + 1 >= needed.height)
+            #expect(chat.view.bounds.contains(notice.convert(notice.bounds, to: chat.view)))
+        }
+        try visibleNotice()
+        #expect(chat.status.stringValue.contains("network") && chat.status.stringValue.contains("Undo"))
+        #expect(!chat.transcript.string.contains("temporary copy"))
         #expect(activity.model.entries.last { $0.kind == .rules }?.files == ["first.py"])
         #expect(activity.model.entries.last?.state == .waiting)
         #expect(activity.model.entries.last { $0.files == ["second.py"] }?.description.contains("Excluded") == true)
@@ -378,6 +478,13 @@ struct ChatSheetTests {
         if failing {
             try await ready("Send for revision")
             #expect(activity.check.text.string.contains("first.py:1: unexpected value"))
+            #expect(!chat.transcript.string.contains("unexpected value"))
+            try visibleNotice()
+            #expect(chat.status.stringValue.contains("output") && chat.status.stringValue.contains("Fix"))
+            #expect(chat.status.stringValue.contains("Rerun"))
+            try #require(activity.enabledButton("View request")).performClick(nil)
+            #expect(chat.details.string.contains("unexpected value"))
+            try #require(activity.enabledButton("Hide request")).performClick(nil)
             #expect(activity.model.entries.last?.state == .failed)
             #expect(!FileManager.default.fileExists(atPath: place.api + "/first.py"))
             let text = activity.check.text
@@ -394,6 +501,7 @@ struct ChatSheetTests {
             #expect(activity.model.entries.filter { $0.kind == .command }.count == 2)
             #expect(activity.model.entries.last?.state == .waiting)
             #expect(chat.sendButton.isHidden)
+            try visibleNotice()
             try #require(activity.enabledButton("Run make test")).performClick(nil)
             try await ready("Send for revision")
             let retry = try #require(activity.list.entries.lastIndex { $0.kind == .command })
@@ -411,6 +519,9 @@ struct ChatSheetTests {
         }
         try await ready("Apply to Disk")
         #expect(!chat.sendButton.isHidden)
+        try visibleNotice()
+        #expect(chat.status.stringValue.contains("unstaged") && chat.status.stringValue.contains("checkpoint"))
+        #expect(!chat.transcript.string.contains("one file checked"))
         #expect(activity.check.text.string.contains("one file checked"))
         #expect(activity.model.entries.filter { $0.state == .passed }.map(\.kind) == (failing
             ? [.rules, .rules, .rules, .command] : [.rules, .command]))
@@ -583,11 +694,13 @@ struct ChatSheetTests {
         chat.send()
         try await ready("Apply to Disk")
         #expect(chat.review.locked && chat.review.files.rowCount == 1)
+        #expect(chat.transcript.string.components(separatedBy: "Create two modules.").count == 2)
         let accepted = place.api + "/first.py"
         #expect(!FileManager.default.fileExists(atPath: accepted))
         chat.send()
         try await waitOnMain(seconds: 15) { chat.provider.isEnabled }
         #expect(!chat.review.active)
+        #expect(chat.transcript.string.components(separatedBy: "Create two modules.").count == 2)
         #expect(try String(contentsOfFile: accepted, encoding: .utf8) == "x = 1\n")
         #expect(!FileManager.default.fileExists(atPath: place.api + "/second.py"))
         #expect(try place.git("diff", "--cached", "--name-only", in: place.api).isEmpty)
@@ -1246,9 +1359,9 @@ struct ChatSheetTests {
         #expect(!pane.transcript.drawsBackground)
         #expect(pane.view.containsButton("History") && pane.view.containsButton("Rules"))
         pane.receive(["action":"working","workspace":"Build it","title":"Waiting for fixture","progress":true])
-        #expect(pane.status.stringValue.contains("elapsed"))
+        #expect(!pane.activity.isHidden && !pane.activity.elapsed.isHidden)
         pane.receive(["action":"working","workspace":"","title":"Receiving response","progress":true])
-        #expect(pane.transcript.string == "Build it")
+        #expect(pane.transcript.string.isEmpty && pane.activity.summary.stringValue == "Receiving response")
         pane.stop(nil)
         pane.mode.selectItem(withTitle: "Agent")
         pane.receive(["live": ["path":"one.py","kind":"Editing","rows":[[1,"-","x=1"],[1,"+","x=2"]],"focus":1] as [String:Any]])
@@ -1280,8 +1393,9 @@ struct ChatSheetTests {
         #expect(!displayed(try #require(host.grid.superview)))
         host.showChat(nil)
         pane.receive(["action":"send","workspace":"one.py","details":"Full request"])
+        #expect(!pane.transcript.string.contains("one.py") && pane.details.string.isEmpty)
+        try #require(pane.view.enabledButton("View request")).performClick(nil)
         #expect(pane.details.string == "Full request")
-        #expect(pane.transcript.string == "one.py")
         pane.receive(["action":"check","workspace":"Change x","title":"Review"])
         #expect(pane.sendButton.title == "Check" && pane.sendButton.isEnabled)
         pane.stop(nil)
@@ -1302,6 +1416,8 @@ struct ChatSheetTests {
         #expect((pane.model as NSControl) is NSPopUpButton)
         pane.setModels(["qwen"])
         pane.model.selectItem(withTitle: "qwen")
+        // A provider change removes the previous turn's Activity row.
+        window.layoutIfNeeded()
         let area = try #require(pane.transcript.enclosingScrollView)
         let initial = area.frame.height
         _ = pane.model.sendAction(pane.model.action, to: pane.model.target)
@@ -1384,7 +1500,7 @@ struct ChatSheetTests {
     }
 
     @Test("A repair has a new approval boundary and keeps the original review visible")
-    func agent() {
+    func agent() throws {
         let sheet = ChatSheet(root: "/tmp", file: "one.py")
         #expect(sheet.mode.itemTitles.contains("Agent"))
         sheet.mode.selectItem(withTitle: "Agent")
@@ -1393,6 +1509,7 @@ struct ChatSheetTests {
         #expect(sheet.sendButton.title == "Send")
         #expect(sheet.transcript.string.contains("First proposal"))
         sheet.receive(["review": "Correction"])
+        try #require(sheet.view.enabledButton("View request")).performClick(nil)
         #expect(sheet.details.string.contains("blocked check"))
         #expect(!sheet.transcript.string.contains("Repair request"))
         sheet.stop(nil)
@@ -1618,13 +1735,15 @@ struct ChatSheetTests {
             #expect(sheet.prompt.string.isEmpty)
         }
         #expect(sheet.history.turns.count == 2)
-        let details = try #require(sheet.view.enabledButton("Details"))
-        #expect(details.imagePosition == .imageOnly)
+        let details = try #require(sheet.activity.enabledButton("View request"))
+        details.performClick(nil)
+        #expect(sheet.details.string == "private internals")
         sheet.attach("sample.py")
         sheet.prompt.string = "with files"
         sheet.preview()
         try await waitOnMain(seconds: 3) { sheet.sendButton.isEnabled }
         #expect(!sheet.transcript.string.contains("with files"))
+        #expect(sheet.details.enclosingScrollView?.isHidden == true)
         sheet.stop(nil)
         sheet.model.selectItem(at: 2)
         _ = sheet.model.sendAction(sheet.model.action, to: sheet.model.target)
@@ -1661,6 +1780,8 @@ struct ChatSheetTests {
             sheet.prompt.string = question
             sheet.preview()
             try await waitOnMain(seconds: 3) { sheet.sendButton.isEnabled }
+            #expect(sheet.details.enclosingScrollView?.isHidden == true)
+            try #require(sheet.activity.enabledButton("View request")).performClick(nil)
             #expect(sheet.details.string.contains("value = 42"))
             #expect(!sheet.transcript.string.contains(question))
             sheet.send()
@@ -1674,6 +1795,8 @@ struct ChatSheetTests {
         sheet.prompt.string = "Policy?"
         sheet.preview()
         try await waitOnMain(seconds: 3) { sheet.sendButton.isEnabled }
+        #expect(sheet.details.enclosingScrollView?.isHidden == true)
+        try #require(sheet.activity.enabledButton("View request")).performClick(nil)
         #expect(sheet.details.string == "Policy only")
         #expect(sheet.status.stringValue.contains("without file contents"))
         sheet.clear()
@@ -1768,6 +1891,8 @@ struct ChatSheetTests {
         try await waitOnMain(seconds: 10) { sheet.provider.isEnabled || sheet.sendButton.isEnabled }
         try #require(sheet.sendButton.isEnabled, "\(sheet.status.stringValue)")
         #expect(sheet.file.stringValue.isEmpty)
+        #expect(sheet.details.enclosingScrollView?.isHidden == true)
+        try #require(sheet.activity.enabledButton("View request")).performClick(nil)
         #expect(sheet.details.string.contains("sorts incoming messages by priority"))
         #expect(sheet.details.string.contains("pyproject.toml"))
         #expect(sheet.details.string.contains("classify_inbox"))
@@ -1801,6 +1926,8 @@ struct ChatSheetTests {
         sheet.submit()
         try await waitOnMain(seconds: 3) { sheet.provider.isEnabled || sheet.sendButton.isEnabled }
         try #require(sheet.sendButton.isEnabled)
+        #expect(sheet.details.enclosingScrollView?.isHidden == true)
+        try #require(sheet.activity.enabledButton("View request")).performClick(nil)
         #expect(sheet.details.string == "readme contents")
         #expect(sheet.details.enclosingScrollView?.isHidden == false)
         #expect(sheet.status.stringValue.contains("GitHub Copilot"))
@@ -1822,6 +1949,8 @@ struct ChatSheetTests {
         sheet.prompt.string = "Just a general question"
         sheet.submit()
         try await waitOnMain(seconds: 3) { sheet.provider.isEnabled }
+        #expect(sheet.details.enclosingScrollView?.isHidden == true)
+        try #require(sheet.activity.enabledButton("View request")).performClick(nil)
         #expect(sheet.details.string == "no project")
     }
 
@@ -1873,6 +2002,8 @@ struct ChatSheetTests {
             try await waitOnMain(seconds: 3) { sheet.provider.isEnabled || sheet.sendButton.isEnabled }
             try #require(sheet.provider.isEnabled)
             #expect(sheet.details.enclosingScrollView?.isHidden == true)
+            #expect(sheet.details.enclosingScrollView?.isHidden == true)
+            try #require(sheet.activity.enabledButton("View request")).performClick(nil)
             #expect(sheet.details.string == "private internals")
             #expect(sheet.transcript.string.components(separatedBy: "answered").count == index + 2)
             #expect(sheet.excerpts.isEmpty && sheet.history.turns.isEmpty)
@@ -1881,7 +2012,8 @@ struct ChatSheetTests {
         sheet.submit()
         try await waitOnMain(seconds: 3) { sheet.sendButton.isEnabled || sheet.provider.isEnabled }
         try #require(sheet.sendButton.isEnabled)
-        #expect(sheet.details.enclosingScrollView?.isHidden == false)
+        #expect(sheet.details.enclosingScrollView?.isHidden == true)
+        #expect(sheet.activity.containsButton("View request"))
         #expect(!sheet.transcript.string.contains("hosted"))
         sheet.send()
         try await waitOnMain(seconds: 3) { sheet.provider.isEnabled }

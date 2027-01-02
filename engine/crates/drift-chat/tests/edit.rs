@@ -165,6 +165,12 @@ fn review_selected_hunks_and_check_the_combined_result() {
                 }
             }
             let repair = next(&mut read);
+            let summary = repair["sharing"].as_str().unwrap();
+            assert!(
+                summary.contains("edits")
+                    && summary.contains("findings")
+                    && !summary.contains("logging")
+            );
             assert!(
                 repair["preview"]
                     .as_str()

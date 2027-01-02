@@ -63,7 +63,9 @@ impl Assistant {
         self.review.step = Step::Idle;
         self.review.title = note.into();
         self.review.details.clear();
-        self.showing_details = false;
+        self.review.reference.clear();
+        self.last_request.clear();
+        self.inspecting = None;
         self.render();
     }
     pub(super) fn error(&mut self, why: &str) {
@@ -75,7 +77,7 @@ impl Assistant {
         self.attachments.clear();
         self.last_request.clear();
         self.conversation = false;
-        self.showing_details = false;
+        self.inspecting = None;
         for id in [Files, Prompt, Choice, Secret, Query] {
             self.set(id, "");
         }
@@ -105,7 +107,7 @@ impl Assistant {
                 _ => "other",
             });
             self.last_mode = mode;
-            self.showing_details = false;
+            self.inspecting = None;
             self.conversation = mode == 0;
             self.review.page = if mode == 0 {
                 assistant::transcript(&self.review.turns)
@@ -216,7 +218,7 @@ impl Assistant {
         }
         if mode == 4 {
             return Ok(
-                json!({"workspace":{"project_context":self.checked(ProjectContext),"goal":prompt,"scope":path,"access":(["read","edit","manage"][self.index(Access)]),
+                json!({"workspace":{"activity":true,"project_context":self.checked(ProjectContext),"goal":prompt,"scope":path,"access":(["read","edit","manage"][self.index(Access)]),
                 "task":(["","build","test","lint"][self.index(Task)]),"repair":self.checked(Repair),
                 "rollback":id==UndoTask,"provider":provider,"model":model,"port":port}}),
             );
@@ -234,7 +236,7 @@ impl Assistant {
             vec![]
         };
         Ok(
-            json!({"mode":(["ask","plan","edit","agent"][mode]),"provider":provider,"model":model,"port":port,
+            json!({"activity":true,"mode":(["ask","plan","edit","agent"][mode]),"provider":provider,"model":model,"port":port,
             "prompt":prompt,"project_context":self.checked(ProjectContext),"path":path,"include_source":self.checked(Source),"live":true,"selections":selections,
             "save_chat":save,"chat_id":if save{self.review.chat_id.clone()}else{Value::Null},
             "history":history,"search_history":plain&&self.checked(Recall),"handoff":self.review.handoff}),
@@ -285,7 +287,7 @@ impl Assistant {
             self.set(Prompt, "");
         }
         self.set(Choice, "");
-        self.showing_details = false;
+        self.inspecting = None;
         self.render();
         Ok(())
     }
@@ -316,7 +318,7 @@ impl Assistant {
         if is(ProjectContext) && self.review.step == Step::Idle {
             self.review.forget_project();
             self.review.title = if self.checked(ProjectContext) {
-                "Preview to review relevant committed excerpts."
+                "Choose Preview, then View request to inspect committed excerpts."
             } else {
                 "Automatic excerpts off. Explicit attachments still apply."
             }
@@ -336,8 +338,9 @@ impl Assistant {
             self.latest();
             return Ok(());
         }
-        if is(Details) {
-            self.showing_details = !self.showing_details;
+        if is(Details) || is(FilePreview) {
+            let control = if is(Details) { Details } else { FilePreview };
+            self.inspecting = (self.inspecting != Some(control)).then_some(control);
             self.render();
             return Ok(());
         }
@@ -367,7 +370,7 @@ impl Assistant {
                     self.stop(&err);
                     return Err(err);
                 }
-                self.showing_details = false;
+                self.inspecting = None;
                 self.render();
             }
             return Ok(());
@@ -699,12 +702,18 @@ impl Assistant {
         );
         self.set(
             Details,
-            if self.showing_details {
+            if self.inspecting == Some(Details) {
                 "Summary"
-            } else if step == Step::Send && self.review.details.starts_with("Local copy") {
-                "View file"
             } else {
-                "Details"
+                "View request"
+            },
+        );
+        self.set(
+            FilePreview,
+            if self.inspecting == Some(FilePreview) {
+                "Summary"
+            } else {
+                "View file"
             },
         );
         self.set(FilesLabel, if mode == 4 { "Scope" } else { "Files" });
@@ -718,11 +727,8 @@ impl Assistant {
         );
         self.set(
             Status,
-            if step == Step::Send
-                && self.showing_details
-                && self.review.details.starts_with("Local copy")
-            {
-                "Local file preview · Only the request in Summary will be sent"
+            if self.inspecting == Some(FilePreview) {
+                "Local copy · View request shows exactly what will be sent"
             } else {
                 &self.review.title
             },
@@ -737,8 +743,8 @@ impl Assistant {
         };
         self.set(
             Hint,
-            if step == Step::Send && self.showing_details {
-                "Return to Summary to review what will be sent."
+            if step == Step::Send && self.inspecting.is_some() {
+                "Return to Summary to send."
             } else {
                 hint
             },
@@ -747,14 +753,11 @@ impl Assistant {
         self.send(Output, EM_SETREADONLY, usize::from(step != Step::Plan), 0);
         self.set(
             Output,
-            if self.showing_details {
-                if self.review.details.is_empty() {
-                    &self.last_request
-                } else {
-                    &self.review.details
-                }
-            } else {
-                &self.review.page
+            match self.inspecting {
+                Some(FilePreview) => &self.review.reference,
+                Some(Details) if self.review.details.is_empty() => &self.last_request,
+                Some(Details) => &self.review.details,
+                _ => &self.review.page,
             },
         );
         if self.formatted() {
@@ -765,7 +768,7 @@ impl Assistant {
             self.send(Output, EM_LINESCROLL, 0, line - now);
         } else if (self.review.completed || step == Step::Busy)
             && !self.review.page.is_empty()
-            && !self.showing_details
+            && self.inspecting.is_none()
         {
             self.latest();
         }
@@ -808,7 +811,7 @@ impl Assistant {
         self.enable(CopyReply, idle && !self.review.turns.is_empty());
         self.enable(
             Go,
-            !matches!(step, Step::Busy | Step::Applying) && (idle || !self.showing_details),
+            !matches!(step, Step::Busy | Step::Applying) && (idle || self.inspecting.is_none()),
         );
         self.enable(Stop, !idle && step != Step::Applying);
         self.enable(Next, idle && self.review.more);

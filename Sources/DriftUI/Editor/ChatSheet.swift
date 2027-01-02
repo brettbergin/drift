@@ -148,7 +148,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private var readOnlyChat = false
     private var matchCount = 0
     private var ruleReference: String?
-    private static let projectHelp = "Include relevant committed excerpts from this folder as read-only context. Preview shows exactly what will be shared."
+    private static let projectHelp = "Include relevant committed excerpts from this folder as read-only context. Choose View request to inspect the exact text before sending."
     private let project = NSButton(checkboxWithTitle: "Project context", target: nil, action: nil)
     private var projectReference: String?
     private var projectID: String?
@@ -170,7 +170,6 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     let placeholder: NSTextField = ComposerHint(labelWithString: "Message Drift…")
     private var lastReply = ""
     private var lastQuestion = ""
-    private let inspect = NSButton(title: "Details", target: nil, action: nil)
     private let files = NSButton(title: "+ Files", target: nil, action: nil)
     private let fileActions = NSStackView()
     private let attachText = NSButton(title: "Attach editor text", target: nil, action: nil)
@@ -185,11 +184,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     var openResult: ([String], String) -> Void = { _, _ in }
     let agentOptions = AgentOptionsView()
     private let hint = NSTextField(labelWithString: "⇧ Return for a new line")
-    private lazy var inspectIconWidth = inspect.widthAnchor.constraint(equalToConstant: 25)
     private var taskGoal: String?
-    private var progressTimer: Task<Void, Never>?
-    private var generationStart: TimeInterval?
-    private var progressLabel = ""
     let refreshGit = NSButton(title: "Refresh Git", target: nil, action: nil)
     private let copilotSetup = NSButton(title: "Set Up Copilot…", target: nil, action: nil)
     private var taskAction: String?
@@ -204,7 +199,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private let retry = NSButton(title: "Retry", target: nil, action: nil)
     private let previewButton = NSButton(title: "Preview", target: nil, action: nil)
     private let copyReply = NSButton(title: "Copy reply", target: nil, action: nil)
-    let welcome = NSTextField(wrappingLabelWithString: "What can I help with?\n\nAsk about this project or a coding idea. Preview shows which excerpts will be shared.")
+    let welcome = NSTextField(wrappingLabelWithString: "What can I help with?\n\nAsk about this project or a coding idea. Choose Preview to check what you’ll share.")
     let transcript: NSTextView = ChatTranscript()
     let status = NSTextField(labelWithString: "Load models to start chatting. Plan works offline.")
     let root: String
@@ -335,7 +330,10 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         details.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         details.setAccessibilityLabel("Request details")
         inspector.isHidden = true
-        inspector.heightAnchor.constraint(equalToConstant: 132).isActive = true
+        // Inspecting a large prompt uses the conversation viewport. The
+        // current approval, Activity and Stop stay reachable at every width.
+        chatView.addSubview(inspector)
+        inspector.translatesAutoresizingMaskIntoConstraints = false
         composer.setContentHuggingPriority(.required, for: .vertical)
         composer.setContentCompressionResistancePriority(.required, for: .vertical)
         prompt.isHorizontallyResizable = false
@@ -392,7 +390,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         // distinct shortcuts even when the model name uses all remaining width.
         for (button, symbol) in [(ruleButton,"checklist"), (logView.toggle,"clock.arrow.circlepath"),
                                  (reset,"square.and.pencil"), (dismiss,"sidebar.right"),
-                                 (copyReply,"doc.on.doc"), (inspect,"info.circle")] {
+                                 (copyReply,"doc.on.doc")] {
             button.setAccessibilityLabel(button.title)
             button.toolTip = button.toolTip ?? button.title
             if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: button.title) {
@@ -400,7 +398,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
                 button.imagePosition = .imageOnly
                 button.isBordered = false
                 button.contentTintColor = .secondaryLabelColor
-                if button !== inspect { button.widthAnchor.constraint(equalToConstant: 25).isActive = true }
+                button.widthAnchor.constraint(equalToConstant: 25).isActive = true
                 button.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
             }
         }
@@ -458,7 +456,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         project.target = self
         project.action = #selector(toggleProject)
         project.toolTip = Self.projectHelp
-        let paths = NSStackView(views: [project, files, addCode, NSView(), copyReply, inspect])
+        let paths = NSStackView(views: [project, files, addCode, NSView(), copyReply])
         fileActions.addArrangedSubview(source)
         fileActions.addArrangedSubview(NSView())
         fileActions.addArrangedSubview(referenceButton)
@@ -473,7 +471,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         for (button, action) in [
             (sendButton, #selector(send)), (primary, #selector(submit)), (cancel, #selector(stop)),
             (retry, #selector(restore)), (previewButton, #selector(preview)), (files, #selector(toggleFiles)),
-            (inspect, #selector(toggleInspector)), (referenceButton, #selector(showReference)),
+            (activity.request, #selector(toggleInspector)), (referenceButton, #selector(showReference)),
             (copyReply, #selector(copyAnswer)), (latest, #selector(jumpToLatest))
         ] {
             button.target = self
@@ -494,11 +492,13 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         selection.setAccessibilityLabel("Hunks or file IDs to check")
         // Keep the draft and its actions visible even when the options above
         // the composer are taller than the sidebar.
-        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, agentOptions, paths, attached, choices, file, fileActions, inspector, status, copilotSetup, attachText, refreshGit])
+        let stack = NSStackView(views: [title, logView.stack, logView.recall, folder, row, server, conversation, agentOptions, paths, attached, choices, file, fileActions, copilotSetup, attachText, refreshGit])
         reviewControls = [agentOptions, paths, attached, choices, file, fileActions]
         composer.translatesAutoresizingMaskIntoConstraints = false
         chatView.addSubview(composer)
         chatView.addSubview(activity)
+        status.translatesAutoresizingMaskIntoConstraints = false
+        chatView.addSubview(status)
         activity.onPreview = { [weak self] entry, current in self?.inspectActivity(entry, current: current) }
         activity.onDismiss = { [weak self] in self?.inspection.dismiss() }
         activity.onDecision = { [weak self] in self?.decideCheck($0) }
@@ -555,7 +555,14 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             chatScroll.bottomAnchor.constraint(equalTo: activity.topAnchor),
             activity.leadingAnchor.constraint(equalTo: composer.leadingAnchor),
             activity.trailingAnchor.constraint(equalTo: composer.trailingAnchor),
-            activity.bottomAnchor.constraint(equalTo: composer.topAnchor),
+            activity.bottomAnchor.constraint(equalTo: status.topAnchor),
+            status.leadingAnchor.constraint(equalTo: composer.leadingAnchor),
+            status.trailingAnchor.constraint(equalTo: composer.trailingAnchor),
+            status.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -5),
+            inspector.leadingAnchor.constraint(equalTo: composer.leadingAnchor),
+            inspector.trailingAnchor.constraint(equalTo: composer.trailingAnchor),
+            inspector.topAnchor.constraint(equalTo: chatScroll.topAnchor, constant: 6),
+            inspector.bottomAnchor.constraint(equalTo: chatScroll.bottomAnchor, constant: -4),
             composer.leadingAnchor.constraint(equalTo: chatView.leadingAnchor, constant: 12),
             composer.trailingAnchor.constraint(equalTo: chatView.trailingAnchor, constant: -12),
             composer.bottomAnchor.constraint(equalTo: footer.topAnchor),
@@ -621,7 +628,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func sizeComposer() {
-        composer.isHidden = review.active || activity.showingActions
+        composer.isHidden = review.active || activity.showingActions || taskGoal != nil
         if composer.isHidden {
             composer.height = 0
             return
@@ -649,21 +656,17 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         addCode.isHidden = mode.indexOfSelectedItem != 0 || handoff != nil
         addCode.isEnabled = exchange == nil && !readOnlyChat
         for case let button as NSButton in attached.arrangedSubviews { button.isEnabled = exchange == nil }
-        agentOptions.configure(visible: workspaceTask, enabled: exchange == nil && !readOnlyChat)
+        agentOptions.configure(visible: workspaceTask && exchange == nil, enabled: exchange == nil && !readOnlyChat)
         let keyboardHelp = workspaceTask ? "Agent task. Return to review the request, Shift Return for a new line." :
             "Message Drift. Return to send, Shift Return for a new line."
         if prompt.accessibilityLabel() != keyboardHelp { prompt.setAccessibilityLabel(keyboardHelp) }
-        hint.isHidden = workspaceTask || review.active
-        if inspect.image != nil {
-            inspectIconWidth.isActive = !workspaceTask
-            inspect.imagePosition = workspaceTask ? .imageLeading : .imageOnly
-        }
+        hint.isHidden = workspaceTask || review.active || exchange != nil
         primary.title = readOnlyChat ? "Restore Chat" : workspaceTask ? "Review request" : canSendDirectly ? "Send" : mode.indexOfSelectedItem == 1 ? "Plan" : "Review"
         previewButton.isHidden = !canSendDirectly || exchange != nil
         retry.isHidden = readOnlyChat || lastQuestion.isEmpty || !prompt.string.isEmpty || exchange != nil
         copyReply.isHidden = lastReply.isEmpty
-        inspect.isHidden = payload.isEmpty
         files.isHidden = workspaceTask && exchange != nil
+        project.isHidden = files.isHidden
         files.title = file.isHidden ? "+ Files" : file.stringValue.isEmpty ? "Done" : "Remove files"
         welcome.isHidden = !transcript.string.isEmpty || transcript.isEditable
     }
@@ -705,36 +708,9 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
     }
 
-    private func stopProgress() {
-        progressTimer?.cancel()
-        progressTimer = nil
-        generationStart = nil
-    }
-
-    private func progress(_ title: String) {
-        progressLabel = title
-        if generationStart == nil {
-            generationStart = ProcessInfo.processInfo.systemUptime
-            progressTimer = Task { @MainActor [weak self] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                    guard let self else { return }
-                    self.tick()
-                }
-            }
-        }
-        tick()
-    }
-
-    private func tick() {
-        guard let start = generationStart else { return }
-        let seconds = Int(ProcessInfo.processInfo.systemUptime - start)
-        status.stringValue = "\(progressLabel) · \(seconds)s elapsed"
-    }
-
     private func idle() {
         activity.finish(.failed, "Task interrupted")
-        stopProgress()
+        closeInspector()
         if let taskGoal { prompt.string = taskGoal }
         taskGoal = nil
         retryingCheck = false
@@ -837,7 +813,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         reviewedProjectID = nil
         project.toolTip = Self.projectHelp
         status.stringValue = project.state == .on
-            ? "Preview shows the committed excerpts selected for your request."
+            ? "Choose Preview, then View request to inspect committed excerpts."
             : "Automatic excerpts off. Explicit attachments still apply."
         updateAction()
     }
@@ -1065,6 +1041,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         task["goal"] = prompt.string
         task["project_context"] = project.state == .on
         task["rollback"] = undo
+        setRequest("")
         activity.start(theme: codeTheme(), detailed: true)
         task["activity"] = ["details":true,"actions":true]
         task["visual_review"] = true
@@ -1072,7 +1049,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         task["model"] = selectedModel ?? ""
         if destination == .local { task["port"] = String(localPort) }
         busy(true)
-        status.stringValue = undo ? "Checking the latest checkpoint…" : "Finding project files…"
+        status.stringValue = undo ? "Checking the latest checkpoint…" : ""
         do {
             try run.start(helper: helper, root: root, draft: ["workspace":task]) { [weak self, weak run] message in
                 guard let self, let run, self.exchange === run else { return }
@@ -1081,6 +1058,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             }
             if !undo {
                 taskGoal = prompt.string
+                showQuestion(prompt.string, references: "Agent")
                 prompt.string = ""
                 updateAction()
             }
@@ -1134,7 +1112,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         for control in suspendedControls { control.isHidden = false }
         suspendedControls = []
         composer.isHidden = false
-        hint.isHidden = workspaceTask
+        hint.isHidden = workspaceTask || exchange != nil
         sizeComposer()
     }
 
@@ -1193,34 +1171,26 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private func taskPage(_ action: String, _ text: String, _ message: [String: Any]) {
         refreshGit.isHidden = true
         let title = message["title"] as? String ?? "Agent"
-        if action == "send" {
-            endReview()
-            activity.waiting((message["repair_attempt"] as? Int ?? 0) > 0 ? "Review revision request" : "Review request")
-        } else if action == "check" { activity.waiting("Approve Drift rules") }
-        else if action == "run" { activity.waiting("Approve project command") }
-        else if action == "apply" { activity.readyToApply() }
-        else if action == "restore" || action == "retire" { activity.waiting("Review recovery") }
+        if action == "working" {
+            sendButton.isEnabled = false
+            if activity.isHidden { activity.start(theme: codeTheme(), detailed: true) }
+            // Structured model events already track streaming. A legacy
+            // progress frame can update the headline but never the chat.
+            if message["progress"] as? Bool != true || activity.model.entries.isEmpty {
+                activity.resume(title)
+            }
+            return
+        }
+        closeInspector()
+        status.stringValue = title
         if action == "select" {
-            stopProgress()
             taskAction = nil
             taskPaths = []
-            transcript.string = text
-            details.enclosingScrollView?.isHidden = true
+            append("\nDrift  ·  Plan\n", headingColor: Self.driftColor)
+            append(text + "\n")
             beginReview(message)
             return
         }
-        if action == "working", message["progress"] as? Bool == true {
-            if activity.isHidden {
-                progress(title)
-            } else {
-                status.stringValue = title
-            }
-            sendButton.isEnabled = false
-            if !text.isEmpty { transcript.string = text }
-            return
-        }
-        stopProgress()
-        status.stringValue = title
         if action == "done" {
             let failed = activity.model.hasFailure || message["unresolved"] as? Bool == true
             activity.finish(failed ? .failed : .done, failed ? "Checks unresolved" : title)
@@ -1238,35 +1208,49 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             updateAction()
             return
         }
-        if action == "working" {
-            sendButton.isEnabled = false
-            transcript.string = text
-            transcript.scrollToBeginningOfDocument(nil)
-            return
-        }
-        payload = message["details"] as? String ?? ""
-        details.string = payload
-        details.scrollToBeginningOfDocument(nil)
-        details.enclosingScrollView?.isHidden = true
-        inspect.isHidden = payload.isEmpty
         welcome.isHidden = true
         taskAction = action
         taskPaths = message["paths"] as? [String] ?? []
-        transcript.string = text
-        transcript.scrollRangeToVisible(NSRange(location: 0, length: 0))
+        switch action {
+        case "send":
+            endReview()
+            setRequest(message["details"] as? String ?? "")
+            let step = (message["turn"] as? Int).map { " · Step \($0) of 6" } ?? ""
+            let revision = (message["repair_attempt"] as? Int ?? 0) > 0
+            activity.waiting((revision ? "Approve revision" : "Ready to send") + step)
+            status.stringValue = sharingQuestion(message)
+        case "rerun":
+            activity.waiting("Review failed check")
+        case "check", "run", "apply":
+            if action == "check" { activity.waiting("Approve Drift rules") }
+            if action == "run" { activity.waiting("Approve project command") }
+            if action == "apply" { activity.readyToApply() }
+            if review.locked {
+                // The locked review shows the accepted diff and Activity
+                // holds the output. Keep the decision next to its button.
+                status.stringValue = AgentOptions.approvalNotice(action) ?? title
+            } else {
+                transcript.string = text
+            }
+        default:
+            // Recovery has no visual diff. Keep its path list and warnings.
+            activity.waiting("Review recovery")
+            transcript.string = text
+            transcript.scrollToBeginningOfDocument(nil)
+        }
         sendButton.title = AgentOptions.decisionTitle(action, message: message)
         sendButton.isEnabled = true
         if action == "send", message["rerun"] as? Bool == true {
             retryingCheck = true
-            activity.offer([.fix, .rerun], note: "Fix shares edits and output with \(providerLabel).")
+            status.stringValue = "Fix shares edits, check output and project context with \(providerLabel). Rerun skips the model."
+            activity.offer([.fix, .rerun])
         } else if action == "rerun" {
             retryingCheck = true
-            activity.waiting("Review failed check")
             activity.offer([.rerun], note: "Recheck the same accepted changes.")
         } else if retryingCheck && action == "run" {
-            activity.offer([.run(sendButton.title)], note: "Runs project code with your permissions.")
+            activity.offer([.run(sendButton.title)])
         } else if retryingCheck && action == "check" {
-            activity.offer([.check], note: "Approve Drift rules for these changes.")
+            activity.offer([.check])
         }
     }
 
@@ -1301,7 +1285,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         let service = destination.rawValue
         let run = ChatExchange()
         exchange = run
-        referenceButton.isEnabled = false
+        setRequest("")
         activity.start(theme: codeTheme(), detailed: !canSendDirectly)
         var draft: [String: Any] = [
             "activity": ["details":true,"actions":true],
@@ -1325,7 +1309,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         }
         if !excerpts.isEmpty { draft["selections"] = excerpts.map(\.fields) }
         direct = directly && canSendDirectly
-        status.stringValue = "Checking project permissions…"
+        status.stringValue = ""
         busy(true)
         do {
             try run.start(helper: helper, root: root, draft: draft) { [weak self, weak run] value in
@@ -1355,6 +1339,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             }
         }
         if let failure = value["check_failed"] as? String {
+            closeInspector()
             let repair = value["repair"] as? Bool == true
             retryingCheck = true
             activity.waiting("Review failed check")
@@ -1362,7 +1347,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             taskAction = repair ? "repair" : "rerun"
             sendButton.title = repair ? "Preview Fix" : "Rerun"
             sendButton.isEnabled = true
-            append("\n" + failure + "\n")
+            if activity.model.entries.last?.isCheck != true { append("\n" + failure + "\n") }
             activity.offer(repair ? [.fix, .rerun] : [.rerun],
                            note: repair ? "Preview a fix request before sending." : "Recheck the same accepted changes.")
             return
@@ -1378,6 +1363,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         } else if let result = value["log"] as? [String: Any] {
             displayLog(result)
         } else if let review = value["review"] as? String {
+            closeInspector()
             if value["patches"] != nil {
                 beginReview(value)
                 return
@@ -1395,6 +1381,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             sendButton.isEnabled = true
             status.stringValue = "Enter file or hunk IDs to allow a local gate check. Stop rejects all."
         } else if let checked = value["checked"] as? String {
+            closeInspector()
             activity.readyToApply()
             if let start = proposalStart, let text = transcript.textStorage, start <= text.length {
                 text.deleteCharacters(in: NSRange(location: start, length: text.length - start))
@@ -1434,7 +1421,6 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             status.stringValue = "Plan approved locally. Preview again before sharing."
             idle()
         } else if let preview = value["preview"] as? String {
-            activity.waiting(activity.model.hasFailure ? "Review revision request" : "Review request")
             endReview()
             selection.isHidden = true
             sendButton.title = "Send"
@@ -1443,10 +1429,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             projectID = value["project_id"] as? String
             project.toolTip = projectReference.map { "Last preview • " + $0 } ?? Self.projectHelp
             matchCount = value["matches"] as? Int ?? 0
-            payload = preview
-            details.string = preview
-            details.scrollToBeginningOfDocument(nil)
-            inspect.isHidden = false
+            setRequest(preview)
             reference = value["reference"] as? String ?? ""
             location = "\(value["path"] as? String ?? "") @ \(value["revision"] as? String ?? "")"
             referenceButton.isEnabled = !(value["path"] as? String ?? "").isEmpty
@@ -1458,19 +1441,8 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             if sendNow && canSendDirectly && !needsReview && value["confirm_rules"] as? Bool != true && value["path"] as? String == paths {
                 send()
             } else {
-                details.enclosingScrollView?.isHidden = false
-                let recipient = providerLabel
-                if projectReference != nil {
-                    status.stringValue = "Review project excerpts for \(recipient). Send shares this request. Stop to change context."
-                } else if ruleReference != nil {
-                    status.stringValue = "Send shares the committed rule summary and selected context with \(recipient)."
-                } else if mode.indexOfSelectedItem == 0 && !file.stringValue.isEmpty {
-                    status.stringValue = source.state == .on
-                        ? "Send shares committed file contents with \(recipient)."
-                        : "Review for \(recipient) includes file rules without file contents."
-                } else {
-                    status.stringValue = "Review the request. Send shares it with \(recipient)."
-                }
+                activity.waiting(activity.model.hasFailure ? "Approve revision" : "Ready to send")
+                status.stringValue = sharingQuestion(value)
             }
         } else if let error = value["error"] as? String {
             activity.finish(.failed, activity.model.hasFailure ? "Check failed" : "Task failed", error: error)
@@ -1636,6 +1608,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     @objc func send() {
         guard active(), sendButton.isEnabled else { clear(); return }
         sendButton.isEnabled = false
+        closeInspector()
         if let taskAction {
             if retryingCheck { inspection.dismiss() }
             if ["apply", "restore"].contains(taskAction) {
@@ -1649,10 +1622,12 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             self.taskAction = nil
             sendButton.isEnabled = false
             if ["apply", "restore"].contains(taskAction) { cancel.isEnabled = false }
-            details.enclosingScrollView?.isHidden = true
-            status.stringValue = ["send":"Waiting for the model…","repair":"Preparing a revision request…","rerun":"Rechecking accepted changes…","apply":"Writing the approved files…","restore":"Restoring the checkpoint…","check":"Checking proposed changes…","run":"Starting verification…"][taskAction] ?? "Working…"
-            let writingFiles = taskAction == "apply" || taskAction == "restore"
-            activity.resume(status.stringValue, applying: writingFiles)
+            if taskAction == "repair" || taskAction == "rerun" { setRequest("") }
+            status.stringValue = ""
+            let step = ["send":"Waiting for model", "repair":"Preparing revision", "rerun":"Rechecking changes",
+                        "apply":"Writing files", "restore":"Restoring checkpoint", "check":"Checking changes",
+                        "run":"Starting verification"][taskAction] ?? "Working"
+            activity.resume(step, applying: taskAction == "apply" || taskAction == "restore")
             exchange?.taskDecision(taskAction)
             return
         }
@@ -1688,8 +1663,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             exchange?.approve(transcript.string)
             return
         }
-        status.stringValue = "Waiting for \(providerLabel)..."
-        details.enclosingScrollView?.isHidden = true
+        status.stringValue = ""
         if mode.indexOfSelectedItem == 0 {
             pending = prompt.string
             var labels = excerpts.map(\.label)
@@ -1794,6 +1768,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         logView.recall.state = .off
         if pending != nil { append(replyStart == nil ? "Stopped" : "\nStopped", headingColor: .controlAccentColor) }
         exchange?.stop()
+        setRequest("")
         idle()
         status.stringValue = "Stopped."
     }
@@ -1848,9 +1823,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         history = ChatHistory()
         lastReply = ""
         lastQuestion = ""
-        payload = ""
-        details.string = ""
-        details.enclosingScrollView?.isHidden = true
+        setRequest("")
         matches.removeAllItems()
         matches.isHidden = true
         updateAction()
@@ -1863,6 +1836,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc private func modeChanged() {
+        closeInspector()
         logView.recall.state = .off
         showSetup(!heading.isHidden)
         if mode.indexOfSelectedItem != 0 { showFiles(!workspaceTask) }
@@ -1879,20 +1853,48 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     @objc private func copyAnswer() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(lastReply, forType: .string)
-        status.stringValue = "Reply copied."
+        if exchange == nil { status.stringValue = "Reply copied." }
+    }
+
+    private func sharingQuestion(_ message: [String: Any]) -> String {
+        let context = message["sharing"] as? String ?? (
+            projectReference != nil ? "project excerpts" : ruleReference != nil ? "project rules" :
+            !file.stringValue.isEmpty && source.state == .off ? "file rules without file contents" : "this request"
+        )
+        return "Share \(context) with \(providerLabel)?"
+    }
+
+    private func setRequest(_ text: String) {
+        closeInspector()
+        payload = text
+        if text.isEmpty { referenceButton.isEnabled = false }
+        if !text.isEmpty && activity.isHidden { activity.start(theme: codeTheme(), detailed: !canSendDirectly) }
+        activity.request.isHidden = text.isEmpty
+    }
+
+    private func closeInspector() {
+        guard let scroll = details.enclosingScrollView, !scroll.isHidden else { return }
+        scroll.isHidden = true
+        chatScroll.isHidden = false
+        details.string = ""
+        activity.request.title = "View request"
+    }
+
+    private func inspect(_ text: String, closeTitle: String) {
+        details.string = text
+        details.scrollToBeginningOfDocument(nil)
+        chatScroll.isHidden = true
+        details.enclosingScrollView?.isHidden = false
+        activity.request.title = closeTitle
     }
 
     @objc private func toggleInspector() {
-        guard let scroll = details.enclosingScrollView else { return }
-        let hide = !scroll.isHidden && details.string == payload
-        details.string = payload
-        scroll.isHidden = hide
+        if chatScroll.isHidden { closeInspector() }
+        else if !payload.isEmpty { inspect(payload, closeTitle: "Hide request") }
     }
 
     @objc private func showReference() {
-        details.string = "Snapshot · \(location)\n\(reference)"
-        details.scrollToBeginningOfDocument(nil)
-        details.enclosingScrollView?.isHidden = false
+        inspect("Snapshot · \(location)\n\(reference)", closeTitle: "Hide file")
     }
 
     func textDidChange(_ notification: Notification) {

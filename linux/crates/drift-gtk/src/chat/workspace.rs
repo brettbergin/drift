@@ -50,7 +50,7 @@ impl Panel {
         let t = &self.task;
         let (access, task, repair) = t.options.selection().settings();
         let mut task = json!({
-            "scope":t.options.scope.text().trim(), "goal":self.draft().as_str(), "project_context":self.project.is_active(),
+            "activity":true, "scope":t.options.scope.text().trim(), "goal":self.draft().as_str(), "project_context":self.project.is_active(),
             "access":access, "task":task, "repair":repair, "rollback":rollback,
             "provider":self.service.get(), "model":self.selected_model().unwrap_or_default().as_str()
         });
@@ -64,6 +64,8 @@ impl Panel {
         t.previous.replace(Some(self.transcript.buffer()));
         self.transcript
             .set_buffer(Some(&gtk::TextBuffer::new(None)));
+        self.reference.take();
+        self.request_preview("");
         self.busy(true);
         self.status.set_label(if rollback {
             "Checking the latest checkpoint…"
@@ -189,15 +191,21 @@ impl Panel {
             }
             return false;
         }
-        let payload = v["details"].as_str().unwrap_or_default();
-        self.payload.replace(payload.to_owned());
-        self.details.buffer().set_text(payload);
-        self.inspector.set_visible(false);
-        self.inspect.set_visible(!payload.is_empty());
+        self.request_preview(v["details"].as_str().unwrap_or_default());
         self.welcome.set_visible(false);
         self.task.action.replace(Some(action.to_owned()));
         self.task.paths.replace(v["paths"].clone());
-        self.transcript.buffer().set_text(text);
+        if action == "send" {
+            let goal = self.task.goal.borrow();
+            self.transcript
+                .buffer()
+                .set_text(goal.as_deref().unwrap_or_default());
+            self.status.set_label(&self.sharing_question(v));
+        } else {
+            // Text review is still the source of truth for the diff, command
+            // warning and recovery choices.
+            self.transcript.buffer().set_text(text);
+        }
         self.transcript.scroll_to_iter(
             &mut self.transcript.buffer().start_iter(),
             0.,

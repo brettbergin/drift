@@ -137,6 +137,7 @@ pub struct Review {
     pub title: String,
     pub page: String,
     pub details: String,
+    pub reference: String,
     pub turns: Vec<Value>,
     pub colors: Vec<Vec<CodeRole>>,
     fallback: Option<String>,
@@ -227,6 +228,7 @@ impl Review {
         self.opened = false;
         self.approved = false;
         self.details.clear();
+        self.reference.clear();
         self.writing.clear();
         self.paths = Value::Null;
         self.title = "Preparing request…".into();
@@ -245,6 +247,11 @@ impl Review {
         }
         self.answer_start = self.page.len();
     }
+    fn show_sharing(&mut self, frame: &Value) {
+        let summary = frame["sharing"].as_str().unwrap_or("this request");
+        self.page.insert_str(0, &format!("Share {summary}?\n\n"));
+    }
+
     pub fn streaming(&self) -> bool {
         self.step == Step::Busy && self.turn.is_object() && self.sent
     }
@@ -429,6 +436,10 @@ impl Review {
         if let Some(error) = v["error"].as_str() {
             return Err(error.into());
         }
+        if v["activity"].is_object() {
+            self.title = drift_shell::agent_options::activity_label(&v["activity"]).into();
+            return Ok(());
+        }
         if v["event"]["usage"].is_object() && self.sent && self.turn.is_object() {
             self.turn["usage"] = v["event"]["usage"].clone();
             return Ok(());
@@ -449,6 +460,7 @@ impl Review {
             return Ok(());
         }
         self.details.clear();
+        self.reference.clear();
         self.step = Step::Idle;
         if let Some(text) = v["preview"].as_str() {
             self.step = Step::Send;
@@ -459,9 +471,10 @@ impl Review {
                 "Review what will be shared"
             }
             .into();
-            self.page = text.into();
+            self.show_sharing(&v);
+            self.details = text.to_owned();
             if let Some(reference) = v["reference"].as_str().filter(|s| !s.is_empty()) {
-                self.details = format!("Local copy · {}\n\n{reference}", word(&v["path"]));
+                self.reference = format!("Local copy · {}\n\n{reference}", word(&v["path"]));
             }
             if self.turn.is_object() {
                 let labels = [word(&v["path"]), word(&v["project_reference"])];
@@ -604,7 +617,11 @@ impl Review {
             self.paths = v["paths"].clone();
             self.title = word(&v["title"]).into();
             self.pending_turn();
-            self.page.push_str(word(&v["workspace"]));
+            if self.step == Step::Send {
+                self.show_sharing(&v);
+            } else if self.step != Step::Busy {
+                self.page.push_str(word(&v["workspace"]));
+            }
             self.details = word(&v["details"]).into();
             if self.step == Step::Idle && !self.writing.is_empty() {
                 self.reload(e)?;

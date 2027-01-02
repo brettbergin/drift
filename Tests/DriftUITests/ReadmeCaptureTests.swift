@@ -187,6 +187,12 @@ struct ReadmeCaptures {
             chat.submit()
             try await waitOnMain(seconds: 10) { chat.sendButton.isEnabled || chat.provider.isEnabled }
             try #require(chat.sendButton.isEnabled, "\(chat.status.stringValue)")
+            try #require(chat.details.enclosingScrollView?.isHidden == true)
+            try #require(!chat.activity.request.isHidden)
+            if chat.mode.titleOfSelectedItem == "Ask" {
+                try frame(1, "See what Drift will share with Copilot", "Send", 1.8)
+            }
+            chat.activity.request.performClick(nil)
             try #require(chat.details.string.contains("PAGE_SIZE = 20"))
             chat.sendButton.performClick(nil)
         }
