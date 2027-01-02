@@ -1,6 +1,6 @@
 //! Rendering hints only. The complete original response must still pass
 //! the ordinary parser and policy checks before it can become a change.
-use crate::emit;
+use crate::{diagnostics::Locations, emit};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -12,7 +12,11 @@ use std::time::{Duration, Instant};
 #[serde(untagged, deny_unknown_fields)]
 pub(crate) enum Activity {
     Summary(bool),
-    Inspect { details: bool },
+    Inspect {
+        details: bool,
+        #[serde(default)]
+        actions: bool,
+    },
 }
 
 impl Default for Activity {
@@ -22,6 +26,26 @@ impl Default for Activity {
 }
 
 impl Activity {
+    pub fn actions(self) -> bool {
+        matches!(
+            self,
+            Self::Inspect {
+                details: true,
+                actions: true
+            }
+        )
+    }
+
+    fn result(self, event: Value, text: &str, locations: Locations) {
+        if self.actions() {
+            emit(
+                &json!({"activity":event, "activity_detail":text, "activity_locations":locations.into_values()}),
+            );
+        } else {
+            self.detail(event, text);
+        }
+    }
+
     pub fn send(self, event: Value) {
         if !matches!(self, Self::Summary(false)) {
             emit(&json!({"activity":event}));
@@ -29,7 +53,7 @@ impl Activity {
     }
 
     fn detail(self, event: Value, text: &str) {
-        if matches!(self, Self::Inspect { details: true }) {
+        if matches!(self, Self::Inspect { details: true, .. }) {
             emit(&json!({"activity":event,"activity_detail":text}));
         } else {
             self.send(event);
@@ -51,7 +75,7 @@ impl Activity {
     }
 
     pub fn selection(self, path: &str, first: usize, last: usize, text: &str) {
-        if matches!(self, Self::Inspect { details: true }) {
+        if matches!(self, Self::Inspect { details: true, .. }) {
             self.detail(
                 json!({"kind":"selection","path":path,"state":"done","first":first,"last":last}),
                 text,
@@ -65,14 +89,27 @@ impl Activity {
 
     /// Use the same locations and approved alternatives for both kinds
     /// of review. Workspace tasks also use this log in their confirmation.
-    pub fn checked(self, result: &Value, summary: &str) -> String {
+    pub fn checked<'a>(
+        self,
+        result: &Value,
+        summary: &str,
+        source: impl Fn(&str) -> Option<&'a str>,
+    ) -> String {
+        let mut locations = Locations::default();
         let mut log = summary.to_owned();
         for finding in result["findings"].as_array().into_iter().flatten() {
+            let path = finding["path"].as_str().unwrap_or("?");
+            log.push('\n');
+            let label = format!("{}:{}", path, finding["line"]);
+            if self.actions()
+                && let Some(line) = finding["line"].as_u64()
+                && let Some(text) = source(path)
+            {
+                locations.add(&log, &label, path, line as usize, text);
+            }
             let _ = write!(
                 log,
-                "\n{}:{}  ·  {}",
-                finding["path"].as_str().unwrap_or("?"),
-                finding["line"],
+                "{label}  ·  {}",
                 finding["rule"].as_str().unwrap_or("Project rule")
             );
             for place in finding["alternatives"]
@@ -84,9 +121,10 @@ impl Activity {
                 let _ = write!(log, "\n  Use {place}");
             }
         }
-        self.detail(
+        self.result(
             json!({"kind":"rules","state":if result["passed"] == true {"passed"} else {"failed"}}),
             &log,
+            locations,
         );
         log
     }
@@ -95,10 +133,11 @@ impl Activity {
         self.send(json!({"kind":"command","state":state,"target":target}));
     }
 
-    pub fn output(self, target: &str, state: &str, output: &str) {
-        self.detail(
+    pub fn output(self, target: &str, state: &str, output: &str, locations: Locations) {
+        self.result(
             json!({"kind":"command","state":state,"target":target}),
             output,
+            locations,
         );
     }
 }

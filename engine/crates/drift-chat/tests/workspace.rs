@@ -23,6 +23,7 @@ struct Session {
     frames: Vec<Value>,
     activity: Vec<Value>,
     details: Vec<(Value, String)>,
+    locations: Vec<Value>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -42,6 +43,9 @@ impl Session {
             if let Some(event) = v.get("activity") {
                 if let Some(detail) = v["activity_detail"].as_str() {
                     self.details.push((event.clone(), detail.to_owned()));
+                }
+                if v["activity_locations"].is_array() {
+                    self.locations.push(v["activity_locations"].clone());
                 }
                 self.activity.push(event.clone());
                 continue;
@@ -174,6 +178,7 @@ impl Demo {
             frames: Vec::new(),
             activity: Vec::new(),
             details: Vec::new(),
+            locations: Vec::new(),
         };
         s.send(&draft.to_string());
         s
@@ -1163,4 +1168,98 @@ fn project_context_finds_a_named_symbol_beyond_the_header_and_limits_bytes() {
     draft["prompt"] = json!("Q".repeat(249_000));
     let large = d.request("", draft).next();
     assert!(large["preview"].as_str().unwrap().contains("QQQQQQ"));
+}
+
+#[test]
+fn failed_activity_can_recheck_without_another_model_call_or_more_approval() {
+    let d = Demo::new();
+    d.write("Makefile", ".PHONY: test\ntest:\n\t@echo '✗ first.py:2:3: unexpected value'; echo 'a.py:1: assertion failed'; echo '../a.py:1: unsafe'; echo 'credentials.json:1: private'; exit 1\n");
+    d.git(&["add", "Makefile"]);
+    d.commit();
+    d.write("a.py", "NO_SHARE changed on disk\n");
+    let mut s = d.start(
+        json!({"activity":{"details":true,"actions":true},"task":"test","visual_review":true}),
+    );
+    s.expect("send");
+    d.model(
+        &mut s,
+        &json!({"plan":"Add files","changes":[
+        {"op":"create","path":"first.py","text":"# header\ninvalid\n"},
+        {"op":"create","path":"second.py","text":"rejected_token\n"}]}),
+    );
+    s.expect("select");
+    s.send(r#"{"approve":"1"}"#);
+    for _ in 0..2 {
+        let run = s.expect("run");
+        assert!(run.contains("first.py") && !run.contains("second.py"));
+        s.send("run");
+        let repair = s.next();
+        assert_eq!(repair["action"], "send", "{repair}");
+        assert_eq!(repair["repair_attempt"], 1);
+        assert_eq!(repair["rerun"], true);
+        assert!(
+            !repair["details"]
+                .as_str()
+                .unwrap()
+                .contains("rejected_token")
+        );
+        let targets = s.locations.last().unwrap().as_array().unwrap();
+        assert_eq!(targets.len(), 2, "{targets:?}");
+        assert_eq!(targets[0]["path"], "first.py");
+        assert_eq!(targets[0]["line"], 2);
+        assert!(targets[0]["text"].as_str().unwrap().contains("invalid"));
+        assert_eq!(targets[1]["path"], "a.py");
+        assert!(targets[1]["text"].as_str().unwrap().contains("count = 1"));
+        assert!(!d.root.join("first.py").exists());
+        s.send("rerun");
+    }
+    s.expect("run");
+    s.send("apply");
+    assert!(s.next()["error"].is_string());
+    assert_eq!(
+        s.activity
+            .iter()
+            .filter(|v| v["kind"] == "command" && v["state"] == "running")
+            .count(),
+        2
+    );
+    assert!(!d.root.join("first.py").exists());
+}
+
+#[test]
+fn manual_rerun_without_revisions_revalidates_files_and_never_sends() {
+    let d = Demo::new();
+    let mut s = d.start(json!({"activity":{"details":true,"actions":true},"task":"test","visual_review":true,"repair":false}));
+    s.expect("send");
+    d.model(
+        &mut s,
+        &json!({"plan":"Add","changes":[
+        {"op":"create","path":"first.py","text":"new\n"}]}),
+    );
+    s.expect("select");
+    s.send(r#"{"approve":"1"}"#);
+    s.expect("run");
+    s.send("run");
+    s.expect("rerun");
+    d.write("first.py", "my edit\n");
+    s.send("rerun");
+    assert!(s.next()["error"].is_string());
+    assert_eq!(
+        fs::read_to_string(d.root.join("first.py")).unwrap(),
+        "my edit\n"
+    );
+    assert_eq!(
+        s.activity
+            .iter()
+            .filter(|v| v["kind"] == "model" && v["state"] == "running")
+            .count(),
+        1
+    );
+    assert_eq!(
+        s.activity
+            .iter()
+            .filter(|v| v["kind"] == "command" && v["state"] == "running")
+            .count(),
+        1
+    );
 }

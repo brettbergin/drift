@@ -249,6 +249,29 @@ show a whole change at once. Read the complete proposal before applying.
 Scroll to inspect a region. Hide returns to the underlying document
 without cancelling the task. Stop discards a pending proposal.
 
+## Fixing a failed check on macOS
+
+1. In **Activity**, click an underlined location such as `src/cart.py:42`.
+   The editor highlights the line in a read-only excerpt from the checked
+   proposal or commit. This works even for a new file you have yet to apply.
+   Escape returns to the list. Unrecognized locations, paths outside the
+   task and unavailable lines stay plain text.
+2. To retry the same accepted changes, click **Rerun**. This repeats the
+   checks locally without contacting the model. Drift rules run first.
+   Each project command needs a fresh approval, such as **Run make test**.
+3. To change the proposal, choose **Fix with Agent** instead. For workspace
+   tasks, review **Details** first. Fix sends the pending revision request,
+   including the accepted proposal, findings and command output, to the
+   selected provider. In Edit and Agent with attachments, Fix prepares a
+   preview. Review it and choose **Send** to share it.
+4. Review the new diff. Accept the files or hunks you want, then click
+   **Rerun** in Activity. You still decide whether to **Apply** to tabs or
+   **Apply to Disk** after all checks pass.
+
+Only the current attempt offers actions. Previous failures remain available
+for inspection. Collapse Activity to use the chat controls instead. **Stop**
+discards the pending proposal.
+
 ## Reviewing changes on macOS
 
 When Edit or Agent finishes a proposal, the chat sidebar lists the files
@@ -302,10 +325,12 @@ to Agent. Review the plan and follow the [Edit workflow](#editing-buffers).
 These tasks cannot run commands, stage files, save or grant exceptions.
 
 An unsuccessful gate run with blocking findings can prepare one repair
-preview. Inspect the proposed context carefully. It includes the selected
-edits and diagnostic references, which can name other paths. Send
-requires a new decision. Repeated output, another refusal, a failed
-check, stale data or an interrupted reply ends the task unresolved.
+preview. On macOS, [Activity](#fixing-a-failed-check-on-macos) offers
+this option in Edit as well. Inspect the proposed context carefully.
+It includes the selected edits and diagnostic references, which can
+name other paths. Send requires a new decision. If the revision fails,
+you can still retry the checks on macOS. Repeated output, stale data or
+an interrupted reply ends the task unresolved.
 Review the partial transcript before closing. Stop discards pending
 approval and cancels provider streaming. An already running check can
 finish in private storage. A fresh Preview starts a separate task.
@@ -390,7 +415,8 @@ proposal and any command output in **Details**. **Send for revision**
 shares that request with the model. Each replacement must pass the
 checks again, including a fresh approval for any project command.
 Drift allows up to two revised proposals within the six-request task
-limit. Turn the option off to stop on the first failure. Permission
+limit. Turn the option off to disable model revisions. On macOS, you
+can still **Rerun** the accepted changes or choose **Stop**. Permission
 denials, stale files and command timeouts stop the task.
 
 ### Applying and undoing a workspace task
