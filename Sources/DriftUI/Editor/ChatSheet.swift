@@ -156,6 +156,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
     private var direct = false
     private var pending: String?
     private var answer = ""
+    private let controlZoom = ControlZoom()
     private var theme = EditorTheme.standard
     private var replyLanguage: String?
     private var replyStart: Int?
@@ -653,6 +654,13 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         guard scale != oldScale else { return }
         let restoreReadingLine = captureReadingLine()
         let body = NSFont.systemFont(ofSize: 13 * scale)
+        for item in [mode, model, provider, project, file, matches, fileActions, attached, agentOptions] as [NSView] {
+            controlZoom.apply(scale, to: item)
+        }
+        logView.restyle(scale)
+        rules.restyle(scale)
+        inspection.restyle(look)
+        writing.restyle(look)
         prompt.font = body
         composer.contentViewMargins = NSSize(width: 0, height: composerInset - composer.borderWidth)
         placeholder.font = body
@@ -665,7 +673,7 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         scope.font = .systemFont(ofSize: NSFont.smallSystemFontSize * scale)
 
         if let storage = transcript.textStorage, storage.length > 0 {
-            Self.resizeFonts(in: storage, from: oldScale, to: scale)
+            ControlZoom.resizeFonts(in: storage, from: oldScale, to: scale)
         } else {
             transcript.font = body
         }
@@ -673,13 +681,19 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         if let previousText {
             // A workspace task restores the previous conversation on completion.
             let saved = NSMutableAttributedString(attributedString: previousText)
-            Self.resizeFonts(in: saved, from: oldScale, to: scale)
+            ControlZoom.resizeFonts(in: saved, from: oldScale, to: scale)
             self.previousText = saved
         }
         activity.restyle(look)
         review.restyle(look)
         composerResized()
-        view.layoutSubtreeIfNeeded()
+        // Resolve the frame of the enclosing split and the controls above the
+        // transcript before restoring the line. A later resize moves the clip.
+        if let window = view.window {
+            window.layoutIfNeeded()
+        } else {
+            view.layoutSubtreeIfNeeded()
+        }
         restoreReadingLine()
     }
 
@@ -702,18 +716,6 @@ final class ChatSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
             let rect = layout.lineFragmentRect(forGlyphAt: start, effectiveRange: nil)
             let y = self.transcript.textContainerOrigin.y + rect.minY + fraction * rect.height
             self.restorePosition(NSPoint(x: position.x, y: y))
-        }
-    }
-
-    /// Change only font runs. This preserves headings, monospace code, syntax
-    /// colors, links, and the question and code block background markers.
-    private static func resizeFonts(in text: NSMutableAttributedString, from old: CGFloat, to new: CGFloat) {
-        text.beginEditing()
-        defer { text.endEditing() }
-        text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { value, range, _ in
-            guard let font = value as? NSFont else { return }
-            let scaled = NSFontManager.shared.convert(font, toSize: font.pointSize / old * new)
-            text.addAttribute(.font, value: scaled, range: range)
         }
     }
 

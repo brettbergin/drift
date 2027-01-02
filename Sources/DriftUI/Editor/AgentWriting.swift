@@ -71,6 +71,12 @@ final class AgentWriting {
         code.string = ""
     }
 
+    func restyle(_ theme: EditorTheme) {
+        caption.font = .systemFont(ofSize: 12 * theme.scale, weight: .medium)
+        note.font = .systemFont(ofSize: NSFont.smallSystemFontSize * theme.scale)
+        code.font = theme.font
+    }
+
     func render(_ frame: [String: Any], theme: EditorTheme, session: EngineSession?) {
         guard let grid, let parent = grid.superview, let name = frame["path"] as? String,
             let rows = frame["rows"] as? [[Any]], let kind = frame["kind"] as? String

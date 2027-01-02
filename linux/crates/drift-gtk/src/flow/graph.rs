@@ -39,6 +39,11 @@ pub struct GraphWindow {
     canvas: Canvas,
 }
 
+fn zoom() -> f64 {
+    use crate::editor::metrics;
+    drift_shell::chrome::scale(metrics::look().font_size, metrics::settled_size())
+}
+
 impl GraphWindow {
     pub fn new(parent: &adw::ApplicationWindow, handlers: Handlers) -> Self {
         let canvas: Canvas = glib::Object::new();
@@ -72,6 +77,8 @@ impl GraphWindow {
         let click = gtk::GestureClick::new();
         let at = canvas.clone();
         click.connect_pressed(move |_, _, x, y| {
+            let scale = zoom();
+            let (x, y) = (x / scale, y / scale);
             at.grab_focus();
             let imp = at.imp();
             let graph = imp.graph.borrow();
@@ -110,10 +117,8 @@ impl GraphWindow {
     /// Draws `paths`.
     pub fn set_paths(&self, paths: &[Path]) {
         let graph = FlowGraph::new(paths);
-        let (width, height) = Layout::size(&graph);
         self.canvas.imp().graph.replace(graph);
-        self.canvas
-            .set_size_request(width.ceil() as i32, height.ceil() as i32);
+        self.canvas.queue_resize();
         self.canvas.queue_draw();
     }
 
@@ -141,6 +146,7 @@ impl GraphWindow {
                     (scroller.hadjustment(), rect.x, rect.width),
                     (scroller.vadjustment(), rect.y, rect.height),
                 ] {
+                    let (start, size) = (start * zoom(), size * zoom());
                     let value = adjustment.value();
                     let page = adjustment.page_size();
                     if start - 24.0 < value {
@@ -194,8 +200,21 @@ mod imp {
     impl ObjectImpl for Canvas {}
 
     impl WidgetImpl for Canvas {
+        fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+            let (w, h) = Layout::size(&self.graph.borrow());
+            let length = if orientation == gtk::Orientation::Horizontal {
+                w
+            } else {
+                h
+            };
+            let extent = (length * super::zoom()).ceil() as i32;
+            (extent, extent, -1, -1)
+        }
+
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            snapshot.save();
             self.draw(snapshot);
+            snapshot.restore();
         }
     }
 
@@ -251,6 +270,9 @@ mod imp {
                 snapshot.restore();
                 return;
             }
+            // Node labels, boxes and edges share graph coordinates with picking.
+            let scale = super::zoom() as f32;
+            snapshot.scale(scale, scale);
             // The lines first, so the boxes are over their ends; the path
             // picked out last, over the rest.
             for emphasis in [

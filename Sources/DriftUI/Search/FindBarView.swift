@@ -47,12 +47,23 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
     /// anything in the field.
     var onHistory: ((Bool) -> Bool)?
 
+    var barHeight: CGFloat { theme.scaled(showsReplace ? Self.heightWithReplace : Self.height) }
+    private lazy var firstRow = findBox.centerYAnchor.constraint(equalTo: topAnchor)
+    private lazy var secondRow = replaceBox.centerYAnchor.constraint(equalTo: topAnchor)
+
+    private func sizeRows() {
+        firstRow.constant = theme.scaled(Self.height) / 2
+        secondRow.constant = theme.scaled((Self.height + Self.heightWithReplace) / 2 - 1)
+        countLabel.font = theme.mono(11)
+    }
+
     public var theme: EditorTheme {
         didSet {
             for chip in chips { chip.theme = theme }
             findBox.theme = theme
             replaceBox.theme = theme
             countLabel.textColor = theme.statusText
+            sizeRows()
             needsDisplay = true
         }
     }
@@ -89,7 +100,7 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
         replaceAllButton = ChipButton("All", tip: "Replace All", theme: theme)
         super.init(frame: .zero)
 
-        countLabel.font = Rice.mono(11)
+        sizeRows()
         countLabel.textColor = theme.statusText
         countLabel.alignment = .right
         countLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -110,14 +121,8 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
         replaceButton.action = #selector(replacePressed(_:))
         replaceAllButton.action = #selector(replaceAllPressed(_:))
 
-        // One row is its height less the line above it; each row's
-        // things are centered in it.
-        let row = Self.height - 2
         var constraints = [
-            findBox.centerYAnchor.constraint(equalTo: topAnchor, constant: 1 + row / 2),
-            replaceBox.centerYAnchor.constraint(
-                equalTo: topAnchor, constant: Self.height + (Self.heightWithReplace - Self.height) / 2 - 1
-            ),
+            firstRow, secondRow,
             findBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             countLabel.leadingAnchor.constraint(equalTo: findBox.trailingAnchor, constant: 8),
             caseButton.leadingAnchor.constraint(equalTo: countLabel.trailingAnchor, constant: 8),

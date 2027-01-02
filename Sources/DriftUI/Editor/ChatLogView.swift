@@ -37,8 +37,18 @@ final class ChatLogView: NSObject {
         addRow([query, archived, previous, next])
     }
 
+    private let zoom = ControlZoom()
+    private var scale: CGFloat = 1
+
+    func restyle(_ scale: CGFloat) {
+        self.scale = scale
+        zoom.apply(scale, to: stack)
+        zoom.apply(scale, to: recall)
+    }
+
     private func addRow(_ views: [NSView]) {
         let row = NSStackView(views: views)
+        zoom.apply(scale, to: row)
         row.spacing = 4
         stack.addArrangedSubview(row)
         row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true

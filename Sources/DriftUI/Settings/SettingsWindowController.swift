@@ -238,6 +238,28 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         cancelCopilotCheck()
     }
 
+    private let zoom = ControlZoom()
+    private var scale: CGFloat = 1
+    private var sideWidth: NSLayoutConstraint?
+
+    public func restyle(_ theme: EditorTheme) {
+        guard theme.scale != scale else { return }
+        scale = theme.scale
+        sidebar.rowHeight = theme.scaled(28)
+        sideWidth?.constant = min(270, max(150, theme.scaled(200)))
+        sidebar.enumerateAvailableRowViews { row, _ in self.zoom.apply(self.scale, to: row) }
+        for control in [titleLabel, summaryLabel, statusLabel, defaultsButton, applyButton, revertButton] as [NSControl] {
+            zoom.apply(scale, to: control)
+        }
+        if let holder = scroll.documentView { stylePane(holder) }
+    }
+
+    private func stylePane(_ holder: NSView) {
+        zoom.apply(scale, to: holder)
+        keysView?.scale = scale
+        for entries in entryViews.values { entries.scale = scale }
+    }
+
     private func build() {
         guard let content = window?.contentView else { return }
 
@@ -294,11 +316,13 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
+        let width = side.widthAnchor.constraint(equalToConstant: 200)
+        sideWidth = width
         NSLayoutConstraint.activate([
             side.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             side.topAnchor.constraint(equalTo: content.topAnchor),
             side.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            side.widthAnchor.constraint(equalToConstant: 200),
+            width,
             divider.leadingAnchor.constraint(equalTo: side.trailingAnchor),
             divider.topAnchor.constraint(equalTo: content.topAnchor),
             divider.bottomAnchor.constraint(equalTo: content.bottomAnchor),
@@ -370,6 +394,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         image.image = NSImage(systemSymbolName: category.symbol, accessibilityDescription: nil)
         image.contentTintColor = .secondaryLabelColor
         let text = NSTextField(labelWithString: category.title)
+        zoom.apply(scale, to: text)
         text.lineBreakMode = .byTruncatingTail
         for view in [image, text] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -441,6 +466,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         holder.translatesAutoresizingMaskIntoConstraints = false
         holder.addSubview(stack)
         scroll.documentView = holder
+        stylePane(holder)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: holder.trailingAnchor),

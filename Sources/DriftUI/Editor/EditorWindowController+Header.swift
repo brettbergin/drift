@@ -81,7 +81,10 @@ extension EditorWindowController {
     /// Shows what the header says now: called with the rest of what the
     /// window shows (`refresh`).
     func refreshHeader() {
-        header.font = theme.unscaled.mono(11)
+        header.font = theme.mono(11)
+        let extra = max(0, ceil(header.font.ascender - header.font.descender) + 6 - 28)
+        titleBarConstraints.last?.constant = extra
+        fullScreenHeaderConstraints.last?.constant = 32 + extra
         header.show(title: window?.title ?? "")
         let names = folders.map(\.name)
         let front = workspace

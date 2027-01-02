@@ -169,6 +169,7 @@ enum TipStyle {
 
     /// `text` in the editor's font, `emphasis` picked out: a signature.
     static func code(_ text: String, emphasis: NSRange?, theme: EditorTheme) -> NSAttributedString {
+        let code = theme.mono(size)
         let styled = NSMutableAttributedString(string: text, attributes: [.font: code, .foregroundColor: theme.text])
         if let emphasis, emphasis.location >= 0, NSMaxRange(emphasis) <= styled.length {
             styled.addAttributes(
@@ -181,7 +182,7 @@ enum TipStyle {
 
     /// `text` in the system's font: what is said that no server wrote.
     static func prose(_ text: String, theme: EditorTheme) -> NSAttributedString {
-        NSAttributedString(string: text, attributes: [.font: prose, .foregroundColor: theme.text])
+        NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size * theme.scale), .foregroundColor: theme.text])
     }
 }
 
@@ -300,7 +301,19 @@ final class TipController {
     /// Where its panel is on the screen, while it is up.
     var frame: NSRect? { isShown ? panel.frame : nil }
 
-    private func show(_ styled: NSAttributedString, over window: NSWindow, at origin: (NSSize, NSRect?) -> NSPoint) {
+    private var placement: ((NSSize, NSRect?) -> NSPoint)?
+
+    func zoom(from old: CGFloat, to new: CGFloat) {
+        guard let parent, let attributedText, let placement, old != new else { return }
+        let copy = NSMutableAttributedString(attributedString: attributedText)
+        ControlZoom.resizeFonts(in: copy, from: old, to: new)
+        let range = emphasis
+        show(copy, over: parent, at: placement)
+        emphasis = range
+    }
+
+    private func show(_ styled: NSAttributedString, over window: NSWindow, at origin: @escaping (NSSize, NSRect?) -> NSPoint) {
+        placement = origin
         let room = Self.widest - 2 * Self.padding
         label.textStorage?.setAttributedString(styled)
         label.textContainer?.size = NSSize(width: room, height: .greatestFiniteMagnitude)
@@ -355,6 +368,7 @@ final class TipController {
         panel.orderOut(nil)
         text = nil
         attributedText = nil
+        placement = nil
         emphasis = nil
     }
 }
@@ -374,14 +388,14 @@ private final class CompletionRowsView: NSView {
     var first = 0
     var theme = EditorTheme.standard
 
-    static let rowHeight: CGFloat = 22
+    var rowHeight: CGFloat { theme.scaled(22) }
 
     override var isFlipped: Bool { true }
 
     override func draw(_: NSRect) {
-        let font = Rice.mono(12)
+        let font = theme.mono(12)
         for (offset, row) in rows.dropFirst(first).enumerated() {
-            let frame = NSRect(x: 0, y: CGFloat(offset) * Self.rowHeight, width: bounds.width, height: Self.rowHeight)
+            let frame = NSRect(x: 0, y: CGFloat(offset) * rowHeight, width: bounds.width, height: rowHeight)
             guard frame.minY < bounds.maxY else { break }
             let isSelected = first + offset == selection
             if isSelected {
@@ -392,11 +406,11 @@ private final class CompletionRowsView: NSView {
             let detail = NSAttributedString(string: row.detail, attributes: [.font: font, .foregroundColor: colors.detail])
             let detailWidth = min(detail.size().width, bounds.width / 2)
             detail.draw(in: NSRect(
-                x: bounds.width - detailWidth - 10, y: frame.minY + 3, width: detailWidth, height: Self.rowHeight
+                x: bounds.width - detailWidth - 10, y: frame.minY + theme.scaled(3), width: detailWidth, height: rowHeight
             ))
             let label = NSAttributedString(string: row.label, attributes: [.font: font, .foregroundColor: colors.text])
             label.draw(with: NSRect(
-                x: 10, y: frame.minY + 3, width: bounds.width - detailWidth - 30, height: Self.rowHeight
+                x: 10, y: frame.minY + theme.scaled(3), width: bounds.width - detailWidth - 30, height: rowHeight
             ), options: [.truncatesLastVisibleLine, .usesLineFragmentOrigin])
         }
     }
@@ -427,14 +441,15 @@ final class CompletionController {
     /// Shows `rows`, with the one numbered `selection` picked out and
     /// in view, under `anchor` (in `window`'s coordinates).
     func show(_ rows: [CompletionRow], selection: Int, by anchor: NSRect, over window: NSWindow, theme: EditorTheme) {
-        let count = min(rows.count, Self.most)
+        let room = window.screen?.visibleFrame.height ?? window.frame.height
+        let count = min(rows.count, Self.most, max(1, Int(room * 0.6 / theme.scaled(22))))
         list.rows = rows
         list.selection = selection
         list.theme = theme
         // The stretch of rows that keeps the selection in view, moved
         // no more than it has to be.
         list.first = max(0, min(max(list.first, selection - count + 1), min(selection, rows.count - count)))
-        let size = NSSize(width: Self.width, height: CGFloat(count) * CompletionRowsView.rowHeight + 6)
+        let size = NSSize(width: Self.width, height: CGFloat(count) * list.rowHeight + 6)
         let onScreen = window.convertToScreen(anchor)
         panel.setFrame(
             NSRect(origin: place(size, by: onScreen, above: false, on: window.screen?.visibleFrame), size: size), display: true

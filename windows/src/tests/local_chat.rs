@@ -302,9 +302,11 @@ fn assistant_window_loads_local_models_previews_sends_and_switches_to_agent() {
         let draft = "計画\r\n修正を確認する";
         set(Prompt, draft);
         let original = send(ctrl(Prompt), WM_GETFONT, 0, 0);
+        let label = send(ctrl(BackEditor), WM_GETFONT, 0, 0);
         let [bigger, smaller, reset] = crate::native::zoom_commands();
         send(main, WM_COMMAND, bigger, 0);
         assert_ne!(send(ctrl(Prompt), WM_GETFONT, 0, 0), original);
+        assert_ne!(send(ctrl(BackEditor), WM_GETFONT, 0, 0), label);
         assert_eq!(
             send(ctrl(Output), WM_GETFONT, 0, 0),
             send(ctrl(Prompt), WM_GETFONT, 0, 0)

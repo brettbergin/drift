@@ -103,7 +103,7 @@ extension EditorWindowController {
     /// or answers to its name.
     func drawn(_ text: String, markdown: Bool) -> NSAttributedString {
         TipStyle.attributed(
-            HoverText.styled(text, markdown: markdown), markdown: markdown, theme: theme, colors: fenceColors()
+            HoverText.styled(text, markdown: markdown), markdown: markdown, theme: theme, size: TipStyle.size * theme.scale, colors: fenceColors()
         )
     }
 
@@ -293,7 +293,7 @@ extension EditorWindowController {
         showCompletions()
     }
 
-    private func showCompletions() {
+    func showCompletions() {
         guard let window, let list = assist.completions else { return }
         completionPanel.show(completionRows, selection: list.selection, by: anchor(at: list.anchor), over: window, theme: theme)
         showCompletionDoc()

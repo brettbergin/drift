@@ -33,6 +33,11 @@ public final class NoticesWindowController: NSWindowController {
         super.init(window: window)
     }
 
+    public func restyle(_ theme: EditorTheme) {
+        let scroll = window?.contentView as? NSScrollView
+        (scroll?.documentView as? NSTextView)?.font = theme.mono(NSFont.smallSystemFontSize)
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 }

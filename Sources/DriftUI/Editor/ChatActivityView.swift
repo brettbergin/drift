@@ -208,7 +208,7 @@ final class ChatActivityView: NSView {
         elapsed.font = .monospacedDigitSystemFont(ofSize: 11 * theme.scale, weight: .medium)
         explanation.font = .systemFont(ofSize: 11 * theme.scale)
         headerHeight.constant = max(26, summary.intrinsicContentSize.height + 4)
-        check.text.font = theme.mono(12)
+        check.restyle(theme)
         layoutRows(follow: false)
     }
 
@@ -409,7 +409,7 @@ final class ChatActivityView: NSView {
         let body = open ? 2 * list.top + CGFloat(count) * list.rowHeight : 0
         scroll.isHidden = !open
         bodyHeight.constant = body
-        checkHeight.constant = compact ? 72 : 110
+        checkHeight.constant = max(compact ? 72 : 110, list.theme.scaled(compact ? 64 : 88))
         height.constant = headerHeight.constant + 4 + body + (inspecting ? 3 + checkHeight.constant : 0) + actionHeight
         if open && follow {
             layoutSubtreeIfNeeded()

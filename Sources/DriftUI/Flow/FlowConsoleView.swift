@@ -68,7 +68,7 @@ final class FlowConsoleView: NSView, NSTableViewDataSource, NSTableViewDelegate 
             sideScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             sideScroll.topAnchor.constraint(equalTo: topAnchor),
             sideScroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            sideScroll.widthAnchor.constraint(equalToConstant: 200),
+            sidebarWidth,
             detail.leadingAnchor.constraint(equalTo: sideScroll.trailingAnchor),
             detail.trailingAnchor.constraint(equalTo: trailingAnchor),
             detail.topAnchor.constraint(equalTo: topAnchor),
@@ -89,14 +89,20 @@ final class FlowConsoleView: NSView, NSTableViewDataSource, NSTableViewDelegate 
         fatalError("init(coder:) is not used")
     }
 
+    private let zoom = ControlZoom()
+    private lazy var sidebarWidth = sideScroll.widthAnchor.constraint(equalToConstant: 200)
+
     private func restyle() {
+        sidebar.rowHeight = theme.scaled(24)
+        sidebarWidth.constant = min(270, max(150, theme.scaled(200)))
+        zoom.apply(theme.scale, to: stack)
         wantsLayer = true
         layer?.backgroundColor = theme.background.cgColor
         // The controls are drawn for a light or a dark background, as
         // the theme's is.
         let dark = (theme.background.usingColorSpace(.sRGB)?.brightnessComponent ?? 0) < 0.5
         appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        sidebar.reloadData()
+        sidebar.enumerateAvailableRowViews { row, _ in self.zoom.apply(self.theme.scale, to: row) }
     }
 
     /// Lists `rows` at the side, `selected` chosen.
@@ -119,6 +125,7 @@ final class FlowConsoleView: NSView, NSTableViewDataSource, NSTableViewDelegate 
             view.removeFromSuperview()
         }
         for view in views { stack.addArrangedSubview(view) }
+        zoom.apply(theme.scale, to: stack)
         layoutSubtreeIfNeeded()
         detail.contentView.scroll(to: keepScroll ? scroll : .zero)
         detail.reflectScrolledClipView(detail.contentView)
@@ -173,6 +180,7 @@ final class FlowConsoleView: NSView, NSTableViewDataSource, NSTableViewDelegate 
         line.spacing = 6
         line.translatesAutoresizingMaskIntoConstraints = false
         title.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        zoom.apply(theme.scale, to: line)
         cell.addSubview(line)
         cell.textField = title
         NSLayoutConstraint.activate([

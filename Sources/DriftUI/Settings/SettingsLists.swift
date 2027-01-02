@@ -22,6 +22,14 @@ final class SettingsEntriesView: NSView, NSTableViewDataSource, NSTableViewDeleg
     private let defaults: [(name: String, value: TOMLValue)]
     private(set) var rows: [Row] = []
     let table = NSTableView()
+    private let zoom = ControlZoom()
+    var scale: CGFloat = 1 {
+        didSet {
+            guard scale != oldValue else { return }
+            table.rowHeight = (22 * scale).rounded()
+            table.enumerateAvailableRowViews { row, _ in self.zoom.apply(self.scale, to: row) }
+        }
+    }
     let nameField = NSTextField()
     let valueField = NSTextField()
     let addButton = NSButton(title: "Add", target: nil, action: nil)
@@ -191,6 +199,7 @@ final class SettingsEntriesView: NSView, NSTableViewDataSource, NSTableViewDeleg
             text.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2),
             text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
+        zoom.apply(scale, to: cell)
         return cell
     }
 
@@ -225,6 +234,14 @@ final class SettingsKeysView: NSView, NSTableViewDataSource, NSTableViewDelegate
     private weak var owner: SettingsWindowController?
     let search = NSSearchField()
     let table = KeyRecordingTableView()
+    private let zoom = ControlZoom()
+    var scale: CGFloat = 1 {
+        didSet {
+            guard scale != oldValue else { return }
+            table.rowHeight = (22 * scale).rounded()
+            table.enumerateAvailableRowViews { row, _ in self.zoom.apply(self.scale, to: row) }
+        }
+    }
     let recordButton = NSButton(title: "Record Key", target: nil, action: nil)
     let clearButton = NSButton(title: "No Key", target: nil, action: nil)
     let resetButton = NSButton(title: "Reset", target: nil, action: nil)
@@ -479,6 +496,7 @@ final class SettingsKeysView: NSView, NSTableViewDataSource, NSTableViewDelegate
             label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2),
             label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
+        zoom.apply(scale, to: cell)
         return cell
     }
 

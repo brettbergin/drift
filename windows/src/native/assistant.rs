@@ -101,6 +101,8 @@ pub(super) struct Assistant {
     controls: Vec<HWND>,
     font: HFONT,
     text_font: HFONT,
+    controls_font: HFONT,
+    controls_dpi: i32,
     text_size: f32,
     pub(super) folder: PathBuf,
     review: Review,
@@ -132,6 +134,7 @@ impl Drop for Assistant {
             }
             let _ = DeleteObject(self.font.into());
             let _ = DeleteObject(self.text_font.into());
+            let _ = DeleteObject(self.controls_font.into());
         }
     }
 }
@@ -169,10 +172,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                     panel.hide();
                     window.invalidate();
                 }
-                WM_SIZE => panel.layout(),
+                WM_SIZE => panel.resize(),
                 WM_DPICHANGED => {
                     panel.fonts();
-                    panel.layout();
+                    panel.resize();
                 }
                 _ => {
                     if let Some(index) = panel.controls.iter().position(|h| h.0 as isize == l.0) {
@@ -202,7 +205,7 @@ pub(super) fn keyboard(msg: &MSG) -> bool {
         let panel = window.assistant.as_ref()?;
         Some((
             window.hwnd,
-            window.chat_zoom_command(VIRTUAL_KEY(msg.wParam.0 as u16)),
+            window.zoom_command(VIRTUAL_KEY(msg.wParam.0 as u16)),
             panel.hwnd,
             panel.get(Go),
             panel.get(SendNow),
@@ -330,7 +333,7 @@ impl Assistant {
                 if self.scale != dpi {
                     self.fonts();
                 }
-                self.layout();
+                self.resize();
             }
             if width == rect.right { 0 } else { width }
         }
@@ -372,6 +375,8 @@ impl Assistant {
             expanded: false,
             font: HFONT::default(),
             text_font: HFONT::default(),
+            controls_font: HFONT::default(),
+            controls_dpi: 0,
             text_size: e.size,
             folder: e.root.clone(),
             review: Review::default(),
@@ -508,6 +513,7 @@ impl Assistant {
             panel.controls.push(h);
         }
         panel.fonts();
+        panel.resize();
         panel.check(ProjectContext, true);
         panel.fill(Mode, MODES);
         panel.fill(Provider, PROVIDERS);
@@ -606,6 +612,7 @@ impl Assistant {
         if self.text_size != size {
             self.text_size = size;
             self.apply_text_size();
+            self.resize();
         }
     }
     fn apply_text_size(&mut self) {
@@ -637,14 +644,7 @@ impl Assistant {
         unsafe {
             self.scale = GetDpiForWindow(self.hwnd).max(96) as i32;
             let font = Self::face(15 * self.scale / 96);
-            for ctrl in &self.controls {
-                let _ = SendMessageW(
-                    *ctrl,
-                    WM_SETFONT,
-                    Some(WPARAM(font.0 as usize)),
-                    Some(LPARAM(1)),
-                );
-            }
+            self.send(AnswerView, WM_SETFONT, font.0 as usize, 1);
             if !self.font.is_invalid() {
                 let _ = DeleteObject(self.font.into());
             }
@@ -835,12 +835,53 @@ impl Assistant {
         }
     }
 
+    fn resize(&mut self) {
+        let mut area = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.hwnd, &mut area);
+        }
+        // Keep compact actions reachable in a narrow dock. Prose remains at
+        // the requested zoom even when the surrounding controls hit this limit.
+        let room = (area.right * 96 / 400).min(area.bottom * 96 / 440);
+        let dpi = ((96. * ui_scale(self.text_size, self.scale as f32)).round() as i32)
+            .min(room.max(self.scale));
+        if self.controls_dpi != dpi {
+            let font = Self::face((15 * dpi + 48) / 96);
+            if !font.is_invalid() {
+                for (index, ctrl) in self.controls.iter().enumerate() {
+                    if [AnswerView, Prompt, Output]
+                        .iter()
+                        .any(|id| *id as usize == index)
+                    {
+                        continue;
+                    }
+                    unsafe {
+                        let _ = SendMessageW(
+                            *ctrl,
+                            WM_SETFONT,
+                            Some(WPARAM(font.0 as usize)),
+                            Some(LPARAM(1)),
+                        );
+                    }
+                }
+                if !self.controls_font.is_invalid() {
+                    unsafe {
+                        let _ = DeleteObject(self.controls_font.into());
+                    }
+                }
+                self.controls_font = font;
+                self.controls_dpi = dpi;
+            }
+        }
+        self.layout();
+    }
+
     fn layout(&self) {
         let mut area = RECT::default();
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut area);
         }
-        let dpi = self.scale;
+        let dpi = self.controls_dpi.max(1);
         let width = area.right * 96 / dpi;
         let height = area.bottom * 96 / dpi;
         let right = width - 16;

@@ -75,6 +75,13 @@ final class RuleAssistant: NSObject {
         reset()
     }
 
+    private let zoom = ControlZoom()
+
+    func restyle(_ scale: CGFloat) {
+        zoom.apply(scale, to: view)
+        result.font = .systemFont(ofSize: 13 * scale)
+    }
+
     func open() {
         guard let host else { return }
         host.chatView.isHidden = true

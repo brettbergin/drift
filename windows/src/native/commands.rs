@@ -235,9 +235,6 @@ impl Prompt {
             None => "",
         }
     }
-    pub fn offset(&self) -> usize {
-        self.selected.saturating_sub(7)
-    }
 }
 
 impl Window {
@@ -1105,6 +1102,19 @@ impl Window {
     }
     pub fn command(&mut self, c: Command) -> Answer {
         use Command::*;
+        // Zoom is a presentation change. Leave any prompt, graph, sidebar
+        // selection and scroll position in place while the canvas reflows.
+        if matches!(c, ZoomIn | ZoomOut | ZoomReset) {
+            self.e.size = match c {
+                ZoomIn => self.e.size + 1.,
+                ZoomOut => self.e.size - 1.,
+                _ => 14.,
+            }
+            .clamp(6., 72.);
+            self.e
+                .setting("appearance.font_size", json!(self.e.size as u32))?;
+            return Ok(());
+        }
         if c == Activity {
             return self.show_activity();
         }
@@ -1389,16 +1399,6 @@ impl Window {
                 self.e.cancel();
             }
             Refresh => self.e.refresh()?,
-            ZoomIn | ZoomOut | ZoomReset => {
-                let size = self.e.size;
-                self.e.size = match c {
-                    ZoomIn => size + 1.,
-                    ZoomOut => size - 1.,
-                    _ => 14.,
-                }
-                .clamp(6., 72.);
-                self.e.setting("appearance.font_size", json!(self.e.size as u32))?;
-            }
             Fold => {
                 self.e.action("fold.toggle", json!({"line":self.e.tab().line}))?;
             }

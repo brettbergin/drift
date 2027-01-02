@@ -44,6 +44,7 @@ pub(super) struct Canvas {
     code: IDWriteTextFormat,
     mono: HSTRING,
     cursor: String,
+    editor_size: f32,
     size: f32,
     step: f32,
     cell: f32,
@@ -91,7 +92,7 @@ impl Window {
         if self
             .canvas
             .as_mut()
-            .is_none_or(|c| c.size != self.e.size || !c.fits(r))
+            .is_none_or(|c| c.editor_size != self.e.size || !c.fits(self.hwnd, r))
         {
             self.canvas = Some(Canvas::new(self.hwnd, &self.e, r)?);
         }
@@ -206,7 +207,10 @@ pub(super) fn warm() -> std::sync::mpsc::Sender<()> {
 impl Canvas {
     /// Whether it can draw a window of `r`, made that size if it is not.
     /// A new target for each step of a window being resized is slow.
-    fn fits(&mut self, r: RECT) -> bool {
+    fn fits(&mut self, hwnd: HWND, r: RECT) -> bool {
+        if self.scale != Self::screen_scale(hwnd, self.editor_size, r) {
+            return false;
+        }
         let (w, h) = (r.right as f32 / self.scale, r.bottom as f32 / self.scale);
         // The editor's logical width excludes the dock. The render target
         // always covers the full client area and clips child controls.
@@ -222,13 +226,21 @@ impl Canvas {
         // SAFETY: the target is used on this thread only.
         unsafe { self.target.Resize(&pixels) }.is_ok()
     }
+    fn screen_scale(hwnd: HWND, size: f32, r: RECT) -> f32 {
+        // At large zoom a small window still needs space for the prompt
+        // and one result. Keep scaling the document beyond that point.
+        let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
+        let room = (r.bottom as f32 / 164.).min(r.right as f32 / 260.);
+        ui_scale(size, dpi).min(room.max(dpi / 96.))
+    }
     fn new(hwnd: HWND, editor: &Editor, r: RECT) -> WinResult<Self> {
-        let size = editor.size;
+        let scale = Self::screen_scale(hwnd, editor.size, r);
+        let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
+        let size = editor.size * (dpi / 96.) / scale;
         unsafe {
             let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let dpi = GetDpiForWindow(hwnd).max(96) as f32;
-            let scale = dpi / 96.;
+            let dpi = 96. * scale;
             let target = factory.CreateHwndRenderTarget(
                 &D2D1_RENDER_TARGET_PROPERTIES {
                     dpiX: dpi,
@@ -309,6 +321,7 @@ impl Canvas {
                 normal,
                 small,
                 bold,
+                editor_size: editor.size,
                 size,
                 scale,
                 step: (size * (1.42 + editor.options.line_height as f32 / 100.)).round(),
@@ -754,7 +767,9 @@ impl Canvas {
         if p.kind.is_some() {
             let left = ((w - 620.) / 2.).max(12.);
             let right = w - left;
-            let count = p.choices.len().min(8) as f32;
+            let capacity = ((h - LIST_TOP - 7.) / CHOICE).floor().clamp(1., 8.) as usize;
+            let offset = p.selected.saturating_sub(capacity - 1);
+            let count = p.choices.len().min(capacity) as f32;
             let bottom = LIST_TOP + count * CHOICE + 7.;
             self.fill(rect(left - 1., 47., right + 1., bottom + 1.), border)?;
             self.fill(rect(left, 48., right, bottom), surface)?;
@@ -778,10 +793,10 @@ impl Canvas {
                 &self.normal,
                 fg,
             )?;
-            for (j, (name, key, _)) in p.choices.iter().skip(p.offset()).take(8).enumerate() {
+            for (j, (name, key, _)) in p.choices.iter().skip(offset).take(capacity).enumerate() {
                 let y = LIST_TOP + CHOICE * j as f32;
                 let area = rect(left + 8., y, right - 8., y + CHOICE);
-                let index = p.offset() + j;
+                let index = offset + j;
                 if index == p.selected {
                     self.fill(area, bg.mixed(accent, 0.215))?;
                 }

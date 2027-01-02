@@ -69,8 +69,8 @@ impl Window {
         None
     }
 
-    // Only route zoom bindings through the editor while typing in a chat control.
-    pub(super) fn chat_zoom_command(&self, key: VIRTUAL_KEY) -> Option<usize> {
+    // Only route zoom bindings through the editor while typing into another control.
+    pub(super) fn zoom_command(&self, key: VIRTUAL_KEY) -> Option<usize> {
         if !held(VK_CONTROL) {
             return None;
         }
@@ -196,6 +196,12 @@ impl Window {
             };
             self.prompt = Prompt::default();
             self.bind(name, value)?;
+            return Ok(true);
+        }
+        if self.prompt.kind.is_some()
+            && let Some(id) = self.zoom_command(key)
+        {
+            self.command(COMMANDS[id - 1].0)?;
             return Ok(true);
         }
         if self.prompt.kind.is_some() {

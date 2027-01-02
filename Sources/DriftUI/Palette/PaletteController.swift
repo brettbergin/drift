@@ -70,7 +70,17 @@ private final class KeyPanel: NSPanel {
 @MainActor
 public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let model: PaletteModel
-    private let theme: EditorTheme
+    private var theme: EditorTheme
+    private lazy var fieldTop = field.topAnchor.constraint(equalTo: glass.topAnchor)
+    private lazy var resultsTop = rows.topAnchor.constraint(equalTo: glass.topAnchor)
+
+    func restyle(_ theme: EditorTheme) {
+        self.theme = theme
+        field.font = theme.mono(15)
+        fieldTop.constant = theme.scaled(13)
+        resultsTop.constant = theme.scaled(Self.fieldHeight)
+        if parent != nil { rebuild() }
+    }
     private let panel: KeyPanel
     private let glass = NSVisualEffectView()
     private let field = NSTextField()
@@ -114,7 +124,7 @@ public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = Rice.mono(15)
+        restyle(theme)
         field.textColor = theme.text
         field.placeholderString = placeholder
         field.delegate = self
@@ -128,10 +138,10 @@ public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
         glass.addSubview(field)
         glass.addSubview(rows)
         NSLayoutConstraint.activate([
-            field.topAnchor.constraint(equalTo: glass.topAnchor, constant: 13),
+            fieldTop,
             field.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 16),
             field.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -16),
-            rows.topAnchor.constraint(equalTo: glass.topAnchor, constant: Self.fieldHeight),
+            resultsTop,
             rows.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 6),
             rows.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -6),
         ])
@@ -224,7 +234,13 @@ public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
             view.removeFromSuperview()
         }
         // The window of results that keeps the selection in view.
-        let count = min(model.results.count, Self.visibleRows)
+        guard let parent else { return }
+        let top = parent.frame.maxY - parent.frame.height * 0.2
+        let room = top - (parent.screen?.visibleFrame.minY ?? parent.frame.minY)
+        let rowHeight = theme.scaled(Self.rowHeight)
+        let fieldHeight = theme.scaled(Self.fieldHeight)
+        let capacity = max(1, Int((room - fieldHeight - 6) / rowHeight))
+        let count = min(model.results.count, Self.visibleRows, capacity)
         let first = max(0, min(model.selected - count + 1, model.results.count - count))
         for index in first..<(first + count) {
             let row = PaletteRow(result: model.results[index], selected: index == model.selected, theme: theme)
@@ -234,13 +250,9 @@ public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
             }
             rows.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
-            row.heightAnchor.constraint(equalToConstant: Self.rowHeight).isActive = true
+            row.heightAnchor.constraint(equalToConstant: rowHeight).isActive = true
         }
-        let height = Self.fieldHeight + CGFloat(count) * Self.rowHeight + (count > 0 ? 6 : 0)
-        guard let parent else { return }
-        // Centered, a fifth of the way down the window; the top edge stays
-        // put as the list grows and shrinks.
-        let top = parent.frame.maxY - parent.frame.height * 0.2
+        let height = fieldHeight + CGFloat(count) * rowHeight + (count > 0 ? 6 : 0)
         let origin = NSPoint(x: parent.frame.midX - Self.width / 2, y: top - height)
         panel.setFrame(NSRect(origin: origin, size: NSSize(width: Self.width, height: height)), display: true)
     }
@@ -353,7 +365,7 @@ final class PaletteRow: NSView {
         cutAtItsEnd.lineBreakMode = .byTruncatingTail
         let title = NSMutableAttributedString(
             string: result.item.title,
-            attributes: [.font: Rice.mono(13), .foregroundColor: textColor, .paragraphStyle: cutAtItsEnd]
+            attributes: [.font: theme.mono(13), .foregroundColor: textColor, .paragraphStyle: cutAtItsEnd]
         )
         let characters = Array(result.item.title)
         for position in result.positions where position < characters.count {
@@ -361,12 +373,12 @@ final class PaletteRow: NSView {
             let length = String(characters[position]).utf16.count
             // Matched letters: bold, and in the accent color where that
             // reads (not on the selected row's own background).
-            var matched: [NSAttributedString.Key: Any] = [.font: Rice.mono(13, weight: .bold)]
+            var matched: [NSAttributedString.Key: Any] = [.font: theme.mono(13, weight: .bold)]
             if !selected { matched[.foregroundColor] = theme.caret }
             title.addAttributes(matched, range: NSRange(location: start, length: length))
         }
         titleLabel.attributedStringValue = title
-        detailLabel.font = Rice.mono(11)
+        detailLabel.font = theme.mono(11)
         detailLabel.textColor = selected ? (theme.selectionText ?? theme.statusText).withAlphaComponent(0.7) : theme.statusText
         detailLabel.alignment = .right
         for label in [titleLabel, detailLabel] {

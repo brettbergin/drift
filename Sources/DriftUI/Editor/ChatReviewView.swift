@@ -94,7 +94,9 @@ final class ChatReviewView: NSStackView {
         diff.onReviewKey = { [weak self] in self?.key($0) ?? false }
         diff.onReviewSelection = { [weak self] in self?.refresh() }
         let heading = NSStackView(views: [summary, NSView(), acceptAll, rejectAll])
-        heading.heightAnchor.constraint(lessThanOrEqualToConstant: 22).isActive = true
+        let headerHeight = heading.heightAnchor.constraint(lessThanOrEqualToConstant: 22)
+        headerHeight.isActive = true
+        self.headerHeight = headerHeight
         for item in [acceptFile, rejectFile, NSView()] { fileActions.addArrangedSubview(item) }
         fileActions.heightAnchor.constraint(lessThanOrEqualToConstant: 22).isActive = true
         for row in [heading, list, fileActions] {
@@ -140,7 +142,13 @@ final class ChatReviewView: NSStackView {
         files.choose(0)
     }
 
+    private var headerHeight: NSLayoutConstraint?
+
     func restyle(_ theme: EditorTheme) {
+        headerHeight?.constant = max(22, theme.scaled(22))
+        for label in [summary, position, title] {
+            label.font = .systemFont(ofSize: 12 * theme.scale, weight: .medium)
+        }
         guard let review = files.review else { return }
         files.theme = theme
         diff.theme = theme
