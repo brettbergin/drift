@@ -42,6 +42,88 @@ struct ScaledChromeTests {
         return controller
     }
 
+    private func font(in pane: ChatSheet, at word: String) throws -> NSFont {
+        let range = (pane.transcript.string as NSString).range(of: word)
+        try #require(range.location != NSNotFound)
+        return try #require(pane.transcript.textStorage?.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont)
+    }
+
+    @Test("Zoom resizes old messages, Markdown and the draft without changing the conversation or selection")
+    func chatZoom() throws {
+        let folder = try TestFolder(["one.py": "value = 1\n"])
+        let host = try window(on: folder)
+        host.showChat(nil)
+        let pane = try #require(host.chat)
+        defer { host.discardChat() }
+        pane.setModels(["demo"])
+        pane.model.selectItem(at: 1)
+        pane.prompt.string = "Explain this"
+        pane.receive(["preview": "private", "path": ""])
+        pane.send()
+        pane.receive(["event": ["text": "## Summary\n\nUse `example` and **bold**.\n\n```py\nprint(1)\n```"]])
+        pane.receive(["event": "done"])
+        let words = ["You", "Explain this", "Summary", "Use", "example", "bold", "print(1)"]
+        let fonts = try words.map { try font(in: pane, at: $0) }
+        let rendered = pane.transcript.string
+        pane.prompt.string = "New draft\nSecond line"
+        let selection = NSRange(location: 4, length: 5)
+        pane.prompt.setSelectedRange(selection)
+        let oldHeight = pane.composer.height
+        for look in [big, plain.withFontSize(11), plain.withFontSize(15), plain] {
+            host.theme = look
+            host.window?.layoutIfNeeded()
+            let prompt = try #require(pane.prompt.font)
+            #expect(abs(prompt.pointSize - 13 * look.scale) < 0.01)
+            #expect(pane.placeholder.font == prompt)
+            #expect(pane.prompt.selectedRange() == selection)
+            #expect(pane.prompt.string == "New draft\nSecond line")
+            #expect(pane.transcript.string == rendered)
+            if look.scale > 1 {
+                #expect(pane.composer.height > oldHeight, "\(prompt.pointSize) pt: \(pane.composer.height) vs \(oldHeight)")
+            }
+            for (word, original) in zip(words, fonts) {
+                let current = try font(in: pane, at: word)
+                #expect(abs(current.pointSize - original.pointSize * look.scale) < 0.01, "\(word)")
+                #expect(current.isFixedPitch == original.isFixedPitch)
+                #expect(current.fontDescriptor.symbolicTraits.contains(.bold) == original.fontDescriptor.symbolicTraits.contains(.bold))
+            }
+        }
+    }
+
+    @Test("A sidebar opened after zoom uses the current size, including streaming text, Activity and hidden chats")
+    func chatZoomWhileStreaming() throws {
+        let folder = try TestFolder(["one.py": "value = 1\n"])
+        let host = try window(on: folder)
+        host.theme = big
+        host.showChat(nil)
+        let pane = try #require(host.chat)
+        defer { host.discardChat() }
+        #expect(pane.welcome.font?.pointSize == 19.5)
+        #expect(pane.prompt.font?.pointSize == 19.5)
+        #expect(pane.details.font?.pointSize == 16.5)
+        #expect(pane.status.font?.pointSize == 18)
+        pane.setModels(["demo"])
+        pane.model.selectItem(at: 1)
+        pane.prompt.string = "Question"
+        pane.receive(["preview": "local preview", "path": ""])
+        pane.send()
+        pane.receive(["event": ["text": "First words"]])
+        #expect(try font(in: pane, at: "Question").pointSize == 19.5)
+        #expect(try font(in: pane, at: "First words").pointSize == 19.5)
+        host.theme = plain.withFontSize(10)
+        #expect(pane.activity.list.rowHeight == host.theme.scaled(25))
+        pane.receive(["event": ["text": " and `code`"]])
+        pane.receive(["event": "done"])
+        #expect(abs(try font(in: pane, at: "First words").pointSize - 13 * host.theme.scale) < 0.01)
+        #expect(abs(try font(in: pane, at: "code").pointSize - 12 * host.theme.scale) < 0.01)
+        host.showChat(nil)
+        host.theme = plain
+        host.showChat(nil)
+        #expect(host.chat === pane)
+        #expect(try font(in: pane, at: "First words").pointSize == 13)
+        #expect(try font(in: pane, at: "code").pointSize == 12)
+    }
+
     @Test("A look at a bigger font size draws the side and the tabs bigger by as much")
     func scale() {
         #expect(plain.scale == 1)

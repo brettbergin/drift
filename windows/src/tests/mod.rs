@@ -2,6 +2,16 @@ use crate::editor::*;
 use serde_json::json;
 use std::{fs, path::PathBuf};
 
+#[test]
+fn chat_text_zoom_and_display_scale_are_independent() {
+    use crate::assistant::chat_font_height;
+    assert_eq!(chat_font_height(14., 96), 15);
+    assert_eq!(chat_font_height(21., 192), 45);
+    assert!(chat_font_height(13., 96) < chat_font_height(14., 96));
+    assert!(chat_font_height(15., 144) > chat_font_height(14., 144));
+    assert_eq!(chat_font_height(7., 192), chat_font_height(14., 96));
+}
+
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {

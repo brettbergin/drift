@@ -33,6 +33,12 @@ pub fn assistant_command(agent: bool) -> usize {
 }
 
 #[cfg(test)]
+pub fn zoom_commands() -> [usize; 3] {
+    [Command::ZoomIn, Command::ZoomOut, Command::ZoomReset]
+        .map(|c| COMMANDS.iter().position(|x| x.0 == c).unwrap() + 1)
+}
+
+#[cfg(test)]
 pub fn split_commands() -> [usize; 2] {
     [Command::Split, Command::SplitDown]
         .map(|c| COMMANDS.iter().position(|x| x.0 == c).unwrap() + 1)
@@ -324,6 +330,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
 
 impl Window {
     fn invalidate(&mut self) {
+        if let Some(panel) = &mut self.assistant {
+            panel.zoom(self.e.size);
+        }
         self.e.work.activity.record(&self.e.notice);
         let t = self.e.tab();
         let mut title = format!("{}{}", if t.dirty { "●  " } else { "" }, t.name);

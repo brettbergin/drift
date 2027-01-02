@@ -762,6 +762,11 @@ impl Service {
     }
 }
 
+/// Editor zoom scales the 15px default at 96 DPI, independently of monitor DPI.
+pub fn chat_font_height(size: f32, dpi: i32) -> i32 {
+    (15. * size / 14. * dpi as f32 / 96.).round() as i32
+}
+
 /// The dock uses the full width only when there is no room for an editor.
 pub fn dock_width(pixels: i32, dpi: i32, requested: i32) -> i32 {
     let room = pixels - 360 * dpi / 96;

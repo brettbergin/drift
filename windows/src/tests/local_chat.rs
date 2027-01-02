@@ -301,6 +301,18 @@ fn assistant_window_loads_local_models_previews_sends_and_switches_to_agent() {
         // Layout changes must preserve the native multiline edit control.
         let draft = "計画\r\n修正を確認する";
         set(Prompt, draft);
+        let original = send(ctrl(Prompt), WM_GETFONT, 0, 0);
+        let [bigger, smaller, reset] = crate::native::zoom_commands();
+        send(main, WM_COMMAND, bigger, 0);
+        assert_ne!(send(ctrl(Prompt), WM_GETFONT, 0, 0), original);
+        assert_eq!(
+            send(ctrl(Output), WM_GETFONT, 0, 0),
+            send(ctrl(Prompt), WM_GETFONT, 0, 0)
+        );
+        assert_eq!(text(Prompt), draft);
+        send(main, WM_COMMAND, smaller, 0);
+        send(main, WM_COMMAND, reset, 0);
+        assert_eq!(text(Prompt), draft);
         click(SizeDock);
         assert_eq!(text(Prompt), draft);
         click(ContextOptions);

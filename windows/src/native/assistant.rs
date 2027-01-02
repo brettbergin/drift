@@ -100,6 +100,8 @@ pub(super) struct Assistant {
     hwnd: HWND,
     controls: Vec<HWND>,
     font: HFONT,
+    text_font: HFONT,
+    text_size: f32,
     pub(super) folder: PathBuf,
     review: Review,
     pipe: Option<Pipe>,
@@ -129,6 +131,7 @@ impl Drop for Assistant {
                 let _ = DestroyWindow(self.hwnd);
             }
             let _ = DeleteObject(self.font.into());
+            let _ = DeleteObject(self.text_font.into());
         }
     }
 }
@@ -195,8 +198,11 @@ pub(super) fn keyboard(msg: &MSG) -> bool {
     }
     let info = HOST.with(|host| {
         let guard = host.try_borrow().ok()?;
-        let panel = guard.as_ref()?.assistant.as_ref()?;
+        let window = guard.as_ref()?;
+        let panel = window.assistant.as_ref()?;
         Some((
+            window.hwnd,
+            window.chat_zoom_command(VIRTUAL_KEY(msg.wParam.0 as u16)),
             panel.hwnd,
             panel.get(Go),
             panel.get(SendNow),
@@ -207,12 +213,16 @@ pub(super) fn keyboard(msg: &MSG) -> bool {
             panel.review.step,
         ))
     });
-    let Some((hwnd, go, send, mode, prompt, query, search, step)) = info else {
+    let Some((owner, zoom, hwnd, go, send, mode, prompt, query, search, step)) = info else {
         return false;
     };
     unsafe {
         if !IsChild(hwnd, msg.hwnd).as_bool() && msg.hwnd != hwnd {
             return false;
+        }
+        if let Some(id) = zoom {
+            let _ = SendMessageW(owner, WM_COMMAND, Some(WPARAM(id)), None);
+            return true;
         }
         let ctrl = GetKeyState(VK_CONTROL.0.into()) < 0;
         match VIRTUAL_KEY(msg.wParam.0 as u16) {
@@ -361,6 +371,8 @@ impl Assistant {
             dock_rect: (0, 0, 0),
             expanded: false,
             font: HFONT::default(),
+            text_font: HFONT::default(),
+            text_size: e.size,
             folder: e.root.clone(),
             review: Review::default(),
             pipe: None,
@@ -570,11 +582,10 @@ impl Assistant {
             let _ = EnableWindow(self.get(id), yes);
         }
     }
-    fn fonts(&mut self) {
+    fn face(height: i32) -> HFONT {
         unsafe {
-            self.scale = GetDpiForWindow(self.hwnd).max(96) as i32;
-            let font = CreateFontW(
-                -15 * self.scale / 96,
+            CreateFontW(
+                -height,
                 0,
                 0,
                 0,
@@ -588,7 +599,44 @@ impl Assistant {
                 CLEARTYPE_QUALITY,
                 0,
                 w!("Segoe UI"),
+            )
+        }
+    }
+    pub(super) fn zoom(&mut self, size: f32) {
+        if self.text_size != size {
+            self.text_size = size;
+            self.apply_text_size();
+        }
+    }
+    fn apply_text_size(&mut self) {
+        let font = Self::face(assistant::chat_font_height(self.text_size, self.scale));
+        if font.is_invalid() {
+            return;
+        }
+        for id in [Prompt, Output] {
+            self.send(id, WM_SETFONT, font.0 as usize, 1);
+        }
+        if self.rich {
+            // Zoom the rich view in place, including its mixed-size Markdown runs.
+            use windows::Win32::UI::Controls::RichEdit::EM_SETZOOM;
+            self.send(
+                AnswerView,
+                EM_SETZOOM,
+                (self.text_size * 100.).round() as usize,
+                1400,
             );
+        }
+        if !self.text_font.is_invalid() {
+            unsafe {
+                let _ = DeleteObject(self.text_font.into());
+            }
+        }
+        self.text_font = font;
+    }
+    fn fonts(&mut self) {
+        unsafe {
+            self.scale = GetDpiForWindow(self.hwnd).max(96) as i32;
+            let font = Self::face(15 * self.scale / 96);
             for ctrl in &self.controls {
                 let _ = SendMessageW(
                     *ctrl,
@@ -602,6 +650,7 @@ impl Assistant {
             }
             self.font = font;
         }
+        self.apply_text_size();
     }
     fn focus(&self) {
         if !unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
