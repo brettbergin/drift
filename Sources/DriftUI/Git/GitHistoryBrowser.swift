@@ -25,7 +25,7 @@ final class GitHistoryBrowser: NSView, NSSearchFieldDelegate {
     private let commits = GitWorkspaceView.icon("chevron.backward", "Return to commits")
     private var readingFiles = false
     private var displayedCommit: Git.Commit?
-    private var compact: Bool { stacked && bounds.height < 375 }
+    private var compact: Bool { stacked && bounds.height < 375 * layoutScale }
     let empty = NSTextField(wrappingLabelWithString: "")
     private let handle = SidebarHandleView()
     private let list = NSScrollView()
@@ -36,7 +36,10 @@ final class GitHistoryBrowser: NSView, NSSearchFieldDelegate {
     private var start: CGFloat = 0
     private var divider: CGFloat = 0
     private(set) var expanded = false
-    private var stacked: Bool { bounds.width < 635 }
+    // Keep the native buttons reachable when text is small. At larger
+    // sizes switch to stacked or single-column review sooner.
+    private var layoutScale: CGFloat { max(1, theme.scale) }
+    private var stacked: Bool { bounds.width < 635 * layoutScale }
     private var theme: EditorTheme { log.theme }
 
     var onFilter: ((String) -> Void)?
@@ -78,17 +81,14 @@ final class GitHistoryBrowser: NSView, NSSearchFieldDelegate {
         search.delegate = self
         search.controlSize = .small
         for label in [author, count, path, fileCount, delta, empty] {
-            label.font = .systemFont(ofSize: 11, weight: .medium)
             label.lineBreakMode = .byTruncatingTail
             addSubview(label)
         }
         path.lineBreakMode = .byTruncatingMiddle
-        path.font = theme.mono(11)
         empty.alignment = .center
         empty.lineBreakMode = .byWordWrapping
         hashButton.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
         hashButton.imagePosition = .imageTrailing
-        hashButton.font = theme.mono(11)
         hashButton.isBordered = false
         earlier.controlSize = .small
         earlier.bezelStyle = .accessoryBarAction
@@ -118,10 +118,28 @@ final class GitHistoryBrowser: NSView, NSSearchFieldDelegate {
 
     override var isFlipped: Bool { true }
 
+    private let zoom = ControlZoom()
+
     func restyle(_ theme: EditorTheme) {
+        let old = self.theme.scale
+        if !delta.stringValue.isEmpty && old != theme.scale {
+            let stats = NSMutableAttributedString(attributedString: delta.attributedStringValue)
+            ControlZoom.resizeFonts(in: stats, from: old, to: theme.scale)
+            delta.attributedStringValue = stats
+        }
+        for label in [count, author, fileCount, empty] {
+            label.font = .systemFont(ofSize: 11 * theme.scale, weight: .medium)
+        }
+        path.font = theme.mono(11)
+        hashButton.font = theme.mono(11)
+        for control in [search, earlier, inspect] as [NSControl] { zoom.apply(theme.scale, to: control) }
         for view in [log as GitRowsView, files, diff] { view.theme = theme }
         showMetadata(displayedCommit)
+        let selection = message.selectedRange()
+        let origin = text.contentView.bounds.origin
         showMessage(message.string)
+        message.setSelectedRange(selection)
+        text.contentView.scroll(to: origin)
         for label in [count, author, fileCount, empty] { label.textColor = theme.statusText }
         path.textColor = theme.text
         for button in [expand, parents, copyPath, fileHistory, openFile, commits] { button.contentTintColor = theme.statusText }
@@ -266,14 +284,19 @@ final class GitHistoryBrowser: NSView, NSSearchFieldDelegate {
 
     override func layout() {
         super.layout()
-        let w = bounds.width, h = bounds.height
+        // Work in unzoomed points here. Rows, split dragging and native
+        // views report screen points, so convert at their boundaries.
+        let scale = layoutScale
+        let w = bounds.width / scale, h = bounds.height / scale
         func place(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) {
-            view.frame = NSRect(x: x, y: y, width: max(0, width), height: max(0, height))
+            view.frame = NSRect(x: x * scale, y: y * scale, width: max(0, width * scale), height: max(0, height * scale))
         }
         let stacked = self.stacked
         // Leave room for whole commit rows in the stacked layout.
-        let rowsShown = max(1, min(4, floor((h * 0.42 - 72) / log.rowHeight)))
-        divider = stacked ? 72 + rowsShown * log.rowHeight : floor(min(w - 330, max(272, split > 0 ? split : w * 0.41)))
+        let row = log.rowHeight / scale
+        let rowsShown = max(1, min(4, floor((h * 0.42 - 72) / row)))
+        let divider = stacked ? 72 + rowsShown * row : floor(min(w - 330, max(272, split > 0 ? split / scale : w * 0.41)))
+        self.divider = divider * scale
         let left = stacked ? w : divider
         let bottom = compact ? h : stacked ? divider : h
         let x = expanded || stacked ? 0 : divider + 1
@@ -319,11 +342,11 @@ final class GitHistoryBrowser: NSView, NSSearchFieldDelegate {
         fileCount.isHidden = fileCount.isHidden || tight
         let fileY = y + body + 37
         place(fileCount, x + 12, fileY, right - 24, 17)
-        let rows = max(1, min(6, floor((area - body - 155) / files.rowHeight)))
-        let filesHeight = hasFiles ? min(CGFloat(files.rowCount), rows) * files.rowHeight + 2 * files.top : 0
+        let rows = max(1, min(6, floor((area - body - 155) * scale / files.rowHeight)))
+        let filesHeight = hasFiles ? (min(CGFloat(files.rowCount), rows) * files.rowHeight + 2 * files.top) / scale : 0
         place(changed, x, fileY + (tight ? 0 : 19), right, filesHeight)
-        let bar = expanded ? 0 : hasFiles ? changed.frame.maxY + 4 : hasCommit ? text.frame.maxY : y
-        let stats = min(right * 0.24, delta.intrinsicContentSize.width + 5)
+        let bar = expanded ? 0 : hasFiles ? changed.frame.maxY / scale + 4 : hasCommit ? text.frame.maxY / scale : y
+        let stats = min(right * 0.24, delta.intrinsicContentSize.width / scale + 5)
         openFile.isHidden = !hasFiles || right < 305
         fileHistory.isHidden = !hasFiles || right < 275
         let actions: CGFloat = fileHistory.isHidden ? 61 : openFile.isHidden ? 89 : 117
@@ -348,7 +371,7 @@ final class GitHistoryBrowser: NSView, NSSearchFieldDelegate {
         }
         if !path.isHidden {
             theme.text.withAlphaComponent(0.055).setFill()
-            NSRect(x: patch.frame.minX, y: patch.frame.minY - 34, width: patch.frame.width, height: 33).fill()
+            NSRect(x: patch.frame.minX, y: patch.frame.minY - 34 * layoutScale, width: patch.frame.width, height: 34 * layoutScale - 1).fill()
         }
     }
 }

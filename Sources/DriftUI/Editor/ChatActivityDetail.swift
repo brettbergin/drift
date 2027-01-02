@@ -8,6 +8,7 @@ final class ActivityText: NSTextView {
     var onLeave: (() -> Void)?
     var onJump: ((UUID, ChatActivity.Location) -> Void)?
     private var checkID: UUID?
+    var isCheckOutput: Bool { checkID != nil }
     private var links: [ChatActivity.Location] = []
 
     // Only ranges supplied and validated for this exact snapshot can act.
@@ -117,6 +118,8 @@ final class ActivityCheckView: NSView {
         expand.toolTip = "Expand output in the editor"
         expand.setAccessibilityLabel("Expand Output")
         let header = NSStackView(views: [title, NSView(), copy, expand, close])
+        let height = header.heightAnchor.constraint(equalToConstant: 26)
+        headerHeight = height
         header.spacing = 6
         text.install(in: scroll)
         text.textContainerInset = NSSize(width: 6, height: 6)
@@ -129,7 +132,7 @@ final class ActivityCheckView: NSView {
             header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             header.topAnchor.constraint(equalTo: topAnchor),
-            header.heightAnchor.constraint(equalToConstant: 26),
+            height,
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
@@ -153,6 +156,14 @@ final class ActivityCheckView: NSView {
             try? await Task.sleep(for: .seconds(1))
             if self?.step == step { self?.copy.title = "Copy Output" }
         }
+    }
+
+    private var headerHeight: NSLayoutConstraint?
+
+    func restyle(_ theme: EditorTheme) {
+        title.font = .systemFont(ofSize: 12 * theme.scale, weight: .semibold)
+        headerHeight?.constant = max(26, title.intrinsicContentSize.height + 4)
+        text.font = theme.mono(12)
     }
 
     func show(_ item: ChatActivity.Entry, theme: EditorTheme) {
@@ -223,12 +234,14 @@ final class ActivityPreview {
         close.setContentCompressionResistancePriority(.required, for: .horizontal)
         close.setContentHuggingPriority(.required, for: .horizontal)
         let bar = NSView()
+        let height = bar.heightAnchor.constraint(equalToConstant: 46)
+        headerHeight = height
         for child in [labels, close] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             bar.addSubview(child)
         }
         NSLayoutConstraint.activate([
-            bar.heightAnchor.constraint(equalToConstant: 46),
+            height,
             labels.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 12),
             labels.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -8),
             labels.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
@@ -254,6 +267,16 @@ final class ActivityPreview {
             body.topAnchor.constraint(equalTo: bar.bottomAnchor).isActive = true
             body.bottomAnchor.constraint(equalTo: view.bottomAnchor).isActive = true
         }
+    }
+
+    private var headerHeight: NSLayoutConstraint?
+
+    func restyle(_ theme: EditorTheme) {
+        title.font = .monospacedSystemFont(ofSize: 12 * theme.scale, weight: .semibold)
+        caption.font = .systemFont(ofSize: 11 * theme.scale)
+        headerHeight?.constant = max(46, title.intrinsicContentSize.height + caption.intrinsicContentSize.height + 14)
+        diff.theme = theme
+        source.font = source.isCheckOutput ? theme.mono(13) : theme.font
     }
 
     @objc private func back() { dismiss() }

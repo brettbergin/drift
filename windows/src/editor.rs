@@ -12,6 +12,12 @@ mod supply;
 
 pub type Answer<T = ()> = Result<T, String>;
 
+/// Direct2D and pointer input share this logical-to-physical conversion.
+/// The editor's default 14 units and UI labels both scale exactly once.
+pub fn ui_scale(size: f32, dpi: f32) -> f32 {
+    size / 14. * (dpi / 96.)
+}
+
 pub fn ranked<'a>(query: &str, names: impl IntoIterator<Item = &'a str>) -> Vec<usize> {
     let mut scored: Vec<_> = names
         .into_iter()

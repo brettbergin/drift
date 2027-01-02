@@ -205,9 +205,9 @@ extension EditorWindowController {
         let popover = NSPopover()
         popover.behavior = .transient
         let width: CGFloat = 600
-        let font = NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        let font = NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize * theme.scale, weight: .regular)
         let title = NSTextField(labelWithString: heading)
-        title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+        title.font = .boldSystemFont(ofSize: NSFont.systemFontSize * theme.scale)
         var views: [NSView] = [title]
         for chain in shown {
             let head = NSTextField(wrappingLabelWithString: chain.heading)
@@ -235,7 +235,7 @@ extension EditorWindowController {
         if !shown.isEmpty {
             let note = NSTextField(wrappingLabelWithString: "By calls, as drift works them out: a link that is not sure says so, and nothing blocks on it.")
             note.preferredMaxLayoutWidth = width
-            note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            note.font = .systemFont(ofSize: NSFont.smallSystemFontSize * theme.scale)
             note.textColor = .secondaryLabelColor
             views.append(note)
         }
@@ -359,7 +359,7 @@ extension EditorWindowController {
         var parts: [NSView] = []
         let lookalikes = NSTextField(wrappingLabelWithString: offer.lookalikesHeading)
         lookalikes.preferredMaxLayoutWidth = width
-        lookalikes.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+        lookalikes.font = .boldSystemFont(ofSize: NSFont.systemFontSize * theme.scale)
         parts.append(lookalikes)
         var going: CapabilitiesConsole.Lookalike?
         for alike in offer.lookalikes {
@@ -373,13 +373,13 @@ extension EditorWindowController {
         for fit in offer.fits {
             let line = NSTextField(wrappingLabelWithString: fit)
             line.preferredMaxLayoutWidth = width
-            line.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            line.font = .systemFont(ofSize: NSFont.smallSystemFontSize * theme.scale)
             line.textColor = .secondaryLabelColor
             parts.append(line)
         }
         let hint = NSTextField(wrappingLabelWithString: "Name this capability to flag similar functions in the project. These suggestions won’t block commits.")
         hint.preferredMaxLayoutWidth = width
-        hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize * theme.scale)
         hint.textColor = .secondaryLabelColor
         parts.append(hint)
         let named = CapabilityNameField(string: "")

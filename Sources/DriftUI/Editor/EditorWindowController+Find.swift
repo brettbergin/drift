@@ -95,7 +95,7 @@ extension EditorWindowController {
         }
         findBar.showsReplace = replacing
         findBar.isHidden = false
-        findBarHeight?.constant = replacing ? FindBarView.heightWithReplace : FindBarView.height
+        findBarHeight?.constant = findBar.barHeight
         window?.makeFirstResponder(findBar.field)
         findChanged()
     }

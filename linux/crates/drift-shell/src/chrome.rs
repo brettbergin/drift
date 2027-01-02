@@ -4,8 +4,8 @@
 //! shrink with it when the font size keys change it. The Mac's
 //! `EditorTheme.mono` and `scale` (PR 100, `ScaledChromeTests`).
 //!
-//! The find bar and the header bar keep their size, as the Mac's find bar
-//! does.
+//! Window controls inherit the zoom once. The editor and monospaced panels
+//! use absolute pixel sizes with the same factor, even inside another panel.
 
 /// How big the chrome's text is, in pixels, while the editor's is at the
 /// size the settings give.
@@ -67,13 +67,15 @@ pub fn font_family(families: &[String]) -> String {
 #[must_use]
 pub fn css(families: &[String], scale: f64) -> String {
     let family = font_family(families);
-    // Chat keeps the system prose face and the relative Markdown styles.
+    // Inherit the system face for native controls and prose.
     let percent = (scale * 10000.).round() / 100.;
     let size = (SIZE * scale * 100.0).round() / 100.0;
     format!(
         ".{CLASS} {{ font-size: {size}px; }}\n\
          .{CLASS}, .{CLASS} * {{ font-family: {family}; }}\n\
-         .drift-chat-text {{ font-size: {percent}%; }}"
+         window {{ font-size: {percent}%; }}\n\
+         textview.monospace {{ font-size: 100%; }}\n\
+         .caption {{ font-size: 0.82em; }}"
     )
 }
 
@@ -105,7 +107,7 @@ mod tests {
             "\"A \\\"B\\\"\", monospace"
         );
         let css = css(&["Menlo".to_owned()], 1.5);
-        assert!(css.contains(".drift-chat-text { font-size: 150%; }"));
+        assert!(css.contains("window { font-size: 150%; }"));
         assert!(
             css.contains(".drift-chrome { font-size: 19.5px; }"),
             "{css}"

@@ -1693,10 +1693,6 @@ fn build(panel: &Rc<Panel>) -> gtk::ScrolledWindow {
     // Keep the mode, provider and model together across the full pane.
     // The actions used to leave room for just an ellipsis at dock widths.
     let header = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    for text in [&panel.question, &panel.transcript, &panel.details] {
-        text.add_css_class("drift-chat-text");
-    }
-    panel.welcome.add_css_class("drift-chat-text");
     header.add_css_class("drift-chat-header");
     let heading = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     header.append(&heading);
@@ -2404,16 +2400,33 @@ mod tests {
             }
         };
         p.inspector.set_visible(true);
+        let settings_visible = p.settings.is_visible();
+        p.settings.set_visible(true);
         let sizes = || {
             settle();
-            [&p.question, &p.transcript, &p.details]
-                .map(|view| view.pango_context().font_description().unwrap().size())
+            [
+                p.question.upcast_ref::<gtk::Widget>(),
+                p.transcript.upcast_ref(),
+                p.details.upcast_ref(),
+                host.window.upcast_ref(),
+                p.scope.upcast_ref(),
+                p.project.upcast_ref(),
+            ]
+            .map(|view| view.pango_context().font_description().unwrap().size())
         };
         let original = sizes();
         p.question.buffer().set_text("Keep this draft");
         crate::editor::font_size(Some(6.0));
+        let zoom = drift_shell::chrome::scale(
+            crate::editor::metrics::look().font_size,
+            crate::editor::metrics::settled_size(),
+        );
         for (now, before) in sizes().into_iter().zip(original) {
             assert!(now > before, "chat text did not grow: {before} to {now}");
+            assert!(
+                (f64::from(now) / f64::from(before) - zoom).abs() < 0.02,
+                "zoom should apply once"
+            );
         }
         crate::editor::font_size(Some(-8.0));
         for (now, before) in sizes().into_iter().zip(original) {
@@ -2422,6 +2435,7 @@ mod tests {
         crate::editor::font_size(None);
         assert_eq!(sizes(), original);
         p.inspector.set_visible(false);
+        p.settings.set_visible(settings_visible);
         assert_eq!(p.draft(), "Keep this draft");
         assert!(p.scope.text().contains("Committed excerpts"));
         p.question.buffer().set_text("What does this repo do?");

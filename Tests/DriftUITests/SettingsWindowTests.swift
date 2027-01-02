@@ -71,6 +71,27 @@ struct SettingsWindowTests {
 
     // MARK: The window
 
+    @Test("Zoom preserves unsaved settings and scales rows created after changing categories")
+    func settingsZoom() throws {
+        let fixture = try Fixture()
+        let controller = fixture.controller!
+        controller.select(.ai)
+        controller.set("appearance.font_size", to: .integer(18))
+        let setup = try #require(controller.control("ai.copilot"))
+        let theme = EditorTheme.standard.withFontSize(21)
+        controller.restyle(theme)
+        controller.restyle(theme)
+        #expect(controller.control("ai.copilot") === setup)
+        #expect(controller.titleLabel.font?.pointSize == 30)
+        #expect(controller.sidebar.rowHeight == 42)
+        controller.select(.keys)
+        #expect(controller.keysView?.table.rowHeight == 33)
+        controller.restyle(.standard)
+        #expect(controller.titleLabel.font?.pointSize == 20)
+        #expect(controller.keysView?.table.rowHeight == 22)
+        #expect(controller.hasChanges && fixture.applied.isEmpty)
+    }
+
     @Test("Copilot offers browser sign-in without separate software or settings changes")
     func copilotSetup() throws {
         let fixture = try Fixture()

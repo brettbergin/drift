@@ -35,7 +35,7 @@ public final class FlowCanvasView: NSView {
     private var layers: [[Int]] = []
 
     public var theme: EditorTheme {
-        didSet { needsDisplay = true }
+        didSet { fit() }
     }
 
     /// The path that is picked out, and the step of it that is come
@@ -93,8 +93,8 @@ public final class FlowCanvasView: NSView {
     var wanted: NSSize {
         let widest = layers.map(\.count).max() ?? 0
         return NSSize(
-            width: 2 * Self.edge + CGFloat(widest) * Self.box.width + CGFloat(max(0, widest - 1)) * Self.across,
-            height: 2 * Self.edge + CGFloat(layers.count) * Self.box.height + CGFloat(max(0, layers.count - 1)) * Self.down
+            width: (2 * Self.edge + CGFloat(widest) * Self.box.width + CGFloat(max(0, widest - 1)) * Self.across) * theme.scale,
+            height: (2 * Self.edge + CGFloat(layers.count) * Self.box.height + CGFloat(max(0, layers.count - 1)) * Self.down) * theme.scale
         )
     }
 
@@ -121,9 +121,9 @@ public final class FlowCanvasView: NSView {
         let layer = graph.nodes[index].layer
         guard layers.indices.contains(layer), let place = layers[layer].firstIndex(of: index) else { return .zero }
         return CGRect(
-            x: Self.edge + CGFloat(place) * (Self.box.width + Self.across),
-            y: Self.edge + CGFloat(layer) * (Self.box.height + Self.down),
-            width: Self.box.width, height: Self.box.height
+            x: (Self.edge + CGFloat(place) * (Self.box.width + Self.across)) * theme.scale,
+            y: (Self.edge + CGFloat(layer) * (Self.box.height + Self.down)) * theme.scale,
+            width: Self.box.width * theme.scale, height: Self.box.height * theme.scale
         )
     }
 
@@ -376,16 +376,16 @@ public final class FlowCanvasView: NSView {
                 FlowListView.color(for: .sink, in: theme).withAlphaComponent(strength).setFill()
                 NSBezierPath(roundedRect: CGRect(x: frame.maxX - 6, y: frame.minY + 6, width: 3, height: frame.height - 12), xRadius: 1.5, yRadius: 1.5).fill()
             }
-            let inside = frame.insetBy(dx: 12, dy: 5)
+            let inside = frame.insetBy(dx: 12 * theme.scale, dy: 5 * theme.scale)
             let title = NSAttributedString(string: node.title, attributes: [
-                .font: Rice.mono(12), .foregroundColor: theme.text.withAlphaComponent(0.92 * strength), .paragraphStyle: cutAtItsEnd,
+                .font: theme.mono(12), .foregroundColor: theme.text.withAlphaComponent(0.92 * strength), .paragraphStyle: cutAtItsEnd,
             ])
             let place = node.at.map { "\(node.file):\($0.line + 1)" } ?? node.file
             let file = NSAttributedString(string: place, attributes: [
-                .font: Rice.mono(10), .foregroundColor: theme.statusText.withAlphaComponent(strength), .paragraphStyle: cutAtItsStart,
+                .font: theme.mono(10), .foregroundColor: theme.statusText.withAlphaComponent(strength), .paragraphStyle: cutAtItsStart,
             ])
-            title.draw(in: CGRect(x: inside.minX, y: inside.minY, width: inside.width, height: 16))
-            file.draw(in: CGRect(x: inside.minX, y: inside.minY + 17, width: inside.width, height: 14))
+            title.draw(in: CGRect(x: inside.minX, y: inside.minY, width: inside.width, height: 16 * theme.scale))
+            file.draw(in: CGRect(x: inside.minX, y: inside.minY + 17 * theme.scale, width: inside.width, height: 14 * theme.scale))
         }
     }
 }

@@ -33,7 +33,14 @@ final class GitWorkspaceView: NSView {
     var onReload: (() -> Void)?
     var onScope: ((Int) -> Void)?
     var theme: EditorTheme {
-        didSet { style() }
+        didSet {
+            if oldValue.scale != theme.scale && !totals.stringValue.isEmpty {
+                let text = NSMutableAttributedString(attributedString: totals.attributedStringValue)
+                ControlZoom.resizeFonts(in: text, from: oldValue.scale, to: theme.scale)
+                totals.attributedStringValue = text
+            }
+            style()
+        }
     }
 
     var page: Page? { pages.last?.page }
@@ -62,7 +69,6 @@ final class GitWorkspaceView: NSView {
         clipsToBounds = true
         translatesAutoresizingMaskIntoConstraints = false
         heading.lineBreakMode = .byTruncatingMiddle
-        heading.font = .systemFont(ofSize: 13, weight: .semibold)
         scope.controlSize = .small
         scope.setAccessibilityLabel("History scope")
         history.bezelStyle = .accessoryBarAction
@@ -85,7 +91,14 @@ final class GitWorkspaceView: NSView {
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { true }
 
+    private let zoom = ControlZoom()
+
     private func style() {
+        heading.font = .systemFont(ofSize: 13 * theme.scale, weight: .semibold)
+        for control in [scope, history, stageFile] as [NSControl] {
+            zoom.apply(theme.scale, to: control)
+        }
+        needsLayout = true
         // The editor can have a dark background even in Light Mode.
         let dark = (theme.background.usingColorSpace(.sRGB)?.brightnessComponent ?? 0) < 0.5
         appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -178,40 +191,46 @@ final class GitWorkspaceView: NSView {
 
     override func cancelOperation(_ sender: Any?) { goBack() }
 
+    private var headerHeight: CGFloat { max(42, theme.scaled(20) + 22) }
+
     override func layout() {
         super.layout()
         let w = bounds.width
-        let h: CGFloat = 42
+        let h = headerHeight
+        let center = (h - 28) / 2
+        let buttonHeight = max(26, h - 16)
+        let actionWidth = max(90, theme.scaled(90))
+        let stageWidth = max(106, theme.scaled(106))
         let browsing = page == .history
-        close.frame = NSRect(x: w - 34, y: 7, width: 28, height: 28)
+        close.frame = NSRect(x: w - 34, y: center, width: 28, height: 28)
         back.isHidden = pages.count <= 1 && !(browsing && hasReturn)
-        back.frame = NSRect(x: 5, y: 7, width: 26, height: 28)
+        back.frame = NSRect(x: 5, y: center, width: 26, height: 28)
         let start: CGFloat = back.isHidden ? 13 : 34
         reload.isHidden = !browsing || w < 265
-        reload.frame = NSRect(x: w - 64, y: 7, width: 28, height: 28)
+        reload.frame = NSRect(x: w - 64, y: center, width: 28, height: 28)
         let reviewing = page == .changes && !stageFile.title.isEmpty
-        history.isHidden = browsing || w < (reviewing ? 485 : 200)
-        history.frame = NSRect(x: w - 128, y: 8, width: 90, height: 26)
+        history.isHidden = browsing || w < (reviewing ? 289 + actionWidth + stageWidth : 110 + actionWidth)
+        history.frame = NSRect(x: w - 38 - actionWidth, y: 8, width: actionWidth, height: buttonHeight)
         scope.isHidden = !browsing
         let end = w - (reload.isHidden ? 38 : 70)
-        let size = min(max(0, end - start), 242)
-        scope.setLabel(size < 203 ? "All" : "All branches", forSegment: 0)
-        scope.frame = NSRect(x: end - size, y: 8, width: size, height: 26)
+        let size = min(max(0, end - start), max(242, theme.scaled(242)))
+        scope.setLabel(size < theme.scaled(203) ? "All" : "All branches", forSegment: 0)
+        scope.frame = NSRect(x: end - size, y: 8, width: size, height: buttonHeight)
         var trailing = browsing ? scope.frame.minX : (history.isHidden ? w - 34 : history.frame.minX)
-        stageFile.isHidden = !reviewing || w < 235
+        stageFile.isHidden = !reviewing || w < 129 + stageWidth
         if !stageFile.isHidden {
-            stageFile.frame = NSRect(x: trailing - 110, y: 8, width: 106, height: 26)
+            stageFile.frame = NSRect(x: trailing - stageWidth - 4, y: 8, width: stageWidth, height: buttonHeight)
             trailing = stageFile.frame.minX
         }
         let width = totals.intrinsicContentSize.width + 6
         totals.isHidden = !reviewing || totals.stringValue.isEmpty || trailing - start < 160 + width
         if !totals.isHidden {
-            totals.frame = NSRect(x: trailing - width, y: 12, width: width, height: 18)
+            totals.frame = NSRect(x: trailing - width, y: 12, width: width, height: h - 24)
             trailing = totals.frame.minX
         }
         let room = trailing - start - 6
         heading.isHidden = room < 50
-        heading.frame = NSRect(x: start, y: 12, width: max(0, room), height: 19)
+        heading.frame = NSRect(x: start, y: 12, width: max(0, room), height: h - 23)
         pages.last?.body.frame = NSRect(x: 0, y: h, width: w, height: max(0, bounds.height - h))
     }
 
@@ -219,8 +238,8 @@ final class GitWorkspaceView: NSView {
         theme.background.withAlphaComponent(1).setFill()
         dirtyRect.fill()
         theme.text.withAlphaComponent(0.045).setFill()
-        NSRect(x: 0, y: 0, width: bounds.width, height: 41).fill()
+        NSRect(x: 0, y: 0, width: bounds.width, height: headerHeight - 1).fill()
         theme.divider.withAlphaComponent(0.55).setFill()
-        NSRect(x: 0, y: 41, width: bounds.width, height: 1).fill()
+        NSRect(x: 0, y: headerHeight - 1, width: bounds.width, height: 1).fill()
     }
 }

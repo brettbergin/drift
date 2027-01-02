@@ -7,7 +7,7 @@ import Testing
 /// tabs, and its status line bigger and smaller with the editor's text,
 /// by as much: the tree and every panel that takes its place, the tab
 /// bar, the breadcrumbs, and the status line's words, update button,
-/// and pins. The find bar keeps its size.
+/// and pins. The find bar and the palette follow the same scale.
 @MainActor
 @Suite("The side, the tabs, and the status line grow with the text")
 struct ScaledChromeTests {
@@ -468,16 +468,78 @@ struct ScaledChromeTests {
         #expect(controller.statusShown == shown)
     }
 
-    @Test("The find bar keeps its size")
-    func findBarStays() throws {
-        let (controller, _) = try controller()
+    @Test("Find, Replace, the window header, Git metadata and preview titles track zoom and reset")
+    func workspaceZoom() throws {
+        let (controller, session) = try controller()
         controller.showFind(nil)
         controller.window?.layoutIfNeeded()
-        let height = controller.findBar.frame.height
+        let find = controller.findBar
+        let height = find.frame.height
+        let git = GitHistoryBrowser(theme: plain)
+        let preview = FilePreviewView(session: session, theme: plain)
+        let graph = FlowCanvasView(theme: plain)
+        let initial = graph.wanted
+        find.field.stringValue = "Keep my query"
+        for look in [big, plain.withFontSize(11), plain] {
+            controller.theme = look
+            controller.window?.layoutIfNeeded()
+            git.restyle(look)
+            preview.theme = look
+            graph.theme = look
+            #expect(controller.editor.theme.font.pointSize == look.font.pointSize)
+            #expect(find.theme.scale == look.scale)
+            #expect(find.frame.height == look.scaled(height))
+            #expect(find.field.font == look.mono(12))
+            #expect(find.countLabel.font == look.mono(11))
+            #expect(find.field.stringValue == "Keep my query")
+            #expect(controller.header.font == look.mono(11))
+            #expect(git.path.font == look.mono(11))
+            #expect(git.hashButton.font == look.mono(11))
+            #expect(preview.title.font == look.mono(12, weight: .medium))
+            #expect(graph.wanted.width == initial.width * look.scale)
+        }
+        controller.showReplace(nil)
         controller.theme = big
         controller.window?.layoutIfNeeded()
-        #expect(controller.findBar.theme.scale == 1)
-        #expect(controller.findBar.frame.height == height)
-        #expect(controller.editor.theme.font.pointSize == 21, "the text itself is bigger")
+        #expect(find.frame.height == big.scaled(FindBarView.heightWithReplace))
+        #expect(find.replaceField.font == big.mono(12))
+        #expect(find.replaceButton.frame.maxY <= find.bounds.height)
+        #expect(find.replaceButton.frame.maxY < find.caseButton.frame.minY || find.replaceButton.frame.minY > find.caseButton.frame.maxY)
+    }
+
+    @Test("Flow forms, new controls, prose and code in hover help follow the window zoom once")
+    func panelZoom() throws {
+        let (host, _) = try controller()
+        let console = FlowConsoleView(theme: plain)
+        let label = NSTextField(labelWithString: "Step")
+        let original = try #require(label.font).pointSize
+        console.show([label], keepScroll: false)
+        for look in [big, big, plain.withFontSize(11), plain] {
+            host.theme = look
+            console.theme = look
+            #expect(console.sidebar.rowHeight == look.scaled(24))
+            #expect(abs(try #require(label.font).pointSize - original * look.scale) < 0.01)
+            let fresh = NSTextField(labelWithString: "Path")
+            console.show([label, fresh], keepScroll: true)
+            #expect(abs(try #require(fresh.font).pointSize - original * look.scale) < 0.01)
+            let help = [host.drawn("Message", markdown: true), TipStyle.prose("Warning", theme: look),
+                        TipStyle.code("signature", emphasis: NSRange(location: 0, length: 2), theme: look)]
+            for text in help {
+                let font = try #require(text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+                #expect(abs(font.pointSize - TipStyle.size * look.scale) < 0.01)
+            }
+        }
+    }
+
+    @Test("A palette row scales both the result and shortcut")
+    func paletteZoom() throws {
+        let item = PaletteItem(title: "Open File", detail: "Cmd+O") {}
+        let model = PaletteModel(items: [item])
+        let result = try #require(model.results.first)
+        let row = PaletteRow(result: result, selected: true, theme: big)
+        let labels = row.subviews.compactMap { $0 as? NSTextField }
+        #expect(labels.count == 2)
+        #expect(labels.contains { $0.font == big.mono(11) })
+        #expect(labels.contains { ($0.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize == 19.5 })
     }
 }

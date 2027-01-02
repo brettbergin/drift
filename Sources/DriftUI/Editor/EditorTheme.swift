@@ -256,8 +256,7 @@ extension EditorTheme {
         (length * scale).rounded()
     }
 
-    /// This look with the side and the tabs at their usual size: for
-    /// what does not grow with the text, like the find bar.
+    /// The base metrics before applying the current zoom.
     public var unscaled: EditorTheme {
         var theme = self
         theme.scale = 1

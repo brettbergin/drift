@@ -12,6 +12,24 @@ fn chat_text_zoom_and_display_scale_are_independent() {
     assert_eq!(chat_font_height(7., 192), chat_font_height(14., 96));
 }
 
+#[test]
+fn ui_zoom_uses_one_coordinate_system_for_text_and_clicks() {
+    use crate::editor::ui_scale;
+    for (size, dpi, expected) in [
+        (14., 96., 1.),
+        (21., 96., 1.5),
+        (7., 192., 1.),
+        (21., 144., 2.25),
+        (14., 144., 1.5),
+    ] {
+        let scale = ui_scale(size, dpi);
+        assert_eq!(scale, expected);
+        let mouse_y = (40. + 26. * 3.5) * expected;
+        assert_eq!(((mouse_y / scale - 40.) / 26.) as usize, 3);
+        assert_eq!(size * dpi / 96., 14. * scale);
+    }
+}
+
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {

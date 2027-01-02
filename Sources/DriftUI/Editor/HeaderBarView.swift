@@ -28,10 +28,12 @@ public final class HeaderBarView: NSView {
         set { paletteField.onClick = newValue }
     }
 
+    private lazy var paletteHeight = paletteField.heightAnchor.constraint(equalToConstant: 22)
     /// The font its words are in.
     public var font: NSFont = Rice.mono(11) {
         didSet {
             paletteField.font = font
+            paletteHeight.constant = max(22, ceil(font.ascender - font.descender) + 4)
             restyle()
         }
     }
@@ -65,25 +67,26 @@ public final class HeaderBarView: NSView {
         addSubview(row)
         addSubview(paletteField)
         let centered = paletteField.centerXAnchor.constraint(equalTo: centerXAnchor)
-        centered.priority = NSLayoutConstraint.Priority(490)
+        centered.priority = NSLayoutConstraint.Priority(470)
         let wide = paletteField.widthAnchor.constraint(equalToConstant: 420)
-        wide.priority = NSLayoutConstraint.Priority(490)
+        wide.priority = NSLayoutConstraint.Priority(480)
         // Nothing here holds the window wider than it is (each wish is
         // under the window's own size, 500): in a narrow window the
         // field gives way, and then the row.
         let clear = paletteField.leadingAnchor.constraint(greaterThanOrEqualTo: row.trailingAnchor, constant: 16)
-        clear.priority = NSLayoutConstraint.Priority(480)
+        clear.priority = NSLayoutConstraint.Priority(499)
         let least = paletteField.widthAnchor.constraint(greaterThanOrEqualToConstant: 120)
-        least.priority = NSLayoutConstraint.Priority(470)
+        least.priority = NSLayoutConstraint.Priority(495)
         let rowFits = row.trailingAnchor.constraint(lessThanOrEqualTo: chatButton.leadingAnchor, constant: -8)
         rowFits.priority = NSLayoutConstraint.Priority(460)
-        row.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        row.clipsToBounds = true
+        row.setClippingResistancePriority(NSLayoutConstraint.Priority(490), for: .horizontal)
         row.setHuggingPriority(.defaultLow, for: .horizontal)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.buttonsRoom),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
             paletteField.centerYAnchor.constraint(equalTo: centerYAnchor),
-            paletteField.heightAnchor.constraint(equalToConstant: 22),
+            paletteHeight,
             chatButton.widthAnchor.constraint(equalToConstant: 28),
             chatButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             chatButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
@@ -164,7 +167,7 @@ public final class HeaderBarView: NSView {
         button.imageHugsTitle = true
         button.setAccessibilityIdentifier(identifier)
         button.setContentHuggingPriority(.required, for: .horizontal)
-        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(490), for: .horizontal)
         button.lineBreakMode = .byTruncatingTail
         return button
     }

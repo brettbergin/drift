@@ -1097,8 +1097,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         sidebar.autohidesScrollers = true
         sidebar.scrollerStyle = .overlay
         sidebar.isHidden = true
-        // The find bar keeps its size whatever the text's.
-        findBar.theme = theme.unscaled
+        findBar.theme = theme
         findBar.isHidden = true
         let searchPanel = search.panel
         searchPanel.theme = theme
@@ -1382,6 +1381,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         get { editor.theme }
         set {
             // The views that are not showing just now, too.
+            let previousScale = theme.scale
             for views in paneViews.values {
                 for view in views.values { view.theme = newValue }
             }
@@ -1390,8 +1390,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             for bar in paneBars.values { bar.theme = newValue }
             breadcrumbBar.theme = newValue
             fileTree.theme = newValue
-            // The find bar is under the panes, and keeps its size.
-            findBar.theme = newValue.unscaled
+            findBar.theme = newValue
+            if !findBar.isHidden { findBarHeight?.constant = findBar.barHeight }
+            refreshHeader()
+            palette?.restyle(newValue)
+            if newValue.scale != previousScale {
+                tip.zoom(from: previousScale, to: newValue.scale)
+                if isShowingCompletions { showCompletions() }
+            }
             searchPanel.theme = newValue
             changesPanel.theme = newValue
             gitViews.surface?.theme = newValue

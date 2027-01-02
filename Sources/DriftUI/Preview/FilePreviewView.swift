@@ -49,10 +49,8 @@ public final class FilePreviewView: NSView {
         self.theme = theme
         super.init(frame: .zero)
 
-        title.font = Rice.mono(12, weight: .medium)
         title.lineBreakMode = .byTruncatingMiddle
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        note.font = Rice.mono(11)
         note.lineBreakMode = .byTruncatingTail
         note.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
         editButton.isBordered = false
@@ -65,10 +63,11 @@ public final class FilePreviewView: NSView {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        let middle = Self.barHeight / 2
+        let middle = title.centerYAnchor.constraint(equalTo: topAnchor)
+        titleCenter = middle
         NSLayoutConstraint.activate([
             title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            title.centerYAnchor.constraint(equalTo: topAnchor, constant: middle),
+            middle,
             note.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 12),
             note.centerYAnchor.constraint(equalTo: title.centerYAnchor),
             editButton.leadingAnchor.constraint(greaterThanOrEqualTo: note.trailingAnchor, constant: 12),
@@ -83,12 +82,20 @@ public final class FilePreviewView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
+    private var titleCenter: NSLayoutConstraint?
+    private var contentTop: NSLayoutConstraint?
+    private var toolbarHeight: CGFloat { theme.scaled(Self.barHeight) }
+
     private func restyle() {
+        title.font = theme.mono(12, weight: .medium)
+        note.font = theme.mono(11)
+        titleCenter?.constant = toolbarHeight / 2
+        contentTop?.constant = toolbarHeight
         title.textColor = theme.text
         note.textColor = theme.statusText
         editButton.attributedTitle = NSAttributedString(
             string: "Edit in drift",
-            attributes: [.font: Rice.mono(11, weight: .medium), .foregroundColor: theme.caret]
+            attributes: [.font: theme.mono(11, weight: .medium), .foregroundColor: theme.caret]
         )
         editor?.theme = theme
         needsDisplay = true
@@ -134,8 +141,10 @@ public final class FilePreviewView: NSView {
         view.isReadOnly = true
         view.translatesAutoresizingMaskIntoConstraints = false
         addSubview(view)
+        let top = view.topAnchor.constraint(equalTo: topAnchor, constant: toolbarHeight)
+        contentTop = top
         NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: topAnchor, constant: Self.barHeight),
+            top,
             view.leadingAnchor.constraint(equalTo: leadingAnchor),
             view.trailingAnchor.constraint(equalTo: trailingAnchor),
             view.bottomAnchor.constraint(equalTo: bottomAnchor),

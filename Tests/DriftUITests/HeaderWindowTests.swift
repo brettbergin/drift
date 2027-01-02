@@ -120,6 +120,27 @@ struct HeaderWindowTests {
         #expect(header.frame == ordinary)
     }
 
+    @Test("Zoom gives the branch room before the command field, including a failing gate")
+    func zoomClearance() throws {
+        let (controller, _) = try window()
+        let window = try #require(controller.window)
+        let header = controller.header
+        for width: CGFloat in [1060, 780, 530] {
+            window.setContentSize(NSSize(width: width, height: 400))
+            for size: CGFloat in [18, 21, 14] {
+                controller.theme = EditorTheme.standard.withFontSize(size)
+                header.show(light: .init(tone: .bad, label: "1 refused", tip: ""))
+                header.show(folders: "shop-api", tip: "")
+                header.show(branch: "main", tip: "")
+                window.layoutIfNeeded()
+                let branch = header.convert(header.branchButton.bounds, from: header.branchButton)
+                #expect(branch.maxX + 8 <= header.paletteField.frame.minX)
+                #expect(header.paletteField.frame.maxX <= header.chatButton.frame.minX)
+                if width >= 780 { #expect(branch.width >= header.branchButton.intrinsicContentSize.width - 1) }
+            }
+        }
+    }
+
     @Test("The header holds no window wider than it is: a narrow one stays narrow")
     func narrow() throws {
         let (controller, _) = try window()

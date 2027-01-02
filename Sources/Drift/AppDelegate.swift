@@ -833,6 +833,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             controller.onOpenFlowConsole = { [weak self] folder, section in self?.openFlowConsole(of: folder, at: section) }
             settingsWindow = controller
         }
+        settingsWindow?.restyle(theme)
         settingsWindow?.showWindow(nil)
         settingsWindow?.window?.makeKeyAndOrderFront(nil)
     }
@@ -918,6 +919,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 return
             }
         }
+        noticesWindow?.restyle(theme)
         noticesWindow?.showWindow(nil)
         noticesWindow?.window?.makeKeyAndOrderFront(nil)
     }
@@ -957,6 +959,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     private func restyle() {
         theme = fontSize.chosen.map { configTheme.withFontSize(CGFloat($0)) } ?? configTheme
         for editor in editors { editor.theme = theme }
+        settingsWindow?.restyle(theme)
+        noticesWindow?.restyle(theme)
     }
 
     /// Reads the look again (the settings' `[appearance]`, your themes,
